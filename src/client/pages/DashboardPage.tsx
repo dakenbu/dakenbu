@@ -64,7 +64,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       setName("");
       setPasscode("");
       setShowCreate(false);
-      navigate(`/dashboard/rooms/${res.room.id}`);
+      navigate(`/dashboard/rooms/${res.room.id}?tab=webhook`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ルーム作成に失敗しました");
     } finally {

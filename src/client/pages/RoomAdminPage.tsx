@@ -19,7 +19,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const { search } = useLocation();
   const initialTab = (() => {
     const q = new URLSearchParams(search).get("tab");
-    return q === "webhook" || q === "settings" ? q : "packs";
+    return q === "packs" || q === "settings" ? q : "webhook";
   })();
 
   const [room, setRoom] = useState<RoomSummary | null>(null);
@@ -353,11 +353,11 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       >
         {(
           [
+            { id: "webhook", label: "Slack / Discord 通知" },
             {
               id: "packs",
               label: `問題集（専用 ${customPacks.length} ／ 標準 ${presetPacks.length}）`,
             },
-            { id: "webhook", label: "Slack / Discord 通知" },
             { id: "settings", label: "基本設定" },
           ] as const
         ).map((item) => {
