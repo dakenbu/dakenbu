@@ -16,7 +16,7 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
 
   return (
     <header className="border-b border-[#D6D3C7] bg-[#F7F6F0]">
-      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-5 sm:px-6">
+      <div className="mx-auto flex h-15 max-w-5xl items-center justify-between px-5 sm:px-6">
         <Link
           to="/"
           className="text-xl font-black tracking-[0.08em] text-[#202622] transition hover:text-[#176448]"
@@ -51,7 +51,7 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
               </Link>
               <Link
                 to="/login?mode=register"
-                className="rounded-sm bg-[#176448] px-3.5 py-1.5 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37]"
+                className="btn-keycap px-3.5 py-1.5 text-xs font-bold"
               >
                 ルームを作る
               </Link>

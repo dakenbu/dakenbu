@@ -53,7 +53,7 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
 
         <Link
           to={`/r/${slug}`}
-          className="rounded-sm bg-[#176448] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37]"
+          className="btn-keycap px-4 py-2 text-xs font-bold"
         >
           記録に挑戦する
         </Link>

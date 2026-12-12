@@ -252,7 +252,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
             <button
               type="submit"
               disabled={joining}
-              className="w-full rounded-sm bg-[#176448] py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+              className="btn-keycap w-full py-2.5 text-sm font-bold"
             >
               {joining ? "入室中…" : "入室する"}
             </button>

@@ -51,7 +51,6 @@ export function ScoreResult({
         )}
       </div>
 
-      {/* Main score + rank stamp */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
         <div>
           <div className="text-xs text-[#58605A]">スコア</div>
@@ -74,9 +73,11 @@ export function ScoreResult({
           )}
         </div>
 
-        <div className="flex h-20 w-20 flex-col items-center justify-center border-2 border-[#176448] text-[#176448]">
-          <span className="text-[10px] font-bold tracking-widest">評価</span>
-          <span className="font-mono text-3xl font-bold leading-none">{result.rankGrade}</span>
+        <div className="rank-stamp">
+          <span className="text-[10px] font-bold tracking-[0.2em]">評価</span>
+          <span className="mt-0.5 font-mono text-3xl font-bold leading-none">
+            {result.rankGrade}
+          </span>
         </div>
       </div>
 
@@ -86,7 +87,6 @@ export function ScoreResult({
         </div>
       )}
 
-      {/* Ruled metrics row */}
       <dl className="mt-6 grid grid-cols-2 gap-y-4 border-y border-[#D6D3C7] py-4 sm:grid-cols-4">
         <div>
           <dt className="text-[11px] text-[#7E857F]">打鍵速度</dt>
@@ -123,23 +123,23 @@ export function ScoreResult({
         </div>
       </dl>
 
-      {/* Weak keys */}
+      {/* Sculpted PBT keycaps for missed keys */}
       {topMissed.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[#58605A]">
+        <div className="mt-5 flex flex-wrap items-center gap-3 text-xs text-[#58605A]">
           <span>ミスの多いキー：</span>
-          {topMissed.map(([key, count]) => (
-            <span
-              key={key}
-              className="border border-[#D6D3C7] bg-[#F7F6F0] px-2 py-0.5 font-mono text-[#202622]"
-            >
-              {key === " " ? "Space" : key}
-              <span className="ml-1 text-[#7E857F]">×{count}</span>
-            </span>
-          ))}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {topMissed.map(([key, count]) => (
+              <span key={key} className="inline-flex items-center gap-1.5">
+                <kbd className="keycap-badge uppercase">
+                  {key === " " ? "Space" : key}
+                </kbd>
+                <span className="font-mono text-[11px] font-bold text-[#B83B2A]">×{count}</span>
+              </span>
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Terms review (moved out of active play for focus) */}
       {completedHints.length > 0 && (
         <div className="mt-5 border-t border-[#D6D3C7] pt-4">
           <div className="text-xs font-bold text-[#58605A]">今回打った用語メモ</div>
@@ -154,28 +154,25 @@ export function ScoreResult({
         </div>
       )}
 
-      {/* Actions */}
       <div className="mt-7 flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-sm bg-[#176448] px-5 py-2.5 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] cursor-pointer"
+          className="btn-keycap px-5 py-2.5 text-sm font-bold"
         >
-          もう一度打つ（Space）
+          <span>もう一度打つ</span>
+          <kbd className="keycap-badge-on-pine">Space</kbd>
         </button>
 
         {rankingHref ? (
-          <Link
-            to={rankingHref}
-            className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-5 py-2.5 text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
-          >
+          <Link to={rankingHref} className="btn-keycap-light px-5 py-2.5 text-sm font-bold">
             今週の番付を見る
           </Link>
         ) : (
           isDemo && (
             <Link
               to="/login?mode=register"
-              className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-5 py-2.5 text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
+              className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
             >
               研究室のルームを作る →
             </Link>

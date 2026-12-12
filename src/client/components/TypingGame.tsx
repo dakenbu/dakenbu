@@ -41,6 +41,7 @@ export function TypingGame({
   durationSec = GAME_DURATION_SEC,
 }: TypingGameProps) {
   const [phase, setPhase] = useState<"ready" | "starting" | "playing">("ready");
+  const [spacePressed, setSpacePressed] = useState(false);
   const [soundOn, setSoundOn] = useState(() => soundEngine.isEnabled());
   const [timeLeftMs, setTimeLeftMs] = useState(durationSec * 1000);
   const [currentWord, setCurrentWord] = useState<WordItem | null>(null);
@@ -73,7 +74,6 @@ export function TypingGame({
   const missTimerRef = useRef<number | null>(null);
   const imeTimerRef = useRef<number | null>(null);
 
-  // Preview the first word cleanly before starting
   const previewWord = words[0] ?? null;
   const previewRomaji = previewWord
     ? new JapaneseTypingEngine(previewWord.reading).getDisplayState().remainingRomaji
@@ -225,7 +225,11 @@ export function TypingGame({
       if (phaseRef.current === "ready") {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
-          void startGame();
+          setSpacePressed(true);
+          window.setTimeout(() => {
+            setSpacePressed(false);
+            void startGame();
+          }, 80);
         }
         return;
       }
@@ -310,7 +314,6 @@ export function TypingGame({
     totalAttempts > 0 ? ((correctKeys / totalAttempts) * 100).toFixed(1) : "100.0";
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / (durationSec * 1000)) * 100));
 
-  // Ready state: immediately show a real prompt so the user sees what they will type
   if (phase === "ready" || phase === "starting") {
     return (
       <div className="py-10 text-center sm:py-12">
@@ -328,14 +331,15 @@ export function TypingGame({
           <div className="py-8 text-sm text-[#7E857F]">お題を読み込み中…</div>
         )}
 
-        <div className="mt-9 flex flex-col items-center gap-3">
+        <div className="mt-9 flex flex-col items-center gap-4">
           <button
             type="button"
             disabled={phase === "starting" || words.length === 0}
             onClick={() => void startGame()}
-            className="inline-flex items-center gap-2.5 rounded-sm bg-[#176448] px-7 py-3 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+            className={`btn-keycap px-7 py-3 text-sm font-bold ${spacePressed ? "is-pressed" : ""}`}
           >
-            <span>{phase === "starting" ? "準備中…" : "Space で開始"}</span>
+            <kbd className="keycap-badge-on-pine">Space</kbd>
+            <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
           </button>
 
           <div className="flex items-center gap-4 text-xs text-[#7E857F]">
@@ -357,13 +361,11 @@ export function TypingGame({
     );
   }
 
-  // Distraction-free focused playing stage
   const nextChar = displayState?.remainingRomaji[0] ?? "";
   const restChars = displayState?.remainingRomaji.slice(1) ?? "";
 
   return (
     <div className="mx-auto max-w-3xl py-6 sm:py-10">
-      {/* Top bar: Escape & sound */}
       <div className="mb-3 flex items-center justify-between text-xs text-[#7E857F]">
         <span className="font-mono">{durationSec}s</span>
         <div className="flex items-center gap-4">
@@ -377,14 +379,14 @@ export function TypingGame({
           <button
             type="button"
             onClick={abortGame}
-            className="font-mono hover:text-[#202622] cursor-pointer"
+            className="inline-flex items-center gap-1.5 hover:text-[#202622] cursor-pointer"
           >
-            Esc 終了
+            <kbd className="keycap-badge">Esc</kbd>
+            <span>終了</span>
           </button>
         </div>
       </div>
 
-      {/* Single solid hairline progress bar */}
       <div className="h-[3px] w-full bg-[#D6D3C7]">
         <div
           className={`h-full transition-all duration-75 ${
@@ -394,7 +396,6 @@ export function TypingGame({
         />
       </div>
 
-      {/* Quiet single-line telemetry */}
       <div className="mt-7 flex items-baseline justify-center gap-7 font-mono text-sm text-[#58605A] sm:gap-10 sm:text-base">
         <span>
           <strong className="text-lg font-bold text-[#202622]">
@@ -416,7 +417,6 @@ export function TypingGame({
         </div>
       )}
 
-      {/* Main Prompt — pure center stage */}
       <div className={`py-14 text-center sm:py-16 ${missFlash ? "animate-shake" : ""}`}>
         <div className="text-3xl font-bold text-[#202622] sm:text-5xl">
           {currentWord?.display}
@@ -430,7 +430,7 @@ export function TypingGame({
               className={`border-b-2 pb-0.5 font-bold ${
                 missFlash
                   ? "border-[#B83B2A] bg-[#FBECE9] text-[#B83B2A]"
-                  : "border-[#176448] text-[#202622]"
+                  : "animate-caret border-[#176448] text-[#202622]"
               }`}
             >
               {nextChar === " " ? "␣" : nextChar}
@@ -440,7 +440,6 @@ export function TypingGame({
         </div>
       </div>
 
-      {/* Next word */}
       {nextWord && (
         <div className="border-t border-[#D6D3C7] pt-4 text-center text-sm text-[#7E857F]">
           次　<span className="text-[#58605A]">{nextWord.display}</span>

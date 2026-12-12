@@ -76,7 +76,7 @@ export function DashboardPage({ user }: DashboardPageProps) {
             setShowCreate((s) => !s);
             setError(null);
           }}
-          className="rounded-sm bg-[#176448] px-4 py-2 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] cursor-pointer"
+          className="btn-keycap px-4 py-2 text-sm font-bold"
         >
           ＋ 新しいルームを作る
         </button>

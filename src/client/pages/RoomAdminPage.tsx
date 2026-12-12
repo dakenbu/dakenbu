@@ -645,15 +645,19 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               />
             </div>
 
-            <label className="mt-3 flex items-center gap-2 text-xs text-[#202622] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={webhookEnabled}
-                onChange={(e) => setWebhookEnabled(e.target.checked)}
-                className="h-4 w-4 accent-[#176448]"
-              />
-              <span>Webhook 通知を有効にする</span>
-            </label>
+            <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={webhookEnabled}
+                data-checked={webhookEnabled}
+                onClick={() => setWebhookEnabled((v) => !v)}
+                className="toggle-switch"
+              >
+                <span className="toggle-switch-thumb" />
+              </button>
+              <span className="font-bold">Webhook 通知を有効にする</span>
+            </div>
           </div>
 
           <div>
@@ -688,25 +692,35 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   },
                 ] as const
               ).map((item) => (
-                <label
+                <div
                   key={item.key}
-                  className="flex items-start gap-3 py-3.5 cursor-pointer"
+                  onClick={() =>
+                    setNotifyConfig((prev) =>
+                      prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
+                    )
+                  }
+                  className="flex items-center justify-between gap-4 py-3.5 cursor-pointer"
                 >
-                  <input
-                    type="checkbox"
-                    checked={notifyConfig[item.key]}
-                    onChange={(e) =>
-                      setNotifyConfig((prev) =>
-                        prev ? { ...prev, [item.key]: e.target.checked } : prev,
-                      )
-                    }
-                    className="mt-0.5 h-4 w-4 accent-[#176448]"
-                  />
                   <div>
                     <div className="text-sm font-bold text-[#202622]">{item.label}</div>
                     <div className="text-xs text-[#58605A]">{item.desc}</div>
                   </div>
-                </label>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={notifyConfig[item.key]}
+                    data-checked={notifyConfig[item.key]}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setNotifyConfig((prev) =>
+                        prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
+                      );
+                    }}
+                    className="toggle-switch"
+                  >
+                    <span className="toggle-switch-thumb" />
+                  </button>
+                </div>
               ))}
             </div>
 
@@ -714,7 +728,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <button
                 type="submit"
                 disabled={savingWebhook}
-                className="rounded-sm bg-[#176448] px-6 py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+                className="btn-keycap px-6 py-2.5 text-sm font-bold"
               >
                 {savingWebhook ? "保存中…" : "通知設定を保存"}
               </button>
