@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
-import { navigate, useLocation } from "../lib/router";
+import { useLocation } from "../lib/router";
 
 interface LoginPageProps {
   googleEnabled: boolean;
@@ -38,7 +38,8 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           ? await api.register({ email, name, password })
           : await api.login({ email, password });
       onAuthSuccess(res.user);
-      navigate("/dashboard");
+      // Full navigation helps Safari / macOS Passwords.app detect credential submission reliably
+      window.location.assign("/dashboard");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "認証に失敗しました");
     } finally {
@@ -107,25 +108,40 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           </div>
         )}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+        <form
+          method="post"
+          action={mode === "register" ? "/api/auth/register" : "/api/auth/login"}
+          onSubmit={(e) => void handleSubmit(e)}
+          className="mt-5 space-y-4"
+        >
           {mode === "register" && (
             <div>
-              <label className="mb-1 block text-xs font-bold text-[#202622]">管理者名</label>
+              <label htmlFor="auth-name" className="mb-1 block text-xs font-bold text-[#202622]">
+                管理者名
+              </label>
               <input
+                id="auth-name"
+                name="name"
                 type="text"
+                autoComplete="name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例：藤本（情報学研究室）"
+                placeholder="例：藤本（埼玉大学）"
                 className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
               />
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-[#202622]">メールアドレス</label>
+            <label htmlFor="auth-email" className="mb-1 block text-xs font-bold text-[#202622]">
+              メールアドレス
+            </label>
             <input
+              id="auth-email"
+              name="username"
               type="email"
+              autoComplete="username"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -135,11 +151,14 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-[#202622]">
+            <label htmlFor="auth-password" className="mb-1 block text-xs font-bold text-[#202622]">
               パスワード{mode === "register" && "（8文字以上）"}
             </label>
             <input
+              id="auth-password"
+              name="password"
               type="password"
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
               required
               minLength={mode === "register" ? 8 : 1}
               value={password}
