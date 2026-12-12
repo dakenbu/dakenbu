@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import { api } from "../lib/api";
 import { Link, navigate } from "../lib/router";
@@ -8,6 +9,17 @@ interface NavbarProps {
 }
 
 export function Navbar({ user, onUserChange }: NavbarProps) {
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setScrolled(window.scrollY > 24);
+    };
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   const handleLogout = async () => {
     await api.logout().catch(() => undefined);
     onUserChange(null);
@@ -16,16 +28,28 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#D6D3C7] bg-[#F7F6F0]/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-20 max-w-5xl items-center justify-between px-5 sm:px-6">
+      <div
+        className={`mx-auto flex max-w-5xl items-center justify-between px-5 transition-[height] duration-200 sm:px-6 ${
+          scrolled ? "h-13" : "h-20"
+        }`}
+      >
         <Link
           to="/"
           aria-label="打鍵部（だけんぶ）"
           className="inline-flex flex-col items-center leading-none text-[#202622] transition hover:text-[#176448]"
         >
-          <span className="mb-0.5 pl-[0.3em] text-[10px] font-bold tracking-[0.32em] text-[#58605A] sm:text-[11px]">
+          <span
+            className={`overflow-hidden pl-[0.3em] text-[10px] font-bold tracking-[0.32em] text-[#58605A] transition-all duration-200 sm:text-[11px] ${
+              scrolled ? "mb-0 max-h-0 opacity-0" : "mb-0.5 max-h-4 opacity-100"
+            }`}
+          >
             だけんぶ
           </span>
-          <span className="pl-[0.12em] text-2xl font-black tracking-[0.12em] sm:text-3xl">
+          <span
+            className={`pl-[0.12em] font-black tracking-[0.12em] transition-all duration-200 ${
+              scrolled ? "text-xl" : "text-2xl sm:text-3xl"
+            }`}
+          >
             打鍵部
           </span>
         </Link>
