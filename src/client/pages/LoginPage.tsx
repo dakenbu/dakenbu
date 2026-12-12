@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
-import { useLocation } from "../lib/router";
+import { navigate, useLocation } from "../lib/router";
 
 interface LoginPageProps {
   googleEnabled: boolean;
@@ -22,10 +22,8 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
 
   useEffect(() => {
     const q = new URLSearchParams(search).get("mode");
-    if (q === "register" || q === "login") {
-      setMode(q);
-      setError(null);
-    }
+    setMode(q === "register" ? "register" : "login");
+    setError(null);
   }, [search]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -56,6 +54,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             onClick={() => {
               setMode("register");
               setError(null);
+              navigate("/login?mode=register");
             }}
             className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
               mode === "register"
@@ -70,6 +69,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             onClick={() => {
               setMode("login");
               setError(null);
+              navigate("/login");
             }}
             className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
               mode === "login"
