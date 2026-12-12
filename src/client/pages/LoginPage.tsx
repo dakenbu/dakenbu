@@ -10,8 +10,9 @@ interface LoginPageProps {
 
 export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const { search } = useLocation();
-  const initialMode =
-    new URLSearchParams(search).get("mode") === "register" ? "register" : "login";
+  const params = new URLSearchParams(search);
+  const initialMode = params.get("mode") === "register" ? "register" : "login";
+  const nextTarget = params.get("next") === "webhook" ? "/dashboard?next=webhook" : "/dashboard";
 
   const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [email, setEmail] = useState("");
@@ -37,7 +38,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           : await api.login({ email, password });
       onAuthSuccess(res.user);
       // Full navigation helps Safari / macOS Passwords.app detect credential submission reliably
-      window.location.assign("/dashboard");
+      window.location.assign(nextTarget);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "認証に失敗しました");
     } finally {

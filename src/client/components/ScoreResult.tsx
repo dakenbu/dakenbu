@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { ScoreResultData } from "../../shared/types";
 import { Link } from "../lib/router";
 
@@ -23,9 +23,19 @@ export function ScoreResult({
   isDemo,
   onRetry,
 }: ScoreResultProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === " " || e.key === "Enter") {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("a, button, input, textarea, select, [role='button'], [role='switch']")) {
+        return;
+      }
+      if ((e.key === " " || e.key === "Enter") && !e.repeat) {
         e.preventDefault();
         onRetry();
       }
@@ -39,7 +49,10 @@ export function ScoreResult({
     .slice(0, 5);
 
   return (
-    <div className="mx-auto max-w-2xl border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
+    <div
+      ref={containerRef}
+      className="mx-auto max-w-2xl border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-3">
         <span className="text-xs font-bold tracking-[0.06em] text-[#58605A]">
           記録票　{packTitle}

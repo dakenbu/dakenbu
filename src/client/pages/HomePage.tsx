@@ -106,7 +106,7 @@ export function HomePage({ user }: HomePageProps) {
             <li aria-hidden="true" className="workflow-arrow" />
             <li className="w-full sm:w-auto">
               <Link
-                to={user ? "/dashboard?next=webhook" : "/login?mode=register"}
+                to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
                 className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">02</span>
@@ -115,9 +115,19 @@ export function HomePage({ user }: HomePageProps) {
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
-            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
-              <span className="font-mono text-sm font-bold text-[#176448]">03</span>
-              <span>週間番付を通知</span>
+            <li className="w-full sm:w-auto">
+              <a
+                href="#ranking-example"
+                onClick={(e) => {
+                  e.preventDefault();
+                  document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
+                }}
+                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+              >
+                <span className="font-mono text-sm font-bold text-[#176448]">03</span>
+                <span>週間番付を通知</span>
+                <span className="text-xs text-[#176448]">↓</span>
+              </a>
             </li>
           </ol>
 
@@ -234,7 +244,7 @@ export function HomePage({ user }: HomePageProps) {
                 </div>
               </div>
 
-              <div className="border-t border-[#D6D3C7] pt-10">
+              <div id="ranking-example" className="border-t border-[#D6D3C7] pt-10">
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
                   毎週リセットの番付表と、専門用語のカスタム出題
                 </h3>

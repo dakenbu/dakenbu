@@ -73,6 +73,7 @@ export function TypingGame({
   const missTimerRef = useRef<number | null>(null);
   const imeTimerRef = useRef<number | null>(null);
 
+  // Preview word is always guaranteed to be Question #1 when the game starts
   const previewWord = words[0] ?? null;
   const previewRomaji = previewWord
     ? new JapaneseTypingEngine(previewWord.reading).getDisplayState().remainingRomaji
@@ -180,7 +181,9 @@ export function TypingGame({
     missKeyCountsRef.current = {};
     wordLogsRef.current = [];
     completedHintsRef.current = new Map();
-    queueRef.current = shuffleWords(words);
+    // Keep the previewed word as Question #1 so fingers prepared on the ready screen match immediately
+    const rest = previewWord ? words.filter((w) => w.id !== previewWord.id) : words;
+    queueRef.current = previewWord ? [previewWord, ...shuffleWords(rest)] : shuffleWords(words);
     startTimeRef.current = performance.now();
 
     setCorrectKeys(0);
@@ -191,7 +194,7 @@ export function TypingGame({
     loadWordAt(0);
     setPhase("playing");
     notifyPlaying(true);
-  }, [durationSec, loadWordAt, notifyPlaying, onStartSession, words]);
+  }, [durationSec, loadWordAt, notifyPlaying, onStartSession, previewWord, words]);
 
   const abortGame = useCallback(() => {
     finishedRef.current = true;
@@ -218,10 +221,12 @@ export function TypingGame({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
 
       if (phaseRef.current === "ready") {
+        // Do not hijack Enter/Space when a link, button, or switch has keyboard focus
+        if (target?.closest("a, button, [role='button'], [role='switch']")) return;
         if ((e.key === " " || e.key === "Enter") && !e.repeat) {
           e.preventDefault();
           void startGame();
