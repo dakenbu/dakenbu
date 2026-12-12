@@ -291,7 +291,7 @@ export function HomePage({ user }: HomePageProps) {
 
           <footer className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#D6D3C7] pt-8">
             <div className="text-sm text-[#58605A]">
-              無料プランで2ルーム・カスタム問題集5件まで使えます。
+              参加するメンバーのアカウント登録は不要です。招待URLを貼るだけで始められます。
             </div>
             <Link
               to={user ? "/dashboard" : "/login?mode=register"}

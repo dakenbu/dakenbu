@@ -14,8 +14,8 @@ import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
 
 const roomRoutes = new Hono<{ Bindings: AppBindings }>();
 
-const FREE_MAX_ROOMS = 2;
-const FREE_MAX_CUSTOM_PACKS = 5;
+const FREE_MAX_ROOMS = 5;
+const FREE_MAX_CUSTOM_PACKS = 30;
 
 const createRoomSchema = z.object({
   name: z.string().trim().min(1, "ルーム名を入力してください").max(50),
@@ -126,7 +126,7 @@ roomRoutes.post("/", async (c) => {
       .where(eq(schema.rooms.ownerId, user.id));
     if (existing.length >= FREE_MAX_ROOMS) {
       return c.json(
-        { error: `Freeプランではルームは最大${FREE_MAX_ROOMS}個まで作成できます` },
+        { error: `ルームは最大${FREE_MAX_ROOMS}個まで作成できます` },
         403,
       );
     }
@@ -451,7 +451,7 @@ roomRoutes.post("/:roomId/packs", async (c) => {
     if (customPacks.length >= FREE_MAX_CUSTOM_PACKS) {
       return c.json(
         {
-          error: `Freeプランではカスタムパックは1ルーム最大${FREE_MAX_CUSTOM_PACKS}個までです`,
+          error: `カスタム問題集は1ルーム最大${FREE_MAX_CUSTOM_PACKS}件まで作成できます`,
         },
         403,
       );

@@ -98,9 +98,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div>
           <h1 className="text-2xl font-bold text-[#202622]">{user.name} の管理ルーム</h1>
-          <p className="mt-1 text-xs text-[#58605A]">
-            {user.email} · {user.plan === "pro" ? "Pro" : "無料プラン（2ルームまで）"}
-          </p>
+          <p className="mt-1 text-xs text-[#58605A]">{user.email}</p>
         </div>
 
         <button
