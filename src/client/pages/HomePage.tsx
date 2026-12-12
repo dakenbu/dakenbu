@@ -93,9 +93,15 @@ export function HomePage({ user }: HomePageProps) {
             aria-label="打鍵部の使い方"
             className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:justify-center sm:gap-3"
           >
-            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
-              <span className="font-mono text-sm font-bold text-[#176448]">01</span>
-              <span>ルーム作成</span>
+            <li className="w-full sm:w-auto">
+              <Link
+                to={user ? "/dashboard" : "/login?mode=register"}
+                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+              >
+                <span className="font-mono text-sm font-bold text-[#176448]">01</span>
+                <span>ルーム作成</span>
+                <span className="text-xs text-[#176448]">→</span>
+              </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
             <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
