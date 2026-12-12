@@ -1,0 +1,166 @@
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(str: string): Uint8Array {
+  const pad = str.length % 4 === 0 ? "" : "=".repeat(4 - (str.length % 4));
+  const base64 = str.replace(/-/g, "+").replace(/_/g, "/") + pad;
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Constant-time byte comparison to avoid timing side-channels.
+ */
+export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * Cryptographically secure URL-safe random slug (no Math.random).
+ */
+export function generateRandomSlug(length = 10): string {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
+async function deriveAesKey(secret: string): Promise<CryptoKey> {
+  const hash = await crypto.subtle.digest("SHA-256", textEncoder.encode(secret));
+  return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+export async function encryptSecret(plaintext: string, secret: string): Promise<string> {
+  const key = await deriveAesKey(secret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, textEncoder.encode(plaintext)),
+  );
+  return `${bytesToBase64Url(iv)}.${bytesToBase64Url(ciphertext)}`;
+}
+
+export async function decryptSecret(encoded: string, secret: string): Promise<string> {
+  const parts = encoded.split(".");
+  if (parts.length !== 2) throw new Error("Invalid encrypted payload");
+  const iv = base64UrlToBytes(parts[0]);
+  const ciphertext = base64UrlToBytes(parts[1]);
+  const key = await deriveAesKey(secret);
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  return textDecoder.decode(plaintext);
+}
+
+/**
+ * PBKDF2-SHA256 password / passcode hashing.
+ */
+export async function hashPassword(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2$${bytesToBase64Url(salt)}$${bytesToBase64Url(new Uint8Array(bits))}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 3 || parts[0] !== "pbkdf2") return false;
+  const salt = base64UrlToBytes(parts[1]);
+  const expectedHash = base64UrlToBytes(parts[2]);
+
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return constantTimeEqual(new Uint8Array(bits), expectedHash);
+}
+
+/**
+ * HMAC-SHA256 signed JWT-like session token.
+ */
+export async function signSessionToken(
+  payload: Record<string, unknown>,
+  secret: string,
+): Promise<string> {
+  const body = bytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, textEncoder.encode(body)));
+  return `${body}.${bytesToBase64Url(sig)}`;
+}
+
+export async function verifySessionToken<T extends Record<string, unknown>>(
+  token: string,
+  secret: string,
+): Promise<T | null> {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [body, sigStr] = parts;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const expectedSig = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, textEncoder.encode(body)),
+  );
+  const actualSig = base64UrlToBytes(sigStr);
+  if (!constantTimeEqual(expectedSig, actualSig)) return null;
+
+  try {
+    const decoded = JSON.parse(textDecoder.decode(base64UrlToBytes(body))) as T & {
+      exp?: number;
+    };
+    if (typeof decoded.exp === "number" && Date.now() > decoded.exp) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}

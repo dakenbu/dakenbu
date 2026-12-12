@@ -1,0 +1,236 @@
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import * as schema from "../db/schema";
+import {
+  clearAdminSessionCookie,
+  createAdminSessionCookie,
+  getAuthenticatedUser,
+} from "../lib/auth";
+import { generateRandomSlug, hashPassword, verifyPassword } from "../lib/crypto";
+import { type AppBindings, getAppUrl } from "../lib/env";
+
+const authRoutes = new Hono<{ Bindings: AppBindings }>();
+
+const registerSchema = z.object({
+  email: z.string().trim().email("有効なメールアドレスを入力してください"),
+  name: z.string().trim().min(1, "名前を入力してください").max(40),
+  password: z.string().min(8, "パスワードは8文字以上にしてください").max(100),
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(1),
+});
+
+authRoutes.get("/me", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  const googleEnabled = Boolean(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_CLIENT_SECRET);
+  return c.json({ user, googleEnabled });
+});
+
+authRoutes.post("/register", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = registerSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "入力内容を確認してください" }, 400);
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const db = drizzle(c.env.DB, { schema });
+
+  const existing = await db.query.users.findFirst({ where: eq(schema.users.email, email) });
+  if (existing) {
+    return c.json({ error: "このメールアドレスは既に登録されています" }, 409);
+  }
+
+  const userId = crypto.randomUUID();
+  const passwordHash = await hashPassword(parsed.data.password);
+  const now = Date.now();
+
+  await db.insert(schema.users).values({
+    id: userId,
+    email,
+    name: parsed.data.name,
+    passwordHash,
+    plan: "free",
+    createdAt: now,
+  });
+
+  await createAdminSessionCookie(c, userId);
+
+  return c.json(
+    {
+      user: {
+        id: userId,
+        email,
+        name: parsed.data.name,
+        plan: "free",
+      },
+    },
+    201,
+  );
+});
+
+authRoutes.post("/login", async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = loginSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "メールアドレスとパスワードを入力してください" }, 400);
+  }
+
+  const email = parsed.data.email.toLowerCase();
+  const db = drizzle(c.env.DB, { schema });
+
+  const user = await db.query.users.findFirst({ where: eq(schema.users.email, email) });
+  if (!user || !user.passwordHash) {
+    return c.json({ error: "メールアドレスまたはパスワードが正しくありません" }, 401);
+  }
+
+  const ok = await verifyPassword(parsed.data.password, user.passwordHash);
+  if (!ok) {
+    return c.json({ error: "メールアドレスまたはパスワードが正しくありません" }, 401);
+  }
+
+  await createAdminSessionCookie(c, user.id);
+
+  return c.json({
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      plan: user.plan === "pro" ? "pro" : "free",
+    },
+  });
+});
+
+authRoutes.post("/logout", (c) => {
+  clearAdminSessionCookie(c);
+  return c.json({ ok: true });
+});
+
+authRoutes.get("/google", (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    return c.json({ error: "Google OAuth が未設定です" }, 503);
+  }
+
+  const state = generateRandomSlug(24);
+  const isHttps = new URL(c.req.url).protocol === "https:";
+  setCookie(c, "dakenbu_oauth_state", state, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: 600,
+  });
+
+  const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/auth/google/callback`;
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: "openid email profile",
+    state,
+    prompt: "select_account",
+  });
+
+  return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+});
+
+authRoutes.get("/google/callback", async (c) => {
+  const clientId = c.env.GOOGLE_CLIENT_ID;
+  const clientSecret = c.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    return c.redirect("/?auth_error=oauth_unconfigured");
+  }
+
+  const code = c.req.query("code");
+  const state = c.req.query("state");
+  const savedState = getCookie(c, "dakenbu_oauth_state");
+  deleteCookie(c, "dakenbu_oauth_state", { path: "/" });
+
+  if (!code || !state || !savedState || state !== savedState) {
+    return c.redirect("/?auth_error=invalid_state");
+  }
+
+  const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/auth/google/callback`;
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    return c.redirect("/?auth_error=token_exchange_failed");
+  }
+
+  const tokenJson = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenJson.access_token) {
+    return c.redirect("/?auth_error=missing_token");
+  }
+
+  const userInfoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+    headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+  });
+  if (!userInfoRes.ok) {
+    return c.redirect("/?auth_error=userinfo_failed");
+  }
+
+  const profile = (await userInfoRes.json()) as {
+    sub?: string;
+    email?: string;
+    name?: string;
+  };
+  if (!profile.sub || !profile.email) {
+    return c.redirect("/?auth_error=incomplete_profile");
+  }
+
+  const db = drizzle(c.env.DB, { schema });
+  const email = profile.email.toLowerCase();
+
+  let existing = await db.query.users.findFirst({
+    where: eq(schema.users.googleSub, profile.sub),
+  });
+  if (!existing) {
+    existing = await db.query.users.findFirst({
+      where: eq(schema.users.email, email),
+    });
+    if (existing) {
+      await db
+        .update(schema.users)
+        .set({ googleSub: profile.sub })
+        .where(eq(schema.users.id, existing.id));
+    }
+  }
+
+  let userId: string;
+  if (existing) {
+    userId = existing.id;
+  } else {
+    userId = crypto.randomUUID();
+    await db.insert(schema.users).values({
+      id: userId,
+      email,
+      name: profile.name?.trim() || email.split("@")[0] || "Admin",
+      googleSub: profile.sub,
+      plan: "free",
+      createdAt: Date.now(),
+    });
+  }
+
+  await createAdminSessionCookie(c, userId);
+  return c.redirect("/dashboard");
+});
+
+export { authRoutes };

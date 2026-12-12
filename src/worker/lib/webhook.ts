@@ -1,0 +1,503 @@
+import { and, eq, gte } from "drizzle-orm";
+import type { DrizzleD1Database } from "drizzle-orm/d1";
+import { getJstDayKey } from "../../shared/scoring";
+import type { RankGrade, WebhookProvider } from "../../shared/types";
+import * as schema from "../db/schema";
+import { decryptSecret } from "./crypto";
+
+const SLACK_PREFIX = "https://hooks.slack.com/services/";
+const DISCORD_PREFIXES = [
+  "https://discord.com/api/webhooks/",
+  "https://discordapp.com/api/webhooks/",
+];
+
+const MAX_NOTIFICATIONS_PER_MINUTE = 5;
+
+export interface WebhookValidationResult {
+  valid: boolean;
+  provider?: WebhookProvider;
+  urlHint?: string;
+  error?: string;
+}
+
+/**
+ * Strict SSRF-safe webhook URL whitelist validation & provider auto-detection.
+ */
+export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: "有効なURL形式で入力してください" };
+  }
+
+  if (parsed.protocol !== "https:") {
+    return { valid: false, error: "HTTPSのWebhook URLのみ登録できます" };
+  }
+
+  let provider: WebhookProvider | null = null;
+  if (trimmed.startsWith(SLACK_PREFIX) && trimmed.length > SLACK_PREFIX.length + 10) {
+    provider = "slack";
+  } else if (
+    DISCORD_PREFIXES.some((p) => trimmed.startsWith(p) && trimmed.length > p.length + 10)
+  ) {
+    provider = "discord";
+  }
+
+  if (!provider) {
+    return {
+      valid: false,
+      error:
+        "Slack (https://hooks.slack.com/services/...) または Discord (https://discord.com/api/webhooks/...) のWebhook URLのみ対応しています",
+    };
+  }
+
+  const tail = trimmed.slice(-4);
+  const urlHint = `${parsed.origin}/...${tail}`;
+  return { valid: true, provider, urlHint };
+}
+
+export type WebhookEventPayload =
+  | {
+      type: "test";
+      roomName: string;
+      roomUrl: string;
+    }
+  | {
+      type: "new_leader";
+      roomName: string;
+      roomUrl: string;
+      packTitle: string;
+      nickname: string;
+      previousLeader: string | null;
+      score: number;
+      rankGrade: RankGrade;
+      keysPerSec: number;
+      accuracy: number;
+    }
+  | {
+      type: "personal_best";
+      roomName: string;
+      roomUrl: string;
+      packTitle: string;
+      nickname: string;
+      score: number;
+      diff: number | null;
+      rankGrade: RankGrade;
+      keysPerSec: number;
+      accuracy: number;
+    }
+  | {
+      type: "new_pack";
+      roomName: string;
+      roomUrl: string;
+      packTitle: string;
+      wordCount: number;
+    }
+  | {
+      type: "every_play";
+      roomName: string;
+      roomUrl: string;
+      packTitle: string;
+      nickname: string;
+      score: number;
+      rankGrade: RankGrade;
+      keysPerSec: number;
+      accuracy: number;
+    }
+  | {
+      type: "weekly_digest";
+      roomName: string;
+      roomUrl: string;
+      weekKey: string;
+      top3: Array<{ rank: number; nickname: string; score: number; packTitle: string }>;
+      growthMvp: { nickname: string; improvement: number; improvementPct: number } | null;
+      mostActive: { nickname: string; playCount: number } | null;
+      weeklyTotalKeys: number;
+      weeklyTotalPlays: number;
+    };
+
+function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> {
+  switch (event.type) {
+    case "test":
+      return {
+        text: `✅ 打鍵部 通知テスト成功（${event.roomName}）`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `*✅ 打鍵部 Webhook 接続テスト成功！*\nルーム *${event.roomName}* からの通知が正常に届いています。\n<${event.roomUrl}|▶ プレイ画面を開く>`,
+            },
+          },
+        ],
+      };
+
+    case "new_leader": {
+      const takeover = event.previousLeader
+        ? `*${event.nickname}* さんが *${event.previousLeader}* さんを抜いて今週の1位を奪還しました！`
+        : `*${event.nickname}* さんが今週の初代1位に輝きました！`;
+      return {
+        text: `👑 王座交代！${event.nickname}さんが「${event.packTitle}」で ${event.score}pt！`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `👑 *王座交代！* 【${event.packTitle}】\n${takeover}`,
+            },
+          },
+          {
+            type: "context",
+            elements: [
+              {
+                type: "mrkdwn",
+                text: `スコア: *${event.score} pt* (${event.rankGrade}) ｜ 速度: *${event.keysPerSec} 打/秒* ｜ 正確率: *${event.accuracy}%* ｜ <${event.roomUrl}|挑戦する>`,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    case "personal_best": {
+      const diffLabel =
+        event.diff !== null && event.diff > 0
+          ? `自己ベストを *+${event.diff} pt* 更新しました！`
+          : `初記録を樹立しました！`;
+      return {
+        text: `🔥 ${event.nickname}さんが「${event.packTitle}」で ${event.score}pt！`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `🔥 *自己ベスト更新！* 【${event.packTitle}】\n*${event.nickname}* さんが${diffLabel}`,
+            },
+          },
+          {
+            type: "context",
+            elements: [
+              {
+                type: "mrkdwn",
+                text: `スコア: *${event.score} pt* (${event.rankGrade}) ｜ 速度: *${event.keysPerSec} 打/秒* ｜ 正確率: *${event.accuracy}%* ｜ <${event.roomUrl}|プレイする>`,
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    case "new_pack":
+      return {
+        text: `🆕 新しいお題パック「${event.packTitle}」が追加されました！`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `🆕 *新しいお題パックが追加されました！*\n*『${event.packTitle}』*（全 ${event.wordCount} 問）\n初代1位を狙ってみましょう → <${event.roomUrl}|今すぐプレイ>`,
+            },
+          },
+        ],
+      };
+
+    case "every_play":
+      return {
+        text: `⌨️ ${event.nickname}さんが「${event.packTitle}」をプレイ：${event.score}pt`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `⌨️ *${event.nickname}* さんが【${event.packTitle}】をプレイしました\nスコア: *${event.score} pt* (${event.rankGrade}) ｜ ${event.keysPerSec} 打/秒 ｜ 正確率 ${event.accuracy}%`,
+            },
+          },
+        ],
+      };
+
+    case "weekly_digest": {
+      const medals = ["🥇", "🥈", "🥉"];
+      const topLines =
+        event.top3.length > 0
+          ? event.top3
+              .map(
+                (t, idx) =>
+                  `${medals[idx] ?? "•"} *${t.nickname}* — *${t.score} pt* （${t.packTitle}）`,
+              )
+              .join("\n")
+          : "今週はまだプレイ記録がありません。来週こそ挑戦しましょう！";
+
+      const highlights: string[] = [];
+      if (event.growthMvp) {
+        highlights.push(
+          `📈 *今週の成長賞*: *${event.growthMvp.nickname}* さん (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
+        );
+      }
+      if (event.mostActive) {
+        highlights.push(
+          `🔥 *最多チャレンジ賞*: *${event.mostActive.nickname}* さん (${event.mostActive.playCount} 回プレイ)`,
+        );
+      }
+      highlights.push(
+        `⌨️ *ルーム合計*: *${event.weeklyTotalKeys.toLocaleString()} 打鍵*（計 ${event.weeklyTotalPlays} プレイ）`,
+      );
+
+      return {
+        text: `📊 ${event.roomName} 今週のタイピングダイジェスト (${event.weekKey})`,
+        blocks: [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `📊 *${event.roomName} — 今週のタイピングダイジェスト (${event.weekKey})*\n\n*🏆 今週のTOPスコア*\n${topLines}\n\n${highlights.join("\n")}\n\n<${event.roomUrl}|▶ ランキングを見る・プレイする>`,
+            },
+          },
+        ],
+      };
+    }
+  }
+}
+
+function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown> {
+  const colorMap: Record<WebhookEventPayload["type"], number> = {
+    test: 0x22c55e,
+    new_leader: 0xf59e0b,
+    personal_best: 0x6366f1,
+    new_pack: 0x06b6d4,
+    every_play: 0x64748b,
+    weekly_digest: 0x8b5cf6,
+  };
+
+  switch (event.type) {
+    case "test":
+      return {
+        embeds: [
+          {
+            title: "✅ 打鍵部 Webhook 接続テスト成功！",
+            description: `ルーム **${event.roomName}** からの通知が正常に届いています。\n[▶ プレイ画面を開く](${event.roomUrl})`,
+            color: colorMap.test,
+          },
+        ],
+      };
+
+    case "new_leader":
+      return {
+        embeds: [
+          {
+            title: `👑 王座交代！【${event.packTitle}】`,
+            description: event.previousLeader
+              ? `**${event.nickname}** さんが **${event.previousLeader}** さんを抜いて今週の1位を奪還しました！\n[▶ 挑戦する](${event.roomUrl})`
+              : `**${event.nickname}** さんが今週の初代1位に輝きました！\n[▶ 挑戦する](${event.roomUrl})`,
+            color: colorMap.new_leader,
+            fields: [
+              { name: "スコア", value: `${event.score} pt (${event.rankGrade})`, inline: true },
+              { name: "打鍵速度", value: `${event.keysPerSec} 打/秒`, inline: true },
+              { name: "正確率", value: `${event.accuracy}%`, inline: true },
+            ],
+          },
+        ],
+      };
+
+    case "personal_best":
+      return {
+        embeds: [
+          {
+            title: `🔥 自己ベスト更新！【${event.packTitle}】`,
+            description:
+              event.diff !== null && event.diff > 0
+                ? `**${event.nickname}** さんが自己ベストを **+${event.diff} pt** 更新！\n[▶ プレイする](${event.roomUrl})`
+                : `**${event.nickname}** さんが初記録を樹立しました！\n[▶ プレイする](${event.roomUrl})`,
+            color: colorMap.personal_best,
+            fields: [
+              { name: "スコア", value: `${event.score} pt (${event.rankGrade})`, inline: true },
+              { name: "打鍵速度", value: `${event.keysPerSec} 打/秒`, inline: true },
+              { name: "正確率", value: `${event.accuracy}%`, inline: true },
+            ],
+          },
+        ],
+      };
+
+    case "new_pack":
+      return {
+        embeds: [
+          {
+            title: `🆕 新しいお題パックが追加されました！`,
+            description: `**『${event.packTitle}』**（全 ${event.wordCount} 問）\n初代1位を狙おう → [今すぐプレイ](${event.roomUrl})`,
+            color: colorMap.new_pack,
+          },
+        ],
+      };
+
+    case "every_play":
+      return {
+        embeds: [
+          {
+            title: `⌨️ プレイ記録【${event.packTitle}】`,
+            description: `**${event.nickname}** — **${event.score} pt** (${event.rankGrade}) / ${event.keysPerSec} 打/秒 / 正確率 ${event.accuracy}%`,
+            color: colorMap.every_play,
+          },
+        ],
+      };
+
+    case "weekly_digest": {
+      const medals = ["🥇", "🥈", "🥉"];
+      const topLines =
+        event.top3.length > 0
+          ? event.top3
+              .map(
+                (t, idx) =>
+                  `${medals[idx] ?? "•"} **${t.nickname}** — **${t.score} pt** （${t.packTitle}）`,
+              )
+              .join("\n")
+          : "今週はまだプレイ記録がありません。";
+
+      const fields = [
+        {
+          name: "⌨️ ルーム合計",
+          value: `${event.weeklyTotalKeys.toLocaleString()} 打鍵（${event.weeklyTotalPlays} プレイ）`,
+          inline: false,
+        },
+      ];
+      if (event.growthMvp) {
+        fields.push({
+          name: "📈 今週の成長賞",
+          value: `**${event.growthMvp.nickname}** (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
+          inline: true,
+        });
+      }
+      if (event.mostActive) {
+        fields.push({
+          name: "🔥 最多チャレンジ賞",
+          value: `**${event.mostActive.nickname}** (${event.mostActive.playCount} 回)`,
+          inline: true,
+        });
+      }
+
+      return {
+        embeds: [
+          {
+            title: `📊 ${event.roomName} 今週のタイピングダイジェスト (${event.weekKey})`,
+            description: `**🏆 今週のTOPスコア**\n${topLines}\n\n[▶ ランキングを見る](${event.roomUrl})`,
+            color: colorMap.weekly_digest,
+            fields,
+          },
+        ],
+      };
+    }
+  }
+}
+
+export async function canSendPersonalBestToday(
+  db: DrizzleD1Database<typeof schema>,
+  roomId: string,
+  memberId: string,
+  packId: string,
+): Promise<boolean> {
+  const dayKey = getJstDayKey();
+  const existing = await db.query.notificationLogs.findFirst({
+    where: and(
+      eq(schema.notificationLogs.roomId, roomId),
+      eq(schema.notificationLogs.memberId, memberId),
+      eq(schema.notificationLogs.packId, packId),
+      eq(schema.notificationLogs.eventType, "personal_best"),
+      eq(schema.notificationLogs.dayKey, dayKey),
+    ),
+  });
+  return !existing;
+}
+
+export async function dispatchRoomWebhook(params: {
+  db: DrizzleD1Database<typeof schema>;
+  encryptionKey: string;
+  roomId: string;
+  event: WebhookEventPayload;
+  memberId?: string;
+  packId?: string;
+  bypassRateLimit?: boolean;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { db, encryptionKey, roomId, event, memberId, packId, bypassRateLimit } = params;
+
+  const webhook = await db.query.roomWebhooks.findFirst({
+    where: eq(schema.roomWebhooks.roomId, roomId),
+  });
+
+  if (!webhook || (!webhook.enabled && event.type !== "test")) {
+    return { ok: false, error: "Webhookが設定されていないか無効です" };
+  }
+
+  // Per-room rate limit (max 5 notifications / minute)
+  if (!bypassRateLimit) {
+    const oneMinuteAgo = Date.now() - 60_000;
+    const recent = await db
+      .select({ id: schema.notificationLogs.id })
+      .from(schema.notificationLogs)
+      .where(
+        and(
+          eq(schema.notificationLogs.roomId, roomId),
+          gte(schema.notificationLogs.createdAt, oneMinuteAgo),
+        ),
+      );
+    if (recent.length >= MAX_NOTIFICATIONS_PER_MINUTE) {
+      console.log(JSON.stringify({ level: "warn", msg: "webhook_rate_limited", roomId }));
+      return { ok: false, error: "レート制限により通知をスキップしました" };
+    }
+  }
+
+  let webhookUrl: string;
+  try {
+    webhookUrl = await decryptSecret(webhook.encryptedUrl, encryptionKey);
+  } catch (err) {
+    console.error(JSON.stringify({ level: "error", msg: "webhook_decrypt_failed", roomId, err: String(err) }));
+    return { ok: false, error: "Webhook URLの復号に失敗しました" };
+  }
+
+  const check = validateWebhookUrl(webhookUrl);
+  if (!check.valid) {
+    return { ok: false, error: check.error };
+  }
+
+  const body =
+    webhook.provider === "discord" ? buildDiscordPayload(event) : buildSlackPayload(event);
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const errSnippet = (await res.text()).slice(0, 200);
+      console.error(
+        JSON.stringify({
+          level: "error",
+          msg: "webhook_delivery_failed",
+          roomId,
+          provider: webhook.provider,
+          status: res.status,
+          errSnippet,
+        }),
+      );
+      return { ok: false, error: `Webhook送信エラー (HTTP ${res.status})` };
+    }
+
+    await db.insert(schema.notificationLogs).values({
+      id: crypto.randomUUID(),
+      roomId,
+      memberId: memberId ?? null,
+      packId: packId ?? null,
+      eventType: event.type,
+      dayKey: getJstDayKey(),
+      createdAt: Date.now(),
+    });
+
+    return { ok: true };
+  } catch (err) {
+    console.error(
+      JSON.stringify({ level: "error", msg: "webhook_fetch_exception", roomId, err: String(err) }),
+    );
+    return { ok: false, error: "Webhook送信中にネットワークエラーが発生しました" };
+  }
+}

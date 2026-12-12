@@ -1,0 +1,102 @@
+export interface PresetPackDefinition {
+  id: string;
+  title: string;
+  description: string;
+  words: Array<{
+    display: string;
+    reading: string;
+    hint?: string;
+  }>;
+}
+
+export const PRESET_PACKS: PresetPackDefinition[] = [
+  {
+    id: "preset-ja-daily",
+    title: "日本語・定番ウォーミングアップ",
+    description: "日常・大学生活でよく使う日本語フレーズ。まずはここから肩慣らし。",
+    words: [
+      { display: "おはようございます", reading: "おはようございます" },
+      { display: "お疲れ様でした", reading: "おつかれさまでした" },
+      { display: "締め切りが迫っている", reading: "しめきりがせまっている" },
+      { display: "コーヒーを一杯飲む", reading: "こーひーをいっぱいのむ" },
+      { display: "進捗どうですか", reading: "しんちょくどうですか" },
+      { display: "明日のゼミの準備", reading: "あしたのぜみのじゅんび" },
+      { display: "図書館で資料を探す", reading: "としょかんでしりょうをさがす" },
+      { display: "キーボードを高速で打つ", reading: "きーぼーどをこうそくでうつ" },
+      { display: "議事録を共有します", reading: "ぎじろくをきょうゆうします" },
+      { display: "予定を調整しましょう", reading: "よていをちょうせいしましょう" },
+      { display: "バックアップを忘れずに", reading: "ばっくあっぷをわすれずに" },
+      { display: "環境構築が終わらない", reading: "かんきょうこうちくがおわらない" },
+      { display: "昼休みは学食に行こう", reading: "ひるやすみはがくしょくにいこう" },
+      { display: "今日は定時で帰りたい", reading: "きょうはていじでかえりたい" },
+      { display: "集中力を高める", reading: "しゅうちゅうりょくをたかめる" },
+      { display: "新しい発見があった", reading: "あたらしいはっけんがあった" },
+      { display: "地道な努力が実を結ぶ", reading: "じみちなどりょくがみをむすぶ" },
+      { display: "ファイル名を整理する", reading: "ふぁいるめいをせいりする" },
+      { display: "確認よろしくお願いします", reading: "かくにんよろしくおねがいします" },
+      { display: "睡眠時間を確保しよう", reading: "すいみんじかんをかくほしよう" },
+      { display: "グラフが見やすい", reading: "ぐらふがみやすい" },
+      { display: "発表練習を繰り返す", reading: "はっぴょうれんしゅうをくりかえす" },
+      { display: "雨の日は家で作業する", reading: "あめのひはいえでさぎょうする" },
+      { display: "画面を共有してください", reading: "がめんをきょうゆうしてください" },
+    ],
+  },
+  {
+    id: "preset-ja-academic",
+    title: "論文・レポート頻出表現",
+    description: "卒業論文・学会発表・レポート執筆で毎日打つアカデミック日本語。",
+    words: [
+      { display: "本研究の目的は", reading: "ほんけんきゅうのもくてきは", hint: "序論の定番書き出し" },
+      { display: "先行研究の調査", reading: "せんこうけんきゅうのちょうさ", hint: "Related Work" },
+      { display: "提案手法の有効性", reading: "ていあんしゅほうのゆうこうせい", hint: "評価・考察で頻出" },
+      { display: "定量的な評価を行う", reading: "ていりょうてきなひょうかをおこなう", hint: "数値に基づく客観評価" },
+      { display: "有意差が認められた", reading: "ゆういさがみとめられた", hint: "統計的検定の結果" },
+      { display: "実験環境とデータセット", reading: "じっけんかんきょうとでーたせっと", hint: "実験設定セクション" },
+      { display: "比較実験の結果を示す", reading: "ひかくじっけんのけっかをしめす", hint: "ベースライン比較" },
+      { display: "今後の課題として", reading: "こんごのかだいとして", hint: "結論・Future Work" },
+      { display: "再現性の確保が重要", reading: "さいげんせいのかくほがじゅうよう", hint: "Reproducibility" },
+      { display: "仮説を検証する", reading: "かせつをけんしょうする", hint: "研究の基本サイクル" },
+      { display: "考察と限界点", reading: "こうさつとげんかいてん", hint: "Discussion & Limitations" },
+      { display: "参考文献を引用する", reading: "さんこうぶんけんをいんようする", hint: "Citation" },
+      { display: "定性的な分析結果", reading: "ていせいてきなぶんせきけっか", hint: "具体例・ケース分析" },
+      { display: "アブストラクトを推敲する", reading: "あぶすとらくとをすいこうする", hint: "論文の要約" },
+      { display: "査読コメントへの回答", reading: "さどくこめんとへのかいとう", hint: "Rebuttal / リバイズ" },
+      { display: "パラメータの感度分析", reading: "ぱらめーたのかんどぶんせき", hint: "ハイパーパラメータ検証" },
+      { display: "相関と因果を区別する", reading: "そうかんといんがをくべつする", hint: "データ分析の鉄則" },
+      { display: "統計的に有意な改善", reading: "とうけいてきにゆういなかいぜん", hint: "p値による検証" },
+      { display: "図表のキャプション", reading: "ずひょうのきゃぷしょん", hint: "図と表の説明文" },
+      { display: "謝辞を記載する", reading: "しゃじをきさいする", hint: "Acknowledgments" },
+      { display: "倫理審査の承認を得る", reading: "りんりしんさのしょうにんをえる", hint: "被験者実験の前提" },
+      { display: "問題設定を定式化する", reading: "もんだいせっていをていしきかする", hint: "数式・定義による明確化" },
+    ],
+  },
+  {
+    id: "preset-ja-it-ai",
+    title: "IT・AI・情報科学基礎用語",
+    description: "英数字混在のモダンな技術・AI・計算機科学ワード集。",
+    words: [
+      { display: "勾配降下法", reading: "こうばいこうかほう", hint: "損失関数を最小化する最適化手法" },
+      { display: "大規模言語モデル", reading: "だいきぼげんごもでる", hint: "LLM (Large Language Model)" },
+      { display: "API連携", reading: "apiれんけい", hint: "外部サービスとプログラムで通信" },
+      { display: "計算量O(n log n)", reading: "けいさんりょうo(n log n)", hint: "高速なソート等の時間計算量" },
+      { display: "過学習を防ぐ", reading: "かがくしゅうをふせぐ", hint: "正則化やドロップアウトで対策" },
+      { display: "Gitでプルリクエスト", reading: "gitでぷるりくえすと", hint: "コードレビューとマージの依頼" },
+      { display: "Dockerコンテナ", reading: "dockerこんてな", hint: "再現性の高い実行環境パッケージ" },
+      { display: "非同期処理とawait", reading: "ひどうきしょりとawait", hint: "I/O待ちをブロックしない設計" },
+      { display: "正規分布と標準偏差", reading: "せいきぶんぷとひょうじゅんへんさ", hint: "統計の基礎分布" },
+      { display: "ベイズ推定", reading: "べいずすいてい", hint: "事前分布から事後分布を更新" },
+      { display: "強化学習エージェント", reading: "きょうかがくしゅうえーじぇんと", hint: "報酬を最大化する方策を学習" },
+      { display: "GPUメモリ不足", reading: "gpuめもりぶそく", hint: "CUDA Out of Memory" },
+      { display: "REST API設計", reading: "rest apiせっけい", hint: "HTTPメソッドで資源を操作" },
+      { display: "TypeScriptの型安全", reading: "typescriptのかたあんぜん", hint: "実行前にバグを静的検出" },
+      { display: "SQLインジェクション対策", reading: "sqlいんじぇくしょんたいさく", hint: "プレースホルダによるクエリ実行" },
+      { display: "分散システムと整合性", reading: "ぶんさんしすてむとせいごうせい", hint: "CAP定理とレプリケーション" },
+      { display: "交差検証で精度測定", reading: "こうさけんしょうでせいどそくてい", hint: "Cross Validation" },
+      { display: "特徴量エンジニアリング", reading: "とくちょうりょうえんじにありんぐ", hint: "予測に効く入力表現を設計" },
+      { display: "SSH公開鍵認証", reading: "sshこうかいかぎにんしょう", hint: "サーバーへの安全なリモート接続" },
+      { display: "JSONフォーマット", reading: "jsonふぉーまっと", hint: "Web API標準のデータ交換形式" },
+      { display: "HTTPS通信の暗号化", reading: "httpsつうしんのあんごうか", hint: "TLSによる盗聴・改ざん防止" },
+      { display: "ユニットテスト自動化", reading: "ゆにっとてすとじどうか", hint: "CIで継続的に品質を担保" },
+    ],
+  },
+];

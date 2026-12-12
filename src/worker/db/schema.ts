@@ -1,0 +1,118 @@
+import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash"),
+  googleSub: text("google_sub").unique(),
+  plan: text("plan").notNull().default("free"),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const rooms = sqliteTable("rooms", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  passcodeHash: text("passcode_hash"),
+  notifyConfigJson: text("notify_config_json").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const roomWebhooks = sqliteTable("room_webhooks", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .unique()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(), // "slack" | "discord"
+  encryptedUrl: text("encrypted_url").notNull(),
+  urlHint: text("url_hint").notNull(),
+  enabled: integer("enabled").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const wordPacks = sqliteTable("word_packs", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id").references(() => rooms.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  visibility: text("visibility").notNull().default("private"), // "preset" | "private" | "public"
+  isActive: integer("is_active").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const words = sqliteTable("words", {
+  id: text("id").primaryKey(),
+  packId: text("pack_id")
+    .notNull()
+    .references(() => wordPacks.id, { onDelete: "cascade" }),
+  display: text("display").notNull(),
+  reading: text("reading").notNull(),
+  hint: text("hint"),
+  sortOrder: integer("sort_order").notNull().default(0),
+});
+
+export const roomMembers = sqliteTable("room_members", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+  anonymousToken: text("anonymous_token").notNull().unique(),
+  nickname: text("nickname").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const playSessions = sqliteTable("play_sessions", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  memberId: text("member_id")
+    .notNull()
+    .references(() => roomMembers.id, { onDelete: "cascade" }),
+  packId: text("pack_id")
+    .notNull()
+    .references(() => wordPacks.id, { onDelete: "cascade" }),
+  startedAt: integer("started_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  consumed: integer("consumed").notNull().default(0),
+});
+
+export const scores = sqliteTable("scores", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  memberId: text("member_id")
+    .notNull()
+    .references(() => roomMembers.id, { onDelete: "cascade" }),
+  packId: text("pack_id")
+    .notNull()
+    .references(() => wordPacks.id, { onDelete: "cascade" }),
+  score: integer("score").notNull(),
+  keysPerSec: real("keys_per_sec").notNull(),
+  accuracy: real("accuracy").notNull(),
+  correctKeys: integer("correct_keys").notNull(),
+  missKeys: integer("miss_keys").notNull(),
+  completedWords: integer("completed_words").notNull(),
+  weekKey: text("week_key").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const notificationLogs = sqliteTable("notification_logs", {
+  id: text("id").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  memberId: text("member_id"),
+  packId: text("pack_id"),
+  eventType: text("event_type").notNull(),
+  dayKey: text("day_key").notNull(),
+  createdAt: integer("created_at").notNull(),
+});

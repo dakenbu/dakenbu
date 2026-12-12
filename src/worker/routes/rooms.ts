@@ -1,0 +1,580 @@
+import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { Hono } from "hono";
+import { z } from "zod";
+import { normalizeReading } from "../../shared/typing-engine";
+import { DEFAULT_NOTIFY_CONFIG, type RoomSummary, type WordPackDetail } from "../../shared/types";
+import * as schema from "../db/schema";
+import { ensurePresetPacksSeeded } from "../db/seed";
+import { getAuthenticatedUser } from "../lib/auth";
+import { encryptSecret, generateRandomSlug, hashPassword } from "../lib/crypto";
+import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
+import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
+import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
+
+const roomRoutes = new Hono<{ Bindings: AppBindings }>();
+
+const FREE_MAX_ROOMS = 2;
+const FREE_MAX_CUSTOM_PACKS = 5;
+
+const createRoomSchema = z.object({
+  name: z.string().trim().min(1, "ルーム名を入力してください").max(50),
+  passcode: z.string().trim().max(32).optional(),
+});
+
+const updateRoomSchema = z.object({
+  name: z.string().trim().min(1).max(50).optional(),
+  passcode: z.string().trim().max(32).nullable().optional(),
+  notifyConfig: z
+    .object({
+      onNewLeader: z.boolean(),
+      onPersonalBest: z.boolean(),
+      onNewPack: z.boolean(),
+      onWeeklyDigest: z.boolean(),
+      onEveryPlay: z.boolean(),
+    })
+    .optional(),
+});
+
+const webhookSchema = z.object({
+  url: z.string().trim().optional(),
+  enabled: z.boolean().optional(),
+  remove: z.boolean().optional(),
+});
+
+const wordInputSchema = z.object({
+  display: z.string().trim().min(1).max(60),
+  reading: z.string().trim().min(1).max(80),
+  hint: z.string().trim().max(80).optional().nullable(),
+});
+
+const packInputSchema = z.object({
+  title: z.string().trim().min(1, "パック名を入力してください").max(50),
+  description: z.string().trim().max(160).optional().default(""),
+  isActive: z.boolean().optional().default(true),
+  notifyOnCreate: z.boolean().optional().default(true),
+  words: z
+    .array(wordInputSchema)
+    .min(3, "お題は最低3問以上登録してください")
+    .max(200, "1パックあたり最大200問まで登録できます"),
+});
+
+roomRoutes.get("/", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const db = drizzle(c.env.DB, { schema });
+  await ensurePresetPacksSeeded(db);
+
+  const ownedRooms = await db
+    .select()
+    .from(schema.rooms)
+    .where(eq(schema.rooms.ownerId, user.id))
+    .orderBy(desc(schema.rooms.createdAt));
+
+  const summaries: RoomSummary[] = [];
+
+  for (const r of ownedRooms) {
+    const [wh, members, scoreRows] = await Promise.all([
+      db.query.roomWebhooks.findFirst({ where: eq(schema.roomWebhooks.roomId, r.id) }),
+      db
+        .select({ id: schema.roomMembers.id })
+        .from(schema.roomMembers)
+        .where(eq(schema.roomMembers.roomId, r.id)),
+      db
+        .select({ id: schema.scores.id })
+        .from(schema.scores)
+        .where(eq(schema.scores.roomId, r.id)),
+    ]);
+
+    summaries.push({
+      id: r.id,
+      slug: r.slug,
+      name: r.name,
+      hasPasscode: Boolean(r.passcodeHash),
+      webhookProvider:
+        wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
+      webhookEnabled: Boolean(wh?.enabled),
+      webhookUrlHint: wh?.urlHint ?? null,
+      notifyConfig: parseNotifyConfig(r.notifyConfigJson),
+      memberCount: members.length,
+      totalPlays: scoreRows.length,
+      createdAt: r.createdAt,
+    });
+  }
+
+  return c.json({ rooms: summaries });
+});
+
+roomRoutes.post("/", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = createRoomSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "入力内容を確認してください" }, 400);
+  }
+
+  const db = drizzle(c.env.DB, { schema });
+  await ensurePresetPacksSeeded(db);
+
+  if (user.plan === "free") {
+    const existing = await db
+      .select({ id: schema.rooms.id })
+      .from(schema.rooms)
+      .where(eq(schema.rooms.ownerId, user.id));
+    if (existing.length >= FREE_MAX_ROOMS) {
+      return c.json(
+        { error: `Freeプランではルームは最大${FREE_MAX_ROOMS}個まで作成できます` },
+        403,
+      );
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const slug = generateRandomSlug(10);
+  const passcodeHash = parsed.data.passcode ? await hashPassword(parsed.data.passcode) : null;
+  const now = Date.now();
+
+  await db.insert(schema.rooms).values({
+    id,
+    ownerId: user.id,
+    slug,
+    name: parsed.data.name,
+    passcodeHash,
+    notifyConfigJson: JSON.stringify(DEFAULT_NOTIFY_CONFIG),
+    createdAt: now,
+  });
+
+  const room: RoomSummary = {
+    id,
+    slug,
+    name: parsed.data.name,
+    hasPasscode: Boolean(passcodeHash),
+    webhookProvider: null,
+    webhookEnabled: false,
+    webhookUrlHint: null,
+    notifyConfig: { ...DEFAULT_NOTIFY_CONFIG },
+    memberCount: 0,
+    totalPlays: 0,
+    createdAt: now,
+  };
+
+  return c.json({ room }, 201);
+});
+
+roomRoutes.get("/:roomId", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const db = drizzle(c.env.DB, { schema });
+  await ensurePresetPacksSeeded(db);
+
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const [wh, members, scoreRows, packRows] = await Promise.all([
+    db.query.roomWebhooks.findFirst({ where: eq(schema.roomWebhooks.roomId, room.id) }),
+    db
+      .select({ id: schema.roomMembers.id })
+      .from(schema.roomMembers)
+      .where(eq(schema.roomMembers.roomId, room.id)),
+    db
+      .select({ id: schema.scores.id })
+      .from(schema.scores)
+      .where(eq(schema.scores.roomId, room.id)),
+    db
+      .select()
+      .from(schema.wordPacks)
+      .where(or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)))
+      .orderBy(desc(schema.wordPacks.createdAt)),
+  ]);
+
+  const packs: WordPackDetail[] = [];
+  for (const p of packRows) {
+    const wordRows = await db
+      .select()
+      .from(schema.words)
+      .where(eq(schema.words.packId, p.id))
+      .orderBy(schema.words.sortOrder);
+
+    packs.push({
+      id: p.id,
+      roomId: p.roomId,
+      title: p.title,
+      description: p.description,
+      visibility: (p.visibility === "preset" || p.visibility === "public"
+        ? p.visibility
+        : "private") as WordPackDetail["visibility"],
+      isActive: Boolean(p.isActive),
+      wordCount: wordRows.length,
+      createdAt: p.createdAt,
+      words: wordRows.map((w) => ({
+        id: w.id,
+        display: w.display,
+        reading: w.reading,
+        hint: w.hint,
+      })),
+    });
+  }
+
+  const summary: RoomSummary = {
+    id: room.id,
+    slug: room.slug,
+    name: room.name,
+    hasPasscode: Boolean(room.passcodeHash),
+    webhookProvider: wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
+    webhookEnabled: Boolean(wh?.enabled),
+    webhookUrlHint: wh?.urlHint ?? null,
+    notifyConfig: parseNotifyConfig(room.notifyConfigJson),
+    memberCount: members.length,
+    totalPlays: scoreRows.length,
+    createdAt: room.createdAt,
+  };
+
+  return c.json({ room: summary, packs });
+});
+
+roomRoutes.patch("/:roomId", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const body = await c.req.json().catch(() => null);
+  const parsed = updateRoomSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "入力内容を確認してください" }, 400);
+  }
+
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const updates: Partial<typeof schema.rooms.$inferInsert> = {};
+  if (parsed.data.name !== undefined) updates.name = parsed.data.name;
+  if (parsed.data.notifyConfig !== undefined) {
+    updates.notifyConfigJson = JSON.stringify(parsed.data.notifyConfig);
+  }
+  if (parsed.data.passcode !== undefined) {
+    updates.passcodeHash =
+      parsed.data.passcode && parsed.data.passcode.length > 0
+        ? await hashPassword(parsed.data.passcode)
+        : null;
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await db.update(schema.rooms).set(updates).where(eq(schema.rooms.id, roomId));
+  }
+
+  return c.json({ ok: true });
+});
+
+roomRoutes.delete("/:roomId", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  await db.delete(schema.rooms).where(eq(schema.rooms.id, roomId));
+  return c.json({ ok: true });
+});
+
+roomRoutes.put("/:roomId/webhook", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const body = await c.req.json().catch(() => null);
+  const parsed = webhookSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "入力内容を確認してください" }, 400);
+
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  if (parsed.data.remove) {
+    await db.delete(schema.roomWebhooks).where(eq(schema.roomWebhooks.roomId, roomId));
+    return c.json({ ok: true, webhook: null });
+  }
+
+  const existing = await db.query.roomWebhooks.findFirst({
+    where: eq(schema.roomWebhooks.roomId, roomId),
+  });
+
+  const now = Date.now();
+  if (parsed.data.url && parsed.data.url.length > 0) {
+    const check = validateWebhookUrl(parsed.data.url);
+    if (!check.valid || !check.provider || !check.urlHint) {
+      return c.json({ error: check.error ?? "無効なWebhook URLです" }, 400);
+    }
+
+    const encryptedUrl = await encryptSecret(
+      parsed.data.url.trim(),
+      getWebhookEncryptionKey(c.env),
+    );
+    const enabled = parsed.data.enabled === undefined ? 1 : parsed.data.enabled ? 1 : 0;
+
+    if (existing) {
+      await db
+        .update(schema.roomWebhooks)
+        .set({
+          provider: check.provider,
+          encryptedUrl,
+          urlHint: check.urlHint,
+          enabled,
+          updatedAt: now,
+        })
+        .where(eq(schema.roomWebhooks.roomId, roomId));
+    } else {
+      await db.insert(schema.roomWebhooks).values({
+        id: crypto.randomUUID(),
+        roomId,
+        provider: check.provider,
+        encryptedUrl,
+        urlHint: check.urlHint,
+        enabled,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    return c.json({
+      ok: true,
+      webhook: {
+        provider: check.provider,
+        urlHint: check.urlHint,
+        enabled: Boolean(enabled),
+      },
+    });
+  }
+
+  if (existing && parsed.data.enabled !== undefined) {
+    await db
+      .update(schema.roomWebhooks)
+      .set({ enabled: parsed.data.enabled ? 1 : 0, updatedAt: now })
+      .where(eq(schema.roomWebhooks.roomId, roomId));
+    return c.json({
+      ok: true,
+      webhook: {
+        provider: existing.provider,
+        urlHint: existing.urlHint,
+        enabled: parsed.data.enabled,
+      },
+    });
+  }
+
+  return c.json({ error: "Webhook URLを入力してください" }, 400);
+});
+
+roomRoutes.post("/:roomId/webhook/test", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const result = await dispatchRoomWebhook({
+    db,
+    encryptionKey: getWebhookEncryptionKey(c.env),
+    roomId,
+    bypassRateLimit: true,
+    event: {
+      type: "test",
+      roomName: room.name,
+      roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`,
+    },
+  });
+
+  if (!result.ok) {
+    return c.json({ error: result.error ?? "テスト送信に失敗しました" }, 400);
+  }
+  return c.json({ ok: true });
+});
+
+roomRoutes.post("/:roomId/webhook/digest", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const result = await sendWeeklyDigestForRoom(c.env, roomId, true);
+  if (!result.ok) {
+    return c.json({ error: result.error ?? "ダイジェスト送信に失敗しました" }, 400);
+  }
+  return c.json({ ok: true });
+});
+
+roomRoutes.post("/:roomId/packs", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const body = await c.req.json().catch(() => null);
+  const parsed = packInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "入力内容を確認してください" }, 400);
+  }
+
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  if (user.plan === "free") {
+    const customPacks = await db
+      .select({ id: schema.wordPacks.id })
+      .from(schema.wordPacks)
+      .where(eq(schema.wordPacks.roomId, roomId));
+    if (customPacks.length >= FREE_MAX_CUSTOM_PACKS) {
+      return c.json(
+        {
+          error: `Freeプランではカスタムパックは1ルーム最大${FREE_MAX_CUSTOM_PACKS}個までです`,
+        },
+        403,
+      );
+    }
+  }
+
+  const packId = crypto.randomUUID();
+  const now = Date.now();
+
+  await db.insert(schema.wordPacks).values({
+    id: packId,
+    roomId,
+    title: parsed.data.title,
+    description: parsed.data.description,
+    visibility: "private",
+    isActive: parsed.data.isActive ? 1 : 0,
+    createdAt: now,
+  });
+
+  const wordRows = parsed.data.words.map((w, idx) => ({
+    id: crypto.randomUUID(),
+    packId,
+    display: w.display,
+    reading: normalizeReading(w.reading).toLowerCase(),
+    hint: w.hint || null,
+    sortOrder: idx,
+  }));
+
+  const chunkSize = 15;
+  for (let i = 0; i < wordRows.length; i += chunkSize) {
+    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
+  }
+
+  const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
+  if (parsed.data.notifyOnCreate && parsed.data.isActive && notifyCfg.onNewPack) {
+    c.executionCtx.waitUntil(
+      dispatchRoomWebhook({
+        db,
+        encryptionKey: getWebhookEncryptionKey(c.env),
+        roomId,
+        packId,
+        event: {
+          type: "new_pack",
+          roomName: room.name,
+          roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`,
+          packTitle: parsed.data.title,
+          wordCount: wordRows.length,
+        },
+      }),
+    );
+  }
+
+  return c.json({ packId }, 201);
+});
+
+roomRoutes.put("/:roomId/packs/:packId", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const packId = c.req.param("packId");
+  const body = await c.req.json().catch(() => null);
+  const parsed = packInputSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message ?? "入力内容を確認してください" }, 400);
+  }
+
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const existingPack = await db.query.wordPacks.findFirst({
+    where: and(eq(schema.wordPacks.id, packId), eq(schema.wordPacks.roomId, roomId)),
+  });
+  if (!existingPack) return c.json({ error: "編集可能なカスタムパックが見つかりません" }, 404);
+
+  await db
+    .update(schema.wordPacks)
+    .set({
+      title: parsed.data.title,
+      description: parsed.data.description,
+      isActive: parsed.data.isActive ? 1 : 0,
+    })
+    .where(eq(schema.wordPacks.id, packId));
+
+  await db.delete(schema.words).where(eq(schema.words.packId, packId));
+
+  const wordRows = parsed.data.words.map((w, idx) => ({
+    id: crypto.randomUUID(),
+    packId,
+    display: w.display,
+    reading: normalizeReading(w.reading).toLowerCase(),
+    hint: w.hint || null,
+    sortOrder: idx,
+  }));
+
+  const chunkSize = 15;
+  for (let i = 0; i < wordRows.length; i += chunkSize) {
+    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
+  }
+
+  return c.json({ ok: true });
+});
+
+roomRoutes.delete("/:roomId/packs/:packId", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const roomId = c.req.param("roomId");
+  const packId = c.req.param("packId");
+  const db = drizzle(c.env.DB, { schema });
+
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  await db
+    .delete(schema.wordPacks)
+    .where(and(eq(schema.wordPacks.id, packId), eq(schema.wordPacks.roomId, roomId)));
+  return c.json({ ok: true });
+});
+
+export { roomRoutes };

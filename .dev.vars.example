@@ -1,0 +1,8 @@
+# Local development secrets (copy to .dev.vars and customize)
+# Generate random 32-byte base64 or hex strings for production via `wrangler secret put`
+SESSION_SECRET="dev-session-secret-change-in-production-32bytes"
+WEBHOOK_ENCRYPTION_KEY="dev-webhook-encryption-key-32byte"
+
+# Optional: Google OAuth 2.0 credentials for Google Sign-In
+# GOOGLE_CLIENT_ID=""
+# GOOGLE_CLIENT_SECRET=""
