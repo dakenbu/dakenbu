@@ -2,5 +2,9 @@ node_modules
 dist
 .wrangler
 .dev.vars
+.vimbackup/
+.vimundo/
+*.swp
+*.swo
 *.tsbuildinfo
 .DS_Store
