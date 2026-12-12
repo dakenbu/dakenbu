@@ -295,7 +295,7 @@ export function HomePage({ user }: HomePageProps) {
             </div>
             <Link
               to={user ? "/dashboard" : "/login?mode=register"}
-              className="btn-keycap px-6 py-3 text-sm font-bold"
+              className="btn-keycap ml-auto shrink-0 px-6 py-3 text-sm font-bold"
             >
               {user ? "管理画面を開く →" : "ルームを作る →"}
             </Link>
