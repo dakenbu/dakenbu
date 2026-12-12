@@ -21,10 +21,16 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "routes": [
+    {
+      "pattern": "dakenbu.com",
+      "custom_domain": true
+    }
+  ],
   "triggers": {
     "crons": ["0 8 * * 5"]
   },
   "vars": {
-    "APP_URL": "http://localhost:5173"
+    "APP_URL": "https://dakenbu.com"
   }
 }

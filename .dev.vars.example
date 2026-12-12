@@ -1,4 +1,7 @@
-# Local development secrets (copy to .dev.vars and customize)
+# Local development overrides (copy to .dev.vars and customize)
+# Keep APP_URL pointing to localhost during local `npm run dev`
+APP_URL="http://localhost:5173"
+
 # Generate random 32-byte strings for production via `wrangler secret put`
 SESSION_SECRET="dev-session-secret-change-in-production-32bytes"
 WEBHOOK_ENCRYPTION_KEY="dev-webhook-encryption-key-32byte"
