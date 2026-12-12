@@ -16,15 +16,15 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
 
   return (
     <header className="border-b border-[#D6D3C7] bg-[#F7F6F0]">
-      <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-5 sm:px-6">
+      <div className="mx-auto flex h-20 max-w-5xl items-center justify-between px-5 sm:px-6">
         <Link
           to="/"
-          className="inline-flex items-baseline text-xl font-black tracking-[0.1em] text-[#202622] transition hover:text-[#176448]"
+          className="inline-flex items-baseline text-2xl font-black tracking-[0.12em] text-[#202622] transition hover:text-[#176448] sm:text-3xl"
         >
           <ruby className="leading-none">
             打鍵部
             <rp>（</rp>
-            <rt className="pb-0.5 text-[9px] font-medium tracking-[0.26em] text-[#58605A]">
+            <rt className="pb-1 text-[10px] font-bold tracking-[0.3em] text-[#58605A] sm:text-[11px]">
               だけんぶ
             </rt>
             <rp>）</rp>

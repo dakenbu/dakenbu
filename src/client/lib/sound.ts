@@ -2,6 +2,7 @@ const STORAGE_KEY = "dakenbu_sound_enabled";
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private master: AudioNode | null = null;
   private clickNoiseBuffer: AudioBuffer | null = null;
   private enabled = true;
 
@@ -23,100 +24,136 @@ class SoundEngine {
     }
   }
 
-  private getContext(): AudioContext | null {
+  private getAudio(): { ctx: AudioContext; out: AudioNode } | null {
     if (!this.enabled || typeof window === "undefined") return null;
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      const ctx = new AudioCtx();
+      // Gentle compressor keeps rapid typing punchy without clipping
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-10, ctx.currentTime);
+      comp.knee.setValueAtTime(12, ctx.currentTime);
+      comp.ratio.setValueAtTime(4, ctx.currentTime);
+      comp.attack.setValueAtTime(0.002, ctx.currentTime);
+      comp.release.setValueAtTime(0.06, ctx.currentTime);
+      comp.connect(ctx.destination);
+      this.ctx = ctx;
+      this.master = comp;
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
     }
-    return this.ctx;
+    return this.master ? { ctx: this.ctx, out: this.master } : null;
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.clickNoiseBuffer && this.clickNoiseBuffer.sampleRate === ctx.sampleRate) {
       return this.clickNoiseBuffer;
     }
-    const length = Math.floor(ctx.sampleRate * 0.025);
+    const length = Math.floor(ctx.sampleRate * 0.03);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
-      // Exponentially decaying short burst for tactile mechanical switch click
-      const env = Math.exp(-i / (length * 0.25));
+      const env = Math.exp(-i / (length * 0.22));
       data[i] = (Math.random() * 2 - 1) * env;
     }
     this.clickNoiseBuffer = buffer;
     return buffer;
   }
 
+  /**
+   * 3-layer tactile mechanical keystroke ("カッ・トン" with solid bottom-out thock).
+   */
   public playKeyHit(combo: number): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudio();
+    if (!audio) return;
+    const { ctx, out } = audio;
     const now = ctx.currentTime;
+    // Slight organic per-key pitch jitter (±4%) so rapid typing feels physical
+    const jitter = 0.96 + Math.random() * 0.08;
 
-    // 1. Crisp mechanical keycap transient (filtered short noise burst)
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.getNoiseBuffer(ctx);
-    const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.setValueAtTime(2200 + Math.min(combo, 30) * 18, now);
-    filter.Q.setValueAtTime(1.4, now);
+    // Layer 1: Tactile switch snap & keycap strike (0ms - 16ms)
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.getNoiseBuffer(ctx);
+    const snapFilter = ctx.createBiquadFilter();
+    snapFilter.type = "bandpass";
+    snapFilter.frequency.setValueAtTime((2600 + Math.min(combo, 25) * 14) * jitter, now);
+    snapFilter.Q.setValueAtTime(1.1, now);
 
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.32, now);
-    noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.024);
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.42, now);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
 
-    noise.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
-    noise.start(now);
-    noise.stop(now + 0.025);
+    snap.connect(snapFilter);
+    snapFilter.connect(snapGain);
+    snapGain.connect(out);
+    snap.start(now);
+    snap.stop(now + 0.02);
 
-    // 2. Warm "thock" body resonance
-    const osc = ctx.createOscillator();
-    const oscGain = ctx.createGain();
-    const baseFreq = 420 + Math.min(combo, 40) * 5;
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(baseFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(140, now + 0.038);
+    // Layer 2: Solid low-mid bottom-out "THOCK" (0ms - 52ms)
+    const thock = ctx.createOscillator();
+    const thockGain = ctx.createGain();
+    thock.type = "sine";
+    thock.frequency.setValueAtTime(240 * jitter, now);
+    thock.frequency.exponentialRampToValueAtTime(68 * jitter, now + 0.045);
 
-    oscGain.gain.setValueAtTime(0.28, now);
-    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
+    thockGain.gain.setValueAtTime(0.58, now);
+    thockGain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
 
-    osc.connect(oscGain);
-    oscGain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.045);
+    thock.connect(thockGain);
+    thockGain.connect(out);
+    thock.start(now);
+    thock.stop(now + 0.055);
+
+    // Layer 3: Keycap plastic body resonance (4ms - 36ms)
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = "triangle";
+    body.frequency.setValueAtTime((620 + Math.min(combo, 30) * 4) * jitter, now + 0.003);
+    body.frequency.exponentialRampToValueAtTime(210 * jitter, now + 0.032);
+
+    bodyGain.gain.setValueAtTime(0.24, now + 0.003);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+
+    body.connect(bodyGain);
+    bodyGain.connect(out);
+    body.start(now + 0.003);
+    body.stop(now + 0.038);
   }
 
   public playKeyMiss(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudio();
+    if (!audio) return;
+    const { ctx, out } = audio;
     const now = ctx.currentTime;
+
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-
     osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(175, now);
-    osc.frequency.exponentialRampToValueAtTime(92, now + 0.085);
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(78, now + 0.09);
 
-    gain.gain.setValueAtTime(0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(520, now);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(out);
     osc.start(now);
-    osc.stop(now + 0.095);
+    osc.stop(now + 0.1);
   }
 
   public playWordClear(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudio();
+    if (!audio) return;
+    const { ctx, out } = audio;
     const now = ctx.currentTime;
     const notes = [659.25, 880]; // E5 -> A5
 
@@ -126,30 +163,31 @@ class SoundEngine {
       const start = now + idx * 0.045;
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.setValueAtTime(0.18, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(start);
       osc.stop(start + 0.13);
     });
   }
 
   public playFinish(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const audio = this.getAudio();
+    if (!audio) return;
+    const { ctx, out } = audio;
     const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6
+    const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       const start = now + idx * 0.07;
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.2, start);
+      gain.gain.setValueAtTime(0.22, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.3);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(start);
       osc.stop(start + 0.32);
     });
