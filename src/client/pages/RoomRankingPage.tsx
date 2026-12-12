@@ -1,4 +1,3 @@
-import { ArrowLeft, Award, Crown, Flame, Keyboard, TrendingUp, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { RoomPublicInfo, RoomRankingResponse } from "../../shared/types";
 import { api } from "../lib/api";
@@ -34,91 +33,44 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
   const rows = scope === "weekly" ? (ranking?.weeklyRanking ?? []) : (ranking?.allTimeRanking ?? []);
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
+      <Link to={`/r/${slug}`} className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
+        ← プレイ画面に戻る
+      </Link>
+
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-4 border-b-2 border-[#202622] pb-4">
         <div>
-          <Link
-            to={`/r/${slug}`}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>プレイ画面に戻る</span>
-          </Link>
-          <h1 className="mt-2 flex items-center gap-2 text-2xl font-extrabold text-white">
-            <Trophy className="h-6 w-6 text-amber-400" />
-            <span>{room?.name ?? "ルーム"} ランキング</span>
+          <h1 className="text-2xl font-bold text-[#202622]">
+            {room?.name ?? "打鍵部"}　番付表
           </h1>
+          {ranking && (
+            <p className="mt-1 font-mono text-xs text-[#58605A]">
+              対象週 {ranking.weekKey}（毎週月曜リセット）· 今週累計{" "}
+              {ranking.weeklyTotalKeys.toLocaleString()} 打鍵（{ranking.weeklyTotalPlays} プレイ）
+            </p>
+          )}
         </div>
 
         <Link
           to={`/r/${slug}`}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-md transition hover:brightness-110"
+          className="rounded-sm bg-[#176448] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37]"
         >
-          <Keyboard className="h-4 w-4" />
-          <span>記録に挑戦する</span>
+          記録に挑戦する
         </Link>
       </div>
 
-      {/* Room Highlights */}
-      {ranking && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-cyan-400">
-              <Keyboard className="h-4 w-4" />
-              <span>今週のルーム合計打鍵数 ({ranking.weekKey})</span>
-            </div>
-            <div className="mt-2 font-mono text-3xl font-black text-white">
-              {ranking.weeklyTotalKeys.toLocaleString()}
-              <span className="ml-1 text-sm font-medium text-slate-400">打</span>
-            </div>
-            <div className="mt-1 text-xs text-slate-500">
-              計 {ranking.weeklyTotalPlays} プレイ
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 sm:col-span-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
-              <TrendingUp className="h-4 w-4" />
-              <span>今週の成長賞（過去ベストからの伸び幅 TOP）</span>
-            </div>
-            {ranking.weeklyGrowth.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-400">
-                前週以前の記録を更新するとここに成長賞として表彰されます！
-              </p>
-            ) : (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {ranking.weeklyGrowth.map((g, idx) => (
-                  <div
-                    key={g.memberId}
-                    className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs"
-                  >
-                    <Flame className="h-3.5 w-3.5 text-emerald-400" />
-                    <strong className="text-white">
-                      {idx + 1}. {g.nickname}
-                    </strong>
-                    <span className="font-mono font-bold text-emerald-300">
-                      +{g.improvement} pt (+{g.improvementPct}%)
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Pack Tabs & Scope Toggle */}
-      <div className="mt-7 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+      {/* Pack tabs + Weekly/All toggle */}
+      <div className="mt-6 flex flex-wrap items-baseline justify-between gap-4 border-b border-[#D6D3C7]">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
           {room?.packs.map((pack) => (
             <button
               key={pack.id}
               type="button"
               onClick={() => setSelectedPackId(pack.id)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+              className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
                 pack.id === selectedPackId
-                  ? "bg-indigo-600 text-white"
-                  : "border border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                  ? "border-[#176448] font-bold text-[#202622]"
+                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
               }`}
             >
               {pack.title}
@@ -126,21 +78,25 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
           ))}
         </div>
 
-        <div className="inline-flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+        <div className="flex gap-4 pb-2 text-xs">
           <button
             type="button"
             onClick={() => setScope("weekly")}
-            className={`rounded-lg px-3 py-1.5 font-bold transition cursor-pointer ${
-              scope === "weekly" ? "bg-amber-500 text-slate-950" : "text-slate-400 hover:text-white"
+            className={`cursor-pointer ${
+              scope === "weekly"
+                ? "font-bold text-[#176448] underline underline-offset-4"
+                : "text-[#7E857F] hover:text-[#202622]"
             }`}
           >
-            今週 ({ranking?.weekKey ?? ""})
+            今週
           </button>
           <button
             type="button"
             onClick={() => setScope("all")}
-            className={`rounded-lg px-3 py-1.5 font-bold transition cursor-pointer ${
-              scope === "all" ? "bg-indigo-500 text-white" : "text-slate-400 hover:text-white"
+            className={`cursor-pointer ${
+              scope === "all"
+                ? "font-bold text-[#176448] underline underline-offset-4"
+                : "text-[#7E857F] hover:text-[#202622]"
             }`}
           >
             歴代ベスト
@@ -148,74 +104,91 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
         </div>
       </div>
 
-      {/* Leaderboard Table */}
-      <div className="mt-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/75 shadow-xl">
-        {loading ? (
-          <div className="p-10 text-center text-sm text-slate-400">集計中...</div>
-        ) : rows.length === 0 ? (
-          <div className="p-12 text-center">
-            <Award className="mx-auto h-8 w-8 text-slate-600" />
-            <p className="mt-2 text-sm font-bold text-slate-300">まだ記録がありません</p>
-            <p className="mt-1 text-xs text-slate-500">初代1位の座を狙ってみましょう！</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800 bg-slate-950/70 text-xs text-slate-400">
-                <tr>
-                  <th className="px-5 py-3">順位</th>
-                  <th className="px-5 py-3">メンバー</th>
-                  <th className="px-5 py-3 text-right">スコア</th>
-                  <th className="px-5 py-3 text-center">ランク</th>
-                  <th className="px-5 py-3 text-right">速度</th>
-                  <th className="px-5 py-3 text-right">正確率</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {rows.map((entry) => (
-                  <tr
-                    key={entry.memberId}
-                    className={
-                      entry.rank === 1
-                        ? "bg-amber-500/5"
-                        : "transition hover:bg-slate-800/35"
-                    }
-                  >
-                    <td className="px-5 py-3.5 font-mono font-bold">
-                      {entry.rank === 1 ? (
-                        <span className="inline-flex items-center gap-1 text-amber-400">
-                          <Crown className="h-4 w-4" /> 1
-                        </span>
-                      ) : entry.rank === 2 ? (
-                        <span className="text-slate-300">🥈 2</span>
-                      ) : entry.rank === 3 ? (
-                        <span className="text-amber-600">🥉 3</span>
-                      ) : (
-                        <span className="text-slate-500">#{entry.rank}</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 font-bold text-white">{entry.nickname}</td>
-                    <td className="px-5 py-3.5 text-right font-mono text-base font-extrabold text-indigo-300">
-                      {entry.score.toLocaleString()}
-                      <span className="ml-1 text-xs font-normal text-slate-500">pt</span>
-                    </td>
-                    <td className="px-5 py-3.5 text-center">
-                      <span className="inline-block rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs font-extrabold text-white">
-                        {entry.rankGrade}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3.5 text-right font-mono text-xs text-cyan-300">
-                      {entry.keysPerSec} 打/秒
-                    </td>
-                    <td className="px-5 py-3.5 text-right font-mono text-xs text-emerald-300">
-                      {entry.accuracy}%
-                    </td>
+      {/* Two-column layout: Main Leaderboard Table + Weekly Growth sidebar */}
+      <div className="mt-6 grid gap-10 lg:grid-cols-12">
+        <div className="lg:col-span-8">
+          {loading ? (
+            <div className="py-12 text-center text-sm text-[#7E857F]">集計中…</div>
+          ) : rows.length === 0 ? (
+            <div className="border-b border-[#D6D3C7] py-14 text-center text-sm text-[#58605A]">
+              まだ記録がありません。最初の記録を残してみましょう。
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#202622] text-xs text-[#58605A]">
+                  <tr>
+                    <th className="py-2.5 pr-3">位</th>
+                    <th className="py-2.5 pr-3">名前</th>
+                    <th className="py-2.5 pr-3 text-right">スコア</th>
+                    <th className="py-2.5 pr-3 text-center">評価</th>
+                    <th className="py-2.5 pr-3 text-right">打/秒</th>
+                    <th className="py-2.5 text-right">正確率</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#D6D3C7] border-b border-[#D6D3C7]">
+                  {rows.map((entry) => (
+                    <tr key={entry.memberId} className={entry.rank === 1 ? "bg-[#E7F0EC]/60" : ""}>
+                      <td
+                        className={`py-3 pr-3 font-mono font-bold ${
+                          entry.rank === 1 ? "text-[#176448]" : "text-[#7E857F]"
+                        }`}
+                      >
+                        {String(entry.rank).padStart(2, "0")}
+                      </td>
+                      <td className="py-3 pr-3 font-bold text-[#202622]">{entry.nickname}</td>
+                      <td className="py-3 pr-3 text-right font-mono font-bold text-[#202622]">
+                        {entry.score.toLocaleString()}
+                        <span className="ml-1 text-[11px] font-normal text-[#7E857F]">pt</span>
+                      </td>
+                      <td className="py-3 pr-3 text-center font-mono text-xs font-bold text-[#176448]">
+                        {entry.rankGrade}
+                      </td>
+                      <td className="py-3 pr-3 text-right font-mono text-xs text-[#58605A]">
+                        {entry.keysPerSec.toFixed(2)}
+                      </td>
+                      <td className="py-3 text-right font-mono text-xs text-[#58605A]">
+                        {entry.accuracy}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Right: Growth Award */}
+        <aside className="lg:col-span-4 lg:border-l lg:border-[#D6D3C7] lg:pl-8">
+          <div className="border-b border-[#202622] pb-2 text-sm font-bold text-[#202622]">
+            今週の伸び幅賞
           </div>
-        )}
+          <p className="mt-2 text-xs text-[#58605A]">
+            前週以前の自己ベストから最もスコアを伸ばしたメンバーを表彰します。
+          </p>
+
+          {ranking && ranking.weeklyGrowth.length > 0 ? (
+            <ol className="mt-4 divide-y divide-[#D6D3C7] border-y border-[#D6D3C7]">
+              {ranking.weeklyGrowth.map((g, idx) => (
+                <li key={g.memberId} className="flex items-baseline justify-between py-2.5 text-xs">
+                  <span className="font-bold text-[#202622]">
+                    <span className="mr-2 font-mono text-[#7E857F]">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
+                    {g.nickname}
+                  </span>
+                  <span className="font-mono font-bold text-[#176448]">
+                    +{g.improvement} pt (+{g.improvementPct}%)
+                  </span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="mt-4 border-y border-[#D6D3C7] py-6 text-center text-xs text-[#7E857F]">
+              前週以前の記録を更新するとここに表示されます。
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );

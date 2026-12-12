@@ -1,115 +1,163 @@
-import { ArrowRight, Bell, Brain, Keyboard, ShieldCheck, Sparkles, Trophy, Users } from "lucide-react";
-import type { AuthUser } from "../../shared/types";
+import { useEffect, useState } from "react";
+import { computeScoreMetrics } from "../../shared/scoring";
+import type { AuthUser, ScoreResultData, WordPackDetail } from "../../shared/types";
+import { ScoreResult } from "../components/ScoreResult";
+import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
+import { api } from "../lib/api";
 import { Link } from "../lib/router";
 
 interface HomePageProps {
   user: AuthUser | null;
 }
 
+const PACK_TAB_LABELS: Record<string, string> = {
+  "preset-ja-academic": "論文・レポート",
+  "preset-ja-it-ai": "情報科学・AI",
+  "preset-ja-daily": "日常",
+};
+
 export function HomePage({ user }: HomePageProps) {
+  const [packs, setPacks] = useState<WordPackDetail[]>([]);
+  const [selectedPackId, setSelectedPackId] = useState<string>("preset-ja-academic");
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [runKey, setRunKey] = useState(0);
+  const [lastResult, setLastResult] = useState<{
+    result: ScoreResultData;
+    maxCombo: number;
+    missKeyCounts: Record<string, number>;
+    completedHints: Array<{ display: string; hint: string }>;
+  } | null>(null);
+
+  useEffect(() => {
+    void api.getDemoPacks().then((res) => {
+      const order = ["preset-ja-academic", "preset-ja-it-ai", "preset-ja-daily"];
+      const sorted = [...res.packs].sort((a, b) => {
+        const ai = order.indexOf(a.id);
+        const bi = order.indexOf(b.id);
+        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+      });
+      setPacks(sorted);
+      if (sorted[0]) setSelectedPackId(sorted[0].id);
+    });
+  }, []);
+
+  const selectedPack = packs.find((p) => p.id === selectedPackId) ?? packs[0] ?? null;
+
+  const handleComplete = (summary: TypingRunSummary) => {
+    const metrics = computeScoreMetrics(
+      summary.correctKeys,
+      summary.missKeys,
+      summary.durationMs,
+    );
+    setLastResult({
+      result: {
+        id: "practice",
+        ...metrics,
+        correctKeys: summary.correctKeys,
+        missKeys: summary.missKeys,
+        completedWords: summary.completedWords,
+        weeklyRank: 1,
+        allTimeRank: 1,
+        isPersonalBest: false,
+        personalBestDiff: null,
+        isNewWeeklyLeader: false,
+        notifiedReason: null,
+      },
+      maxCombo: summary.maxCombo,
+      missKeyCounts: summary.missKeyCounts,
+      completedHints: summary.completedHints,
+    });
+  };
+
+  if (isPlaying && selectedPack) {
+    return (
+      <div className="mx-auto max-w-3xl px-5 py-6 sm:px-6">
+        <TypingGame
+          key={`${selectedPack.id}-${runKey}`}
+          packTitle={selectedPack.title}
+          words={selectedPack.words}
+          onPlayingChange={setIsPlaying}
+          onComplete={handleComplete}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
-      {/* Hero */}
-      <div className="mx-auto max-w-3xl text-center">
-        <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-4 py-1.5 text-xs font-semibold text-indigo-300">
-          <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-          <span>大学研究室・開発チームのためのタイピング競技プラットフォーム</span>
+    <div className="mx-auto flex min-h-[calc(100vh-3.5rem)] max-w-3xl flex-col justify-between px-5 py-10 sm:px-6 sm:py-14">
+      {/* Centered Practice Stage */}
+      <div>
+        <div className="flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
+          {packs.map((pack) => {
+            const active = pack.id === selectedPack?.id;
+            const shortLabel = PACK_TAB_LABELS[pack.id] ?? pack.title;
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPackId(pack.id);
+                  setLastResult(null);
+                  setRunKey((k) => k + 1);
+                }}
+                className={`-mb-[11px] border-b-2 pb-2.5 transition cursor-pointer ${
+                  active
+                    ? "border-[#176448] font-bold text-[#202622]"
+                    : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                }`}
+              >
+                {shortLabel}
+              </button>
+            );
+          })}
         </div>
 
-        <h1 className="text-4xl font-black tracking-tight text-white sm:text-6xl leading-[1.15]">
-          研究室のタイピングを、
-          <br />
-          <span className="bg-gradient-to-r from-indigo-400 via-cyan-300 to-emerald-300 bg-clip-text text-transparent">
-            Slackで盛り上がる競技
-          </span>
-          に。
-        </h1>
-
-        <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-slate-400 sm:text-lg">
-          招待URLを貼るだけで学生・メンバーが即参加。AIで作った専門用語パックをコピペ登録し、
-          王座交代や自己ベスト更新、週次ダイジェストを Slack / Discord に自動通知します。
-        </p>
-
-        <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
-          <Link
-            to={user ? "/dashboard" : "/login"}
-            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-7 py-3.5 text-base font-bold text-slate-950 shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
-          >
-            <span>{user ? "管理画面を開く" : "無料でルームを作成する"}</span>
-            <ArrowRight className="h-4.5 w-4.5" />
-          </Link>
-          <Link
-            to="/demo"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-6 py-3.5 text-base font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
-          >
-            <Keyboard className="h-4.5 w-4.5 text-cyan-400" />
-            <span>登録なしでお試しプレイ</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Feature Grid */}
-      <div className="mt-20 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
-            <Bell className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">通知疲れしない Slack / Discord 連携</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            全プレイではなく「王座交代」「自己ベスト大幅更新（1日1回クールダウン付）」「新パック追加」「週次ダイジェスト」だけを厳選通知。
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 text-cyan-400">
-            <Brain className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">AI専門用語集をワンクリック取込</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            管理画面のプロンプトをChatGPT/Geminiに貼って出力をコピペするだけ。研究室の専門用語や論文表現を1行解説つきでタイピング教材化。
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-            <Trophy className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">初心者が萎えない競技設計</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            毎週月曜リセットの週間ランキングに加え、「今週の成長賞（伸び幅TOP）」「ルーム全員の累計打鍵数」で誰でも主役になれます。
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
-            <Users className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">ブラウザ拡張不要・URLだけで即開始</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            学生は招待リンクを開いてニックネームを入れるだけで即スタート。ログイン不要で導入の摩擦をゼロにしました。
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-fuchsia-500/15 text-fuchsia-400">
-            <Keyboard className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">妥協のない日本語＋英数字判定</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            <code className="text-slate-300">shi/si</code>・<code className="text-slate-300">tsu/tu</code>・<code className="text-slate-300">n/nn</code> の揺れ吸収に加え、<code className="text-slate-300">API連携</code> のような英数字混在ワードもノンストレスで打てます。
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-          <div className="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">安全な暗号化＆スコア検証</h3>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
-            Webhook URLはサーバー側でAES-256-GCM暗号化保存＆SSRF制限。スコアもセッション単位でサーバー検証し改ざんを防止します。
-          </p>
+        <div className="pt-6 sm:pt-10">
+          {selectedPack &&
+            (lastResult ? (
+              <ScoreResult
+                packTitle={selectedPack.title}
+                result={lastResult.result}
+                maxCombo={lastResult.maxCombo}
+                missKeyCounts={lastResult.missKeyCounts}
+                completedHints={lastResult.completedHints}
+                isDemo
+                onRetry={() => {
+                  setLastResult(null);
+                  setRunKey((k) => k + 1);
+                }}
+              />
+            ) : (
+              <TypingGame
+                key={`${selectedPack.id}-${runKey}`}
+                packTitle={selectedPack.title}
+                words={selectedPack.words}
+                onPlayingChange={setIsPlaying}
+                onComplete={handleComplete}
+              />
+            ))}
         </div>
       </div>
+
+      {/* Single quiet footer bar: what rooms do + CTA */}
+      <footer className="mt-12 border-t border-[#D6D3C7] pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="text-xs leading-relaxed text-[#58605A]">
+            <p className="font-bold text-[#202622]">
+              研究室やチームの番付をつけて、Slack・Discord に通知できます。
+            </p>
+            <p className="mt-0.5 text-[#7E857F]">
+              専門用語リストの追加・週間ランキング・王座交代通知に対応。参加者の登録は不要です。
+            </p>
+          </div>
+          <Link
+            to={user ? "/dashboard" : "/login?mode=register"}
+            className="shrink-0 text-sm font-bold text-[#176448] underline-offset-4 hover:underline"
+          >
+            {user ? "管理画面へ →" : "ルームを作る →"}
+          </Link>
+        </div>
+      </footer>
     </div>
   );
 }

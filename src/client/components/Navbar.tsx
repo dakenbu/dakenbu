@@ -1,4 +1,3 @@
-import { Keyboard, LayoutDashboard, LogOut, Sparkles } from "lucide-react";
 import type { AuthUser } from "../../shared/types";
 import { api } from "../lib/api";
 import { Link, navigate } from "../lib/router";
@@ -16,55 +15,47 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Link to="/" className="flex items-center gap-2.5 group">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 text-slate-950 shadow-md shadow-indigo-500/20">
-            <Keyboard className="h-4.5 w-4.5 stroke-[2.4]" />
-          </div>
-          <span className="text-lg font-extrabold tracking-tight text-white">
-            打鍵<span className="text-indigo-400">部</span>
-          </span>
-          <span className="hidden rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-indigo-300 sm:inline-block">
-            dakenbu
-          </span>
+    <header className="border-b border-[#D6D3C7] bg-[#F7F6F0]">
+      <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-5 sm:px-6">
+        <Link
+          to="/"
+          className="text-xl font-black tracking-[0.08em] text-[#202622] transition hover:text-[#176448]"
+        >
+          打鍵部
         </Link>
 
-        <nav className="flex items-center gap-2 sm:gap-3">
-          <Link
-            to="/demo"
-            className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-300 transition hover:bg-slate-800/70 hover:text-white"
-          >
-            <Sparkles className="h-4 w-4 text-cyan-400" />
-            <span>お試しプレイ</span>
-          </Link>
-
+        <nav className="flex items-center gap-5 text-sm">
           {user ? (
             <>
               <Link
                 to="/dashboard"
-                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-indigo-500"
+                className="font-bold text-[#176448] underline-offset-4 hover:underline"
               >
-                <LayoutDashboard className="h-4 w-4" />
-                <span>管理画面</span>
+                管理画面
               </Link>
               <button
                 type="button"
-                onClick={handleLogout}
-                title={`${user.name} (${user.email}) からログアウト`}
-                className="flex items-center gap-1 rounded-lg border border-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-400 transition hover:border-slate-700 hover:text-slate-200"
+                onClick={() => void handleLogout()}
+                className="text-xs font-medium text-[#58605A] hover:text-[#202622] cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">ログアウト</span>
+                ログアウト
               </button>
             </>
           ) : (
-            <Link
-              to="/login"
-              className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm shadow-indigo-500/20 transition hover:bg-indigo-500"
-            >
-              管理者ログイン
-            </Link>
+            <>
+              <Link
+                to="/login"
+                className="font-medium text-[#58605A] transition hover:text-[#202622]"
+              >
+                ログイン
+              </Link>
+              <Link
+                to="/login?mode=register"
+                className="rounded-sm bg-[#176448] px-3.5 py-1.5 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37]"
+              >
+                ルームを作る
+              </Link>
+            </>
           )}
         </nav>
       </div>

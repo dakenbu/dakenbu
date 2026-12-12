@@ -1,8 +1,7 @@
-import { AlertCircle, KeyRound, Mail, User } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
-import { navigate } from "../lib/router";
+import { navigate, useLocation } from "../lib/router";
 
 interface LoginPageProps {
   googleEnabled: boolean;
@@ -10,12 +9,24 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
-  const [mode, setMode] = useState<"login" | "register">("register");
+  const { search } = useLocation();
+  const initialMode =
+    new URLSearchParams(search).get("mode") === "register" ? "register" : "login";
+
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const q = new URLSearchParams(search).get("mode");
+    if (q === "register" || q === "login") {
+      setMode(q);
+      setError(null);
+    }
+  }, [search]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,30 +47,22 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   };
 
   return (
-    <div className="mx-auto flex max-w-md flex-col justify-center px-4 py-14">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-7 shadow-2xl">
-        <h1 className="text-center text-2xl font-extrabold text-white">
-          {mode === "register" ? "管理者アカウント作成" : "管理者ログイン"}
-        </h1>
-        <p className="mt-1.5 text-center text-xs text-slate-400">
-          研究室・チーム用のルーム作成や Slack / Discord 通知設定を行えます
-        </p>
-
-        {/* Tabs */}
-        <div className="mt-6 grid grid-cols-2 rounded-xl bg-slate-950 p-1">
+    <div className="mx-auto max-w-md px-5 py-14">
+      <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
+        <div className="flex gap-6 border-b border-[#D6D3C7] pb-2 text-sm">
           <button
             type="button"
             onClick={() => {
               setMode("register");
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+            className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
               mode === "register"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "border-[#176448] font-bold text-[#202622]"
+                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
             }`}
           >
-            新規登録
+            ルームを作る（新規登録）
           </button>
           <button
             type="button"
@@ -67,99 +70,94 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
               setMode("login");
               setError(null);
             }}
-            className={`rounded-lg py-2 text-xs font-bold transition cursor-pointer ${
+            className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
               mode === "login"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-slate-200"
+                ? "border-[#176448] font-bold text-[#202622]"
+                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
             }`}
           >
             ログイン
           </button>
         </div>
 
+        <p className="mt-4 text-xs leading-relaxed text-[#58605A]">
+          ルームの作成・お題の編集・Slack / Discord 通知の設定を行う管理者アカウントです。
+          参加する学生は登録不要です。
+        </p>
+
         {googleEnabled && (
           <div className="mt-5">
             <a
               href="/api/auth/google"
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-white px-4 py-2.5 text-sm font-bold text-slate-900 transition hover:bg-slate-100"
+              className="block w-full rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-4 py-2.5 text-center text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
             >
-              <span>Google アカウントで続ける</span>
+              Google アカウントで続ける
             </a>
-            <div className="my-4 flex items-center gap-3 text-xs text-slate-500">
-              <div className="h-px flex-1 bg-slate-800" />
-              <span>またはメールで続行</span>
-              <div className="h-px flex-1 bg-slate-800" />
+            <div className="my-4 flex items-center gap-3 text-xs text-[#7E857F]">
+              <div className="h-px flex-1 bg-[#D6D3C7]" />
+              <span>またはメール</span>
+              <div className="h-px flex-1 bg-[#D6D3C7]" />
             </div>
           </div>
         )}
 
         {error && (
-          <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
+          <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+            {error}
           </div>
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           {mode === "register" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">管理者名</label>
-              <div className="relative">
-                <User className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="例: 藤本（〇〇研究室）"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+              <label className="mb-1 block text-xs font-bold text-[#202622]">管理者名</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例：藤本（情報学研究室）"
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+              />
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">メールアドレス</label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@university.ac.jp"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
+            <label className="mb-1 block text-xs font-bold text-[#202622]">メールアドレス</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@university.ac.jp"
+              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+            />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
+            <label className="mb-1 block text-xs font-bold text-[#202622]">
               パスワード{mode === "register" && "（8文字以上）"}
             </label>
-            <div className="relative">
-              <KeyRound className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-              <input
-                type="password"
-                required
-                minLength={mode === "register" ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
+            <input
+              type="password"
+              required
+              minLength={mode === "register" ? 8 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="8文字以上"
+              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+            />
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-indigo-500/20 transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
+            className="w-full rounded-sm bg-[#176448] py-2.5 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
           >
             {submitting
-              ? "処理中..."
+              ? "処理中…"
               : mode === "register"
-                ? "アカウントを作成して始める"
+                ? "アカウントを作成してルームを作る"
                 : "ログイン"}
           </button>
         </form>

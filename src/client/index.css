@@ -1,50 +1,62 @@
 @import "tailwindcss";
 
+@theme {
+  --color-paper: #F7F6F0;
+  --color-paper-sub: #EFECE2;
+  --color-paper-white: #FCFBF7;
+  --color-ink: #202622;
+  --color-ink-muted: #58605A;
+  --color-ink-faint: #7E857F;
+  --color-rule: #D6D3C7;
+  --color-rule-strong: #B8B4A4;
+  --color-pine: #176448;
+  --color-pine-dark: #114D37;
+  --color-pine-tint: #E7F0EC;
+  --color-shu: #B83B2A;
+  --color-shu-tint: #FBECE9;
+}
+
 @layer base {
   body {
-    font-family: "Inter", "Noto Sans JP", system-ui, -apple-system, sans-serif;
+    font-family: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    background-color: #F7F6F0;
+    color: #202622;
+    letter-spacing: 0.015em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", sans-serif;
+    letter-spacing: 0.02em;
   }
 
   code,
   pre,
+  kbd,
   .font-mono {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
   }
 }
 
 @keyframes shake-x {
-  0%, 100% {
+  0%,
+  100% {
     transform: translateX(0);
   }
-  20% {
-    transform: translateX(-6px);
-  }
-  40% {
-    transform: translateX(6px);
-  }
-  60% {
+  25% {
     transform: translateX(-4px);
   }
-  80% {
+  50% {
     transform: translateX(4px);
   }
-}
-
-@keyframes pop-in {
-  0% {
-    transform: scale(0.96);
-    opacity: 0.7;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
+  75% {
+    transform: translateX(-2px);
   }
 }
 
 .animate-shake {
-  animation: shake-x 0.22s ease-in-out;
-}
-
-.animate-pop {
-  animation: pop-in 0.14s ease-out;
+  animation: shake-x 0.18s ease-in-out;
 }

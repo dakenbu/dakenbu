@@ -1,18 +1,3 @@
-import {
-  AlertCircle,
-  ArrowLeft,
-  Bell,
-  BookOpen,
-  Check,
-  Copy,
-  Edit3,
-  ExternalLink,
-  Plus,
-  Send,
-  Settings,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { NotifyConfig, RoomSummary, WordPackDetail } from "../../shared/types";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
@@ -36,19 +21,16 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">("packs");
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Webhook form state
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookEnabled, setWebhookEnabled] = useState(true);
   const [notifyConfig, setNotifyConfig] = useState<NotifyConfig | null>(null);
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
 
-  // Room basic settings state
   const [roomName, setRoomName] = useState("");
   const [passcode, setPasscode] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Pack Editor state
   const [editingPackId, setEditingPackId] = useState<string | "new" | null>(null);
   const [packTitle, setPackTitle] = useState("");
   const [packDesc, setPackDesc] = useState("");
@@ -132,7 +114,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.testWebhook(room.id);
-      showMessage("ok", "テスト通知を送信しました！Slack / Discord をご確認ください。");
+      showMessage("ok", "テスト通知を送信しました。Slack / Discord をご確認ください。");
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "テスト送信に失敗しました");
     } finally {
@@ -145,7 +127,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.sendWeeklyDigest(room.id);
-      showMessage("ok", "今週のダイジェストを送信しました！");
+      showMessage("ok", "今週のダイジェストを送信しました。");
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "ダイジェスト送信に失敗しました");
     } finally {
@@ -182,7 +164,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const handleDeleteRoom = async () => {
     if (!room) return;
-    if (!window.confirm(`ルーム「${room.name}」と全スコア履歴を完全に削除しますか？`)) return;
+    if (!window.confirm(`ルーム「${room.name}」と全スコア履歴を削除しますか？`)) return;
     try {
       await api.deleteRoom(room.id);
       navigate("/dashboard");
@@ -191,7 +173,6 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  // Pack Editor handlers
   const openNewPack = () => {
     setEditingPackId("new");
     setPackTitle("");
@@ -253,7 +234,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           notifyOnCreate,
           words: cleanedWords,
         });
-        showMessage("ok", "新しいカスタムパックを作成しました！");
+        showMessage("ok", "カスタム問題集を作成しました");
       } else {
         await api.updatePack(room.id, editingPackId, {
           title: packTitle.trim(),
@@ -261,12 +242,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           isActive: packActive,
           words: cleanedWords,
         });
-        showMessage("ok", "カスタムパックを更新しました！");
+        showMessage("ok", "カスタム問題集を更新しました");
       }
       setEditingPackId(null);
       await loadDetail();
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "パックの保存に失敗しました");
+      showMessage("err", err instanceof ApiError ? err.message : "問題集の保存に失敗しました");
     } finally {
       setSavingPack(false);
     }
@@ -274,10 +255,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const handleDeletePack = async (pack: WordPackDetail) => {
     if (!room) return;
-    if (!window.confirm(`カスタムパック「${pack.title}」を削除しますか？`)) return;
+    if (!window.confirm(`カスタム問題集「${pack.title}」を削除しますか？`)) return;
     try {
       await api.deletePack(room.id, pack.id);
-      showMessage("ok", "パックを削除しました");
+      showMessage("ok", "問題集を削除しました");
       await loadDetail();
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "削除に失敗しました");
@@ -286,8 +267,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   if (loading || !room || !notifyConfig) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm text-slate-400">
-        読み込み中...
+      <div className="mx-auto max-w-5xl px-5 py-12 text-center text-sm text-[#7E857F]">
+        読み込み中…
       </div>
     );
   }
@@ -297,164 +278,132 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const inviteUrl = `${window.location.origin}/r/${room.slug}`;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      <Link
-        to="/dashboard"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 hover:text-white"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        <span>管理ルーム一覧へ戻る</span>
+    <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
+      <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
+        ← 管理ルーム一覧へ
       </Link>
 
-      {/* Header */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-4">
+      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold text-white">{room.name}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-mono text-indigo-300">{inviteUrl}</span>
+          <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-mono text-[#58605A]">{inviteUrl}</span>
             <button
               type="button"
               onClick={() => void copyInviteUrl()}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+              className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
             >
-              {copiedUrl ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-              <span>{copiedUrl ? "コピー済" : "招待URLをコピー"}</span>
+              {copiedUrl ? "コピー済み" : "招待URLをコピー"}
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 text-xs">
           <Link
             to={`/r/${room.slug}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700"
+            className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
-            <span>プレイ画面</span>
+            プレイ画面
           </Link>
           <Link
             to={`/r/${room.slug}/ranking`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20"
+            className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
           >
-            <span>ランキング</span>
+            今週の番付
           </Link>
         </div>
       </div>
 
-      {/* Toast */}
       {toast && (
         <div
-          className={`mt-4 flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium ${
+          className={`mt-4 border-l-2 px-4 py-2.5 text-sm font-medium ${
             toast.type === "ok"
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-              : "border-rose-500/40 bg-rose-500/10 text-rose-300"
+              ? "border-[#176448] bg-[#E7F0EC] text-[#114D37]"
+              : "border-[#B83B2A] bg-[#FBECE9] text-[#B83B2A]"
           }`}
         >
-          {toast.type === "ok" ? (
-            <Check className="h-4 w-4 shrink-0" />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0" />
-          )}
-          <span>{toast.text}</span>
+          {toast.text}
         </div>
       )}
 
-      {/* Navigation Tabs */}
-      <div className="mt-6 flex gap-2 border-b border-slate-800 pb-px">
-        <button
-          type="button"
-          onClick={() => setTab("packs")}
-          className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-bold transition cursor-pointer ${
-            tab === "packs"
-              ? "border-indigo-400 text-white"
-              : "border-transparent text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <BookOpen className="h-4 w-4" />
-          <span>お題パック管理 ({customPacks.length + presetPacks.length})</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("webhook")}
-          className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-bold transition cursor-pointer ${
-            tab === "webhook"
-              ? "border-indigo-400 text-white"
-              : "border-transparent text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <Bell className="h-4 w-4" />
-          <span>Slack / Discord 通知</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab("settings")}
-          className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-bold transition cursor-pointer ${
-            tab === "settings"
-              ? "border-indigo-400 text-white"
-              : "border-transparent text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <Settings className="h-4 w-4" />
-          <span>基本設定</span>
-        </button>
+      {/* Underline tabs */}
+      <div className="mt-6 flex gap-6 border-b border-[#D6D3C7] text-sm">
+        {(
+          [
+            { id: "packs", label: `問題集 (${customPacks.length + presetPacks.length})` },
+            { id: "webhook", label: "Slack / Discord 通知" },
+            { id: "settings", label: "基本設定" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
+              tab === item.id
+                ? "border-[#176448] font-bold text-[#202622]"
+                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {/* TAB 1: PACKS */}
       {tab === "packs" && (
-        <div className="mt-6 space-y-6">
+        <div className="mt-6 space-y-8">
           {editingPackId ? (
             <form
               onSubmit={(e) => void handleSavePack(e)}
-              className="rounded-2xl border border-indigo-500/40 bg-slate-900/85 p-6 shadow-xl"
+              className="border border-[#B8B4A4] bg-[#FCFBF7] p-6"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-bold text-white">
-                  {editingPackId === "new" ? "カスタムお題パックを新規作成" : "カスタムパックを編集"}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6D3C7] pb-3">
+                <h2 className="text-base font-bold text-[#202622]">
+                  {editingPackId === "new" ? "カスタム問題集を作成" : "カスタム問題集を編集"}
                 </h2>
                 <button
                   type="button"
                   onClick={() => setShowAiModal(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-md transition hover:brightness-110 cursor-pointer"
+                  className="rounded-sm border border-[#176448] bg-[#E7F0EC] px-3.5 py-1.5 text-xs font-bold text-[#114D37] hover:bg-[#d6e7e0] cursor-pointer"
                 >
-                  <Sparkles className="h-4 w-4" />
-                  <span>AI生成リストを一括インポート</span>
+                  CSV / AI出力から一括取込
                 </button>
               </div>
 
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-300">
-                    パック名 <span className="text-rose-400">*</span>
-                  </label>
+                  <label className="mb-1 block text-xs font-bold text-[#202622]">問題集のタイトル</label>
                   <input
                     type="text"
                     required
                     value={packTitle}
                     onChange={(e) => setPackTitle(e.target.value)}
-                    placeholder="例: 機械学習研究室 基礎用語30選"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                    placeholder="例：機械学習研究室 基礎用語30選"
+                    className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-300">説明（任意）</label>
+                  <label className="mb-1 block text-xs font-bold text-[#202622]">説明（任意）</label>
                   <input
                     type="text"
                     value={packDesc}
                     onChange={(e) => setPackDesc(e.target.value)}
-                    placeholder="例: 新B4配属時に覚えておきたい用語集"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                    placeholder="例：新B4配属時に覚えておきたい用語"
+                    className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
                   />
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap gap-5 text-xs text-slate-300">
+              <div className="mt-4 flex flex-wrap gap-5 text-xs text-[#202622]">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={packActive}
                     onChange={(e) => setPackActive(e.target.checked)}
-                    className="h-4 w-4 rounded accent-indigo-500"
+                    className="h-4 w-4 accent-[#176448]"
                   />
-                  <span>学生のプレイ画面に表示する</span>
+                  <span>プレイ画面に表示する</span>
                 </label>
                 {editingPackId === "new" && (
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -462,28 +411,26 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                       type="checkbox"
                       checked={notifyOnCreate}
                       onChange={(e) => setNotifyOnCreate(e.target.checked)}
-                      className="h-4 w-4 rounded accent-indigo-500"
+                      className="h-4 w-4 accent-[#176448]"
                     />
-                    <span>作成と同時に Slack / Discord へ新パック追加を通知する</span>
+                    <span>作成時に Slack / Discord へ通知する</span>
                   </label>
                 )}
               </div>
 
-              {/* Word rows */}
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-300">
-                    収録ワード一覧（現在 {wordDrafts.filter((w) => w.display && w.reading).length} 問 / 最低3問）
+                  <span className="text-xs font-bold text-[#202622]">
+                    収録ワード（現在 {wordDrafts.filter((w) => w.display && w.reading).length} 問 / 最低3問）
                   </span>
                   <button
                     type="button"
                     onClick={() =>
                       setWordDrafts((prev) => [...prev, { display: "", reading: "", hint: "" }])
                     }
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+                    className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-2.5 py-1 text-xs font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>行を追加</span>
+                    ＋ 行を追加
                   </button>
                 </div>
 
@@ -498,8 +445,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                             prev.map((w, i) => (i === idx ? { ...w, display: e.target.value } : w)),
                           )
                         }
-                        placeholder="表示テキスト (例: 勾配降下法)"
-                        className="col-span-4 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                        placeholder="表示（例：勾配降下法）"
+                        className="col-span-4 border border-[#D6D3C7] bg-[#F7F6F0] px-2.5 py-1.5 text-xs text-[#202622] focus:border-[#176448] focus:outline-none"
                       />
                       <input
                         type="text"
@@ -509,8 +456,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                             prev.map((w, i) => (i === idx ? { ...w, reading: e.target.value } : w)),
                           )
                         }
-                        placeholder="読み (ひらがな・英数字)"
-                        className="col-span-4 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-cyan-200 focus:border-indigo-500 focus:outline-none"
+                        placeholder="読み（ひらがな・英数字）"
+                        className="col-span-4 border border-[#D6D3C7] bg-[#F7F6F0] px-2.5 py-1.5 font-mono text-xs text-[#176448] focus:border-[#176448] focus:outline-none"
                       />
                       <input
                         type="text"
@@ -520,142 +467,117 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                             prev.map((w, i) => (i === idx ? { ...w, hint: e.target.value } : w)),
                           )
                         }
-                        placeholder="ひとこと解説 (任意)"
-                        className="col-span-3 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-300 focus:border-indigo-500 focus:outline-none"
+                        placeholder="メモ・解説（任意）"
+                        className="col-span-3 border border-[#D6D3C7] bg-[#F7F6F0] px-2.5 py-1.5 text-xs text-[#58605A] focus:border-[#176448] focus:outline-none"
                       />
                       <button
                         type="button"
-                        onClick={() =>
-                          setWordDrafts((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="col-span-1 flex items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
-                        title="削除"
+                        onClick={() => setWordDrafts((prev) => prev.filter((_, i) => i !== idx))}
+                        className="col-span-1 text-xs text-[#7E857F] hover:text-[#B83B2A] cursor-pointer"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        削除
                       </button>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="mt-6 flex justify-end gap-2 border-t border-slate-800 pt-4">
+              <div className="mt-6 flex justify-end gap-2 border-t border-[#D6D3C7] pt-4">
                 <button
                   type="button"
                   onClick={() => setEditingPackId(null)}
-                  className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+                  className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
                 >
                   キャンセル
                 </button>
                 <button
                   type="submit"
                   disabled={savingPack}
-                  className="rounded-lg bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+                  className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
                 >
-                  {savingPack ? "保存中..." : "パックを保存"}
+                  {savingPack ? "保存中…" : "問題集を保存"}
                 </button>
               </div>
             </form>
           ) : (
             <>
-              {/* Custom Packs Section */}
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-white">研究室・チーム専用カスタムパック</h2>
-                  <p className="text-xs text-slate-400">
-                    専門用語・論文表現・研究室あるあるをAIで作って追加できます
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={openNewPack}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-indigo-500 cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>カスタムパックを追加</span>
-                </button>
-              </div>
-
-              {customPacks.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center">
-                  <Sparkles className="mx-auto h-7 w-7 text-cyan-400" />
-                  <p className="mt-2 text-sm font-bold text-white">
-                    まだカスタムお題パックがありません
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    AIプロンプトコピー機能を使えば、研究室の専門用語集を30秒で追加できます。
-                  </p>
+              <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[#D6D3C7] pb-3">
+                  <div>
+                    <h2 className="text-base font-bold text-[#202622]">このルーム専用の問題集</h2>
+                    <p className="text-xs text-[#58605A]">
+                      研究室の専門用語や論文表現をCSV・AI出力から登録できます
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={openNewPack}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 cursor-pointer"
+                    className="rounded-sm bg-[#176448] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
                   >
-                    <Plus className="h-4 w-4" />
-                    <span>最初のカスタムパックを作成</span>
+                    ＋ カスタム問題集を作る
                   </button>
                 </div>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {customPacks.map((pack) => (
-                    <div
-                      key={pack.id}
-                      className="rounded-xl border border-indigo-500/30 bg-slate-900/75 p-4"
-                    >
-                      <div className="flex items-start justify-between gap-2">
+
+                {customPacks.length === 0 ? (
+                  <div className="border-b border-[#D6D3C7] py-10 text-center text-sm text-[#58605A]">
+                    まだ専用の問題集はありません。「カスタム問題集を作る」から追加できます。
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[#D6D3C7] border-b border-[#D6D3C7]">
+                    {customPacks.map((pack) => (
+                      <div
+                        key={pack.id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-4"
+                      >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-white">{pack.title}</span>
+                            <span className="text-sm font-bold text-[#202622]">{pack.title}</span>
                             {!pack.isActive && (
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                              <span className="border border-[#D6D3C7] px-1.5 py-0.5 text-[10px] text-[#7E857F]">
                                 非公開
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 text-xs text-slate-400">{pack.description || "説明なし"}</p>
-                          <div className="mt-2 text-[11px] font-medium text-cyan-300">
-                            全 {pack.wordCount} 問
-                          </div>
+                          <p className="mt-0.5 text-xs text-[#58605A]">
+                            {pack.description || "説明なし"} · 全 {pack.wordCount} 問
+                          </p>
                         </div>
-                        <div className="flex gap-1">
+                        <div className="flex items-center gap-3 text-xs">
                           <button
                             type="button"
                             onClick={() => openEditPack(pack)}
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-                            title="編集"
+                            className="font-bold text-[#176448] hover:underline cursor-pointer"
                           >
-                            <Edit3 className="h-4 w-4" />
+                            編集
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleDeletePack(pack)}
-                            className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
-                            title="削除"
+                            className="text-[#7E857F] hover:text-[#B83B2A] cursor-pointer"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            削除
                           </button>
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
 
-              {/* Built-in Preset Packs */}
-              <div className="pt-4">
-                <h2 className="text-base font-bold text-white">標準プリセットパック</h2>
-                <p className="text-xs text-slate-400">
-                  すべてのルームで最初からプレイできる標準コースです
-                </p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div>
+                <h2 className="border-b border-[#D6D3C7] pb-2 text-base font-bold text-[#202622]">
+                  標準の問題集
+                </h2>
+                <div className="divide-y divide-[#D6D3C7] border-b border-[#D6D3C7]">
                   {presetPacks.map((pack) => (
-                    <div
-                      key={pack.id}
-                      className="rounded-xl border border-slate-800 bg-slate-900/50 p-4"
-                    >
-                      <div className="text-sm font-bold text-slate-100">{pack.title}</div>
-                      <p className="mt-1 text-xs text-slate-400">{pack.description}</p>
-                      <div className="mt-2 text-[11px] font-medium text-indigo-300">
-                        全 {pack.wordCount} 問
+                    <div key={pack.id} className="flex items-baseline justify-between gap-4 py-3.5">
+                      <div>
+                        <span className="text-sm font-bold text-[#202622]">{pack.title}</span>
+                        <span className="ml-3 text-xs text-[#58605A]">{pack.description}</span>
                       </div>
+                      <span className="shrink-0 font-mono text-xs text-[#7E857F]">
+                        {pack.wordCount} 問
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -665,114 +587,110 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         </div>
       )}
 
-      {/* TAB 2: WEBHOOK & NOTIFICATIONS */}
+      {/* TAB 2: WEBHOOK */}
       {tab === "webhook" && (
-        <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-6">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-6">
-            <h2 className="text-base font-bold text-white">Slack / Discord Incoming Webhook 設定</h2>
-            <p className="mt-1 text-xs text-slate-400">
-              URLはサーバー側で AES-256-GCM 暗号化して保存され、ブラウザへは一切返却されません。
-              Slack・Discord のURL形式を自動判別します。
+        <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
+          <div className="border-b border-[#D6D3C7] pb-6">
+            <h2 className="text-base font-bold text-[#202622]">Slack / Discord Webhook URL</h2>
+            <p className="mt-1 text-xs text-[#58605A]">
+              URLはサーバー側で AES-256-GCM 暗号化して保存し、Slack / Discord の公式エンドポイントのみ許可します。
             </p>
 
             {room.webhookUrlHint && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-[#176448] bg-[#E7F0EC] px-4 py-3 text-xs">
                 <div>
-                  <span className="font-bold text-emerald-300">
-                    登録済み ({room.webhookProvider?.toUpperCase()}):
-                  </span>{" "}
-                  <code className="text-slate-200">{room.webhookUrlHint}</code>
+                  <strong className="text-[#114D37]">
+                    登録済み（{room.webhookProvider?.toUpperCase()}）
+                  </strong>{" "}
+                  <code className="text-[#202622]">{room.webhookUrlHint}</code>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={testingWebhook}
                     onClick={() => void handleTestWebhook()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                    className="rounded-sm bg-[#176448] px-3 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>テスト送信</span>
+                    テスト送信
                   </button>
                   <button
                     type="button"
                     disabled={testingWebhook}
                     onClick={() => void handleSendDigest()}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
                   >
-                    週次ダイジェスト送信
+                    週次まとめを今すぐ送信
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleRemoveWebhook()}
-                    className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                    title="Webhookを削除"
+                    className="px-2 py-1 text-[#B83B2A] hover:underline cursor-pointer"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    削除
                   </button>
                 </div>
               </div>
             )}
 
             <div className="mt-4">
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                {room.webhookUrlHint ? "Webhook URLを変更する場合のみ入力" : "Webhook URL"}
+              <label className="mb-1 block text-xs font-bold text-[#202622]">
+                {room.webhookUrlHint ? "URLを変更する場合のみ入力" : "Webhook URL"}
               </label>
               <input
                 type="url"
                 value={webhookUrl}
                 onChange={(e) => setWebhookUrl(e.target.value)}
                 placeholder="https://hooks.slack.com/services/... または https://discord.com/api/webhooks/..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                className="w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
               />
             </div>
 
-            <label className="mt-3 flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <label className="mt-3 flex items-center gap-2 text-xs text-[#202622] cursor-pointer">
               <input
                 type="checkbox"
                 checked={webhookEnabled}
                 onChange={(e) => setWebhookEnabled(e.target.checked)}
-                className="h-4 w-4 rounded accent-indigo-500"
+                className="h-4 w-4 accent-[#176448]"
               />
-              <span>Webhook通知を有効にする</span>
+              <span>Webhook 通知を有効にする</span>
             </label>
           </div>
 
-          {/* Notification Triggers */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-6">
-            <h2 className="text-base font-bold text-white">通知トリガー（通知疲れ防止設定）</h2>
-            <div className="mt-4 space-y-3 text-sm">
+          <div>
+            <h2 className="text-base font-bold text-[#202622]">通知するイベント</h2>
+            <div className="mt-3 divide-y divide-[#D6D3C7] border-y border-[#D6D3C7]">
               {(
                 [
                   {
                     key: "onNewLeader",
-                    label: "👑 王座交代（今週の1位更新）",
-                    desc: "別メンバーがパック内の今週1位を塗り替えた時に通知（おすすめ）",
+                    label: "王座交代（今週の1位更新）",
+                    desc: "別のメンバーが問題集の今週1位を更新したとき",
                   },
                   {
                     key: "onPersonalBest",
-                    label: "🔥 自己ベスト更新（クールダウン付）",
-                    desc: "初記録、または前回ベストから+5%以上更新時（同一メンバー・パック1日1回まで）",
+                    label: "自己ベスト更新",
+                    desc: "初記録、または前回ベストから5%以上更新したとき（1人1日1回まで）",
                   },
                   {
                     key: "onNewPack",
-                    label: "🆕 新しいお題パックの追加",
-                    desc: "管理者がカスタムパックを追加した時にメンバーへお知らせ",
+                    label: "新しい問題集の追加",
+                    desc: "管理者がカスタム問題集を追加したとき",
                   },
                   {
                     key: "onWeeklyDigest",
-                    label: "📊 週次ダイジェスト自動送信（毎週金曜17:00 JST）",
-                    desc: "今週TOP3・成長賞・最多プレイ賞・研究室合計打鍵数をまとめて投稿",
+                    label: "週次まとめ（毎週金曜 17:00 JST）",
+                    desc: "今週TOP3・伸び幅賞・最多プレイ・ルーム累計打鍵数を自動投稿",
                   },
                   {
                     key: "onEveryPlay",
-                    label: "⌨️ 全プレイ結果を毎回通知",
-                    desc: "少人数イベントやテスト時のみON推奨（通常はOFF推奨）",
+                    label: "全プレイ結果を毎回通知",
+                    desc: "動作確認や少人数イベント時のみオン推奨",
                   },
                 ] as const
               ).map((item) => (
                 <label
                   key={item.key}
-                  className="flex items-start gap-3 rounded-xl border border-slate-800/80 bg-slate-950/50 p-3.5 cursor-pointer hover:border-slate-700"
+                  className="flex items-start gap-3 py-3.5 cursor-pointer"
                 >
                   <input
                     type="checkbox"
@@ -782,23 +700,23 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                         prev ? { ...prev, [item.key]: e.target.checked } : prev,
                       )
                     }
-                    className="mt-0.5 h-4 w-4 rounded accent-indigo-500"
+                    className="mt-0.5 h-4 w-4 accent-[#176448]"
                   />
                   <div>
-                    <div className="text-sm font-bold text-white">{item.label}</div>
-                    <div className="text-xs text-slate-400">{item.desc}</div>
+                    <div className="text-sm font-bold text-[#202622]">{item.label}</div>
+                    <div className="text-xs text-[#58605A]">{item.desc}</div>
                   </div>
                 </label>
               ))}
             </div>
 
-            <div className="mt-5 flex justify-end">
+            <div className="mt-5">
               <button
                 type="submit"
                 disabled={savingWebhook}
-                className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-md hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+                className="rounded-sm bg-[#176448] px-6 py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
               >
-                {savingWebhook ? "保存中..." : "Webhook・通知設定を保存"}
+                {savingWebhook ? "保存中…" : "通知設定を保存"}
               </button>
             </div>
           </div>
@@ -807,40 +725,37 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
       {/* TAB 3: SETTINGS */}
       {tab === "settings" && (
-        <div className="mt-6 space-y-6">
-          <form
-            onSubmit={(e) => void handleSaveBasicSettings(e)}
-            className="rounded-2xl border border-slate-800 bg-slate-900/75 p-6 space-y-4"
-          >
-            <h2 className="text-base font-bold text-white">ルーム基本設定</h2>
+        <div className="mt-6 space-y-8">
+          <form onSubmit={(e) => void handleSaveBasicSettings(e)} className="space-y-4 border-b border-[#D6D3C7] pb-8">
+            <h2 className="text-base font-bold text-[#202622]">ルーム基本設定</h2>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">ルーム名</label>
+              <label className="mb-1 block text-xs font-bold text-[#202622]">ルーム名</label>
               <input
                 type="text"
                 required
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
-                className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                className="w-full max-w-md border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                参加時の合言葉（現在: {room.hasPasscode ? "設定済み" : "未設定"}）
+              <label className="mb-1 block text-xs font-bold text-[#202622]">
+                参加時の合言葉（現在：{room.hasPasscode ? "設定済み" : "未設定"}）
               </label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="新しい合言葉を入力（変更する場合のみ）"
-                  className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                  placeholder="変更する場合のみ入力"
+                  className="w-full max-w-md border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
                 />
                 {room.hasPasscode && (
                   <button
                     type="button"
                     onClick={() => void handleClearPasscode()}
-                    className="rounded-xl border border-slate-700 px-3 py-2.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+                    className="rounded-sm border border-[#B8B4A4] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
                   >
                     合言葉を解除
                   </button>
@@ -850,34 +765,30 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
             <button
               type="submit"
-              className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 cursor-pointer"
+              className="rounded-sm bg-[#176448] px-5 py-2 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
             >
               基本設定を保存
             </button>
           </form>
 
-          <div className="rounded-2xl border border-rose-500/30 bg-rose-950/15 p-6">
-            <h3 className="text-sm font-bold text-rose-300">危険な操作</h3>
-            <p className="mt-1 text-xs text-slate-400">
-              ルームを削除すると、カスタムパック・参加者・スコア履歴・Webhook設定がすべて削除されます。
+          <div>
+            <h3 className="text-sm font-bold text-[#B83B2A]">ルームの削除</h3>
+            <p className="mt-1 text-xs text-[#58605A]">
+              ルームを削除すると、カスタム問題集・参加者・スコア履歴・Webhook設定がすべて削除されます。
             </p>
             <button
               type="button"
               onClick={() => void handleDeleteRoom()}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-2 text-xs font-bold text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+              className="mt-3 rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-4 py-2 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] cursor-pointer"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>このルームを削除する</span>
+              このルームを削除する
             </button>
           </div>
         </div>
       )}
 
       {showAiModal && (
-        <AiImportModal
-          onClose={() => setShowAiModal(false)}
-          onImport={handleAiImported}
-        />
+        <AiImportModal onClose={() => setShowAiModal(false)} onImport={handleAiImported} />
       )}
     </div>
   );

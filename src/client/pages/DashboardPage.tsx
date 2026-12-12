@@ -1,14 +1,3 @@
-import {
-  AlertCircle,
-  Bell,
-  Check,
-  Copy,
-  ExternalLink,
-  Plus,
-  Settings,
-  Trophy,
-  Users,
-} from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser, RoomSummary } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
@@ -72,15 +61,13 @@ export function DashboardPage({ user }: DashboardPageProps) {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
-            ADMIN DASHBOARD · {user.plan.toUpperCase()} PLAN
-          </div>
-          <h1 className="mt-1 text-2xl font-extrabold text-white">
-            {user.name} さんの管理ルーム
-          </h1>
+          <h1 className="text-2xl font-bold text-[#202622]">{user.name} の管理ルーム</h1>
+          <p className="mt-1 text-xs text-[#58605A]">
+            {user.email} · {user.plan === "pro" ? "Pro" : "無料プラン（2ルームまで）"}
+          </p>
         </div>
 
         <button
@@ -89,51 +76,48 @@ export function DashboardPage({ user }: DashboardPageProps) {
             setShowCreate((s) => !s);
             setError(null);
           }}
-          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-4 py-2.5 text-sm font-bold text-slate-950 shadow-md shadow-indigo-500/20 transition hover:brightness-110 cursor-pointer"
+          className="rounded-sm bg-[#176448] px-4 py-2 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] cursor-pointer"
         >
-          <Plus className="h-4 w-4" />
-          <span>新しいルームを作成</span>
+          ＋ 新しいルームを作る
         </button>
       </div>
 
       {error && (
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
+          {error}
         </div>
       )}
 
-      {/* Create Room Card */}
       {showCreate && (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="mt-6 rounded-2xl border border-indigo-500/40 bg-slate-900/90 p-6 shadow-xl"
+          className="mt-6 border border-[#B8B4A4] bg-[#FCFBF7] p-6"
         >
-          <h2 className="text-base font-bold text-white">新しい研究室・チームルームを作成</h2>
+          <h2 className="text-base font-bold text-[#202622]">新しいルームを作成</h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                ルーム名 <span className="text-rose-400">*</span>
+              <label className="mb-1 block text-xs font-bold text-[#202622]">
+                ルーム名（研究室・チーム名）
               </label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例: 〇〇研究室タイピング部"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                placeholder="例：藤本研究室 打鍵部"
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                参加時の合言葉（任意・空欄ならURLのみで参加可）
+              <label className="mb-1 block text-xs font-bold text-[#202622]">
+                合言葉（任意・空欄ならURLのみで参加可）
               </label>
               <input
                 type="text"
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
-                placeholder="例: lab2026"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
+                placeholder="例：lab2026"
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
               />
             </div>
           </div>
@@ -141,121 +125,87 @@ export function DashboardPage({ user }: DashboardPageProps) {
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
             >
               キャンセル
             </button>
             <button
               type="submit"
               disabled={creating}
-              className="rounded-lg bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-50 cursor-pointer"
+              className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
             >
-              {creating ? "作成中..." : "作成して設定画面へ"}
+              {creating ? "作成中…" : "作成して設定画面へ"}
             </button>
           </div>
         </form>
       )}
 
-      {/* Room List */}
-      <div className="mt-8">
+      <div className="mt-6">
         {loading ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-            読み込み中...
-          </div>
+          <div className="py-12 text-center text-sm text-[#7E857F]">読み込み中…</div>
         ) : rooms.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-12 text-center">
-            <p className="text-base font-bold text-white">まだルームがありません</p>
-            <p className="mt-1 text-sm text-slate-400">
-              「新しいルームを作成」から研究室用の招待URLとSlack通知を1分でセットアップできます。
+          <div className="border-b border-[#D6D3C7] py-14 text-center">
+            <p className="text-base font-bold text-[#202622]">まだルームがありません</p>
+            <p className="mt-1 text-sm text-[#58605A]">
+              ルームを作成すると、招待URLの発行と Slack / Discord 通知の設定ができます。
             </p>
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 cursor-pointer"
+              className="mt-5 rounded-sm bg-[#176448] px-5 py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
-              <span>最初のルームを作る</span>
+              最初のルームを作る
             </button>
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="divide-y divide-[#D6D3C7] border-b border-[#D6D3C7]">
             {rooms.map((room) => (
               <div
                 key={room.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/75 p-5 shadow-lg transition hover:border-slate-700"
+                className="flex flex-col justify-between gap-4 py-5 sm:flex-row sm:items-center"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-lg font-extrabold text-white">{room.name}</h3>
-                    {room.webhookEnabled && room.webhookProvider ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-                        <Bell className="h-3 w-3" />
-                        {room.webhookProvider.toUpperCase()} 連携中
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-400">
-                        Webhook 未設定
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-3 flex items-center gap-4 text-xs text-slate-400">
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3.5 w-3.5 text-cyan-400" />
-                      参加者 {room.memberCount} 名
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                      累計 {room.totalPlays} プレイ
+                  <div className="flex flex-wrap items-baseline gap-3">
+                    <h3 className="text-lg font-bold text-[#202622]">{room.name}</h3>
+                    <span className="font-mono text-xs text-[#58605A]">
+                      {room.webhookEnabled && room.webhookProvider
+                        ? `${room.webhookProvider.toUpperCase()} 通知中`
+                        : "通知未設定"}
                     </span>
                   </div>
 
-                  {/* Invite URL pill */}
-                  <div className="mt-4 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
-                    <span className="truncate font-mono text-xs text-slate-300">
-                      /r/{room.slug}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void copyInviteUrl(room)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
-                    >
-                      {copiedId === room.id ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-400" />
-                          <span>コピー済</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>招待URL</span>
-                        </>
-                      )}
-                    </button>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-[#58605A]">
+                    <span>参加者 {room.memberCount} 名</span>
+                    <span>累計 {room.totalPlays} プレイ</span>
+                    <span className="font-mono text-[#7E857F]">/r/{room.slug}</span>
                   </div>
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-4">
-                  <Link
-                    to={`/dashboard/rooms/${room.id}`}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-indigo-500"
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void copyInviteUrl(room)}
+                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
                   >
-                    <Settings className="h-3.5 w-3.5" />
-                    <span>設定・お題管理</span>
-                  </Link>
+                    {copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}
+                  </button>
                   <Link
                     to={`/r/${room.slug}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>プレイ</span>
+                    プレイ
                   </Link>
                   <Link
                     to={`/r/${room.slug}/ranking`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-slate-800"
+                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
                   >
-                    <Trophy className="h-3.5 w-3.5" />
-                    <span>順位</span>
+                    番付
+                  </Link>
+                  <Link
+                    to={`/dashboard/rooms/${room.id}`}
+                    className="rounded-sm bg-[#176448] px-3.5 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37]"
+                  >
+                    設定・お題管理
                   </Link>
                 </div>
               </div>

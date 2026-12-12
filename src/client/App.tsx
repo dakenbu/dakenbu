@@ -4,7 +4,6 @@ import { Navbar } from "./components/Navbar";
 import { api } from "./lib/api";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
-import { DemoPage } from "./pages/DemoPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { RoomAdminPage } from "./pages/RoomAdminPage";
@@ -29,12 +28,8 @@ export function App() {
   }, []);
 
   const renderPage = () => {
-    if (path === "/" || path === "") {
+    if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
-    }
-
-    if (path === "/demo") {
-      return <DemoPage />;
     }
 
     if (path === "/login") {
@@ -46,7 +41,9 @@ export function App() {
     }
 
     if (path === "/dashboard") {
-      if (!authLoaded) return <div className="p-12 text-center text-sm text-slate-400">認証確認中...</div>;
+      if (!authLoaded) {
+        return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
+      }
       if (!user) {
         navigate("/login");
         return null;
@@ -56,7 +53,9 @@ export function App() {
 
     const adminRoomMatch = path.match(/^\/dashboard\/rooms\/([^/]+)$/);
     if (adminRoomMatch) {
-      if (!authLoaded) return <div className="p-12 text-center text-sm text-slate-400">認証確認中...</div>;
+      if (!authLoaded) {
+        return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
+      }
       if (!user) {
         navigate("/login");
         return null;
@@ -75,15 +74,15 @@ export function App() {
     }
 
     return (
-      <div className="mx-auto max-w-md px-4 py-20 text-center">
-        <h1 className="text-3xl font-black text-white">404</h1>
-        <p className="mt-2 text-sm text-slate-400">お探しのページが見つかりませんでした。</p>
+      <div className="mx-auto max-w-md px-5 py-20 text-center">
+        <h1 className="font-mono text-3xl font-bold text-[#202622]">404</h1>
+        <p className="mt-2 text-sm text-[#58605A]">ページが見つかりませんでした。</p>
       </div>
     );
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
+    <div className="min-h-screen bg-[#F7F6F0] text-[#202622]">
       <Navbar user={user} onUserChange={setUser} />
       <main>{renderPage()}</main>
     </div>

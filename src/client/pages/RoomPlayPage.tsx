@@ -1,4 +1,3 @@
-import { AlertCircle, Keyboard, Lock, Sparkles, Trophy, User, Users } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type {
   RoomMemberInfo,
@@ -38,16 +37,18 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
   const [selectedPackId, setSelectedPackId] = useState<string>("");
   const [packWords, setPackWords] = useState<WordItem[]>([]);
   const [loadingWords, setLoadingWords] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const [submittingScore, setSubmittingScore] = useState(false);
   const [lastResult, setLastResult] = useState<{
     result: ScoreResultData;
+    maxCombo: number;
     missKeyCounts: Record<string, number>;
+    completedHints: Array<{ display: string; hint: string }>;
   } | null>(null);
 
   const activeSessionIdRef = useRef<string | null>(null);
 
-  // Load room info & auto-restore returning member
   useEffect(() => {
     let cancelled = false;
     const init = async () => {
@@ -76,7 +77,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
                 setAnonymousToken(joined.anonymousToken);
               }
             } catch {
-              // Fall back to join form if token was invalidated
+              // Fall back to join form
             }
           }
         }
@@ -94,7 +95,6 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
     };
   }, [slug]);
 
-  // Load words whenever selected pack changes
   useEffect(() => {
     if (!selectedPackId || !room) return;
     let cancelled = false;
@@ -166,11 +166,18 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
         const res = await api.submitScore(slug, {
           anonymousToken,
           sessionId,
-          ...summary,
+          durationMs: summary.durationMs,
+          correctKeys: summary.correctKeys,
+          missKeys: summary.missKeys,
+          completedWords: summary.completedWords,
+          missKeyCounts: summary.missKeyCounts,
+          wordLogs: summary.wordLogs,
         });
         setLastResult({
           result: res.result,
+          maxCombo: summary.maxCombo,
           missKeyCounts: summary.missKeyCounts,
+          completedHints: summary.completedHints,
         });
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
@@ -183,98 +190,80 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-4xl px-4 py-14 text-center text-sm text-slate-400">
-        ルームを読み込み中...
+      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
+        読み込み中…
       </div>
     );
   }
 
   if (!room) {
     return (
-      <div className="mx-auto max-w-md px-4 py-16 text-center">
-        <AlertCircle className="mx-auto h-10 w-10 text-rose-400" />
-        <h1 className="mt-3 text-xl font-bold text-white">ルームが見つかりません</h1>
-        <p className="mt-1 text-sm text-slate-400">{error || "招待URLをご確認ください。"}</p>
+      <div className="mx-auto max-w-md px-5 py-16 text-center">
+        <h1 className="text-xl font-bold text-[#202622]">ルームが見つかりません</h1>
+        <p className="mt-2 text-sm text-[#58605A]">{error || "招待URLをご確認ください。"}</p>
       </div>
     );
   }
 
-  // Entry / Join Form
   if (!member) {
     return (
-      <div className="mx-auto max-w-md px-4 py-14">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-7 shadow-2xl">
-          <div className="text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-cyan-400 text-slate-950">
-              <Keyboard className="h-6 w-6" />
-            </div>
-            <h1 className="text-2xl font-extrabold text-white">{room.name}</h1>
-            <p className="mt-1 text-xs text-slate-400">
-              ログイン不要・ニックネーム入力だけで今すぐ参加できます
-            </p>
-          </div>
+      <div className="mx-auto max-w-md px-5 py-14">
+        <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
+          <div className="text-xs font-bold text-[#176448]">参加受付</div>
+          <h1 className="mt-1 text-2xl font-bold text-[#202622]">{room.name}</h1>
+          <p className="mt-1.5 text-xs text-[#58605A]">
+            アカウント登録は不要です。番付に表示される名前を入力してください。
+          </p>
 
           {error && (
-            <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
+            <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+              {error}
             </div>
           )}
 
-          <form onSubmit={(e) => void handleJoin(e)} className="mt-6 space-y-4">
+          <form onSubmit={(e) => void handleJoin(e)} className="mt-5 space-y-4">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                ニックネーム（ランキングやSlack通知に表示されます）
-              </label>
-              <div className="relative">
-                <User className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-                <input
-                  type="text"
-                  required
-                  maxLength={24}
-                  value={nicknameInput}
-                  onChange={(e) => setNicknameInput(e.target.value)}
-                  placeholder="例: たろう (B4)"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-                />
-              </div>
+              <label className="mb-1 block text-xs font-bold text-[#202622]">名前（ニックネーム）</label>
+              <input
+                type="text"
+                required
+                maxLength={24}
+                value={nicknameInput}
+                onChange={(e) => setNicknameInput(e.target.value)}
+                placeholder="例：田中（B4）"
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+              />
             </div>
 
             {room.hasPasscode && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">
-                  ルームの合言葉
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-500" />
-                  <input
-                    type="password"
-                    required
-                    value={passcodeInput}
-                    onChange={(e) => setPasscodeInput(e.target.value)}
-                    placeholder="管理者から共有された合言葉"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-                  />
-                </div>
+                <label className="mb-1 block text-xs font-bold text-[#202622]">合言葉</label>
+                <input
+                  type="password"
+                  required
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="管理者から共有された合言葉"
+                  className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+                />
               </div>
             )}
 
             <button
               type="submit"
               disabled={joining}
-              className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-cyan-500 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-indigo-500/20 transition hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              className="w-full rounded-sm bg-[#176448] py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
             >
-              {joining ? "参加中..." : "ルームに入ってプレイする"}
+              {joining ? "入室中…" : "入室する"}
             </button>
           </form>
 
-          <div className="mt-5 text-center">
+          <div className="mt-5 border-t border-[#D6D3C7] pt-4 text-center">
             <Link
               to={`/r/${slug}/ranking`}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300 hover:underline"
+              className="text-xs font-bold text-[#176448] hover:underline"
             >
-              <Trophy className="h-3.5 w-3.5" />
-              <span>現在のランキングを見る</span>
+              今週の番付を見る →
             </Link>
           </div>
         </div>
@@ -284,53 +273,64 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
 
   const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
 
+  // Focus mode while actively typing: hide room header and pack tabs
+  if (isPlaying && selectedPack && packWords.length > 0) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-6 sm:px-6">
+        <TypingGame
+          key={`${selectedPack.id}-${runKey}`}
+          packTitle={selectedPack.title}
+          words={packWords}
+          onStartSession={handleStartSession}
+          onPlayingChange={setIsPlaying}
+          onComplete={(s) => void handleComplete(s)}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-      {/* Room Top Bar */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/60 px-5 py-4">
+    <div className="mx-auto max-w-4xl px-5 py-8 sm:px-6">
+      {/* Room header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div>
-          <h1 className="text-xl font-extrabold text-white">{room.name}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1 text-indigo-300">
-              <User className="h-3.5 w-3.5" />
-              <strong>{member.nickname}</strong>
+          <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-[#58605A]">
+            <span>
+              <strong className="text-[#202622]">{member.nickname}</strong>{" "}
               <button
                 type="button"
                 onClick={() => setMember(null)}
-                className="ml-1 text-[11px] text-slate-500 underline hover:text-slate-300 cursor-pointer"
+                className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
               >
-                変更
+                名前変更
               </button>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <Users className="h-3.5 w-3.5 text-cyan-400" />
-              参加者 {room.memberCount} 名
+            <span>部員 {room.memberCount} 名</span>
+            <span className="font-mono">
+              今週合計 {room.weeklyTotalKeys.toLocaleString()} 打鍵
             </span>
-            <span>今週の全員合計: {room.weeklyTotalKeys.toLocaleString()} 打鍵</span>
           </div>
         </div>
 
         <Link
           to={`/r/${slug}/ranking`}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-xs font-bold text-amber-300 transition hover:bg-amber-500/20"
+          className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3.5 py-1.5 text-xs font-bold text-[#202622] hover:bg-[#EFECE2]"
         >
-          <Trophy className="h-4 w-4" />
-          <span>ランキング・成長賞</span>
+          今週の番付を見る →
         </Link>
       </div>
 
       {error && (
-        <div className="mb-5 flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
+          {error}
         </div>
       )}
 
-      {/* Pack Selector */}
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Pack selector: clean underline tabs */}
+      <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#D6D3C7] text-sm">
         {room.packs.map((pack) => {
           const active = pack.id === selectedPackId;
-          const isCustom = pack.roomId !== null;
           return (
             <button
               key={pack.id}
@@ -340,59 +340,53 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
                 setLastResult(null);
                 setRunKey((k) => k + 1);
               }}
-              className={`rounded-xl border p-4 text-left transition cursor-pointer ${
+              className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
                 active
-                  ? "border-indigo-500 bg-indigo-950/45 shadow-md shadow-indigo-500/15"
-                  : "border-slate-800 bg-slate-900/60 hover:border-slate-700"
+                  ? "border-[#176448] font-bold text-[#202622]"
+                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-bold text-white">{pack.title}</span>
-                {isCustom && (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
-                    <Sparkles className="h-2.5 w-2.5" />
-                    専用
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 line-clamp-2 text-xs text-slate-400">{pack.description}</p>
-              <div className="mt-2 text-[11px] font-medium text-indigo-300">
-                全 {pack.wordCount} 問
-              </div>
+              {pack.title}
+              {pack.roomId !== null && (
+                <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Main Game / Result */}
-      {submittingScore ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-12 text-center text-sm text-slate-300">
-          スコアを検証・集計中...
-        </div>
-      ) : lastResult && selectedPack ? (
-        <ScoreResult
-          packTitle={selectedPack.title}
-          result={lastResult.result}
-          missKeyCounts={lastResult.missKeyCounts}
-          rankingHref={`/r/${slug}/ranking`}
-          onRetry={() => {
-            setLastResult(null);
-            setRunKey((k) => k + 1);
-          }}
-        />
-      ) : loadingWords ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-12 text-center text-sm text-slate-400">
-          お題を読み込み中...
-        </div>
-      ) : selectedPack && packWords.length > 0 ? (
-        <TypingGame
-          key={`${selectedPack.id}-${runKey}`}
-          packTitle={selectedPack.title}
-          words={packWords}
-          onStartSession={handleStartSession}
-          onComplete={(s) => void handleComplete(s)}
-        />
-      ) : null}
+      {/* Typing Stage or Score Slip */}
+      <div className="mt-4">
+        {submittingScore ? (
+          <div className="py-16 text-center text-sm text-[#58605A]">記録を集計中…</div>
+        ) : lastResult && selectedPack ? (
+          <div className="py-4">
+            <ScoreResult
+              packTitle={selectedPack.title}
+              result={lastResult.result}
+              maxCombo={lastResult.maxCombo}
+              missKeyCounts={lastResult.missKeyCounts}
+              completedHints={lastResult.completedHints}
+              rankingHref={`/r/${slug}/ranking`}
+              onRetry={() => {
+                setLastResult(null);
+                setRunKey((k) => k + 1);
+              }}
+            />
+          </div>
+        ) : loadingWords ? (
+          <div className="py-16 text-center text-sm text-[#7E857F]">お題を読み込み中…</div>
+        ) : selectedPack && packWords.length > 0 ? (
+          <TypingGame
+            key={`${selectedPack.id}-${runKey}`}
+            packTitle={selectedPack.title}
+            words={packWords}
+            onStartSession={handleStartSession}
+            onPlayingChange={setIsPlaying}
+            onComplete={(s) => void handleComplete(s)}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

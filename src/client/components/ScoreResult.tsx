@@ -1,30 +1,24 @@
-import { Award, Bell, Crown, Flame, RotateCcw, Trophy } from "lucide-react";
 import { useEffect } from "react";
-import type { RankGrade, ScoreResultData } from "../../shared/types";
+import type { ScoreResultData } from "../../shared/types";
 import { Link } from "../lib/router";
 
 interface ScoreResultProps {
   packTitle: string;
   result: ScoreResultData;
+  maxCombo?: number;
   missKeyCounts: Record<string, number>;
+  completedHints?: Array<{ display: string; hint: string }>;
   rankingHref?: string;
   isDemo?: boolean;
   onRetry: () => void;
 }
 
-const GRADE_STYLE: Record<RankGrade, string> = {
-  "S+": "from-amber-300 via-yellow-400 to-orange-400 text-slate-950 shadow-amber-500/30",
-  S: "from-fuchsia-400 to-indigo-400 text-slate-950 shadow-indigo-500/30",
-  A: "from-cyan-400 to-emerald-400 text-slate-950 shadow-cyan-500/25",
-  B: "from-sky-400 to-blue-500 text-white shadow-sky-500/20",
-  C: "from-slate-500 to-slate-600 text-white shadow-slate-500/10",
-  D: "from-slate-700 to-slate-800 text-slate-200 shadow-none",
-};
-
 export function ScoreResult({
   packTitle,
   result,
+  maxCombo,
   missKeyCounts,
+  completedHints = [],
   rankingHref,
   isDemo,
   onRetry,
@@ -42,138 +36,150 @@ export function ScoreResult({
 
   const topMissed = Object.entries(missKeyCounts)
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 4);
+    .slice(0, 5);
 
   return (
-    <div className="mx-auto max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-2xl sm:p-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          RESULT · {packTitle}
+    <div className="mx-auto max-w-2xl border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-3">
+        <span className="text-xs font-bold tracking-[0.06em] text-[#58605A]">
+          記録票　{packTitle}
         </span>
-        <div className="flex flex-wrap gap-2">
-          {result.isNewWeeklyLeader && !isDemo && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold text-amber-300">
-              <Crown className="h-3.5 w-3.5" />
-              今週の1位を奪還！
-            </span>
-          )}
-          {result.isPersonalBest && !isDemo && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-bold text-indigo-300">
-              <Flame className="h-3.5 w-3.5" />
-              {result.personalBestDiff
-                ? `自己ベスト +${result.personalBestDiff} pt!`
-                : "初記録達成！"}
-            </span>
-          )}
-        </div>
+        {!isDemo && (
+          <span className="font-mono text-xs text-[#58605A]">
+            今週 {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
+          </span>
+        )}
       </div>
 
-      {/* Main Score + Rank Grade */}
-      <div className="mt-6 flex flex-col items-center gap-6 sm:flex-row sm:justify-center">
-        <div
-          className={`flex h-24 w-24 items-center justify-center rounded-2xl bg-gradient-to-br text-4xl font-black shadow-xl ${GRADE_STYLE[result.rankGrade]}`}
-        >
-          {result.rankGrade}
-        </div>
-        <div className="text-center sm:text-left">
-          <div className="text-xs font-medium text-slate-400">スコア</div>
-          <div className="font-mono text-5xl font-black tracking-tight text-white">
+      {/* Main score + rank stamp */}
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
+        <div>
+          <div className="text-xs text-[#58605A]">スコア</div>
+          <div className="mt-1 font-mono text-5xl font-bold text-[#202622]">
             {result.score.toLocaleString()}
-            <span className="ml-1.5 text-lg font-bold text-indigo-400">pt</span>
+            <span className="ml-1.5 text-base font-medium text-[#58605A]">pt</span>
           </div>
-          {!isDemo && (
-            <div className="mt-1.5 flex items-center justify-center gap-3 text-xs text-slate-300 sm:justify-start">
-              <span className="inline-flex items-center gap-1">
-                <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                今週 <strong>{result.weeklyRank}位</strong>
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className="inline-flex items-center gap-1">
-                <Award className="h-3.5 w-3.5 text-cyan-400" />
-                歴代 <strong>{result.allTimeRank}位</strong>
-              </span>
+
+          {!isDemo && (result.isNewWeeklyLeader || result.isPersonalBest) && (
+            <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[#176448]">
+              {result.isNewWeeklyLeader && <span>今週の1位を更新</span>}
+              {result.isPersonalBest && (
+                <span>
+                  {result.personalBestDiff
+                    ? `自己ベスト +${result.personalBestDiff} pt`
+                    : "初記録"}
+                </span>
+              )}
             </div>
           )}
         </div>
+
+        <div className="flex h-20 w-20 flex-col items-center justify-center border-2 border-[#176448] text-[#176448]">
+          <span className="text-[10px] font-bold tracking-widest">評価</span>
+          <span className="font-mono text-3xl font-bold leading-none">{result.rankGrade}</span>
+        </div>
       </div>
 
-      {/* Webhook notification feedback */}
       {result.notifiedReason && !isDemo && (
-        <div className="mt-5 flex items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-300">
-          <Bell className="h-4 w-4 shrink-0" />
-          <span>チャット通知を送信しました：{result.notifiedReason}</span>
+        <div className="mt-5 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2 text-xs font-medium text-[#114D37]">
+          通知送信済み：{result.notifiedReason}
         </div>
       )}
 
-      {/* Metrics Grid */}
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
-          <div className="text-[11px] text-slate-400">打鍵速度</div>
-          <div className="mt-0.5 font-mono text-xl font-bold text-cyan-300">
-            {result.keysPerSec}
-            <span className="ml-0.5 text-[11px] font-normal text-slate-400">打/秒</span>
-          </div>
-          <div className="text-[11px] text-slate-500">{result.wpm} WPM</div>
+      {/* Ruled metrics row */}
+      <dl className="mt-6 grid grid-cols-2 gap-y-4 border-y border-[#D6D3C7] py-4 sm:grid-cols-4">
+        <div>
+          <dt className="text-[11px] text-[#7E857F]">打鍵速度</dt>
+          <dd className="mt-0.5 font-mono text-lg font-bold text-[#202622]">
+            {result.keysPerSec} <span className="text-xs font-normal text-[#58605A]">打/秒</span>
+          </dd>
+          <dd className="font-mono text-[11px] text-[#7E857F]">{result.wpm} WPM</dd>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
-          <div className="text-[11px] text-slate-400">正確率</div>
-          <div className="mt-0.5 font-mono text-xl font-bold text-emerald-300">
+        <div>
+          <dt className="text-[11px] text-[#7E857F]">正確率</dt>
+          <dd className="mt-0.5 font-mono text-lg font-bold text-[#202622]">
             {result.accuracy}%
-          </div>
+          </dd>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
-          <div className="text-[11px] text-slate-400">正打 / ミス</div>
-          <div className="mt-0.5 font-mono text-xl font-bold text-white">
+        <div>
+          <dt className="text-[11px] text-[#7E857F]">正打 ／ ミス</dt>
+          <dd className="mt-0.5 font-mono text-lg font-bold text-[#202622]">
             {result.correctKeys}
-            <span className="mx-1 text-slate-600">/</span>
-            <span className="text-rose-400">{result.missKeys}</span>
-          </div>
+            <span className="mx-1 text-[#B8B4A4]">/</span>
+            <span className={result.missKeys > 0 ? "text-[#B83B2A]" : "text-[#58605A]"}>
+              {result.missKeys}
+            </span>
+          </dd>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-center">
-          <div className="text-[11px] text-slate-400">完走ワード</div>
-          <div className="mt-0.5 font-mono text-xl font-bold text-indigo-300">
+        <div>
+          <dt className="text-[11px] text-[#7E857F]">完走 ／ 最大連続</dt>
+          <dd className="mt-0.5 font-mono text-lg font-bold text-[#202622]">
             {result.completedWords}
-            <span className="ml-0.5 text-[11px] font-normal text-slate-400">問</span>
-          </div>
+            <span className="text-xs font-normal text-[#58605A]">問</span>
+            {typeof maxCombo === "number" && (
+              <span className="ml-1.5 text-xs font-normal text-[#7E857F]">({maxCombo}打)</span>
+            )}
+          </dd>
         </div>
-      </div>
+      </dl>
 
-      {/* Weak keys insight */}
+      {/* Weak keys */}
       {topMissed.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-800/80 bg-slate-950/40 px-4 py-2.5 text-xs text-slate-400">
-          <span>ミスが多かったキー:</span>
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[#58605A]">
+          <span>ミスの多いキー：</span>
           {topMissed.map(([key, count]) => (
             <span
               key={key}
-              className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 font-mono text-rose-300"
+              className="border border-[#D6D3C7] bg-[#F7F6F0] px-2 py-0.5 font-mono text-[#202622]"
             >
-              <strong>{key === " " ? "Space" : key}</strong>
-              <span className="text-[10px] text-rose-400/80">×{count}</span>
+              {key === " " ? "Space" : key}
+              <span className="ml-1 text-[#7E857F]">×{count}</span>
             </span>
           ))}
         </div>
       )}
 
+      {/* Terms review (moved out of active play for focus) */}
+      {completedHints.length > 0 && (
+        <div className="mt-5 border-t border-[#D6D3C7] pt-4">
+          <div className="text-xs font-bold text-[#58605A]">今回打った用語メモ</div>
+          <ul className="mt-2 space-y-1 text-xs text-[#58605A]">
+            {completedHints.map((item) => (
+              <li key={item.display} className="flex flex-wrap gap-x-2">
+                <strong className="text-[#202622]">{item.display}</strong>
+                <span>— {item.hint}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Actions */}
-      <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+      <div className="mt-7 flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/20 transition hover:bg-indigo-500 cursor-pointer"
+          className="rounded-sm bg-[#176448] px-5 py-2.5 text-sm font-bold text-[#F7F6F0] transition hover:bg-[#114D37] cursor-pointer"
         >
-          <RotateCcw className="h-4 w-4" />
-          <span>もう一度挑戦</span>
-          <kbd className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">Space</kbd>
+          もう一度打つ（Space）
         </button>
 
-        {rankingHref && (
+        {rankingHref ? (
           <Link
             to={rankingHref}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800/70 px-5 py-3 text-sm font-semibold text-slate-200 transition hover:bg-slate-800"
+            className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-5 py-2.5 text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
           >
-            <Trophy className="h-4 w-4 text-amber-400" />
-            <span>ランキングを見る</span>
+            今週の番付を見る
           </Link>
+        ) : (
+          isDemo && (
+            <Link
+              to="/login?mode=register"
+              className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-5 py-2.5 text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
+            >
+              研究室のルームを作る →
+            </Link>
+          )
         )}
       </div>
     </div>

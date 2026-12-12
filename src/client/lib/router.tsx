@@ -7,16 +7,27 @@ export function navigate(to: string): void {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-export function useLocationPath(): string {
-  const [path, setPath] = useState(() => window.location.pathname);
+export function useLocation(): { pathname: string; search: string } {
+  const [loc, setLoc] = useState(() => ({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  }));
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () =>
+      setLoc({
+        pathname: window.location.pathname,
+        search: window.location.search,
+      });
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  return path;
+  return loc;
+}
+
+export function useLocationPath(): string {
+  return useLocation().pathname;
 }
 
 interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
