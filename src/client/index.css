@@ -222,7 +222,7 @@
 .workflow-arrow {
   position: relative;
   display: inline-block;
-  width: 2rem;
+  width: 1.35rem;
   height: 2px;
   background-color: #9E9A8A;
   flex-shrink: 0;

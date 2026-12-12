@@ -91,12 +91,12 @@ export function HomePage({ user }: HomePageProps) {
           {/* Simple pure-CSS 3-step workflow diagram */}
           <ol
             aria-label="打鍵部の使い方"
-            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:justify-center sm:gap-3"
+            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:flex-nowrap sm:justify-center sm:gap-2.5"
           >
-            <li className="w-full sm:w-auto">
+            <li className="w-full shrink-0 sm:w-auto">
               <Link
                 to={user ? "/dashboard" : "/login?mode=register"}
-                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">01</span>
                 <span>ルーム作成</span>
@@ -104,10 +104,10 @@ export function HomePage({ user }: HomePageProps) {
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
-            <li className="w-full sm:w-auto">
+            <li className="w-full shrink-0 sm:w-auto">
               <Link
                 to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
-                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">02</span>
                 <span>Slack・Discordで共有</span>
@@ -115,14 +115,14 @@ export function HomePage({ user }: HomePageProps) {
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
-            <li className="w-full sm:w-auto">
+            <li className="w-full shrink-0 sm:w-auto">
               <a
                 href="#ranking-example"
                 onClick={(e) => {
                   e.preventDefault();
                   document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
                 }}
-                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">03</span>
                 <span>週間番付を通知</span>
