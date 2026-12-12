@@ -15,7 +15,7 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
   };
 
   return (
-    <header className="border-b border-[#D6D3C7] bg-[#F7F6F0]">
+    <header className="sticky top-0 z-30 border-b border-[#D6D3C7] bg-[#F7F6F0]/95 backdrop-blur-sm">
       <div className="mx-auto flex h-20 max-w-5xl items-center justify-between px-5 sm:px-6">
         <Link
           to="/"

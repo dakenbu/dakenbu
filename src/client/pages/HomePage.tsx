@@ -244,7 +244,7 @@ export function HomePage({ user }: HomePageProps) {
                 </div>
               </div>
 
-              <div id="ranking-example" className="border-t border-[#D6D3C7] pt-10">
+              <div id="ranking-example" className="scroll-mt-24 border-t border-[#D6D3C7] pt-10">
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
                   毎週リセットの番付表と、専門用語のカスタム出題
                 </h3>
