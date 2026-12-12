@@ -4,19 +4,22 @@ import { PRESET_PACKS } from "../../shared/presets";
 import * as schema from "./schema";
 
 /**
- * Ensures the 3 built-in preset word packs exist in D1 (idempotent).
+ * Ensures all built-in preset word packs AND all of their words exist in D1.
+ * Safe to run repeatedly: newly added preset words are inserted without touching
+ * existing word IDs or user score history.
  */
 export async function ensurePresetPacksSeeded(db: DrizzleD1Database<typeof schema>): Promise<void> {
-  const existing = await db
-    .select({ id: schema.wordPacks.id })
-    .from(schema.wordPacks)
-    .where(eq(schema.wordPacks.visibility, "preset"));
-
-  const existingIds = new Set(existing.map((r) => r.id));
   const now = Date.now();
 
   for (const preset of PRESET_PACKS) {
-    if (existingIds.has(preset.id)) continue;
+    const existingWords = await db
+      .select({ id: schema.words.id })
+      .from(schema.words)
+      .where(eq(schema.words.packId, preset.id));
+
+    if (existingWords.length >= preset.words.length) {
+      continue;
+    }
 
     await db
       .insert(schema.wordPacks)
@@ -31,21 +34,24 @@ export async function ensurePresetPacksSeeded(db: DrizzleD1Database<typeof schem
       })
       .onConflictDoNothing();
 
-    const wordRows = preset.words.map((w, idx) => ({
-      id: `${preset.id}-w-${idx + 1}`,
-      packId: preset.id,
-      display: w.display,
-      reading: w.reading,
-      hint: w.hint ?? null,
-      sortOrder: idx,
-    }));
+    const existingWordIds = new Set(existingWords.map((w) => w.id));
+    const missingRows = preset.words
+      .map((w, idx) => ({
+        id: `${preset.id}-w-${idx + 1}`,
+        packId: preset.id,
+        display: w.display,
+        reading: w.reading,
+        hint: w.hint ?? null,
+        sortOrder: idx,
+      }))
+      .filter((row) => !existingWordIds.has(row.id));
 
     // Insert in batches to stay well within D1 bind-parameter limits
     const chunkSize = 15;
-    for (let i = 0; i < wordRows.length; i += chunkSize) {
+    for (let i = 0; i < missingRows.length; i += chunkSize) {
       await db
         .insert(schema.words)
-        .values(wordRows.slice(i, i + chunkSize))
+        .values(missingRows.slice(i, i + chunkSize))
         .onConflictDoNothing();
     }
   }
