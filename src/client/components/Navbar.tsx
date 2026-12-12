@@ -19,16 +19,15 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
       <div className="mx-auto flex h-20 max-w-5xl items-center justify-between px-5 sm:px-6">
         <Link
           to="/"
-          className="inline-flex items-baseline text-2xl font-black tracking-[0.12em] text-[#202622] transition hover:text-[#176448] sm:text-3xl"
+          aria-label="打鍵部（だけんぶ）"
+          className="inline-flex flex-col items-center leading-none text-[#202622] transition hover:text-[#176448]"
         >
-          <ruby className="leading-none">
+          <span className="mb-0.5 pl-[0.3em] text-[10px] font-bold tracking-[0.32em] text-[#58605A] sm:text-[11px]">
+            だけんぶ
+          </span>
+          <span className="pl-[0.12em] text-2xl font-black tracking-[0.12em] sm:text-3xl">
             打鍵部
-            <rp>（</rp>
-            <rt className="pb-1 text-[10px] font-bold tracking-[0.3em] text-[#58605A] sm:text-[11px]">
-              だけんぶ
-            </rt>
-            <rp>）</rp>
-          </ruby>
+          </span>
         </Link>
 
         <nav className="flex items-center gap-5 text-sm">

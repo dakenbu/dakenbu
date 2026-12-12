@@ -174,7 +174,7 @@ export function ScoreResult({
               to="/login?mode=register"
               className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
             >
-              研究室のルームを作る →
+              ルームを作る →
             </Link>
           )
         )}

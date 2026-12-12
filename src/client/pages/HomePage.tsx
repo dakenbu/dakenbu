@@ -81,10 +81,10 @@ export function HomePage({ user }: HomePageProps) {
       {!isPlaying && (
         <div className="text-center">
           <h1 className="text-2xl font-bold text-[#202622] sm:text-3xl">
-            研究室で毎週タイピングの番付をつける
+            チームでタイピングの週間番付をつける
           </h1>
           <p className="mt-2.5 text-sm text-[#58605A] sm:text-base">
-            そのまま試せます。ルームを作るとメンバーの記録が Slack・Discord に届きます。
+            研究室や開発チームですぐ試せます。ルームを作るとメンバーの記録が Slack・Discord に届きます。
           </p>
         </div>
       )}
@@ -230,7 +230,7 @@ export function HomePage({ user }: HomePageProps) {
               to={user ? "/dashboard" : "/login?mode=register"}
               className="btn-keycap px-6 py-3 text-sm font-bold"
             >
-              {user ? "管理画面を開く →" : "研究室のルームを作る →"}
+              {user ? "管理画面を開く →" : "ルームを作る →"}
             </Link>
           </footer>
         </>
