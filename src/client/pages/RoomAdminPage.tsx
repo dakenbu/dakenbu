@@ -613,6 +613,38 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   ))}
                 </div>
               </div>
+
+              {/* Practical Tips for Custom Word Packs */}
+              <div className="border border-[#D6D3C7] bg-[#FCFBF7] p-5">
+                <h3 className="border-l-4 border-[#176448] pl-3 text-sm font-bold text-[#202622]">
+                  カスタム問題集の作り方メモ
+                </h3>
+                <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[#58605A]">
+                  <li>
+                    <strong className="text-[#202622]">ローマ字の表記揺れは自動対応：</strong>
+                    読み欄はひらがなを入れるだけで、
+                    <code className="text-[#202622]">shi / si</code>・
+                    <code className="text-[#202622]">tsu / tu</code>・
+                    <code className="text-[#202622]">n / nn</code>・促音（
+                    <code className="text-[#202622]">っ</code>
+                    ）・拗音の分解打ちまで自動で受け付けます。
+                  </li>
+                  <li>
+                    <strong className="text-[#202622]">英数字混在もそのまま登録可能：</strong>
+                    <code className="text-[#202622]">apiれんけい</code> や{" "}
+                    <code className="text-[#202622]">gitぶらんち</code>{" "}
+                    のように半角英数字を混ぜると、英数字は直接入力・かなはローマ字入力で判定されます（カタカナ・全角英数・空白は保存時に自動正規化）。
+                  </li>
+                  <li>
+                    <strong className="text-[#202622]">AI出力をコピペで一括取込：</strong>
+                    作成画面の「CSV / AI出力から一括取込」に専用プロンプトを用意しています。ChatGPT や Gemini の出力をそのまま貼って専門用語集を作れます。
+                  </li>
+                  <li>
+                    <strong className="text-[#202622]">解説メモはプレイ後に表示：</strong>
+                    任意の「メモ・解説」を入れておくと、打鍵中の集中を妨げず、終了後の記録票に「今回打った用語メモ」として表示されます。
+                  </li>
+                </ul>
+              </div>
             </>
           )}
         </div>
