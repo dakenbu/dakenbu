@@ -12,15 +12,6 @@ export async function ensurePresetPacksSeeded(db: DrizzleD1Database<typeof schem
   const now = Date.now();
 
   for (const preset of PRESET_PACKS) {
-    const existingWords = await db
-      .select({ id: schema.words.id })
-      .from(schema.words)
-      .where(eq(schema.words.packId, preset.id));
-
-    if (existingWords.length >= preset.words.length) {
-      continue;
-    }
-
     await db
       .insert(schema.wordPacks)
       .values({
@@ -32,7 +23,22 @@ export async function ensurePresetPacksSeeded(db: DrizzleD1Database<typeof schem
         isActive: 1,
         createdAt: now,
       })
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: schema.wordPacks.id,
+        set: {
+          title: preset.title,
+          description: preset.description,
+        },
+      });
+
+    const existingWords = await db
+      .select({ id: schema.words.id })
+      .from(schema.words)
+      .where(eq(schema.words.packId, preset.id));
+
+    if (existingWords.length >= preset.words.length) {
+      continue;
+    }
 
     const existingWordIds = new Set(existingWords.map((w) => w.id));
     const missingRows = preset.words

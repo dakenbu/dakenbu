@@ -12,8 +12,8 @@ export interface PresetPackDefinition {
 export const PRESET_PACKS: PresetPackDefinition[] = [
   {
     id: "preset-ja-daily",
-    title: "日本語・定番ウォーミングアップ",
-    description: "日常・大学生活・チーム連絡でよく使う日本語フレーズ100選。",
+    title: "日常",
+    description: "大学生活・チーム連絡でよく使う日本語フレーズ100選。",
     words: [
       // Existing 24 (preserved order for stable IDs)
       { display: "おはようございます", reading: "おはようございます" },
@@ -122,8 +122,8 @@ export const PRESET_PACKS: PresetPackDefinition[] = [
   },
   {
     id: "preset-ja-academic",
-    title: "論文・レポート頻出表現",
-    description: "卒業論文・学会発表・レポート執筆で毎日打つアカデミック日本語100選。",
+    title: "論文・レポート",
+    description: "卒業論文・学会発表・レポート執筆で毎日打つ表現100選。",
     words: [
       // Existing 22 (preserved order)
       { display: "本研究の目的は", reading: "ほんけんきゅうのもくてきは", hint: "序論の定番書き出し" },
@@ -232,8 +232,8 @@ export const PRESET_PACKS: PresetPackDefinition[] = [
   },
   {
     id: "preset-ja-it-ai",
-    title: "IT・AI・情報科学基礎用語",
-    description: "英数字混在のモダンな技術・AI・計算機科学ワード100選。",
+    title: "情報科学・AI",
+    description: "英数字混在の技術・AI・計算機科学ワード100選。",
     words: [
       // Existing 22 (preserved order)
       { display: "勾配降下法", reading: "こうばいこうかほう", hint: "損失関数を最小化する最適化手法" },

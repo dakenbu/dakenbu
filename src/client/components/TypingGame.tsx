@@ -356,6 +356,9 @@ export function TypingGame({
           <p className="text-[11px] text-[#7E857F]">
             半角英数（直接入力）で打ってください
           </p>
+          <p className="text-[11px] font-medium text-[#58605A] sm:hidden">
+            ※ タイピング練習はPC（物理キーボード）からお試しください
+          </p>
         </div>
       </div>
     );

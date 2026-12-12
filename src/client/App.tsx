@@ -27,6 +27,24 @@ export function App() {
       .finally(() => setAuthLoaded(true));
   }, []);
 
+  useEffect(() => {
+    if (path === "/" || path === "" || path === "/demo") {
+      document.title = "打鍵部 — チームでタイピングの週間番付をつける";
+    } else if (path === "/login") {
+      document.title = "ログイン・新規登録 | 打鍵部";
+    } else if (path === "/dashboard") {
+      document.title = "管理画面 | 打鍵部";
+    } else if (/^\/dashboard\/rooms\/[^/]+$/.test(path)) {
+      document.title = "ルーム設定 | 打鍵部";
+    } else if (/^\/r\/[^/]+\/ranking$/.test(path)) {
+      document.title = "週間番付表 | 打鍵部";
+    } else if (/^\/r\/[^/]+$/.test(path)) {
+      document.title = "ルームプレイ | 打鍵部";
+    } else {
+      document.title = "ページが見つかりません | 打鍵部";
+    }
+  }, [path]);
+
   const renderPage = () => {
     if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
