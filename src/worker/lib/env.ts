@@ -12,12 +12,28 @@ export interface AppBindings extends Env {
 const DEV_FALLBACK_SESSION_SECRET = "dakenbu-local-dev-session-secret-not-for-prod";
 const DEV_FALLBACK_WEBHOOK_KEY = "dakenbu-local-dev-webhook-key-not-for-prod";
 
+function isLocalDev(env: AppBindings): boolean {
+  return !env.APP_URL || env.APP_URL.startsWith("http://localhost") || env.APP_URL.startsWith("http://127.0.0.1");
+}
+
 export function getSessionSecret(env: AppBindings): string {
-  return env.SESSION_SECRET || DEV_FALLBACK_SESSION_SECRET;
+  if (env.SESSION_SECRET && env.SESSION_SECRET.length >= 16) {
+    return env.SESSION_SECRET;
+  }
+  if (isLocalDev(env)) {
+    return DEV_FALLBACK_SESSION_SECRET;
+  }
+  throw new Error("SESSION_SECRET must be configured in production");
 }
 
 export function getWebhookEncryptionKey(env: AppBindings): string {
-  return env.WEBHOOK_ENCRYPTION_KEY || DEV_FALLBACK_WEBHOOK_KEY;
+  if (env.WEBHOOK_ENCRYPTION_KEY && env.WEBHOOK_ENCRYPTION_KEY.length >= 16) {
+    return env.WEBHOOK_ENCRYPTION_KEY;
+  }
+  if (isLocalDev(env)) {
+    return DEV_FALLBACK_WEBHOOK_KEY;
+  }
+  throw new Error("WEBHOOK_ENCRYPTION_KEY must be configured in production");
 }
 
 export function getAppUrl(env: AppBindings, requestUrl?: string): string {

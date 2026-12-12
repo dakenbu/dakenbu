@@ -58,16 +58,17 @@ export function PrivacyPage() {
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">5. データの削除・お問い合わせ</h2>
           <p className="mt-2.5 text-[#58605A]">
-            管理者は管理画面からいつでもルーム・Webhook URL・アカウントを削除できます。本ポリシーに関するお問い合わせやデータ削除のご要望は、
+            管理者は管理画面からいつでもルーム・Webhook URL・アカウントをご自身で削除できます。
+            機能に関する一般的な不具合報告やご要望は
             <a
               href="https://github.com/dakenbu/dakenbu/issues"
               target="_blank"
               rel="noreferrer"
-              className="font-bold text-[#176448] underline underline-offset-2"
+              className="mx-1 font-bold text-[#176448] underline underline-offset-2"
             >
-              GitHub リポジトリの Issues
+              GitHub Issues
             </a>
-            よりご連絡ください。
+            にて受け付けています（※公開ページのため、メールアドレス・Webhook URL・個人情報などは記載しないでください）。
           </p>
         </section>
       </div>
