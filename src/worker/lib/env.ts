@@ -3,6 +3,10 @@ export interface AppBindings extends Env {
   WEBHOOK_ENCRYPTION_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  SLACK_CLIENT_ID?: string;
+  SLACK_CLIENT_SECRET?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
 }
 
 const DEV_FALLBACK_SESSION_SECRET = "dakenbu-local-dev-session-secret-not-for-prod";

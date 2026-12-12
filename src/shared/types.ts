@@ -56,10 +56,17 @@ export interface RoomSummary {
   webhookProvider: WebhookProvider | null;
   webhookEnabled: boolean;
   webhookUrlHint: string | null;
+  webhookChannelLabel: string | null;
+  webhookWorkspaceName: string | null;
   notifyConfig: NotifyConfig;
   memberCount: number;
   totalPlays: number;
   createdAt: number;
+}
+
+export interface IntegrationAvailability {
+  slack: boolean;
+  discord: boolean;
 }
 
 export interface RoomPublicInfo {

@@ -1,5 +1,6 @@
 import type {
   AuthUser,
+  IntegrationAvailability,
   NotifyConfig,
   RoomMemberInfo,
   RoomPublicInfo,
@@ -67,7 +68,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getRoomDetail: (roomId: string) =>
-    request<{ room: RoomSummary; packs: WordPackDetail[] }>(`/api/rooms/${roomId}`),
+    request<{
+      room: RoomSummary;
+      packs: WordPackDetail[];
+      integrations: IntegrationAvailability;
+    }>(`/api/rooms/${roomId}`),
   updateRoom: (
     roomId: string,
     payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },

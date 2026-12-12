@@ -1,8 +1,19 @@
 # Local development secrets (copy to .dev.vars and customize)
-# Generate random 32-byte base64 or hex strings for production via `wrangler secret put`
+# Generate random 32-byte strings for production via `wrangler secret put`
 SESSION_SECRET="dev-session-secret-change-in-production-32bytes"
 WEBHOOK_ENCRYPTION_KEY="dev-webhook-encryption-key-32byte"
 
 # Optional: Google OAuth 2.0 credentials for Google Sign-In
+# Redirect URI: <APP_URL>/api/auth/google/callback
 # GOOGLE_CLIENT_ID=""
 # GOOGLE_CLIENT_SECRET=""
+
+# Optional: Slack App OAuth (scope: incoming-webhook) for "Add to Slack" button
+# Redirect URI: <APP_URL>/api/integrations/slack/callback
+# SLACK_CLIENT_ID=""
+# SLACK_CLIENT_SECRET=""
+
+# Optional: Discord App OAuth (scope: webhook.incoming) for "Add to Discord" button
+# Redirect URI: <APP_URL>/api/integrations/discord/callback
+# DISCORD_CLIENT_ID=""
+# DISCORD_CLIENT_SECRET=""

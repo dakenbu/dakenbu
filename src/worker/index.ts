@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { runWeeklyDigestCron } from "./lib/digest";
 import type { AppBindings } from "./lib/env";
 import { authRoutes } from "./routes/auth";
+import { integrationRoutes } from "./routes/integrations";
 import { playRoutes } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
 
@@ -25,6 +26,7 @@ app.get("/api/health", (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api/integrations", integrationRoutes);
 app.route("/api/rooms", roomRoutes);
 app.route("/api", playRoutes);
 

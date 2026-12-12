@@ -1,5 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type { NotifyConfig, RoomSummary, WordPackDetail } from "../../shared/types";
+import type {
+  IntegrationAvailability,
+  NotifyConfig,
+  RoomSummary,
+  WordPackDetail,
+} from "../../shared/types";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
@@ -24,6 +29,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const [room, setRoom] = useState<RoomSummary | null>(null);
   const [packs, setPacks] = useState<WordPackDetail[]>([]);
+  const [integrations, setIntegrations] = useState<IntegrationAvailability>({
+    slack: false,
+    discord: false,
+  });
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -62,6 +71,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       const res = await api.getRoomDetail(roomId);
       setRoom(res.room);
       setPacks(res.packs);
+      setIntegrations(res.integrations);
       setRoomName(res.room.name);
       setWebhookEnabled(res.room.webhookEnabled || !res.room.webhookUrlHint);
       setNotifyConfig(res.room.notifyConfig);
@@ -75,6 +85,26 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  // Surface OAuth callback status messages cleanly
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const connected = params.get("connected");
+    const intErr = params.get("integration_error");
+    if (connected === "slack") {
+      showMessage("ok", "Slack との連携が完了しました。「テスト送信」で動作確認できます。");
+    } else if (connected === "discord") {
+      showMessage("ok", "Discord との連携が完了しました。「テスト送信」で動作確認できます。");
+    } else if (intErr) {
+      const map: Record<string, string> = {
+        cancelled: "連携がキャンセルされました。",
+        slack_unconfigured: "Slack App の認証情報が未設定です。",
+        discord_unconfigured: "Discord App の認証情報が未設定です。",
+        invalid_state: "認証セッションの有効期限が切れました。もう一度お試しください。",
+      };
+      showMessage("err", map[intErr] ?? "連携処理に失敗しました。もう一度お試しください。");
+    }
+  }, [search]);
 
   const copyInviteUrl = async () => {
     if (!room) return;
@@ -654,18 +684,28 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {tab === "webhook" && (
         <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
           <div className="border-b border-[#D6D3C7] pb-6">
-            <h2 className="text-base font-bold text-[#202622]">Slack / Discord Webhook URL</h2>
-            <p className="mt-1 text-xs text-[#58605A]">
-              URLはサーバー側で AES-256-GCM 暗号化して保存し、Slack / Discord の公式エンドポイントのみ許可します。
+            <h2 className="text-base font-bold text-[#202622]">Slack / Discord 連携</h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#58605A]">
+              通知先のチャンネルを選ぶだけで連携できます（メッセージ閲覧権限は一切要求しません）。
+              URLはサーバー側で AES-256-GCM 暗号化して保存します。
             </p>
 
+            {/* Connected status banner */}
             {room.webhookUrlHint && (
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-[#176448] bg-[#E7F0EC] px-4 py-3 text-xs">
                 <div>
                   <strong className="text-[#114D37]">
-                    登録済み（{room.webhookProvider?.toUpperCase()}）
+                    連携済み（{room.webhookProvider?.toUpperCase()}）
                   </strong>{" "}
-                  <code className="text-[#202622]">{room.webhookUrlHint}</code>
+                  {room.webhookWorkspaceName || room.webhookChannelLabel ? (
+                    <span className="font-bold text-[#202622]">
+                      {[room.webhookWorkspaceName, room.webhookChannelLabel]
+                        .filter(Boolean)
+                        .join(" / ")}
+                    </span>
+                  ) : (
+                    <code className="text-[#202622]">{room.webhookUrlHint}</code>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -689,24 +729,78 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     onClick={() => void handleRemoveWebhook()}
                     className="px-2 py-1 text-[#B83B2A] hover:underline cursor-pointer"
                   >
-                    削除
+                    解除
                   </button>
                 </div>
               </div>
             )}
 
-            <div className="mt-4">
-              <label className="mb-1 block text-xs font-bold text-[#202622]">
-                {room.webhookUrlHint ? "URLを変更する場合のみ入力" : "Webhook URL"}
-              </label>
-              <input
-                type="url"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder="https://hooks.slack.com/services/... または https://discord.com/api/webhooks/..."
-                className="w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
-              />
+            {/* 1-Click Slack / Discord App OAuth buttons */}
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              {integrations.slack ? (
+                <a
+                  href={`/api/integrations/slack/connect?roomId=${encodeURIComponent(room.id)}`}
+                  className="btn-keycap px-5 py-2.5 text-sm font-bold"
+                >
+                  {room.webhookProvider === "slack" ? "Slack 連携先を変更" : "Slack に追加"}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title="SLACK_CLIENT_ID / SLACK_CLIENT_SECRET を設定すると有効になります"
+                  className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+                >
+                  Slack に追加（環境変数未設定）
+                </button>
+              )}
+
+              {integrations.discord ? (
+                <a
+                  href={`/api/integrations/discord/connect?roomId=${encodeURIComponent(room.id)}`}
+                  className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+                >
+                  {room.webhookProvider === "discord" ? "Discord 連携先を変更" : "Discord に追加"}
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title="DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET を設定すると有効になります"
+                  className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+                >
+                  Discord に追加（環境変数未設定）
+                </button>
+              )}
             </div>
+
+            {(!integrations.slack || !integrations.discord) && (
+              <p className="mt-2 text-[11px] text-[#7E857F]">
+                ※ ワンクリック追加を有効にするには、サーバー環境変数に Slack / Discord App の Client ID・Secret を設定してください（手動 Webhook URL は下の欄からすぐ使えます）。
+              </p>
+            )}
+
+            {/* Manual Webhook URL fallback */}
+            <details
+              open={!integrations.slack && !integrations.discord}
+              className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-4 py-3"
+            >
+              <summary className="text-xs font-bold text-[#58605A] cursor-pointer hover:text-[#202622]">
+                Webhook URL を手動で入力する（上級者向け・ローカル検証用）
+              </summary>
+              <div className="mt-3">
+                <label className="mb-1 block text-xs font-bold text-[#202622]">
+                  {room.webhookUrlHint ? "URLを変更する場合のみ入力" : "Webhook URL"}
+                </label>
+                <input
+                  type="url"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://hooks.slack.com/services/... または https://discord.com/api/webhooks/..."
+                  className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+                />
+              </div>
+            </details>
 
             <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
               <button

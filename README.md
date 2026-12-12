@@ -56,6 +56,14 @@ npx wrangler secret put WEBHOOK_ENCRYPTION_KEY
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 
+# （任意）「Slack に追加」「Discord に追加」ワンクリック連携を有効にする場合
+# Slack Redirect URL:   https://<your-domain>/api/integrations/slack/callback   (scope: incoming-webhook)
+# Discord Redirect URL: https://<your-domain>/api/integrations/discord/callback (scope: webhook.incoming)
+npx wrangler secret put SLACK_CLIENT_ID
+npx wrangler secret put SLACK_CLIENT_SECRET
+npx wrangler secret put DISCORD_CLIENT_ID
+npx wrangler secret put DISCORD_CLIENT_SECRET
+
 # 5. wrangler.jsonc の vars.APP_URL を本番ドメインへ変更しデプロイ
 npm run deploy
 ```

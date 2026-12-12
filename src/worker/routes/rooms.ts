@@ -96,6 +96,8 @@ roomRoutes.get("/", async (c) => {
         wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
       webhookEnabled: Boolean(wh?.enabled),
       webhookUrlHint: wh?.urlHint ?? null,
+      webhookChannelLabel: wh?.channelLabel ?? null,
+      webhookWorkspaceName: wh?.workspaceName ?? null,
       notifyConfig: parseNotifyConfig(r.notifyConfigJson),
       memberCount: members.length,
       totalPlays: scoreRows.length,
@@ -155,6 +157,8 @@ roomRoutes.post("/", async (c) => {
     webhookProvider: null,
     webhookEnabled: false,
     webhookUrlHint: null,
+    webhookChannelLabel: null,
+    webhookWorkspaceName: null,
     notifyConfig: { ...DEFAULT_NOTIFY_CONFIG },
     memberCount: 0,
     totalPlays: 0,
@@ -230,13 +234,20 @@ roomRoutes.get("/:roomId", async (c) => {
     webhookProvider: wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
     webhookEnabled: Boolean(wh?.enabled),
     webhookUrlHint: wh?.urlHint ?? null,
+    webhookChannelLabel: wh?.channelLabel ?? null,
+    webhookWorkspaceName: wh?.workspaceName ?? null,
     notifyConfig: parseNotifyConfig(room.notifyConfigJson),
     memberCount: members.length,
     totalPlays: scoreRows.length,
     createdAt: room.createdAt,
   };
 
-  return c.json({ room: summary, packs });
+  const integrations = {
+    slack: Boolean(c.env.SLACK_CLIENT_ID && c.env.SLACK_CLIENT_SECRET),
+    discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
+  };
+
+  return c.json({ room: summary, packs, integrations });
 });
 
 roomRoutes.patch("/:roomId", async (c) => {
@@ -334,6 +345,8 @@ roomRoutes.put("/:roomId/webhook", async (c) => {
           provider: check.provider,
           encryptedUrl,
           urlHint: check.urlHint,
+          channelLabel: null,
+          workspaceName: null,
           enabled,
           updatedAt: now,
         })
@@ -345,6 +358,8 @@ roomRoutes.put("/:roomId/webhook", async (c) => {
         provider: check.provider,
         encryptedUrl,
         urlHint: check.urlHint,
+        channelLabel: null,
+        workspaceName: null,
         enabled,
         createdAt: now,
         updatedAt: now,

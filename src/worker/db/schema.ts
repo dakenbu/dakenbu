@@ -31,6 +31,8 @@ export const roomWebhooks = sqliteTable("room_webhooks", {
   provider: text("provider").notNull(), // "slack" | "discord"
   encryptedUrl: text("encrypted_url").notNull(),
   urlHint: text("url_hint").notNull(),
+  channelLabel: text("channel_label"),
+  workspaceName: text("workspace_name"),
   enabled: integer("enabled").notNull().default(1),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
