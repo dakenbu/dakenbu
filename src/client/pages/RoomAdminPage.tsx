@@ -2,7 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { NotifyConfig, RoomSummary, WordPackDetail } from "../../shared/types";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
 import { ApiError, api } from "../lib/api";
-import { Link, navigate } from "../lib/router";
+import { Link, navigate, useLocation } from "../lib/router";
 
 interface RoomAdminPageProps {
   roomId: string;
@@ -15,10 +15,16 @@ interface WordDraft {
 }
 
 export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
+  const { search } = useLocation();
+  const initialTab = (() => {
+    const q = new URLSearchParams(search).get("tab");
+    return q === "webhook" || q === "settings" ? q : "packs";
+  })();
+
   const [room, setRoom] = useState<RoomSummary | null>(null);
   const [packs, setPacks] = useState<WordPackDetail[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"packs" | "webhook" | "settings">("packs");
+  const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [webhookUrl, setWebhookUrl] = useState("");

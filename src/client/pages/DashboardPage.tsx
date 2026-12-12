@@ -1,13 +1,16 @@
 import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser, RoomSummary } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
-import { Link, navigate } from "../lib/router";
+import { Link, navigate, useLocation } from "../lib/router";
 
 interface DashboardPageProps {
   user: AuthUser;
 }
 
 export function DashboardPage({ user }: DashboardPageProps) {
+  const { search } = useLocation();
+  const wantsWebhook = new URLSearchParams(search).get("next") === "webhook";
+
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
@@ -22,6 +25,13 @@ export function DashboardPage({ user }: DashboardPageProps) {
     try {
       const res = await api.listRooms();
       setRooms(res.rooms);
+      if (wantsWebhook) {
+        if (res.rooms[0]) {
+          navigate(`/dashboard/rooms/${res.rooms[0].id}?tab=webhook`);
+          return;
+        }
+        setShowCreate(true);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
     } finally {
@@ -31,7 +41,7 @@ export function DashboardPage({ user }: DashboardPageProps) {
 
   useEffect(() => {
     void loadRooms();
-  }, []);
+  }, [wantsWebhook]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();

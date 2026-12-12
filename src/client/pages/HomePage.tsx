@@ -104,9 +104,15 @@ export function HomePage({ user }: HomePageProps) {
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
-            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
-              <span className="font-mono text-sm font-bold text-[#176448]">02</span>
-              <span>Slack・Discordで共有</span>
+            <li className="w-full sm:w-auto">
+              <Link
+                to={user ? "/dashboard?next=webhook" : "/login?mode=register"}
+                className="btn-keycap-light w-full px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base"
+              >
+                <span className="font-mono text-sm font-bold text-[#176448]">02</span>
+                <span>Slack・Discordで共有</span>
+                <span className="text-xs text-[#176448]">→</span>
+              </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
             <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
