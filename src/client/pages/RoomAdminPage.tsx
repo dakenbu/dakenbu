@@ -345,11 +345,11 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         </div>
       )}
 
-      {/* High-contrast folder-style section tabs */}
+      {/* High-contrast segmented section tabs */}
       <div
         role="tablist"
         aria-label="ルーム設定メニュー"
-        className="mt-7 flex flex-wrap gap-2 border-b-2 border-[#202622]"
+        className="mt-7 grid grid-cols-1 gap-1.5 rounded-[5px] border border-[#B8B4A4] bg-[#EFECE2] p-1.5 sm:grid-cols-3"
       >
         {(
           [
@@ -369,10 +369,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               role="tab"
               aria-selected={active}
               onClick={() => setTab(item.id)}
-              className={`-mb-[2px] rounded-t-[4px] border-x border-t px-4 py-2.5 text-sm font-bold transition sm:px-5 sm:text-base cursor-pointer ${
+              className={`rounded-[3px] px-4 py-2.5 text-center text-sm font-bold transition cursor-pointer ${
                 active
-                  ? "border-[#176448] bg-[#176448] text-[#F7F6F0]"
-                  : "border-[#B8B4A4] bg-[#FCFBF7] text-[#202622] hover:bg-[#EFECE2]"
+                  ? "bg-[#176448] text-[#F7F6F0]"
+                  : "text-[#202622] hover:bg-[#FCFBF7]"
               }`}
             >
               {item.label}
