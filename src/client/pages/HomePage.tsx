@@ -118,9 +118,10 @@ export function HomePage({ user }: HomePageProps) {
       )}
 
       {/* Section 2: 試してみる — TypingGame stays mounted in the exact same tree position */}
-      <section className={isPlaying ? "" : "border-t border-[#D6D3C7] pt-10"}>
+      <section className={isPlaying ? "" : "pt-2"}>
         {!isPlaying && (
           <>
+            <div aria-hidden="true" className="wavy-divider mb-10" />
             <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
               試してみる
             </h2>
@@ -184,7 +185,8 @@ export function HomePage({ user }: HomePageProps) {
       {/* Section 3: 説明 */}
       {!isPlaying && (
         <>
-          <section className="mt-10 border-t border-[#D6D3C7] pt-10">
+          <section className="mt-10 pt-2">
+            <div aria-hidden="true" className="wavy-divider mb-10" />
             <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
               説明
             </h2>
