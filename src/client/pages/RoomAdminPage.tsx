@@ -345,8 +345,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         </div>
       )}
 
-      {/* Underline tabs */}
-      <div className="mt-6 flex gap-6 border-b border-[#D6D3C7] text-sm">
+      {/* High-contrast folder-style section tabs */}
+      <div
+        role="tablist"
+        aria-label="ルーム設定メニュー"
+        className="mt-7 flex flex-wrap gap-2 border-b-2 border-[#202622]"
+      >
         {(
           [
             {
@@ -356,20 +360,25 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             { id: "webhook", label: "Slack / Discord 通知" },
             { id: "settings", label: "基本設定" },
           ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
-              tab === item.id
-                ? "border-[#176448] font-bold text-[#202622]"
-                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+        ).map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(item.id)}
+              className={`-mb-[2px] rounded-t-[4px] border-x border-t px-4 py-2.5 text-sm font-bold transition sm:px-5 sm:text-base cursor-pointer ${
+                active
+                  ? "border-[#176448] bg-[#176448] text-[#F7F6F0]"
+                  : "border-[#B8B4A4] bg-[#FCFBF7] text-[#202622] hover:bg-[#EFECE2]"
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: PACKS */}
