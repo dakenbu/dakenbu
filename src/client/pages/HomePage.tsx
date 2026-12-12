@@ -91,7 +91,7 @@ export function HomePage({ user }: HomePageProps) {
           {/* Simple pure-CSS 3-step workflow diagram */}
           <ol
             aria-label="打鍵部の使い方"
-            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:justify-start sm:gap-3"
+            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:justify-center sm:gap-3"
           >
             <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
               <span className="font-mono text-sm font-bold text-[#176448]">01</span>
@@ -108,6 +108,12 @@ export function HomePage({ user }: HomePageProps) {
               <span>週間番付を通知</span>
             </li>
           </ol>
+
+          <ul className="mt-6 space-y-1.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
+            <li>・ルームの招待URLを貼るだけで、メンバーは登録なしですぐに参加できます。</li>
+            <li>・標準の論文・IT問題に加え、チーム独自の専門用語リストを出題できます。</li>
+            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord に届きます。</li>
+          </ul>
         </section>
       )}
 
