@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import type { AuthUser, RoomSummary } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 
 interface DashboardPageProps {
@@ -36,6 +37,9 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           return;
         }
         setShowCreate(true);
+      } else if (res.rooms.length === 0) {
+        // Automatically open room creation form for newly registered admins
+        setShowCreate(true);
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
@@ -70,9 +74,13 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const copyInviteUrl = async (room: RoomSummary) => {
     const url = `${window.location.origin}/r/${room.slug}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedId(room.id);
-    window.setTimeout(() => setCopiedId(null), 2000);
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      setCopiedId(room.id);
+      window.setTimeout(() => setCopiedId(null), 2000);
+    } else {
+      setError(`自動コピーできなかったため、こちらのURLを手動でコピーしてください： ${url}`);
+    }
   };
 
   const handleDeleteAccount = async (e: FormEvent) => {

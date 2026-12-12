@@ -14,8 +14,8 @@ export interface CsvImportResult {
   errorCount: number;
 }
 
-// Allowed characters in normalized reading: hiragana, long vowel ー, ASCII alphanumerics, basic punctuation
-const VALID_READING_REGEX = /^[\u3041-\u3096ーa-z0-9\-_.,/:!?+() ]+$/;
+// Allowed characters in normalized reading: hiragana, long vowel ー, ASCII alphanumerics, basic punctuation (no whitespace)
+const VALID_READING_REGEX = /^[\u3041-\u3096ーa-z0-9\-_.,/:!?+()]+$/;
 
 export function generateAiWordListPrompt(topic: string, count = 30): string {
   const safeTopic = topic.trim() || "【ここに研究室のテーマや専門分野を入力】";
@@ -77,7 +77,8 @@ export function parseWordListText(rawText: string): CsvImportResult {
     const rawReading = (parts[1] ?? "").trim();
     const hint = (parts[2] ?? "").trim().slice(0, 80);
 
-    const normalizedReading = normalizeReading(rawReading).toLowerCase();
+    // Normalize katakana/full-width ASCII and strip whitespace so players never hit unexpected spaces
+    const normalizedReading = normalizeReading(rawReading).toLowerCase().replace(/\s+/g, "");
 
     let error: string | null = null;
     if (!display) {

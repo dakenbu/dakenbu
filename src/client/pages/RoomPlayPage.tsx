@@ -138,6 +138,11 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
           nickname: res.member.nickname,
         }),
       );
+      // Refresh room header stats (e.g. memberCount) right after joining
+      void api
+        .getRoomPublic(slug)
+        .then((updated) => setRoom(updated.room))
+        .catch(() => undefined);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "参加に失敗しました");
     } finally {
@@ -179,6 +184,11 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
           missKeyCounts: summary.missKeyCounts,
           completedHints: summary.completedHints,
         });
+        // Immediately refresh room header counts (memberCount & weeklyTotalKeys)
+        void api
+          .getRoomPublic(slug)
+          .then((updated) => setRoom(updated.room))
+          .catch(() => undefined);
       } catch (err) {
         setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
       } finally {

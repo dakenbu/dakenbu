@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { generateAiWordListPrompt, parseWordListText } from "../../shared/csv-import";
+import { copyToClipboard } from "../lib/clipboard";
 
 export interface ImportedWord {
   display: string;
@@ -27,9 +28,11 @@ export function AiImportModal({ onClose, onImport }: AiImportModalProps) {
   const parsed = useMemo(() => parseWordListText(rawText), [rawText]);
 
   const handleCopyPrompt = async () => {
-    await navigator.clipboard.writeText(prompt);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    const ok = await copyToClipboard(prompt);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const handleConfirm = () => {

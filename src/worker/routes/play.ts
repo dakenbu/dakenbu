@@ -509,10 +509,19 @@ playRoutes.post("/r/:slug/scores", async (c) => {
       ? metrics.score - previousPersonalBest
       : null;
 
-  const isNewWeeklyLeader =
+  const isDethroningLeader =
     metrics.score > 0 &&
-    (!previousLeader ||
-      (metrics.score > previousLeader.score && previousLeader.memberId !== member.id));
+    previousLeader !== null &&
+    metrics.score > previousLeader.score &&
+    previousLeader.memberId !== member.id;
+
+  const isFirstWeeklyLeader = metrics.score > 0 && previousLeader === null;
+  const isNewWeeklyLeader = isDethroningLeader || isFirstWeeklyLeader;
+
+  // Check if an enabled webhook actually exists before setting notifiedReason or dispatching
+  const activeWebhook = await db.query.roomWebhooks.findFirst({
+    where: and(eq(schema.roomWebhooks.roomId, room.id), eq(schema.roomWebhooks.enabled, 1)),
+  });
 
   // Decide notification event (avoid spamming: pick single highest-priority event)
   const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
@@ -520,9 +529,11 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   const roomUrl = `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`;
   let notifiedReason: string | null = null;
 
-  if (metrics.score > 0) {
+  if (metrics.score > 0 && activeWebhook) {
     if (isNewWeeklyLeader && notifyCfg.onNewLeader) {
-      notifiedReason = "王座交代を通知しました！";
+      notifiedReason = isDethroningLeader
+        ? "王座交代を通知しました！"
+        : "今週の1位獲得を通知しました！";
       c.executionCtx.waitUntil(
         dispatchRoomWebhook({
           db,

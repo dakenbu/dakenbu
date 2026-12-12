@@ -27,6 +27,13 @@ API連携,APIレンケイ,外部システムと通信
     });
   });
 
+  it("strips stray spaces from readings automatically", () => {
+    const res = parseWordListText("API連携,API れんけい,空白混入の正規化");
+    expect(res.validCount).toBe(1);
+    expect(res.items[0].reading).toBe("apiれんけい");
+    expect(res.items[0].error).toBeNull();
+  });
+
   it("flags kanji or empty readings as validation errors", () => {
     const md = `
 | 表示 | 読み | 解説 |

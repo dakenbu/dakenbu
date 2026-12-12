@@ -52,6 +52,17 @@ export function App() {
     }
   }, [path]);
 
+  // Perform auth route redirects inside useEffect (never synchronously during render)
+  useEffect(() => {
+    if (!authLoaded) return;
+    const isProtected = path === "/dashboard" || /^\/dashboard\/rooms\/[^/]+$/.test(path);
+    if (isProtected && !user) {
+      navigate("/login");
+    } else if (path === "/login" && user) {
+      navigate("/dashboard");
+    }
+  }, [authLoaded, path, user]);
+
   const renderPage = () => {
     if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
@@ -66,32 +77,21 @@ export function App() {
     }
 
     if (path === "/login") {
-      if (authLoaded && user) {
-        navigate("/dashboard");
-        return null;
-      }
+      if (authLoaded && user) return null;
       return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={(u) => setUser(u)} />;
     }
 
     if (path === "/dashboard") {
-      if (!authLoaded) {
+      if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
-      }
-      if (!user) {
-        navigate("/login");
-        return null;
       }
       return <DashboardPage user={user} onAccountDeleted={() => setUser(null)} />;
     }
 
     const adminRoomMatch = path.match(/^\/dashboard\/rooms\/([^/]+)$/);
     if (adminRoomMatch) {
-      if (!authLoaded) {
+      if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
-      }
-      if (!user) {
-        navigate("/login");
-        return null;
       }
       return <RoomAdminPage roomId={adminRoomMatch[1]} />;
     }

@@ -101,14 +101,20 @@ export function TypingGame({
   const loadWordAt = useCallback(
     (idx: number) => {
       if (queueRef.current.length === 0) return;
-      let targetIdx = idx;
-      if (targetIdx >= queueRef.current.length) {
-        queueRef.current = shuffleWords(words);
-        targetIdx = 0;
+
+      // Always keep at least one upcoming word pre-queued so the "次" preview matches 100%
+      if (idx + 1 >= queueRef.current.length && words.length > 0) {
+        const nextBatch = shuffleWords(words);
+        const lastQueued = queueRef.current[queueRef.current.length - 1];
+        if (nextBatch.length > 1 && lastQueued && nextBatch[0].id === lastQueued.id) {
+          [nextBatch[0], nextBatch[1]] = [nextBatch[1], nextBatch[0]];
+        }
+        queueRef.current = [...queueRef.current, ...nextBatch];
       }
-      queueIdxRef.current = targetIdx;
-      const word = queueRef.current[targetIdx];
-      const next = queueRef.current[targetIdx + 1] ?? queueRef.current[0] ?? null;
+
+      queueIdxRef.current = idx;
+      const word = queueRef.current[idx];
+      const next = queueRef.current[idx + 1] ?? null;
 
       currentWordRef.current = word;
       wordCorrectRef.current = 0;

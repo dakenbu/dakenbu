@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import type { NotifyConfig, RoomSummary, WordPackDetail } from "../../shared/types";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
 import { ApiError, api } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 
 interface RoomAdminPageProps {
@@ -77,9 +78,14 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const copyInviteUrl = async () => {
     if (!room) return;
-    await navigator.clipboard.writeText(`${window.location.origin}/r/${room.slug}`);
-    setCopiedUrl(true);
-    window.setTimeout(() => setCopiedUrl(false), 2000);
+    const url = `${window.location.origin}/r/${room.slug}`;
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2000);
+    } else {
+      showMessage("err", `自動コピーできなかったため、URL欄から手動でコピーしてください： ${url}`);
+    }
   };
 
   const handleSaveWebhook = async (e: FormEvent) => {
@@ -293,11 +299,18 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         <div>
           <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-mono text-[#58605A]">{inviteUrl}</span>
+            <input
+              type="text"
+              readOnly
+              aria-label="招待URL"
+              value={inviteUrl}
+              onFocus={(e) => e.currentTarget.select()}
+              className="w-64 border border-[#D6D3C7] bg-[#FCFBF7] px-2 py-0.5 font-mono text-xs text-[#58605A] focus:border-[#176448] focus:outline-none sm:w-80"
+            />
             <button
               type="button"
               onClick={() => void copyInviteUrl()}
-              className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
+              className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2.5 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
             >
               {copiedUrl ? "コピー済み" : "招待URLをコピー"}
             </button>
@@ -336,7 +349,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       <div className="mt-6 flex gap-6 border-b border-[#D6D3C7] text-sm">
         {(
           [
-            { id: "packs", label: `問題集 (${customPacks.length + presetPacks.length})` },
+            {
+              id: "packs",
+              label: `問題集（専用 ${customPacks.length} ／ 標準 ${presetPacks.length}）`,
+            },
             { id: "webhook", label: "Slack / Discord 通知" },
             { id: "settings", label: "基本設定" },
           ] as const
@@ -655,6 +671,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <button
                 type="button"
                 role="switch"
+                aria-label="Webhook 通知を有効にする"
                 aria-checked={webhookEnabled}
                 data-checked={webhookEnabled}
                 onClick={() => setWebhookEnabled((v) => !v)}
@@ -714,6 +731,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   <button
                     type="button"
                     role="switch"
+                    aria-label={item.label}
                     aria-checked={notifyConfig[item.key]}
                     data-checked={notifyConfig[item.key]}
                     onClick={(e) => {
