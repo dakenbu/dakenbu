@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "dakenbu-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "18c7343c-7404-4d95-a27f-02549b0c5038",
       "migrations_dir": "drizzle"
     }
   ],
