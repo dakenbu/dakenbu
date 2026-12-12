@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
 import type { AuthUser } from "../shared/types";
+import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
 import { api } from "./lib/api";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
+import { PrivacyPage } from "./pages/PrivacyPage";
 import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
+import { TermsPage } from "./pages/TermsPage";
 
 export function App() {
   const path = useLocationPath();
@@ -40,6 +43,10 @@ export function App() {
       document.title = "週間番付表 | 打鍵部";
     } else if (/^\/r\/[^/]+$/.test(path)) {
       document.title = "ルームプレイ | 打鍵部";
+    } else if (path === "/terms") {
+      document.title = "利用規約 | 打鍵部";
+    } else if (path === "/privacy") {
+      document.title = "プライバシーポリシー | 打鍵部";
     } else {
       document.title = "ページが見つかりません | 打鍵部";
     }
@@ -48,6 +55,14 @@ export function App() {
   const renderPage = () => {
     if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
+    }
+
+    if (path === "/terms") {
+      return <TermsPage />;
+    }
+
+    if (path === "/privacy") {
+      return <PrivacyPage />;
     }
 
     if (path === "/login") {
@@ -100,9 +115,10 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F7F6F0] text-[#202622]">
+    <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
       <Navbar user={user} onUserChange={setUser} />
-      <main>{renderPage()}</main>
+      <main className="flex-1">{renderPage()}</main>
+      <Footer />
     </div>
   );
 }
