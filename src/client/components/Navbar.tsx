@@ -13,7 +13,9 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
 
   useEffect(() => {
     const onScroll = () => {
-      setScrolled(window.scrollY > 24);
+      const y = window.scrollY;
+      // Hysteresis dead-band (12px..60px = 48px > 28px header delta) prevents sticky-height oscillation
+      setScrolled((prev) => (prev ? y > 12 : y > 60));
     };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
