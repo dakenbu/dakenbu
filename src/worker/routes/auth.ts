@@ -111,6 +111,40 @@ authRoutes.post("/logout", (c) => {
   return c.json({ ok: true });
 });
 
+authRoutes.delete("/account", async (c) => {
+  const authUser = await getAuthenticatedUser(c);
+  if (!authUser) {
+    return c.json({ error: "ログインが必要です" }, 401);
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as { password?: string };
+  const db = drizzle(c.env.DB, { schema });
+  const row = await db.query.users.findFirst({
+    where: eq(schema.users.id, authUser.id),
+  });
+  if (!row) {
+    clearAdminSessionCookie(c);
+    return c.json({ ok: true });
+  }
+
+  if (row.passwordHash) {
+    if (!body.password) {
+      return c.json({ error: "確認のためパスワードを入力してください" }, 400);
+    }
+    const ok = await verifyPassword(body.password, row.passwordHash);
+    if (!ok) {
+      return c.json({ error: "パスワードが正しくありません" }, 401);
+    }
+  }
+
+  // Delete owned rooms explicitly first (safe regardless of SQLite foreign_keys pragma)
+  await db.delete(schema.rooms).where(eq(schema.rooms.ownerId, authUser.id));
+  await db.delete(schema.users).where(eq(schema.users.id, authUser.id));
+  clearAdminSessionCookie(c);
+
+  return c.json({ ok: true });
+});
+
 authRoutes.get("/google", (c) => {
   const clientId = c.env.GOOGLE_CLIENT_ID;
   const clientSecret = c.env.GOOGLE_CLIENT_SECRET;

@@ -50,6 +50,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  deleteAccount: (payload?: { password?: string }) =>
+    request<{ ok: boolean }>("/api/auth/account", {
+      method: "DELETE",
+      body: JSON.stringify(payload ?? {}),
+    }),
 
   // Demo
   getDemoPacks: () => request<{ packs: WordPackDetail[] }>("/api/demo/packs"),

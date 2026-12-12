@@ -48,7 +48,7 @@ export function App() {
         navigate("/login");
         return null;
       }
-      return <DashboardPage user={user} />;
+      return <DashboardPage user={user} onAccountDeleted={() => setUser(null)} />;
     }
 
     const adminRoomMatch = path.match(/^\/dashboard\/rooms\/([^/]+)$/);

@@ -5,9 +5,10 @@ import { Link, navigate, useLocation } from "../lib/router";
 
 interface DashboardPageProps {
   user: AuthUser;
+  onAccountDeleted: () => void;
 }
 
-export function DashboardPage({ user }: DashboardPageProps) {
+export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const { search } = useLocation();
   const wantsWebhook = new URLSearchParams(search).get("next") === "webhook";
 
@@ -19,6 +20,10 @@ export function DashboardPage({ user }: DashboardPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const loadRooms = async () => {
     setLoading(true);
@@ -68,6 +73,24 @@ export function DashboardPage({ user }: DashboardPageProps) {
     await navigator.clipboard.writeText(url);
     setCopiedId(room.id);
     window.setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleDeleteAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!window.confirm("アカウントと管理している全ルーム・スコア履歴を完全に削除します。よろしいですか？")) {
+      return;
+    }
+    setError(null);
+    setDeletingAccount(true);
+    try {
+      await api.deleteAccount({ password: deletePassword || undefined });
+      onAccountDeleted();
+      navigate("/");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "アカウントの削除に失敗しました");
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   return (
@@ -223,6 +246,68 @@ export function DashboardPage({ user }: DashboardPageProps) {
           </div>
         )}
       </div>
+
+      {/* Account Deletion Section */}
+      <section className="mt-14 border-t border-[#D6D3C7] pt-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-[#202622]">アカウント管理</h2>
+            <p className="mt-0.5 text-xs text-[#58605A]">
+              アカウントを削除すると、管理している全ルーム・カスタム問題集・スコア履歴も同時に削除されます。
+            </p>
+          </div>
+          {!showDeleteAccount && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeleteAccount(true);
+                setError(null);
+              }}
+              className="rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-3.5 py-1.5 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] cursor-pointer"
+            >
+              アカウントを削除
+            </button>
+          )}
+        </div>
+
+        {showDeleteAccount && (
+          <form
+            onSubmit={(e) => void handleDeleteAccount(e)}
+            className="mt-4 max-w-md border border-[#B83B2A]/40 bg-[#FBECE9]/60 p-4"
+          >
+            <p className="text-xs font-bold text-[#B83B2A]">
+              この操作は取り消せません。確認のためパスワードを入力してください（Googleログインのみの方は空欄のまま実行できます）。
+            </p>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={deletePassword}
+              onChange={(e) => setDeletePassword(e.target.value)}
+              placeholder="現在のパスワード"
+              className="mt-3 w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#B83B2A] focus:outline-none"
+            />
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={deletingAccount}
+                className="rounded-sm bg-[#B83B2A] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#992f21] disabled:opacity-50 cursor-pointer"
+              >
+                {deletingAccount ? "削除中…" : "完全に削除する"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteAccount(false);
+                  setDeletePassword("");
+                }}
+                className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+              >
+                キャンセル
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
     </div>
   );
 }
