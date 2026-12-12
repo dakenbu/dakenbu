@@ -83,9 +83,27 @@ export function HomePage({ user }: HomePageProps) {
           <h1 className="text-2xl font-bold text-[#202622] sm:text-3xl">
             チームでタイピングの週間番付をつける
           </h1>
-          <p className="mt-2.5 text-sm text-[#58605A] sm:text-base">
-            研究室や開発チームですぐ試せます。ルームを作るとメンバーの記録が Slack・Discord に届きます。
-          </p>
+
+          {/* Simple pure-CSS 3-step workflow diagram */}
+          <ol
+            aria-label="打鍵部の使い方"
+            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-3"
+          >
+            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
+              <span className="font-mono text-sm font-bold text-[#176448]">01</span>
+              <span>ルーム作成</span>
+            </li>
+            <li aria-hidden="true" className="workflow-arrow" />
+            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
+              <span className="font-mono text-sm font-bold text-[#176448]">02</span>
+              <span>Slack・Discordで共有</span>
+            </li>
+            <li aria-hidden="true" className="workflow-arrow" />
+            <li className="inline-flex w-full items-center justify-center gap-2.5 rounded-[5px] border border-[#B8B4A4] bg-[#FCFBF7] px-4 py-3 text-sm font-bold text-[#202622] sm:w-auto sm:px-5 sm:text-base">
+              <span className="font-mono text-sm font-bold text-[#176448]">03</span>
+              <span>週間番付を通知</span>
+            </li>
+          </ol>
         </div>
       )}
 
