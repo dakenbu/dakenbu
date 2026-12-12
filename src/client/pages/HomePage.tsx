@@ -75,60 +75,50 @@ export function HomePage({ user }: HomePageProps) {
     });
   };
 
-  if (isPlaying && selectedPack) {
-    return (
-      <div className="mx-auto max-w-3xl px-5 py-6 sm:px-6">
-        <TypingGame
-          key={`${selectedPack.id}-${runKey}`}
-          packTitle={selectedPack.title}
-          words={selectedPack.words}
-          onPlayingChange={setIsPlaying}
-          onComplete={handleComplete}
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-3xl px-5 py-10 sm:px-6 sm:py-12">
-      {/* Compact headline */}
-      <div className="text-center">
-        <h1 className="text-2xl font-bold text-[#202622] sm:text-3xl">
-          研究室で、毎週タイピングの番付をつける。
-        </h1>
-        <p className="mt-2.5 text-sm text-[#58605A] sm:text-base">
-          そのまま試せます。ルームを作るとメンバーの記録が Slack・Discord に届きます。
-        </p>
-      </div>
-
-      {/* Centered Live Typing Stage */}
-      <div className="mt-9">
-        <div className="flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
-          {packs.map((pack) => {
-            const active = pack.id === selectedPack?.id;
-            const shortLabel = PACK_TAB_LABELS[pack.id] ?? pack.title;
-            return (
-              <button
-                key={pack.id}
-                type="button"
-                onClick={() => {
-                  setSelectedPackId(pack.id);
-                  setLastResult(null);
-                  setRunKey((k) => k + 1);
-                }}
-                className={`-mb-[11px] border-b-2 pb-2.5 transition cursor-pointer ${
-                  active
-                    ? "border-[#176448] font-bold text-[#202622]"
-                    : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
-                }`}
-              >
-                {shortLabel}
-              </button>
-            );
-          })}
+      {/* Compact headline — hidden during active play for focus */}
+      {!isPlaying && (
+        <div className="text-center">
+          <h1 className="text-2xl font-bold text-[#202622] sm:text-3xl">
+            研究室で毎週タイピングの番付をつける
+          </h1>
+          <p className="mt-2.5 text-sm text-[#58605A] sm:text-base">
+            そのまま試せます。ルームを作るとメンバーの記録が Slack・Discord に届きます。
+          </p>
         </div>
+      )}
 
-        <div className="pt-2">
+      {/* Centered Live Typing Stage — stays mounted in the same tree position */}
+      <div className={isPlaying ? "" : "mt-9"}>
+        {!isPlaying && (
+          <div className="flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
+            {packs.map((pack) => {
+              const active = pack.id === selectedPack?.id;
+              const shortLabel = PACK_TAB_LABELS[pack.id] ?? pack.title;
+              return (
+                <button
+                  key={pack.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedPackId(pack.id);
+                    setLastResult(null);
+                    setRunKey((k) => k + 1);
+                  }}
+                  className={`-mb-[11px] border-b-2 pb-2.5 transition cursor-pointer ${
+                    active
+                      ? "border-[#176448] font-bold text-[#202622]"
+                      : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                  }`}
+                >
+                  {shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className={isPlaying ? "" : "pt-2"}>
           {selectedPack &&
             (lastResult ? (
               <div className="py-6">
@@ -157,92 +147,94 @@ export function HomePage({ user }: HomePageProps) {
         </div>
       </div>
 
-      {/* Single-column explanation section 1: Slack / Discord notifications */}
-      <section className="mt-10 border-t border-[#D6D3C7] pt-10">
-        <h2 className="text-lg font-bold text-[#202622] sm:text-xl">
-          記録の更新を Slack・Discord に自動通知
-        </h2>
-        <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
-          ルームを作って招待URLを貼るだけで、学生やチームメンバーはアカウント登録なしですぐに参加できます。
-          1位の入れ替わり、自己ベスト更新、毎週金曜のまとめだけがチャンネルに届きます。
-        </p>
-
-        <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] p-5 text-sm leading-relaxed">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[#202622]">打鍵部</span>
-            <span className="border border-[#D6D3C7] px-1.5 py-0.5 font-mono text-[11px] text-[#7E857F]">
-              APP
-            </span>
-            <span className="font-mono text-xs text-[#7E857F]">16:42</span>
-          </div>
-          <div className="mt-2.5 border-l-[3px] border-[#176448] pl-3.5">
-            <div className="font-bold text-[#202622]">王座交代【論文・レポート】</div>
-            <p className="mt-1 text-[#58605A]">
-              <strong className="text-[#202622]">田中（M1）</strong>{" "}
-              さんが佐藤さんを抜いて今週の1位になりました。
+      {/* Single-column explanations & footer — hidden during active play */}
+      {!isPlaying && (
+        <>
+          <section className="mt-10 border-t border-[#D6D3C7] pt-10">
+            <h2 className="text-lg font-bold text-[#202622] sm:text-xl">
+              記録の更新を Slack・Discord に自動通知
+            </h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
+              ルームを作って招待URLを貼るだけで、学生やチームメンバーはアカウント登録なしですぐに参加できます。
+              1位の入れ替わり、自己ベスト更新、毎週金曜のまとめだけがチャンネルに届きます。
             </p>
-            <div className="mt-1.5 font-mono text-xs text-[#58605A]">
-              2,840 pt · 5.82 打/秒 · 正確率 97.6%
+
+            <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] p-5 text-sm leading-relaxed">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-[#202622]">打鍵部</span>
+                <span className="border border-[#D6D3C7] px-1.5 py-0.5 font-mono text-[11px] text-[#7E857F]">
+                  APP
+                </span>
+                <span className="font-mono text-xs text-[#7E857F]">16:42</span>
+              </div>
+              <div className="mt-2.5 border-l-[3px] border-[#176448] pl-3.5">
+                <div className="font-bold text-[#202622]">王座交代【論文・レポート】</div>
+                <p className="mt-1 text-[#58605A]">
+                  <strong className="text-[#202622]">田中（M1）</strong>{" "}
+                  さんが佐藤さんを抜いて今週の1位になりました。
+                </p>
+                <div className="mt-1.5 font-mono text-xs text-[#58605A]">
+                  2,840 pt · 5.82 打/秒 · 正確率 97.6%
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      </section>
+          </section>
 
-      {/* Single-column explanation section 2: Weekly ranking & custom vocabulary */}
-      <section className="mt-12 border-t border-[#D6D3C7] pt-10">
-        <h2 className="text-lg font-bold text-[#202622] sm:text-xl">
-          毎週リセットの番付表と、専門用語のカスタム出題
-        </h2>
-        <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
-          番付は毎週月曜日にリセットされ、前週からスコアを伸ばした人を表彰する「伸び幅賞」も集計されます。
-          研究室の専門用語リストを CSV や AI の出力から貼り付けて、オリジナルの問題集として出題することもできます。
-        </p>
+          <section className="mt-12 border-t border-[#D6D3C7] pt-10">
+            <h2 className="text-lg font-bold text-[#202622] sm:text-xl">
+              毎週リセットの番付表と、専門用語のカスタム出題
+            </h2>
+            <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
+              番付は毎週月曜日にリセットされ、前週からスコアを伸ばした人を表彰する「伸び幅賞」も集計されます。
+              研究室の専門用語リストを CSV や AI の出力から貼り付けて、オリジナルの問題集として出題することもできます。
+            </p>
 
-        <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-5 py-3">
-          <div className="flex items-baseline justify-between border-b border-[#D6D3C7] pb-2 text-xs text-[#7E857F]">
-            <span>今週の番付（イメージ）</span>
-            <span className="font-mono">論文・レポート</span>
-          </div>
-          <ol className="divide-y divide-[#D6D3C7]">
-            {SAMPLE_BOARD.map((row) => (
-              <li
-                key={row.rank}
-                className="flex items-baseline justify-between py-3 text-sm"
-              >
-                <div className="flex items-baseline gap-3">
-                  <span
-                    className={`font-mono font-bold ${
-                      row.rank === "01" ? "text-[#176448]" : "text-[#7E857F]"
-                    }`}
+            <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-5 py-3">
+              <div className="flex items-baseline justify-between border-b border-[#D6D3C7] pb-2 text-xs text-[#7E857F]">
+                <span>今週の番付（イメージ）</span>
+                <span className="font-mono">論文・レポート</span>
+              </div>
+              <ol className="divide-y divide-[#D6D3C7]">
+                {SAMPLE_BOARD.map((row) => (
+                  <li
+                    key={row.rank}
+                    className="flex items-baseline justify-between py-3 text-sm"
                   >
-                    {row.rank}
-                  </span>
-                  <span className="font-bold text-[#202622]">{row.name}</span>
-                </div>
-                <div className="flex items-baseline gap-4 font-mono">
-                  <span className="text-xs text-[#58605A]">{row.score} pt</span>
-                  <span className="font-bold text-[#202622]">
-                    {row.kps} <span className="text-xs font-normal text-[#7E857F]">打/秒</span>
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </section>
+                    <div className="flex items-baseline gap-3">
+                      <span
+                        className={`font-mono font-bold ${
+                          row.rank === "01" ? "text-[#176448]" : "text-[#7E857F]"
+                        }`}
+                      >
+                        {row.rank}
+                      </span>
+                      <span className="font-bold text-[#202622]">{row.name}</span>
+                    </div>
+                    <div className="flex items-baseline gap-4 font-mono">
+                      <span className="text-xs text-[#58605A]">{row.score} pt</span>
+                      <span className="font-bold text-[#202622]">
+                        {row.kps} <span className="text-xs font-normal text-[#7E857F]">打/秒</span>
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </section>
 
-      {/* Clean bottom CTA & footer */}
-      <footer className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#D6D3C7] pt-8">
-        <div className="text-sm text-[#58605A]">
-          無料プランで2ルーム・カスタム問題集5件まで使えます。
-        </div>
-        <Link
-          to={user ? "/dashboard" : "/login?mode=register"}
-          className="btn-keycap px-6 py-3 text-sm font-bold"
-        >
-          {user ? "管理画面を開く →" : "研究室のルームを作る →"}
-        </Link>
-      </footer>
+          <footer className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#D6D3C7] pt-8">
+            <div className="text-sm text-[#58605A]">
+              無料プランで2ルーム・カスタム問題集5件まで使えます。
+            </div>
+            <Link
+              to={user ? "/dashboard" : "/login?mode=register"}
+              className="btn-keycap px-6 py-3 text-sm font-bold"
+            >
+              {user ? "管理画面を開く →" : "研究室のルームを作る →"}
+            </Link>
+          </footer>
+        </>
+      )}
     </div>
   );
 }

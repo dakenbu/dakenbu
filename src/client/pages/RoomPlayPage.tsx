@@ -273,53 +273,39 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
 
   const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
 
-  // Focus mode while actively typing: hide room header and pack tabs
-  if (isPlaying && selectedPack && packWords.length > 0) {
-    return (
-      <div className="mx-auto max-w-4xl px-5 py-6 sm:px-6">
-        <TypingGame
-          key={`${selectedPack.id}-${runKey}`}
-          packTitle={selectedPack.title}
-          words={packWords}
-          onStartSession={handleStartSession}
-          onPlayingChange={setIsPlaying}
-          onComplete={(s) => void handleComplete(s)}
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-4xl px-5 py-8 sm:px-6">
-      {/* Room header */}
-      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
-          <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-[#58605A]">
-            <span>
-              <strong className="text-[#202622]">{member.nickname}</strong>{" "}
-              <button
-                type="button"
-                onClick={() => setMember(null)}
-                className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
-              >
-                名前変更
-              </button>
-            </span>
-            <span>部員 {room.memberCount} 名</span>
-            <span className="font-mono">
-              今週合計 {room.weeklyTotalKeys.toLocaleString()} 打鍵
-            </span>
+      {/* Room header — hidden during active play for focus */}
+      {!isPlaying && (
+        <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
+          <div>
+            <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-4 text-xs text-[#58605A]">
+              <span>
+                <strong className="text-[#202622]">{member.nickname}</strong>{" "}
+                <button
+                  type="button"
+                  onClick={() => setMember(null)}
+                  className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
+                >
+                  名前変更
+                </button>
+              </span>
+              <span>部員 {room.memberCount} 名</span>
+              <span className="font-mono">
+                今週合計 {room.weeklyTotalKeys.toLocaleString()} 打鍵
+              </span>
+            </div>
           </div>
-        </div>
 
-        <Link
-          to={`/r/${slug}/ranking`}
-          className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3.5 py-1.5 text-xs font-bold text-[#202622] hover:bg-[#EFECE2]"
-        >
-          今週の番付を見る →
-        </Link>
-      </div>
+          <Link
+            to={`/r/${slug}/ranking`}
+            className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
+          >
+            今週の番付を見る →
+          </Link>
+        </div>
+      )}
 
       {error && (
         <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
@@ -327,36 +313,38 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
         </div>
       )}
 
-      {/* Pack selector: clean underline tabs */}
-      <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#D6D3C7] text-sm">
-        {room.packs.map((pack) => {
-          const active = pack.id === selectedPackId;
-          return (
-            <button
-              key={pack.id}
-              type="button"
-              onClick={() => {
-                setSelectedPackId(pack.id);
-                setLastResult(null);
-                setRunKey((k) => k + 1);
-              }}
-              className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
-                active
-                  ? "border-[#176448] font-bold text-[#202622]"
-                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
-              }`}
-            >
-              {pack.title}
-              {pack.roomId !== null && (
-                <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Pack selector — hidden during active play */}
+      {!isPlaying && (
+        <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#D6D3C7] text-sm">
+          {room.packs.map((pack) => {
+            const active = pack.id === selectedPackId;
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                onClick={() => {
+                  setSelectedPackId(pack.id);
+                  setLastResult(null);
+                  setRunKey((k) => k + 1);
+                }}
+                className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
+                  active
+                    ? "border-[#176448] font-bold text-[#202622]"
+                    : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                }`}
+              >
+                {pack.title}
+                {pack.roomId !== null && (
+                  <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Typing Stage or Score Slip */}
-      <div className="mt-4">
+      {/* Typing Stage or Score Slip — stays mounted in the exact same tree position */}
+      <div className={isPlaying ? "" : "mt-4"}>
         {submittingScore ? (
           <div className="py-16 text-center text-sm text-[#58605A]">記録を集計中…</div>
         ) : lastResult && selectedPack ? (

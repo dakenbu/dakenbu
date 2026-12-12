@@ -41,7 +41,6 @@ export function TypingGame({
   durationSec = GAME_DURATION_SEC,
 }: TypingGameProps) {
   const [phase, setPhase] = useState<"ready" | "starting" | "playing">("ready");
-  const [spacePressed, setSpacePressed] = useState(false);
   const [soundOn, setSoundOn] = useState(() => soundEngine.isEnabled());
   const [timeLeftMs, setTimeLeftMs] = useState(durationSec * 1000);
   const [currentWord, setCurrentWord] = useState<WordItem | null>(null);
@@ -223,13 +222,9 @@ export function TypingGame({
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
       if (phaseRef.current === "ready") {
-        if (e.key === " " || e.key === "Enter") {
+        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
           e.preventDefault();
-          setSpacePressed(true);
-          window.setTimeout(() => {
-            setSpacePressed(false);
-            void startGame();
-          }, 80);
+          void startGame();
         }
         return;
       }
@@ -336,7 +331,7 @@ export function TypingGame({
             type="button"
             disabled={phase === "starting" || words.length === 0}
             onClick={() => void startGame()}
-            className={`btn-keycap px-7 py-3 text-sm font-bold ${spacePressed ? "is-pressed" : ""}`}
+            className="btn-keycap px-7 py-3 text-sm font-bold"
           >
             <kbd className="keycap-badge-on-pine">Space</kbd>
             <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
