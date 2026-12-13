@@ -8,6 +8,20 @@ interface LoginPageProps {
   onAuthSuccess: (user: AuthUser) => void;
 }
 
+function authErrorMessage(code: string | null): string | null {
+  if (!code) return null;
+  switch (code) {
+    case "email_exists":
+      return "このメールアドレスはすでにパスワードで登録されています。メールアドレスとパスワードでログインしてください。";
+    case "unverified_email":
+      return "Google アカウントのメールアドレスが確認されていません。";
+    case "invalid_state":
+      return "認証セッションの有効期限が切れました。もう一度お試しください。";
+    default:
+      return "Google ログインに失敗しました。もう一度お試しください。";
+  }
+}
+
 export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
@@ -18,13 +32,13 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => authErrorMessage(params.get("auth_error")));
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const q = new URLSearchParams(search).get("mode");
-    setMode(q === "register" ? "register" : "login");
-    setError(null);
+    const sp = new URLSearchParams(search);
+    setMode(sp.get("mode") === "register" ? "register" : "login");
+    setError(authErrorMessage(sp.get("auth_error")));
   }, [search]);
 
   const handleSubmit = async (e: FormEvent) => {

@@ -6,13 +6,39 @@ import * as schema from "../db/schema";
 import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
 import { decryptSecret } from "./crypto";
 
-const SLACK_PREFIX = "https://hooks.slack.com/services/";
-const DISCORD_PREFIXES = [
-  "https://discord.com/api/webhooks/",
-  "https://discordapp.com/api/webhooks/",
-];
-
 const MAX_NOTIFICATIONS_PER_MINUTE = 5;
+
+function isSlackWebhook(url: URL): boolean {
+  return (
+    url.protocol === "https:" &&
+    !url.port &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    url.hostname.toLowerCase() === "hooks.slack.com" &&
+    /^\/services\/[A-Za-z0-9]+\/[A-Za-z0-9]+\/[A-Za-z0-9_-]{8,}$/.test(url.pathname)
+  );
+}
+
+function isDiscordWebhook(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  if (
+    url.protocol !== "https:" ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    (host !== "discord.com" && host !== "discordapp.com") ||
+    !/^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{10,}$/.test(url.pathname)
+  ) {
+    return false;
+  }
+  for (const [key, val] of url.searchParams.entries()) {
+    if (key !== "thread_id" || !/^\d+$/.test(val)) return false;
+  }
+  return url.searchParams.getAll("thread_id").length <= 1;
+}
 
 export interface WebhookValidationResult {
   valid: boolean;
@@ -38,11 +64,9 @@ export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
   }
 
   let provider: WebhookProvider | null = null;
-  if (trimmed.startsWith(SLACK_PREFIX) && trimmed.length > SLACK_PREFIX.length + 10) {
+  if (isSlackWebhook(parsed)) {
     provider = "slack";
-  } else if (
-    DISCORD_PREFIXES.some((p) => trimmed.startsWith(p) && trimmed.length > p.length + 10)
-  ) {
+  } else if (isDiscordWebhook(parsed)) {
     provider = "discord";
   }
 
@@ -58,7 +82,7 @@ export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
     };
   }
 
-  const tail = trimmed.slice(-4);
+  const tail = parsed.pathname.slice(-4);
   const urlHint = `${parsed.origin}/...${tail}`;
   return { valid: true, provider, urlHint };
 }
@@ -123,34 +147,52 @@ export type WebhookEventPayload =
       weeklyTotalPlays: number;
     };
 
+function escapeSlack(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeDiscord(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .replace(/[\\*_`~\[\]<>|]/g, "\\$&");
+}
+
 function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> {
   switch (event.type) {
-    case "test":
+    case "test": {
+      const roomName = escapeSlack(event.roomName);
       return {
-        text: `✅ 打鍵部 通知テスト成功（${event.roomName}）`,
+        text: `✅ 打鍵部 通知テスト成功（${roomName}）`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `*✅ 打鍵部 Webhook 接続テスト成功！*\nルーム *${event.roomName}* からの通知が正常に届いています。\n<${event.roomUrl}|▶ プレイ画面を開く>`,
+              text: `*✅ 打鍵部 Webhook 接続テスト成功！*\nルーム *${roomName}* からの通知が正常に届いています。\n<${event.roomUrl}|▶ プレイ画面を開く>`,
             },
           },
         ],
       };
+    }
 
     case "new_leader": {
+      const packTitle = escapeSlack(event.packTitle);
+      const nickname = escapeSlack(event.nickname);
       const takeover = event.previousLeader
-        ? `*${event.nickname}* さんが *${event.previousLeader}* さんを抜いて今週の1位を奪還しました！`
-        : `*${event.nickname}* さんが今週の初代1位に輝きました！`;
+        ? `*${nickname}* さんが *${escapeSlack(event.previousLeader)}* さんを抜いて今週の1位を奪還しました！`
+        : `*${nickname}* さんが今週の初代1位に輝きました！`;
       return {
-        text: `👑 王座交代！${event.nickname}さんが「${event.packTitle}」で ${event.score}pt！`,
+        text: `👑 王座交代！${nickname}さんが「${packTitle}」で ${event.score}pt！`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `👑 *王座交代！* 【${event.packTitle}】\n${takeover}`,
+              text: `👑 *王座交代！* 【${packTitle}】\n${takeover}`,
             },
           },
           {
@@ -167,18 +209,20 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
     }
 
     case "personal_best": {
+      const packTitle = escapeSlack(event.packTitle);
+      const nickname = escapeSlack(event.nickname);
       const diffLabel =
         event.diff !== null && event.diff > 0
           ? `自己ベストを *+${event.diff} pt* 更新しました！`
           : `初記録を樹立しました！`;
       return {
-        text: `🔥 ${event.nickname}さんが「${event.packTitle}」で ${event.score}pt！`,
+        text: `🔥 ${nickname}さんが「${packTitle}」で ${event.score}pt！`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `🔥 *自己ベスト更新！* 【${event.packTitle}】\n*${event.nickname}* さんが${diffLabel}`,
+              text: `🔥 *自己ベスト更新！* 【${packTitle}】\n*${nickname}* さんが${diffLabel}`,
             },
           },
           {
@@ -194,42 +238,48 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
       };
     }
 
-    case "new_pack":
+    case "new_pack": {
+      const packTitle = escapeSlack(event.packTitle);
       return {
-        text: `🆕 新しいお題パック「${event.packTitle}」が追加されました！`,
+        text: `🆕 新しいお題パック「${packTitle}」が追加されました！`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `🆕 *新しいお題パックが追加されました！*\n*『${event.packTitle}』*（全 ${event.wordCount} 問）\n初代1位を狙ってみましょう → <${event.roomUrl}|今すぐプレイ>`,
+              text: `🆕 *新しいお題パックが追加されました！*\n*『${packTitle}』*（全 ${event.wordCount} 問）\n初代1位を狙ってみましょう → <${event.roomUrl}|今すぐプレイ>`,
             },
           },
         ],
       };
+    }
 
-    case "every_play":
+    case "every_play": {
+      const packTitle = escapeSlack(event.packTitle);
+      const nickname = escapeSlack(event.nickname);
       return {
-        text: `⌨️ ${event.nickname}さんが「${event.packTitle}」をプレイ：${event.score}pt`,
+        text: `⌨️ ${nickname}さんが「${packTitle}」をプレイ：${event.score}pt`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `⌨️ *${event.nickname}* さんが【${event.packTitle}】をプレイしました\nスコア: *${event.score} pt* (${event.rankGrade}) ｜ ${event.keysPerSec} 打/秒 ｜ 正確率 ${event.accuracy}%`,
+              text: `⌨️ *${nickname}* さんが【${packTitle}】をプレイしました\nスコア: *${event.score} pt* (${event.rankGrade}) ｜ ${event.keysPerSec} 打/秒 ｜ 正確率 ${event.accuracy}%`,
             },
           },
         ],
       };
+    }
 
     case "weekly_digest": {
+      const roomName = escapeSlack(event.roomName);
       const medals = ["🥇", "🥈", "🥉"];
       const topLines =
         event.top3.length > 0
           ? event.top3
               .map(
                 (t, idx) =>
-                  `${medals[idx] ?? "•"} *${t.nickname}* — *${t.score} pt* （${t.packTitle}）`,
+                  `${medals[idx] ?? "•"} *${escapeSlack(t.nickname)}* — *${t.score} pt* （${escapeSlack(t.packTitle)}）`,
               )
               .join("\n")
           : "今週はまだプレイ記録がありません。来週こそ挑戦しましょう！";
@@ -237,12 +287,12 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
       const highlights: string[] = [];
       if (event.growthMvp) {
         highlights.push(
-          `📈 *今週の成長賞*: *${event.growthMvp.nickname}* さん (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
+          `📈 *今週の成長賞*: *${escapeSlack(event.growthMvp.nickname)}* さん (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
         );
       }
       if (event.mostActive) {
         highlights.push(
-          `🔥 *最多チャレンジ賞*: *${event.mostActive.nickname}* さん (${event.mostActive.playCount} 回プレイ)`,
+          `🔥 *最多チャレンジ賞*: *${escapeSlack(event.mostActive.nickname)}* さん (${event.mostActive.playCount} 回プレイ)`,
         );
       }
       highlights.push(
@@ -250,13 +300,13 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
       );
 
       return {
-        text: `📊 ${event.roomName} 今週のタイピングダイジェスト (${event.weekKey})`,
+        text: `📊 ${roomName} 今週のタイピングダイジェスト (${event.weekKey})`,
         blocks: [
           {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: `📊 *${event.roomName} — 今週のタイピングダイジェスト (${event.weekKey})*\n\n*🏆 今週のTOPスコア*\n${topLines}\n\n${highlights.join("\n")}\n\n<${event.roomUrl}|▶ ランキングを見る・プレイする>`,
+              text: `📊 *${roomName} — 今週のタイピングダイジェスト (${event.weekKey})*\n\n*🏆 今週のTOPスコア*\n${topLines}\n\n${highlights.join("\n")}\n\n<${event.roomUrl}|▶ ランキングを見る・プレイする>`,
             },
           },
         ],
@@ -274,14 +324,16 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
     every_play: 0x64748b,
     weekly_digest: 0x8b5cf6,
   };
+  const noMentions = { allowed_mentions: { parse: [] as string[] } };
 
   switch (event.type) {
     case "test":
       return {
+        ...noMentions,
         embeds: [
           {
             title: "✅ 打鍵部 Webhook 接続テスト成功！",
-            description: `ルーム **${event.roomName}** からの通知が正常に届いています。\n[▶ プレイ画面を開く](${event.roomUrl})`,
+            description: `ルーム **${escapeDiscord(event.roomName)}** からの通知が正常に届いています。\n[▶ プレイ画面を開く](${event.roomUrl})`,
             color: colorMap.test,
           },
         ],
@@ -289,12 +341,13 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
 
     case "new_leader":
       return {
+        ...noMentions,
         embeds: [
           {
             title: `👑 王座交代！【${event.packTitle}】`,
             description: event.previousLeader
-              ? `**${event.nickname}** さんが **${event.previousLeader}** さんを抜いて今週の1位を奪還しました！\n[▶ 挑戦する](${event.roomUrl})`
-              : `**${event.nickname}** さんが今週の初代1位に輝きました！\n[▶ 挑戦する](${event.roomUrl})`,
+              ? `**${escapeDiscord(event.nickname)}** さんが **${escapeDiscord(event.previousLeader)}** さんを抜いて今週の1位を奪還しました！\n[▶ 挑戦する](${event.roomUrl})`
+              : `**${escapeDiscord(event.nickname)}** さんが今週の初代1位に輝きました！\n[▶ 挑戦する](${event.roomUrl})`,
             color: colorMap.new_leader,
             fields: [
               { name: "スコア", value: `${event.score} pt (${event.rankGrade})`, inline: true },
@@ -307,13 +360,14 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
 
     case "personal_best":
       return {
+        ...noMentions,
         embeds: [
           {
             title: `🔥 自己ベスト更新！【${event.packTitle}】`,
             description:
               event.diff !== null && event.diff > 0
-                ? `**${event.nickname}** さんが自己ベストを **+${event.diff} pt** 更新！\n[▶ プレイする](${event.roomUrl})`
-                : `**${event.nickname}** さんが初記録を樹立しました！\n[▶ プレイする](${event.roomUrl})`,
+                ? `**${escapeDiscord(event.nickname)}** さんが自己ベストを **+${event.diff} pt** 更新！\n[▶ プレイする](${event.roomUrl})`
+                : `**${escapeDiscord(event.nickname)}** さんが初記録を樹立しました！\n[▶ プレイする](${event.roomUrl})`,
             color: colorMap.personal_best,
             fields: [
               { name: "スコア", value: `${event.score} pt (${event.rankGrade})`, inline: true },
@@ -326,10 +380,11 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
 
     case "new_pack":
       return {
+        ...noMentions,
         embeds: [
           {
             title: `🆕 新しいお題パックが追加されました！`,
-            description: `**『${event.packTitle}』**（全 ${event.wordCount} 問）\n初代1位を狙おう → [今すぐプレイ](${event.roomUrl})`,
+            description: `**『${escapeDiscord(event.packTitle)}』**（全 ${event.wordCount} 問）\n初代1位を狙おう → [今すぐプレイ](${event.roomUrl})`,
             color: colorMap.new_pack,
           },
         ],
@@ -337,10 +392,11 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
 
     case "every_play":
       return {
+        ...noMentions,
         embeds: [
           {
             title: `⌨️ プレイ記録【${event.packTitle}】`,
-            description: `**${event.nickname}** — **${event.score} pt** (${event.rankGrade}) / ${event.keysPerSec} 打/秒 / 正確率 ${event.accuracy}%`,
+            description: `**${escapeDiscord(event.nickname)}** — **${event.score} pt** (${event.rankGrade}) / ${event.keysPerSec} 打/秒 / 正確率 ${event.accuracy}%`,
             color: colorMap.every_play,
           },
         ],
@@ -353,7 +409,7 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
           ? event.top3
               .map(
                 (t, idx) =>
-                  `${medals[idx] ?? "•"} **${t.nickname}** — **${t.score} pt** （${t.packTitle}）`,
+                  `${medals[idx] ?? "•"} **${escapeDiscord(t.nickname)}** — **${t.score} pt** （${escapeDiscord(t.packTitle)}）`,
               )
               .join("\n")
           : "今週はまだプレイ記録がありません。";
@@ -368,19 +424,20 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
       if (event.growthMvp) {
         fields.push({
           name: "📈 今週の成長賞",
-          value: `**${event.growthMvp.nickname}** (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
+          value: `**${escapeDiscord(event.growthMvp.nickname)}** (+${event.growthMvp.improvement} pt / +${event.growthMvp.improvementPct}%)`,
           inline: true,
         });
       }
       if (event.mostActive) {
         fields.push({
           name: "🔥 最多チャレンジ賞",
-          value: `**${event.mostActive.nickname}** (${event.mostActive.playCount} 回)`,
+          value: `**${escapeDiscord(event.mostActive.nickname)}** (${event.mostActive.playCount} 回)`,
           inline: true,
         });
       }
 
       return {
+        ...noMentions,
         embeds: [
           {
             title: `📊 ${event.roomName} 今週のタイピングダイジェスト (${event.weekKey})`,

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -404,6 +404,22 @@ roomRoutes.post("/:roomId/webhook/test", async (c) => {
   });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
+  const oneMinuteAgo = Date.now() - 60_000;
+  const recentTests = await db
+    .select({ id: schema.notificationLogs.id })
+    .from(schema.notificationLogs)
+    .where(
+      and(
+        eq(schema.notificationLogs.roomId, roomId),
+        eq(schema.notificationLogs.eventType, "test"),
+        gte(schema.notificationLogs.createdAt, oneMinuteAgo),
+      ),
+    );
+  if (recentTests.length >= 5) {
+    c.header("Retry-After", "60");
+    return c.json({ error: "テスト送信は1分あたり5回までです。少し待ってからお試しください。" }, 429);
+  }
+
   const result = await dispatchRoomWebhook({
     db,
     encryptionKey: getWebhookEncryptionKey(c.env),
@@ -432,6 +448,22 @@ roomRoutes.post("/:roomId/webhook/digest", async (c) => {
     where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
   });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const oneMinuteAgo = Date.now() - 60_000;
+  const recentDigests = await db
+    .select({ id: schema.notificationLogs.id })
+    .from(schema.notificationLogs)
+    .where(
+      and(
+        eq(schema.notificationLogs.roomId, roomId),
+        eq(schema.notificationLogs.eventType, "weekly_digest"),
+        gte(schema.notificationLogs.createdAt, oneMinuteAgo),
+      ),
+    );
+  if (recentDigests.length >= 3) {
+    c.header("Retry-After", "60");
+    return c.json({ error: "ダイジェストの手動送信は1分あたり3回までです。少し待ってからお試しください。" }, 429);
+  }
 
   const result = await sendWeeklyDigestForRoom(c.env, roomId, true);
   if (!result.ok) {

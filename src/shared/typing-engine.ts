@@ -502,9 +502,38 @@ export class JapaneseTypingEngine {
 }
 
 /**
+ * Exact minimum and maximum keystrokes achievable by `JapaneseTypingEngine` for a reading.
+ */
+export function estimateKeystrokeBounds(rawReading: string): { min: number; max: number } {
+  const reading = normalizeReading(rawReading);
+  const len = reading.length;
+  if (len === 0) return { min: 0, max: 0 };
+
+  const minDp = new Array<number>(len + 1).fill(Infinity);
+  const maxDp = new Array<number>(len + 1).fill(0);
+  minDp[len] = 0;
+
+  for (let pos = len - 1; pos >= 0; pos--) {
+    const cands = getCandidatesAt(reading, pos);
+    for (const cand of cands) {
+      const next = Math.min(len, pos + cand.consumeLen);
+      const nextMin = minDp[next];
+      if (Number.isFinite(nextMin)) {
+        minDp[pos] = Math.min(minDp[pos], cand.romaji.length + nextMin);
+      }
+      maxDp[pos] = Math.max(maxDp[pos], cand.romaji.length + maxDp[next]);
+    }
+  }
+
+  return {
+    min: Number.isFinite(minDp[0]) ? minDp[0] : 0,
+    max: maxDp[0],
+  };
+}
+
+/**
  * Count the minimum keystrokes needed to type a reading (used by server sanity validation).
  */
 export function estimateMinKeystrokes(rawReading: string): number {
-  const reading = normalizeReading(rawReading);
-  return buildDefaultGuide(reading, 0).length;
+  return estimateKeystrokeBounds(rawReading).min;
 }

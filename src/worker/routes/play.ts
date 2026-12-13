@@ -10,7 +10,7 @@ import {
   getJstWeekKey,
   getRankGrade,
 } from "../../shared/scoring";
-import { estimateMinKeystrokes } from "../../shared/typing-engine";
+import { estimateKeystrokeBounds } from "../../shared/typing-engine";
 import type {
   GrowthEntry,
   RankingEntry,
@@ -25,6 +25,7 @@ import { getAuthenticatedUser } from "../lib/auth";
 import { verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
+import { checkRateLimit, getClientIp, peekRateLimit, recordRateLimitHit } from "../lib/rate-limit";
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -158,6 +159,16 @@ playRoutes.get("/r/:slug", async (c) => {
 });
 
 playRoutes.post("/r/:slug/join", async (c) => {
+  const joinRl = checkRateLimit({
+    key: `join-ip:${getClientIp(c)}`,
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (!joinRl.allowed) {
+    c.header("Retry-After", String(joinRl.retryAfterSec));
+    return c.json({ error: "リクエストが集中しています。少し待ってから再度お試しください。" }, 429);
+  }
+
   const slug = c.req.param("slug");
   const body = await c.req.json().catch(() => null);
   const parsed = joinSchema.safeParse(body);
@@ -195,8 +206,23 @@ playRoutes.post("/r/:slug/join", async (c) => {
     if (!parsed.data.passcode) {
       return c.json({ error: "このルームへの参加には合言葉が必要です" }, 403);
     }
+    const rlKey = `join-passcode:${getClientIp(c)}:${room.id}`;
+    const rlWindowMs = 10 * 60_000;
+    const rl = peekRateLimit({
+      key: rlKey,
+      limit: 10,
+      windowMs: rlWindowMs,
+    });
+    if (!rl.allowed) {
+      c.header("Retry-After", String(rl.retryAfterSec));
+      return c.json(
+        { error: "合言葉の試行回数が上限（10回）に達しました。しばらく待ってから再度お試しください。" },
+        429,
+      );
+    }
     const ok = await verifyPassword(parsed.data.passcode, room.passcodeHash);
     if (!ok) {
+      recordRateLimitHit({ key: rlKey, windowMs: rlWindowMs });
       return c.json({ error: "合言葉が正しくありません" }, 403);
     }
   }
@@ -221,7 +247,8 @@ playRoutes.post("/r/:slug/join", async (c) => {
   }
 
   const memberId = crypto.randomUUID();
-  const anonymousToken = parsed.data.anonymousToken || crypto.randomUUID();
+  // Always mint a fresh server-generated token for new memberships.
+  const anonymousToken = crypto.randomUUID();
 
   await db.insert(schema.roomMembers).values({
     id: memberId,
@@ -284,6 +311,16 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
 });
 
 playRoutes.post("/r/:slug/sessions", async (c) => {
+  const ipRl = checkRateLimit({
+    key: `sessions-ip:${getClientIp(c)}`,
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (!ipRl.allowed) {
+    c.header("Retry-After", String(ipRl.retryAfterSec));
+    return c.json({ error: "リクエストが集中しています。少し待ってから再度お試しください。" }, 429);
+  }
+
   const slug = c.req.param("slug");
   const body = await c.req.json().catch(() => null);
   const parsed = startSessionSchema.safeParse(body);
@@ -300,6 +337,16 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
     ),
   });
   if (!member) return c.json({ error: "先にニックネームを登録してください" }, 401);
+
+  const memberRl = checkRateLimit({
+    key: `sessions-member:${member.id}`,
+    limit: 10,
+    windowMs: 60_000,
+  });
+  if (!memberRl.allowed) {
+    c.header("Retry-After", String(memberRl.retryAfterSec));
+    return c.json({ error: "開始リクエストが多すぎます。少し待ってから再度お試しください。" }, 429);
+  }
 
   const pack = await db.query.wordPacks.findFirst({
     where: and(
@@ -327,6 +374,16 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
 });
 
 playRoutes.post("/r/:slug/scores", async (c) => {
+  const ipRl = checkRateLimit({
+    key: `scores-ip:${getClientIp(c)}`,
+    limit: 60,
+    windowMs: 60_000,
+  });
+  if (!ipRl.allowed) {
+    c.header("Retry-After", String(ipRl.retryAfterSec));
+    return c.json({ error: "リクエストが集中しています。少し待ってから再度お試しください。" }, 429);
+  }
+
   const slug = c.req.param("slug");
   const body = await c.req.json().catch(() => null);
   const parsed = submitScoreSchema.safeParse(body);
@@ -346,6 +403,16 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   });
   if (!member) return c.json({ error: "メンバー認証に失敗しました" }, 401);
 
+  const memberRl = checkRateLimit({
+    key: `scores-member:${member.id}`,
+    limit: 10,
+    windowMs: 60_000,
+  });
+  if (!memberRl.allowed) {
+    c.header("Retry-After", String(memberRl.retryAfterSec));
+    return c.json({ error: "送信リクエストが多すぎます。少し待ってから再度お試しください。" }, 429);
+  }
+
   const session = await db.query.playSessions.findFirst({
     where: and(
       eq(schema.playSessions.id, parsed.data.sessionId),
@@ -364,11 +431,11 @@ playRoutes.post("/r/:slug/scores", async (c) => {
 
   // Anti-cheat sanity check 1: elapsed server wall-clock time
   const elapsedServerMs = now - session.startedAt;
-  if (elapsedServerMs < (GAME_DURATION_SEC - 10) * 1000 && parsed.data.correctKeys > 150) {
+  if (elapsedServerMs < (GAME_DURATION_SEC - 5) * 1000) {
     return c.json({ error: "経過時間が不整合のためスコアを拒否しました" }, 400);
   }
 
-  // Anti-cheat sanity check 2: verify word IDs & plausible keystrokes
+  // Anti-cheat sanity check 2: verify word IDs, timeline, & exact keystroke bounds
   const packWords = await db
     .select()
     .from(schema.words)
@@ -378,28 +445,47 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   let verifiedCorrectKeys = 0;
   let verifiedMissKeys = 0;
   let verifiedCompletedWords = 0;
+  let prevCompletedAtMs = 0;
+  const maxLogTimeMs = parsed.data.durationMs + 2000;
 
-  for (const log of parsed.data.wordLogs) {
+  for (let i = 0; i < parsed.data.wordLogs.length; i++) {
+    const log = parsed.data.wordLogs[i];
     const word = wordMap.get(log.wordId);
     if (!word) {
       return c.json({ error: "不正なお題IDが含まれています" }, 400);
     }
-    const minKeys = estimateMinKeystrokes(word.reading);
-    // Allow reasonable upper bound for alternate longer romaji variants (e.g. ltu + sha -> xtsu + shilya)
-    const maxPlausibleForWord = Math.max(minKeys * 2 + 6, 12);
-    if (log.correctKeys > maxPlausibleForWord) {
-      return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
+    if (log.completedAtMs < prevCompletedAtMs || log.completedAtMs > maxLogTimeMs) {
+      return c.json({ error: "プレイ時刻に異常値が検出されました" }, 400);
     }
+    prevCompletedAtMs = log.completedAtMs;
+
+    const bounds = estimateKeystrokeBounds(word.reading);
+    if (log.completed) {
+      if (log.correctKeys < bounds.min || log.correctKeys > bounds.max) {
+        return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
+      }
+      verifiedCompletedWords += 1;
+    } else {
+      // Only the final in-progress word at time-up may be incomplete
+      if (i !== parsed.data.wordLogs.length - 1) {
+        return c.json({ error: "プレイログの形式が不正です" }, 400);
+      }
+      if (log.correctKeys === 0 && log.missKeys === 0) {
+        return c.json({ error: "プレイログの形式が不正です" }, 400);
+      }
+      if (bounds.max > 0 ? log.correctKeys >= bounds.max : log.correctKeys > 0) {
+        return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
+      }
+    }
+
     verifiedCorrectKeys += log.correctKeys;
     verifiedMissKeys += log.missKeys;
-    if (log.completed) verifiedCompletedWords += 1;
   }
 
-  // Use server-aggregated counts from word logs when provided
-  const finalCorrect = parsed.data.wordLogs.length > 0 ? verifiedCorrectKeys : parsed.data.correctKeys;
-  const finalMiss = parsed.data.wordLogs.length > 0 ? verifiedMissKeys : parsed.data.missKeys;
-  const finalCompleted =
-    parsed.data.wordLogs.length > 0 ? verifiedCompletedWords : parsed.data.completedWords;
+  // Always derive totals solely from verified word logs (empty logs -> 0)
+  const finalCorrect = verifiedCorrectKeys;
+  const finalMiss = verifiedMissKeys;
+  const finalCompleted = verifiedCompletedWords;
 
   const effectiveDurationMs = Math.max(GAME_DURATION_SEC * 1000, parsed.data.durationMs);
   const metrics = computeScoreMetrics(finalCorrect, finalMiss, effectiveDurationMs);
@@ -409,11 +495,15 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     return c.json({ error: "物理的に不可能な打鍵速度のため拒否しました" }, 400);
   }
 
-  // Mark session consumed atomically
-  await db
-    .update(schema.playSessions)
-    .set({ consumed: 1 })
-    .where(eq(schema.playSessions.id, session.id));
+  // Mark session consumed atomically to prevent concurrent replay (TOCTOU)
+  const consumeRes = await c.env.DB.prepare(
+    "UPDATE play_sessions SET consumed = 1 WHERE id = ?1 AND room_id = ?2 AND member_id = ?3 AND consumed = 0",
+  )
+    .bind(session.id, room.id, member.id)
+    .run();
+  if ((consumeRes.meta?.changes ?? 0) !== 1) {
+    return c.json({ error: "セッションが無効または送信済みです" }, 400);
+  }
 
   const weekKey = getJstWeekKey();
 

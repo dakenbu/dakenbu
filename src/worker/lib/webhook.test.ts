@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWebhookPayload, type WebhookEventPayload } from "./webhook";
+import { buildWebhookPayload, validateWebhookUrl, type WebhookEventPayload } from "./webhook";
 
 const event: WebhookEventPayload = {
   type: "personal_best",
@@ -21,10 +21,65 @@ describe("buildWebhookPayload", () => {
     expect(JSON.stringify(body)).toContain(`<${event.roomUrl}|プレイする>`);
   });
 
-  it("keeps Discord embeds free of Slack options", () => {
-    const body = buildWebhookPayload("discord", event);
+  it("escapes Slack mrkdwn mentions and links in user-controlled fields", () => {
+    const body = buildWebhookPayload("slack", {
+      ...event,
+      nickname: "<!channel> <https://evil.example|click> & test",
+      packTitle: "<!here> パック",
+    });
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain("<!channel>");
+    expect(raw).not.toContain("<!here>");
+    expect(raw).not.toContain("<https://evil.example|click>");
+    expect(raw).toContain("&lt;!channel&gt;");
+    expect(raw).toContain("&lt;https://evil.example|click&gt;");
+    expect(raw).toContain(`<${event.roomUrl}|プレイする>`);
+  });
+
+  it("keeps Discord embeds free of Slack options and disables mentions", () => {
+    const body = buildWebhookPayload("discord", {
+      ...event,
+      nickname: "@everyone [click](https://evil.example)",
+    });
+    expect(body).toMatchObject({ allowed_mentions: { parse: [] } });
     expect(body).toHaveProperty("embeds.0.description", expect.stringContaining(event.roomUrl));
+    expect(body).toHaveProperty(
+      "embeds.0.description",
+      expect.stringContaining("\\[click\\](https://evil.example)"),
+    );
     expect(body).not.toHaveProperty("unfurl_links");
     expect(body).not.toHaveProperty("unfurl_media");
+  });
+});
+
+describe("validateWebhookUrl (Slack & Discord strictness)", () => {
+  it("accepts valid Slack and Discord webhook URLs", () => {
+    expect(
+      validateWebhookUrl("https://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop"),
+    ).toMatchObject({ valid: true, provider: "slack" });
+
+    expect(
+      validateWebhookUrl("https://discord.com/api/webhooks/123456789012345678/abcDEF_12345-xyz"),
+    ).toMatchObject({ valid: true, provider: "discord" });
+
+    expect(
+      validateWebhookUrl(
+        "https://discord.com/api/webhooks/123456789012345678/abcDEF_12345-xyz?thread_id=987654321",
+      ),
+    ).toMatchObject({ valid: true, provider: "discord" });
+  });
+
+  it.each([
+    "http://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop",
+    "https://hooks.slack.com:8443/services/T01234567/B01234567/abcdefghijklmnop",
+    "https://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop?foo=bar",
+    "https://hooks.slack.com/services/T01234567/../../admin",
+    "https://hooks.slack.com.evil.example/services/T01234567/B01234567/abcdefghijklmnop",
+    "https://discord.com/api/webhooks/notanumber/abcDEF_12345-xyz",
+    "https://discord.com/api/webhooks/123456789012345678/abcDEF_12345-xyz?wait=true",
+    "https://discord.com/api/webhooks/123456789012345678/abcDEF_12345-xyz#frag",
+    "https://user:pass@discord.com/api/webhooks/123456789012345678/abcDEF_12345-xyz",
+  ])("rejects malformed or unsafe URL: %s", (candidate) => {
+    expect(validateWebhookUrl(candidate).valid).toBe(false);
   });
 });

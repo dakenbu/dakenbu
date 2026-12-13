@@ -11,6 +11,7 @@ import {
 } from "../lib/auth";
 import { generateRandomSlug, hashPassword, verifyPassword } from "../lib/crypto";
 import { type AppBindings, getAppUrl } from "../lib/env";
+import { checkRateLimit, getClientIp } from "../lib/rate-limit";
 
 const authRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -32,6 +33,16 @@ authRoutes.get("/me", async (c) => {
 });
 
 authRoutes.post("/register", async (c) => {
+  const rl = checkRateLimit({
+    key: `auth-register:${getClientIp(c)}`,
+    limit: 10,
+    windowMs: 10 * 60_000,
+  });
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    return c.json({ error: "リクエスト回数が上限に達しました。しばらく待ってからお試しください。" }, 429);
+  }
+
   const body = await c.req.json().catch(() => null);
   const parsed = registerSchema.safeParse(body);
   if (!parsed.success) {
@@ -75,6 +86,17 @@ authRoutes.post("/register", async (c) => {
 });
 
 authRoutes.post("/login", async (c) => {
+  const ip = getClientIp(c);
+  const ipRl = checkRateLimit({
+    key: `auth-login-ip:${ip}`,
+    limit: 10,
+    windowMs: 10 * 60_000,
+  });
+  if (!ipRl.allowed) {
+    c.header("Retry-After", String(ipRl.retryAfterSec));
+    return c.json({ error: "ログイン試行回数が上限に達しました。しばらく待ってからお試しください。" }, 429);
+  }
+
   const body = await c.req.json().catch(() => null);
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
@@ -82,6 +104,15 @@ authRoutes.post("/login", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
+  const emailRl = checkRateLimit({
+    key: `auth-login-email:${email}`,
+    limit: 10,
+    windowMs: 10 * 60_000,
+  });
+  if (!emailRl.allowed) {
+    c.header("Retry-After", String(emailRl.retryAfterSec));
+    return c.json({ error: "ログイン試行回数が上限に達しました。しばらく待ってからお試しください。" }, 429);
+  }
   const db = drizzle(c.env.DB, { schema });
 
   const user = await db.query.users.findFirst({ where: eq(schema.users.email, email) });
@@ -188,7 +219,7 @@ authRoutes.get("/google/callback", async (c) => {
   deleteCookie(c, "dakenbu_oauth_state", { path: "/" });
 
   if (!code || !state || !savedState || state !== savedState) {
-    return c.redirect("/?auth_error=invalid_state");
+    return c.redirect("/login?auth_error=invalid_state");
   }
 
   const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/auth/google/callback`;
@@ -206,28 +237,32 @@ authRoutes.get("/google/callback", async (c) => {
   });
 
   if (!tokenRes.ok) {
-    return c.redirect("/?auth_error=token_exchange_failed");
+    return c.redirect("/login?auth_error=token_exchange_failed");
   }
 
   const tokenJson = (await tokenRes.json()) as { access_token?: string };
   if (!tokenJson.access_token) {
-    return c.redirect("/?auth_error=missing_token");
+    return c.redirect("/login?auth_error=missing_token");
   }
 
   const userInfoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { Authorization: `Bearer ${tokenJson.access_token}` },
   });
   if (!userInfoRes.ok) {
-    return c.redirect("/?auth_error=userinfo_failed");
+    return c.redirect("/login?auth_error=userinfo_failed");
   }
 
   const profile = (await userInfoRes.json()) as {
     sub?: string;
     email?: string;
+    email_verified?: boolean;
     name?: string;
   };
   if (!profile.sub || !profile.email) {
-    return c.redirect("/?auth_error=incomplete_profile");
+    return c.redirect("/login?auth_error=incomplete_profile");
+  }
+  if (profile.email_verified !== true) {
+    return c.redirect("/login?auth_error=unverified_email");
   }
 
   const db = drizzle(c.env.DB, { schema });
@@ -237,14 +272,20 @@ authRoutes.get("/google/callback", async (c) => {
     where: eq(schema.users.googleSub, profile.sub),
   });
   if (!existing) {
-    existing = await db.query.users.findFirst({
+    const emailMatch = await db.query.users.findFirst({
       where: eq(schema.users.email, email),
     });
-    if (existing) {
+    if (emailMatch) {
+      // Prevent OAuth pre-hijacking: never auto-link a Google account onto an
+      // unverified password-registered account with the same email address.
+      if (emailMatch.passwordHash) {
+        return c.redirect("/login?auth_error=email_exists");
+      }
       await db
         .update(schema.users)
         .set({ googleSub: profile.sub })
-        .where(eq(schema.users.id, existing.id));
+        .where(eq(schema.users.id, emailMatch.id));
+      existing = emailMatch;
     }
   }
 

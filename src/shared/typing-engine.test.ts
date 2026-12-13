@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { JapaneseTypingEngine, estimateMinKeystrokes, normalizeReading } from "./typing-engine";
+import {
+  JapaneseTypingEngine,
+  estimateKeystrokeBounds,
+  estimateMinKeystrokes,
+  normalizeReading,
+} from "./typing-engine";
 
 function typeAll(reading: string, keys: string) {
   const engine = new JapaneseTypingEngine(reading);
@@ -94,5 +99,16 @@ describe("JapaneseTypingEngine", () => {
   it("normalizes katakana and full-width ASCII cleanly", () => {
     expect(normalizeReading("ＡＰＩ・テスト")).toBe("API・てすと");
     expect(estimateMinKeystrokes("こうばいこうかほう")).toBeGreaterThan(10);
+  });
+
+  it("computes exact keystroke bounds across kunrei and hepburn variants", () => {
+    // し: si (2) .. shi (3)
+    expect(estimateKeystrokeBounds("し")).toEqual({ min: 2, max: 3 });
+    // しつふち: situhuti (8) .. shitsufuchi (11)
+    expect(estimateKeystrokeBounds("しつふち")).toEqual({ min: 8, max: 11 });
+    // python: exact 6..6
+    expect(estimateKeystrokeBounds("python")).toEqual({ min: 6, max: 6 });
+    // しゃ: sha (3) .. shi+lya (6)
+    expect(estimateKeystrokeBounds("しゃ")).toEqual({ min: 3, max: 6 });
   });
 });

@@ -1,7 +1,7 @@
 import type { RankGrade } from "./types";
 
 export const GAME_DURATION_SEC = 60;
-export const MAX_PLAUSIBLE_KEYS_PER_SEC = 25;
+export const MAX_PLAUSIBLE_KEYS_PER_SEC = 18;
 
 export interface ComputedScoreMetrics {
   score: number;

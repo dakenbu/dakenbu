@@ -1,0 +1,512 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../index";
+import { encryptSecret, hashPassword, signSessionToken } from "../lib/crypto";
+import type { AppBindings } from "../lib/env";
+import { clearRateLimits } from "../lib/rate-limit";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+const origin = "https://dakenbu.example";
+const SESSION_SECRET = "test-session-secret-0123456789abcdef";
+const WEBHOOK_KEY = "test-webhook-encryption-key-0123456789";
+const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
+
+function createTestD1() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const name of ["0000_init", "0001_webhook_meta"]) {
+    sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
+  }
+
+  const prepare = (sql: string) => {
+    const makeBound = (args: unknown[]) => ({
+      run: async () => {
+        const res = sqlite.prepare(sql).run(...(args as []));
+        return {
+          success: true,
+          results: [],
+          meta: { changes: Number(res.changes ?? 0) },
+        };
+      },
+      all: async () => {
+        const rows = sqlite.prepare(sql).all(...(args as []));
+        return { success: true, results: rows, meta: {} };
+      },
+      first: async (colName?: string) => {
+        const row = sqlite.prepare(sql).get(...(args as [])) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        return colName ? row[colName] : row;
+      },
+      raw: async () => {
+        const stmt = sqlite.prepare(sql);
+        const rows = stmt.all(...(args as [])) as Record<string, unknown>[];
+        return rows.map((r) => Object.values(r));
+      },
+    });
+    const unbound = makeBound([]);
+    return {
+      ...unbound,
+      bind: (...args: unknown[]) => makeBound(args),
+    };
+  };
+
+  const d1 = {
+    prepare,
+    batch: async (stmts: Array<{ all: () => Promise<unknown> }>) =>
+      Promise.all(stmts.map((s) => s.all())),
+  } as unknown as D1Database;
+
+  return { sqlite, d1 };
+}
+
+let db: ReturnType<typeof createTestD1>;
+let env: AppBindings;
+let execCtx: ExecutionContext;
+
+function apiFetch(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Origin")) headers.set("Origin", origin);
+  if (!headers.has("Content-Type") && init.method && init.method !== "GET") {
+    headers.set("Content-Type", "application/json");
+  }
+  const req = new Request(`${origin}${path}`, { ...init, headers });
+  return worker.fetch(req, env, execCtx);
+}
+
+beforeEach(() => {
+  clearRateLimits();
+  db = createTestD1();
+  env = {
+    DB: db.d1,
+    APP_URL: origin,
+    SESSION_SECRET,
+    WEBHOOK_ENCRYPTION_KEY: WEBHOOK_KEY,
+  } as unknown as AppBindings;
+  execCtx = {
+    waitUntil: () => {},
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+  vi.spyOn(Date, "now").mockReturnValue(BASE_TIME);
+});
+
+afterEach(() => {
+  db.sqlite.close();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function seedRoomAndPack(options: { passcode?: string } = {}) {
+  const userId = "user-1";
+  const roomId = "room-1";
+  const slug = "testroom01";
+  const packId = "pack-1";
+  const passcodeHash = options.passcode ? await hashPassword(options.passcode) : null;
+
+  db.sqlite
+    .prepare("INSERT INTO users (id, email, name, password_hash, plan, created_at) VALUES (?, ?, ?, ?, 'free', ?)")
+    .run(userId, "owner@example.com", "Owner", await hashPassword("correct-password-123"), BASE_TIME);
+  db.sqlite
+    .prepare(
+      "INSERT INTO rooms (id, owner_id, slug, name, passcode_hash, notify_config_json, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)",
+    )
+    .run(roomId, userId, slug, "テスト研", passcodeHash, BASE_TIME);
+  db.sqlite
+    .prepare(
+      "INSERT INTO word_packs (id, room_id, title, description, visibility, is_active, created_at) VALUES (?, ?, ?, '', 'private', 1, ?)",
+    )
+    .run(packId, roomId, "専門用語", BASE_TIME);
+  db.sqlite
+    .prepare("INSERT INTO words (id, pack_id, display, reading, hint, sort_order) VALUES (?, ?, ?, ?, NULL, ?)")
+    .run("w-1", packId, "四", "し", 0); // bounds: 2..3 (si / shi)
+  db.sqlite
+    .prepare("INSERT INTO words (id, pack_id, display, reading, hint, sort_order) VALUES (?, ?, ?, ?, NULL, ?)")
+    .run("w-2", packId, "Python", "python", 1); // bounds: 6..6
+
+  return { userId, roomId, slug, packId };
+}
+
+describe("API security headers and CSRF defense", () => {
+  it("sets strict security headers on API responses", async () => {
+    const res = await apiFetch("/api/health");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("x-frame-options")).toBe("DENY");
+    expect(res.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+    expect(res.headers.get("strict-transport-security")).toBe("max-age=31536000; includeSubDomains");
+  });
+
+  it("blocks cross-origin and non-JSON state-changing API requests", async () => {
+    const badCt = await apiFetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: "{}",
+    });
+    expect(badCt.status).toBe(415);
+
+    const badOrigin = await apiFetch("/api/auth/logout", {
+      method: "POST",
+      headers: { Origin: "https://attacker.example", "Content-Type": "application/json" },
+    });
+    expect(badOrigin.status).toBe(403);
+
+    const crossSite = await apiFetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json" },
+    });
+    expect(crossSite.status).toBe(403);
+
+    const ok = await apiFetch("/api/auth/logout", { method: "POST" });
+    expect(ok.status).toBe(200);
+  });
+});
+
+describe("Room join & passcode hardening", () => {
+  it("always mints a fresh server UUID anonymousToken instead of trusting client input", async () => {
+    const { slug } = await seedRoomAndPack();
+    const res = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST",
+      body: JSON.stringify({ nickname: "太郎", anonymousToken: "12345678-chosen-by-client" }),
+    });
+    expect(res.status).toBe(201);
+    const data = (await res.json()) as { anonymousToken: string };
+    expect(data.anonymousToken).not.toBe("12345678-chosen-by-client");
+    expect(data.anonymousToken).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("allows many valid joins from a shared IP while blocking after 10 failed passcode attempts", async () => {
+    const { slug } = await seedRoomAndPack({ passcode: "secret123" });
+    // Shared university NAT: 12 students entering the right passcode all succeed
+    for (let i = 0; i < 12; i++) {
+      const ok = await apiFetch(`/api/r/${slug}/join`, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ nickname: `学生${i}`, passcode: "secret123" }),
+      });
+      expect(ok.status).toBe(201);
+    }
+    // 10 failed attempts are allowed to try, then the 11th is rate-limited
+    for (let i = 0; i < 10; i++) {
+      const r = await apiFetch(`/api/r/${slug}/join`, {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "203.0.113.10" },
+        body: JSON.stringify({ nickname: "攻撃者", passcode: `wrong-${i}` }),
+      });
+      expect(r.status).toBe(403);
+    }
+    const blocked = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.10" },
+      body: JSON.stringify({ nickname: "攻撃者", passcode: "secret123" }),
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+  });
+});
+
+describe("Score anti-cheat validation", () => {
+  async function startPlaySession(slug: string, packId: string) {
+    const joinRes = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST",
+      body: JSON.stringify({ nickname: "部員A" }),
+    });
+    const { anonymousToken } = (await joinRes.json()) as { anonymousToken: string };
+    const sessRes = await apiFetch(`/api/r/${slug}/sessions`, {
+      method: "POST",
+      body: JSON.stringify({ anonymousToken, packId }),
+    });
+    const { sessionId } = (await sessRes.json()) as { sessionId: string };
+    return { anonymousToken, sessionId };
+  }
+
+  it("rejects early submissions even with small keystroke counts", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+
+    // Only 10s elapsed (< 55s minimum)
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 10_000);
+    const res = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId,
+        durationMs: 60_000,
+        correctKeys: 6,
+        missKeys: 0,
+        completedWords: 1,
+        wordLogs: [{ wordId: "w-2", completedAtMs: 5000, correctKeys: 6, missKeys: 0, completed: true }],
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("never accepts client-reported score when wordLogs is empty", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    const res = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId,
+        durationMs: 60_000,
+        correctKeys: 1500,
+        missKeys: 0,
+        completedWords: 100,
+        wordLogs: [],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const { result } = (await res.json()) as { result: { score: number; correctKeys: number } };
+    expect(result.score).toBe(0);
+    expect(result.correctKeys).toBe(0);
+  });
+
+  it("rejects out-of-bounds keystrokes, non-monotonic timestamps, and mid-run incomplete logs", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+
+    // Inflated keystrokes on w-2 ("python" exact bounds: 6..6)
+    const inflated = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId,
+        durationMs: 60_000,
+        correctKeys: 12,
+        missKeys: 0,
+        completedWords: 1,
+        wordLogs: [{ wordId: "w-2", completedAtMs: 1000, correctKeys: 12, missKeys: 0, completed: true }],
+      }),
+    });
+    expect(inflated.status).toBe(400);
+
+    // Non-monotonic timestamps
+    const nonMonotonic = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId,
+        durationMs: 60_000,
+        correctKeys: 8,
+        missKeys: 0,
+        completedWords: 2,
+        wordLogs: [
+          { wordId: "w-1", completedAtMs: 20_000, correctKeys: 2, missKeys: 0, completed: true },
+          { wordId: "w-2", completedAtMs: 10_000, correctKeys: 6, missKeys: 0, completed: true },
+        ],
+      }),
+    });
+    expect(nonMonotonic.status).toBe(400);
+
+    // Incomplete log before final entry
+    const midIncomplete = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId,
+        durationMs: 60_000,
+        correctKeys: 8,
+        missKeys: 0,
+        completedWords: 1,
+        wordLogs: [
+          { wordId: "w-1", completedAtMs: 10_000, correctKeys: 1, missKeys: 0, completed: false },
+          { wordId: "w-2", completedAtMs: 20_000, correctKeys: 6, missKeys: 0, completed: true },
+        ],
+      }),
+    });
+    expect(midIncomplete.status).toBe(400);
+  });
+
+  it("accepts legitimate kunrei/hepburn runs with trailing incomplete word and blocks session replay", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_500);
+
+    const payload = {
+      anonymousToken,
+      sessionId,
+      durationMs: 60_000,
+      correctKeys: 14,
+      missKeys: 1,
+      completedWords: 3,
+      wordLogs: [
+        { wordId: "w-1", completedAtMs: 10_000, correctKeys: 2, missKeys: 0, completed: true }, // si
+        { wordId: "w-1", completedAtMs: 25_000, correctKeys: 3, missKeys: 1, completed: true }, // shi
+        { wordId: "w-2", completedAtMs: 45_000, correctKeys: 6, missKeys: 0, completed: true }, // python
+        { wordId: "w-2", completedAtMs: 60_000, correctKeys: 3, missKeys: 0, completed: false }, // pyt...
+      ],
+    };
+
+    const first = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    expect(first.status).toBe(200);
+    const { result } = (await first.json()) as {
+      result: { correctKeys: number; missKeys: number; completedWords: number };
+    };
+    expect(result.correctKeys).toBe(14);
+    expect(result.missKeys).toBe(1);
+    expect(result.completedWords).toBe(3);
+
+    // Replay of same sessionId must be rejected
+    const replay = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    expect(replay.status).toBe(400);
+  });
+});
+
+describe("Auth, visits, and webhook test rate limits", () => {
+  it("rate-limits /api/auth/login attempts", async () => {
+    await seedRoomAndPack();
+    for (let i = 0; i < 10; i++) {
+      const r = await apiFetch("/api/auth/login", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.7" },
+        body: JSON.stringify({ email: "owner@example.com", password: "wrong-password" }),
+      });
+      expect(r.status).toBe(401);
+    }
+    const blocked = await apiFetch("/api/auth/login", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.7" },
+      body: JSON.stringify({ email: "owner@example.com", password: "correct-password-123" }),
+    });
+    expect(blocked.status).toBe(429);
+  });
+
+  it("rate-limits repeated webhook test sends per room", async () => {
+    const { userId, roomId } = await seedRoomAndPack();
+    const webhookUrl = "https://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop";
+    const encryptedUrl = await encryptSecret(webhookUrl, WEBHOOK_KEY);
+    db.sqlite
+      .prepare(
+        "INSERT INTO room_webhooks (id, room_id, provider, encrypted_url, url_hint, enabled, created_at, updated_at) VALUES (?, ?, 'slack', ?, 'https://hooks.slack.com/...mnop', 1, ?, ?)",
+      )
+      .run("wh-1", roomId, encryptedUrl, BASE_TIME, BASE_TIME);
+
+    const sessionToken = await signSessionToken(
+      { uid: userId, exp: BASE_TIME + 3600_000 },
+      SESSION_SECRET,
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("ok", { status: 200 })));
+
+    for (let i = 0; i < 5; i++) {
+      const r = await apiFetch(`/api/rooms/${roomId}/webhook/test`, {
+        method: "POST",
+        headers: { Cookie: `dakenbu_session=${sessionToken}` },
+      });
+      expect(r.status).toBe(200);
+    }
+    const blocked = await apiFetch(`/api/rooms/${roomId}/webhook/test`, {
+      method: "POST",
+      headers: { Cookie: `dakenbu_session=${sessionToken}` },
+    });
+    expect(blocked.status).toBe(429);
+  });
+
+  it("rate-limits /sessions bursts per member and rejects >18 keys/sec runs", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const joinRes = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST",
+      body: JSON.stringify({ nickname: "部員B" }),
+    });
+    const { anonymousToken } = (await joinRes.json()) as { anonymousToken: string };
+
+    let lastSessionId = "";
+    for (let i = 0; i < 10; i++) {
+      const r = await apiFetch(`/api/r/${slug}/sessions`, {
+        method: "POST",
+        body: JSON.stringify({ anonymousToken, packId }),
+      });
+      expect(r.status).toBe(200);
+      lastSessionId = ((await r.json()) as { sessionId: string }).sessionId;
+    }
+    const blocked = await apiFetch(`/api/r/${slug}/sessions`, {
+      method: "POST",
+      body: JSON.stringify({ anonymousToken, packId }),
+    });
+    expect(blocked.status).toBe(429);
+
+    // 190 * 6 = 1140 keys in 60s => 19 keys/sec > MAX_PLAUSIBLE_KEYS_PER_SEC (18)
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    const superhumanLogs = Array.from({ length: 190 }, (_, idx) => ({
+      wordId: "w-2",
+      completedAtMs: (idx + 1) * 300,
+      correctKeys: 6,
+      missKeys: 0,
+      completed: true,
+    }));
+    const tooFast = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId: lastSessionId,
+        durationMs: 60_000,
+        correctKeys: 1140,
+        missKeys: 0,
+        completedWords: 190,
+        wordLogs: superhumanLogs,
+      }),
+    });
+    expect(tooFast.status).toBe(400);
+  });
+
+  it("prevents Google OAuth pre-hijacking of unverified password accounts and unverified emails", async () => {
+    await seedRoomAndPack();
+    env = {
+      ...env,
+      GOOGLE_CLIENT_ID: "test-google-client-id",
+      GOOGLE_CLIENT_SECRET: "test-google-client-secret",
+    };
+
+    const runCallback = (profile: Record<string, unknown>) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("oauth2.googleapis.com/token")) {
+            return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+          }
+          if (url.includes("googleapis.com/oauth2/v3/userinfo")) {
+            return new Response(JSON.stringify(profile), { status: 200 });
+          }
+          return new Response("not found", { status: 404 });
+        }),
+      );
+      return apiFetch("/api/auth/google/callback?code=abc&state=st123", {
+        method: "GET",
+        headers: { Cookie: "dakenbu_oauth_state=st123" },
+      });
+    };
+
+    // 1. Existing password-registered account must NOT be auto-linked
+    const preHijack = await runCallback({
+      sub: "google-sub-999",
+      email: "owner@example.com",
+      email_verified: true,
+      name: "Owner",
+    });
+    expect(preHijack.status).toBe(302);
+    expect(preHijack.headers.get("location")).toBe("/login?auth_error=email_exists");
+    const row = db.sqlite
+      .prepare("SELECT google_sub FROM users WHERE email = ?")
+      .get("owner@example.com") as { google_sub: string | null };
+    expect(row.google_sub).toBeNull();
+
+    // 2. Unverified Google email must be rejected
+    const unverified = await runCallback({
+      sub: "google-sub-unverified",
+      email: "newuser@example.com",
+      email_verified: false,
+      name: "Unverified",
+    });
+    expect(unverified.status).toBe(302);
+    expect(unverified.headers.get("location")).toBe("/login?auth_error=unverified_email");
+  });
+});
