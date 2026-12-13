@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import worker from "../index";
+import type { AppBindings } from "./env";
+import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./ogp";
+
+const baseHtml = readFileSync("index.html", "utf8");
+
+describe("Open challenge OGP / X share cards", () => {
+  it("rewrites index.html title, Open Graph, and Twitter/X card tags for /open/quantum and /open/often", () => {
+    const quantumHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.quantum, "https://dakenbu.com/");
+    expect(quantumHtml).toContain("<title>量子力学タイピング（全200問・公開番付）| 打鍵部</title>");
+    expect(quantumHtml).toContain('property="og:url" content="https://dakenbu.com/open/quantum"');
+    expect(quantumHtml).toContain('property="og:image" content="https://dakenbu.com/og-quantum.png?v=1"');
+    expect(quantumHtml).toContain('name="twitter:card" content="summary_large_image"');
+    expect(quantumHtml).toContain('name="twitter:image" content="https://dakenbu.com/og-quantum.png?v=1"');
+    expect(quantumHtml).toContain('name="twitter:title" content="量子力学タイピング（全200問・公開番付）| 打鍵部"');
+
+    const oftenHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.physics, "https://dakenbu.com");
+    expect(oftenHtml).toContain("<title>物理学者なら打てるタイピング（あるある200問・公開番付）| 打鍵部</title>");
+    expect(oftenHtml).toContain('property="og:url" content="https://dakenbu.com/open/often"');
+    expect(oftenHtml).toContain('property="og:image" content="https://dakenbu.com/og-often.png?v=1"');
+    expect(oftenHtml).toContain('name="twitter:image" content="https://dakenbu.com/og-often.png?v=1"');
+    expect(oftenHtml).toContain("あとは自明である");
+  });
+
+  it("redirects legacy URLs with 301 and serves OGP-rewritten HTML for /open/quantum and /open/often", async () => {
+    const mockAssets = {
+      fetch: async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (new URL(url).pathname === "/") {
+          return new Response(baseHtml, {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=UTF-8" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      },
+    } as unknown as Fetcher;
+
+    const env = {
+      APP_URL: "https://dakenbu.com",
+      ASSETS: mockAssets,
+    } as unknown as AppBindings;
+    const ctx = {
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+
+    const legacyQ = await worker.fetch(new Request("https://dakenbu.com/quantum"), env, ctx);
+    expect(legacyQ.status).toBe(301);
+    expect(legacyQ.headers.get("Location")).toBe("/open/quantum");
+
+    const legacyP = await worker.fetch(new Request("https://dakenbu.com/physics"), env, ctx);
+    expect(legacyP.status).toBe(301);
+    expect(legacyP.headers.get("Location")).toBe("/open/often");
+
+    const legacyOpenP = await worker.fetch(new Request("https://dakenbu.com/open/physics"), env, ctx);
+    expect(legacyOpenP.status).toBe(301);
+    expect(legacyOpenP.headers.get("Location")).toBe("/open/often");
+
+    const legacyOften = await worker.fetch(new Request("https://dakenbu.com/often"), env, ctx);
+    expect(legacyOften.status).toBe(301);
+    expect(legacyOften.headers.get("Location")).toBe("/open/often");
+
+    const openIndex = await worker.fetch(new Request("https://dakenbu.com/open"), env, ctx);
+    expect(openIndex.status).toBe(301);
+    expect(openIndex.headers.get("Location")).toBe("/open/quantum");
+
+    // Simulate X/Twitterbot crawling /open/quantum and /open/often with Accept: */*
+    const botQ = await worker.fetch(
+      new Request("https://dakenbu.com/open/quantum", {
+        headers: { "User-Agent": "Twitterbot/1.0", Accept: "*/*" },
+      }),
+      env,
+      ctx,
+    );
+    expect(botQ.status).toBe(200);
+    const botQHtml = await botQ.text();
+    expect(botQHtml).toContain('property="og:image" content="https://dakenbu.com/og-quantum.png?v=1"');
+    expect(botQHtml).toContain('name="twitter:image" content="https://dakenbu.com/og-quantum.png?v=1"');
+
+    const botO = await worker.fetch(
+      new Request("https://dakenbu.com/open/often", {
+        headers: { "User-Agent": "Twitterbot/1.0", Accept: "*/*" },
+      }),
+      env,
+      ctx,
+    );
+    expect(botO.status).toBe(200);
+    const botOHtml = await botO.text();
+    expect(botOHtml).toContain('property="og:image" content="https://dakenbu.com/og-often.png?v=1"');
+    expect(botOHtml).toContain('name="twitter:image" content="https://dakenbu.com/og-often.png?v=1"');
+  });
+});

@@ -1,12 +1,16 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { challengeForPath, legacyChallengeRedirect } from "../shared/challenges";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
+import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./lib/ogp";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
+import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
+import { pruneVisits, trafficRoutes } from "./routes/traffic";
 
-const app = new Hono<{ Bindings: AppBindings }>();
+export const app = new Hono<{ Bindings: AppBindings }>();
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set(["/api/integrations/teams/messages"]);
@@ -28,9 +32,12 @@ app.use("/api/*", async (c, next) => {
 
     const origin = c.req.header("Origin");
     if (origin) {
-      const requestOrigin = new URL(c.req.url).origin;
+      const requestUrl = new URL(c.req.url);
+      const requestOrigin = requestUrl.origin;
+      const isLocalRequest =
+        requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1";
       const appOrigin = getAppUrl(c.env, c.req.url);
-      if (origin !== requestOrigin || (c.env.APP_URL && origin !== appOrigin)) {
+      if (origin !== requestOrigin || (!isLocalRequest && c.env.APP_URL && origin !== appOrigin)) {
         return c.json({ error: "不正なオリジンからのリクエストです" }, 403);
       }
     }
@@ -64,18 +71,71 @@ app.get("/api/health", (c) => {
 app.route("/api/auth", authRoutes);
 app.route("/api/integrations", integrationRoutes);
 app.route("/api/rooms", roomRoutes);
+app.route("/api/visits", trafficRoutes);
+app.route("/api/open", openRoutes);
 app.route("/api", playRoutes);
 
 app.all("/api/*", (c) => c.json({ error: "APIエンドポイントが見つかりません" }, 404));
+
+// Server-side redirects & route-specific OGP / X Card tags for /open/* challenges.
+async function handleOpenChallengePage(c: Context<{ Bindings: AppBindings }>) {
+  const path = new URL(c.req.url).pathname;
+  const redirectTarget = legacyChallengeRedirect(path);
+  if (redirectTarget) {
+    return c.redirect(redirectTarget, 301);
+  }
+
+  if (!c.env.ASSETS) {
+    return c.notFound();
+  }
+
+  const topic = challengeForPath(path);
+  if (topic) {
+    const indexUrl = new URL("/", c.req.url);
+    const assetRes = await c.env.ASSETS.fetch(
+      new Request(indexUrl.toString(), {
+        method: "GET",
+        headers: { Accept: "text/html" },
+      }),
+    );
+    const html = await assetRes.text();
+    const rewritten = rewriteHtmlOgp(html, OPEN_CHALLENGE_OGP[topic], getAppUrl(c.env, c.req.url));
+    const headers = new Headers(assetRes.headers);
+    headers.set("Content-Type", "text/html; charset=UTF-8");
+    headers.delete("Content-Length");
+    headers.delete("Content-Encoding");
+    return new Response(rewritten, { status: assetRes.status, headers });
+  }
+
+  return c.env.ASSETS.fetch(c.req.raw);
+}
+
+for (const route of [
+  "/quantum",
+  "/quantum/",
+  "/physics",
+  "/physics/",
+  "/often",
+  "/often/",
+  "/open",
+  "/open/",
+  "/open/*",
+]) {
+  app.get(route, handleOpenChallengePage);
+}
 
 export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
     ctx.waitUntil(runWeeklyDigestCron(env));
+    ctx.waitUntil(pruneVisits(env.DB).catch(() => console.error("visit_cleanup_failed")));
     ctx.waitUntil(
       prunePendingRegistrations(env.DB).catch(() =>
         console.error("pending_registration_cleanup_failed"),
       ),
+    );
+    ctx.waitUntil(
+      pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed")),
     );
   },
 };
