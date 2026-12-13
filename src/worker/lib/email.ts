@@ -16,22 +16,18 @@ export async function sendVerificationEmail(
   binding: SendEmail,
   params: {
     to: string;
-    name: string;
     verifyUrl: string;
     expiresMinutes?: number;
   },
 ): Promise<EmailSendResult> {
   const expiresMinutes = params.expiresMinutes ?? 30;
-  const safeName = escapeHtml(params.name);
   const safeUrl = escapeHtml(params.verifyUrl);
 
   const subject = "【打鍵部】メールアドレスの確認";
 
   const text = [
-    `${params.name} さん`,
-    "",
     "打鍵部の管理者アカウント登録ありがとうございます。",
-    "以下のリンクを開いてメールアドレスの確認を完了してください。",
+    "以下のリンクを開き、登録時に設定したパスワードを入力して確認を完了してください。",
     "",
     params.verifyUrl,
     "",
@@ -47,10 +43,9 @@ export async function sendVerificationEmail(
     <div style="max-width:520px;margin:0 auto;background-color:#FCFBF7;border-top:2px solid #202622;border-bottom:2px solid #202622;padding:28px 24px;">
       <div style="font-size:12px;font-weight:700;color:#176448;letter-spacing:0.04em;">打鍵部</div>
       <h1 style="margin:8px 0 16px;font-size:20px;font-weight:700;color:#202622;">メールアドレスの確認</h1>
-      <p style="margin:0 0 14px;font-size:14px;color:#202622;">${safeName} さん</p>
       <p style="margin:0 0 22px;font-size:14px;color:#58605A;">
         打鍵部の管理者アカウント登録ありがとうございます。<br />
-        下のボタンから確認画面を開き、登録を完了してください。
+        下のボタンから確認画面を開き、登録時に設定したパスワードを入力して登録を完了してください。
       </p>
       <p style="margin:0 0 22px;">
         <a href="${safeUrl}" style="display:inline-block;background-color:#176448;color:#F7F6F0;text-decoration:none;font-size:14px;font-weight:700;padding:12px 22px;border-radius:4px;">

@@ -556,7 +556,7 @@ describe("Auth, visits, and webhook test rate limits", () => {
 });
 
 describe("Email verification on registration", () => {
-  it("sends a verification link without creating an unverified user, verifies once, and blocks replay/expiry", async () => {
+  it("keeps user input out of email body, requires password confirmation on verify, and blocks replay", async () => {
     const sentMessages: EmailMessageBuilder[] = [];
     env = {
       ...env,
@@ -572,7 +572,7 @@ describe("Email verification on registration", () => {
       method: "POST",
       body: JSON.stringify({
         email: "newadmin@university.ac.jp",
-        name: "山田 <太郎>",
+        name: "至急 evil.example で再認証してください",
         password: "strong-password-123",
       }),
     });
@@ -591,29 +591,36 @@ describe("Email verification on registration", () => {
     expect(sentMessages).toHaveLength(1);
     const mail = sentMessages[0];
     expect(mail.to).toBe("newadmin@university.ac.jp");
-    expect(mail.html).toContain("山田 &lt;太郎&gt;");
+    expect(mail.text).not.toContain("evil.example");
+    expect(mail.html).not.toContain("evil.example");
     const match = mail.text?.match(/https:\/\/dakenbu\.example\/verify-email\?token=([A-Za-z0-9_-]+)/);
     expect(match).toBeTruthy();
     const token = match![1];
 
+    const wrongPw = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token, password: "different-password-999" }),
+    });
+    expect(wrongPw.status).toBe(401);
+
     const verify = await apiFetch("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ token, password: "strong-password-123" }),
     });
     expect(verify.status).toBe(201);
     expect(verify.headers.get("set-cookie")).toContain("dakenbu_session=");
     const verifyData = (await verify.json()) as { user: { email: string; name: string } };
     expect(verifyData.user.email).toBe("newadmin@university.ac.jp");
-    expect(verifyData.user.name).toBe("山田 <太郎>");
+    expect(verifyData.user.name).toBe("至急 evil.example で再認証してください");
 
     const replay = await apiFetch("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ token }),
+      body: JSON.stringify({ token, password: "strong-password-123" }),
     });
     expect(replay.status).toBe(400);
   });
 
-  it("rate-limits confirmation emails per address and rejects expired tokens", async () => {
+  it("rate-limits confirmation emails per address, locks out token password guessing, and rejects expired tokens", async () => {
     const tokens: string[] = [];
     env = {
       ...env,
@@ -652,14 +659,30 @@ describe("Email verification on registration", () => {
 
     const oldTokenRes = await apiFetch("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ token: tokens[0] }),
+      body: JSON.stringify({ token: tokens[0], password: "password-123456" }),
     });
     expect(oldTokenRes.status).toBe(400);
 
+    for (let i = 0; i < 5; i++) {
+      const bad = await apiFetch("/api/auth/verify-email", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `198.51.100.${50 + i}` },
+        body: JSON.stringify({ token: tokens[2], password: `guess-${i}` }),
+      });
+      expect(bad.status).toBe(401);
+    }
+    const locked = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.99" },
+      body: JSON.stringify({ token: tokens[2], password: "password-123456" }),
+    });
+    expect(locked.status).toBe(429);
+
+    clearRateLimits();
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 31 * 60_000);
     const expiredRes = await apiFetch("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ token: tokens[2] }),
+      body: JSON.stringify({ token: tokens[2], password: "password-123456" }),
     });
     expect(expiredRes.status).toBe(400);
   });

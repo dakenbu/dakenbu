@@ -48,10 +48,10 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
-  verifyEmail: (token: string) =>
+  verifyEmail: (payload: { token: string; password: string }) =>
     request<{ user: AuthUser }>("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify({ token }),
+      body: JSON.stringify(payload),
     }),
   login: (payload: { email: string; password: string }) =>
     request<{ user: AuthUser }>("/api/auth/login", {

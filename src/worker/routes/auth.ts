@@ -18,7 +18,7 @@ import {
 } from "../lib/crypto";
 import { sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl } from "../lib/env";
-import { checkRateLimit, getClientIp } from "../lib/rate-limit";
+import { checkRateLimit, getClientIp, peekRateLimit, recordRateLimitHit } from "../lib/rate-limit";
 
 const authRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -33,6 +33,7 @@ const registerSchema = z.object({
 
 const verifyEmailSchema = z.object({
   token: z.string().trim().min(16, "確認トークンが不正です").max(256),
+  password: z.string().min(1, "登録時に設定したパスワードを入力してください").max(100),
 });
 
 const loginSchema = z.object({
@@ -121,7 +122,6 @@ authRoutes.post("/register", async (c) => {
   try {
     await sendVerificationEmail(c.env.EMAIL, {
       to: email,
-      name: parsed.data.name,
       verifyUrl,
       expiresMinutes: VERIFICATION_TTL_MINUTES,
     });
@@ -159,11 +159,26 @@ authRoutes.post("/verify-email", async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = verifyEmailSchema.safeParse(body);
   if (!parsed.success) {
-    return c.json({ error: "確認リンクが正しくありません" }, 400);
+    return c.json({ error: parsed.error.issues[0]?.message ?? "確認リンクまたはパスワードが正しくありません" }, 400);
   }
 
   const now = Date.now();
   const tokenHash = await sha256Base64Url(parsed.data.token);
+  const tokenRlKey = `auth-verify-token:${tokenHash}`;
+  const tokenRlWindowMs = 10 * 60_000;
+  const tokenRl = peekRateLimit({
+    key: tokenRlKey,
+    limit: 5,
+    windowMs: tokenRlWindowMs,
+  });
+  if (!tokenRl.allowed) {
+    c.header("Retry-After", String(tokenRl.retryAfterSec));
+    return c.json(
+      { error: "パスワードの確認試行回数が上限に達しました。新規登録画面からやり直してください。" },
+      429,
+    );
+  }
+
   const db = drizzle(c.env.DB, { schema });
 
   const pending = await db.query.pendingRegistrations.findFirst({
@@ -176,6 +191,17 @@ authRoutes.post("/verify-email", async (c) => {
     return c.json(
       { error: "確認リンクが無効または有効期限（30分）が切れています。新規登録画面からやり直してください。" },
       400,
+    );
+  }
+
+  // Verify the registrant knows the password set during registration before consuming the token.
+  // This prevents registration password-swap attacks if someone else sent a newer confirmation email.
+  const passwordOk = await verifyPassword(parsed.data.password, pending.passwordHash);
+  if (!passwordOk) {
+    recordRateLimitHit({ key: tokenRlKey, windowMs: tokenRlWindowMs });
+    return c.json(
+      { error: "パスワードが登録時のものと一致しません。入力内容をご確認ください。" },
+      401,
     );
   }
 
