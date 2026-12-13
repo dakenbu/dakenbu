@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
-import { computeScoreMetrics } from "../../shared/scoring";
-import type { AuthUser, ScoreResultData, WordPackDetail } from "../../shared/types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AuthUser, WordPackDetail } from "../../shared/types";
+import { PageLinkIcon } from "../components/PageLinkIcon";
+import { PhysicsFigure } from "../components/PhysicsFigure";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { api } from "../lib/api";
+import { CHALLENGES, type ChallengeId } from "../lib/challenges";
+import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
+import { beginVisit } from "../lib/traffic";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -16,6 +20,14 @@ const PACK_TAB_LABELS: Record<string, string> = {
   "preset-ja-daily": "日常",
 };
 
+const STEP_LINK_CLASS =
+  "btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-2 md:px-3.5 md:text-[15px]";
+
+const SPECIAL_CARDS: Array<{ id: ChallengeId; num: string; sample: string }> = [
+  { id: "quantum", num: "01", sample: "シュレーディンガー方程式 ／ 量子もつれ" },
+  { id: "physics", num: "02", sample: "あとは自明である ／ 摩擦は無視する" },
+];
+
 const SAMPLE_BOARD = [
   { rank: "01", name: "田中（M1）", kps: "5.82", score: "2,840" },
   { rank: "02", name: "佐藤（B4）", kps: "5.41", score: "2,610" },
@@ -23,16 +35,26 @@ const SAMPLE_BOARD = [
 ];
 
 export function HomePage({ user }: HomePageProps) {
+  const visit = useRef<ReturnType<typeof beginVisit> | null>(null);
   const [packs, setPacks] = useState<WordPackDetail[]>([]);
   const [selectedPackId, setSelectedPackId] = useState<string>("preset-ja-academic");
   const [isPlaying, setIsPlaying] = useState(false);
   const [runKey, setRunKey] = useState(0);
-  const [lastResult, setLastResult] = useState<{
-    result: ScoreResultData;
-    maxCombo: number;
-    missKeyCounts: Record<string, number>;
-    completedHints: Array<{ display: string; hint: string }>;
-  } | null>(null);
+  const [lastResult, setLastResult] = useState<PracticeResult | null>(null);
+
+  useEffect(() => {
+    const whenVisible = () => {
+      if (document.visibilityState === "visible") visit.current ??= beginVisit();
+    };
+    whenVisible();
+    document.addEventListener("visibilitychange", whenVisible);
+    return () => document.removeEventListener("visibilitychange", whenVisible);
+  }, []);
+
+  const handlePlaying = useCallback((playing: boolean) => {
+    setIsPlaying(playing);
+    if (playing) visit.current?.("start");
+  }, []);
 
   useEffect(() => {
     void api.getDemoPacks().then((res) => {
@@ -50,29 +72,8 @@ export function HomePage({ user }: HomePageProps) {
   const selectedPack = packs.find((p) => p.id === selectedPackId) ?? packs[0] ?? null;
 
   const handleComplete = (summary: TypingRunSummary) => {
-    const metrics = computeScoreMetrics(
-      summary.correctKeys,
-      summary.missKeys,
-      summary.durationMs,
-    );
-    setLastResult({
-      result: {
-        id: "practice",
-        ...metrics,
-        correctKeys: summary.correctKeys,
-        missKeys: summary.missKeys,
-        completedWords: summary.completedWords,
-        weeklyRank: 1,
-        allTimeRank: 1,
-        isPersonalBest: false,
-        personalBestDiff: null,
-        isNewWeeklyLeader: false,
-        notifiedReason: null,
-      },
-      maxCombo: summary.maxCombo,
-      missKeyCounts: summary.missKeyCounts,
-      completedHints: summary.completedHints,
-    });
+    visit.current?.("finish");
+    setLastResult(practiceResult(summary));
   };
 
   return (
@@ -91,27 +92,27 @@ export function HomePage({ user }: HomePageProps) {
           {/* Simple pure-CSS 3-step workflow diagram */}
           <ol
             aria-label="打鍵部の使い方"
-            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:flex-nowrap sm:justify-center sm:gap-2.5"
+            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-1.5 md:gap-2.5"
           >
             <li className="w-full shrink-0 sm:w-auto">
               <Link
                 to={user ? "/dashboard" : "/login?mode=register"}
-                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
+                className={STEP_LINK_CLASS}
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">01</span>
                 <span>ルーム作成</span>
-                <span className="text-xs text-[#176448]">→</span>
+                <PageLinkIcon className="text-pine" />
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
             <li className="w-full shrink-0 sm:w-auto">
               <Link
                 to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
-                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
+                className={STEP_LINK_CLASS}
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">02</span>
-                <span>Slack・Discord・Teamsで共有</span>
-                <span className="text-xs text-[#176448]">→</span>
+                <span>チャットツールで共有</span>
+                <PageLinkIcon className="text-pine" />
               </Link>
             </li>
             <li aria-hidden="true" className="workflow-arrow" />
@@ -122,7 +123,7 @@ export function HomePage({ user }: HomePageProps) {
                   e.preventDefault();
                   document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
                 }}
-                className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
+                className={STEP_LINK_CLASS}
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">03</span>
                 <span>週間番付を通知</span>
@@ -134,7 +135,7 @@ export function HomePage({ user }: HomePageProps) {
           <ul className="mt-6 space-y-1.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
             <li>・ルームの招待URLを貼るだけで、メンバーは登録なしですぐに参加できます。</li>
             <li>・標準の論文・IT問題に加え、チーム独自の専門用語リストを出題できます。</li>
-            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord・Teams に届きます。</li>
+            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord・Teams・Google Chat に届きます。</li>
           </ul>
         </section>
       )}
@@ -197,17 +198,77 @@ export function HomePage({ user }: HomePageProps) {
                 key={`${selectedPack.id}-${runKey}`}
                 packTitle={selectedPack.title}
                 words={selectedPack.words}
-                onPlayingChange={setIsPlaying}
+                onPlayingChange={handlePlaying}
                 onComplete={handleComplete}
               />
             ))}
         </div>
       </section>
 
-      {/* Section 3: 説明 */}
+      {/* Section 3: 物理の特別問題 */}
       {!isPlaying && (
         <>
-          <section className="mt-10 pt-2">
+          <section className="mt-10 pt-2" aria-labelledby="special-typing">
+            <div aria-hidden="true" className="wavy-divider mb-10" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2
+                id="special-typing"
+                className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]"
+              >
+                物理の特別問題
+              </h2>
+              <span className="border border-[#176448]/30 bg-[#E7F0EC] px-2.5 py-0.5 text-xs font-bold text-[#176448]">
+                ログイン不要 · 公開番付あり · スマホ対応
+              </span>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
+              ルームを作らなくても今すぐ挑戦できる公開タイピングです。各200問・解説メモ付きで、完走後にそのまま公開番付へ記録を残せます。
+            </p>
+
+            <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              {SPECIAL_CARDS.map(({ id, num, sample }) => {
+                const { path, title, intro } = CHALLENGES[id];
+                return (
+                  <Link
+                    key={id}
+                    to={path}
+                    className="group flex flex-col justify-between rounded-[7px] border border-[#D6D3C7] border-t-[3px] border-t-[#176448] bg-[#FCFBF7] p-5 shadow-[0_3px_0_#E9E6DC] transition hover:-translate-y-0.5 hover:border-[#176448] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#176448]"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#176448]">
+                            <span>{num}</span>
+                            <span className="font-normal text-[#7E857F]">60秒 · 全200問</span>
+                          </div>
+                          <h3 className="mt-1.5 text-lg font-bold leading-snug text-[#202622] transition group-hover:text-[#176448]">
+                            {title}
+                          </h3>
+                        </div>
+                        <PhysicsFigure
+                          topic={id}
+                          className="h-12 w-24 shrink-0 text-[#176448] opacity-85 transition group-hover:opacity-100"
+                        />
+                      </div>
+
+                      <p className="mt-2.5 text-xs leading-relaxed text-[#58605A]">{intro}</p>
+
+                      <div className="mt-3 border-l-2 border-[#D6D3C7] pl-2.5 text-[11px] font-medium text-[#7E857F]">
+                        出題例：{sample}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-[#E6E3D8] pt-3 text-xs font-bold text-[#176448]">
+                      <span>今すぐ挑戦する・公開番付を見る</span>
+                      <PageLinkIcon className="transition-transform group-hover:translate-x-0.5" />
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+          <section className="mt-12 pt-2">
             <div aria-hidden="true" className="wavy-divider mb-10" />
             <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
               説明
@@ -216,7 +277,7 @@ export function HomePage({ user }: HomePageProps) {
             <div className="mt-6 space-y-12">
               <div>
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
-                  記録の更新を Slack・Discord・Teams に自動通知
+                  記録の更新を Slack・Discord・Teams・Google Chat に自動通知
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
                   ルームを作って招待URLを貼るだけで、学生やチームメンバーはアカウント登録なしですぐに参加できます。
@@ -297,7 +358,8 @@ export function HomePage({ user }: HomePageProps) {
               to={user ? "/dashboard" : "/login?mode=register"}
               className="btn-keycap ml-auto shrink-0 px-6 py-3 text-sm font-bold"
             >
-              {user ? "管理画面を開く →" : "ルームを作る →"}
+              {user ? "管理画面を開く" : "ルームを作る"}
+              <PageLinkIcon />
             </Link>
           </div>
         </>
