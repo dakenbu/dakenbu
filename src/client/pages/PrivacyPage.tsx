@@ -26,7 +26,7 @@ export function PrivacyPage() {
             </li>
             <li>
               <strong className="text-[#202622]">Webhook 設定情報：</strong>
-              登録された Slack / Discord の Incoming Webhook URL（サーバー側で AES-256-GCM 方式により暗号化して保存します）
+              登録された Slack / Discord / Teams の Incoming Webhook URL（サーバー側で AES-256-GCM 方式により暗号化して保存します）
             </li>
           </ul>
         </section>
@@ -36,7 +36,7 @@ export function PrivacyPage() {
           <ul className="mt-2.5 space-y-1.5 text-[#58605A]">
             <li>・管理者認証およびルーム・カスタム問題集の管理機能の提供</li>
             <li>・ルーム内の週間ランキング・歴代記録・伸び幅賞の集計および表示</li>
-            <li>・管理者が設定した条件に基づく Slack / Discord への通知送信</li>
+            <li>・管理者が設定した条件に基づく Slack / Discord / Teams への通知送信</li>
             <li>・不正なスコア送信やレート超過などの防止およびシステム障害の調査</li>
           </ul>
         </section>
@@ -44,7 +44,7 @@ export function PrivacyPage() {
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">3. 第三者提供および外部サービス連携</h2>
           <p className="mt-2.5 text-[#58605A]">
-            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord Webhook 宛てに、ルーム内のニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1）を利用しています。
+            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams Webhook 宛てに、ルーム内のニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1）を利用しています。
           </p>
         </section>
 

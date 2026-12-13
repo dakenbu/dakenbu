@@ -5,6 +5,7 @@ import type {
   RoomSummary,
   WordPackDetail,
 } from "../../shared/types";
+import { TeamsSetup } from "../components/TeamsSetup";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
@@ -121,6 +122,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const handleSaveWebhook = async (e: FormEvent) => {
     e.preventDefault();
     if (!room || !notifyConfig) return;
+    if (webhookUrl.trim() && room.webhookUrlHint &&
+        !window.confirm("現在の通知先を置き換えます。今後の通知は新しい通知先にだけ届きます。保存しますか？")) return;
     setSavingWebhook(true);
     try {
       if (webhookUrl.trim() || room.webhookUrlHint) {
@@ -133,8 +136,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       setWebhookUrl("");
       showMessage("ok", "Webhook・通知設定を保存しました");
       await loadDetail();
+      window.scrollTo({ top: 0 });
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "保存に失敗しました");
+      window.scrollTo({ top: 0 });
     } finally {
       setSavingWebhook(false);
     }
@@ -156,7 +161,9 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.testWebhook(room.id);
-      showMessage("ok", "テスト通知を送信しました。Slack / Discord をご確認ください。");
+      showMessage("ok", room.webhookProvider === "teams"
+        ? "Teams が送信を受け付けました。チャネルに「打鍵部｜接続テスト」が届いたか確認してください。"
+        : "テスト通知を送信しました。通知先をご確認ください。");
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "テスト送信に失敗しました");
     } finally {
@@ -169,7 +176,9 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.sendWeeklyDigest(room.id);
-      showMessage("ok", "今週のダイジェストを送信しました。");
+      showMessage("ok", room.webhookProvider === "teams"
+        ? "Teams が週次まとめを受け付けました。チャネルでご確認ください。"
+        : "今週のダイジェストを送信しました。");
     } catch (err) {
       showMessage("err", err instanceof ApiError ? err.message : "ダイジェスト送信に失敗しました");
     } finally {
@@ -383,7 +392,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       >
         {(
           [
-            { id: "webhook", label: "Slack / Discord 通知" },
+            { id: "webhook", label: "通知設定" },
             {
               id: "packs",
               label: `問題集（専用 ${customPacks.length} ／ 標準 ${presetPacks.length}）`,
@@ -474,7 +483,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                       onChange={(e) => setNotifyOnCreate(e.target.checked)}
                       className="h-4 w-4 accent-[#176448]"
                     />
-                    <span>作成時に Slack / Discord へ通知する</span>
+                    <span>作成時に連携先へ通知する</span>
                   </label>
                 )}
               </div>
@@ -684,10 +693,10 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {tab === "webhook" && (
         <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
           <div className="border-b border-[#D6D3C7] pb-6">
-            <h2 className="text-base font-bold text-[#202622]">Slack / Discord 連携</h2>
+            <h2 className="text-base font-bold text-[#202622]">Slack・Discord・Microsoft Teams 連携</h2>
             <p className="mt-1 text-xs leading-relaxed text-[#58605A]">
-              通知先のチャンネルを選ぶだけで連携できます（メッセージ閲覧権限は一切要求しません）。
-              URLはサーバー側で AES-256-GCM 暗号化して保存します。
+              通知先は1ルームにつき1か所です。新しく連携すると、以前の通知先には届かなくなります。
+              Teams は下の手順に沿って Webhook URL を登録してください。
             </p>
 
             {/* Connected status banner */}
@@ -695,9 +704,9 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-[#176448] bg-[#E7F0EC] px-4 py-3 text-xs">
                 <div>
                   <strong className="text-[#114D37]">
-                    連携済み（{room.webhookProvider?.toUpperCase()}）
+                    連携済み（{room.webhookProvider === "teams" ? "Microsoft Teams" : room.webhookProvider?.toUpperCase()}）
                   </strong>{" "}
-                  {room.webhookWorkspaceName || room.webhookChannelLabel ? (
+                  {room.webhookProvider === "teams" ? null : room.webhookWorkspaceName || room.webhookChannelLabel ? (
                     <span className="font-bold text-[#202622]">
                       {[room.webhookWorkspaceName, room.webhookChannelLabel]
                         .filter(Boolean)
@@ -710,7 +719,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={testingWebhook}
+                    disabled={testingWebhook || savingWebhook || Boolean(webhookUrl.trim())}
                     onClick={() => void handleTestWebhook()}
                     className="rounded-sm bg-[#176448] px-3 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
                   >
@@ -718,7 +727,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   </button>
                   <button
                     type="button"
-                    disabled={testingWebhook}
+                    disabled={testingWebhook || savingWebhook || Boolean(webhookUrl.trim())}
                     onClick={() => void handleSendDigest()}
                     className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
                   >
@@ -780,27 +789,22 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               </p>
             )}
 
-            {/* Manual Webhook URL fallback */}
-            <details
-              open={!integrations.slack && !integrations.discord}
-              className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-4 py-3"
-            >
-              <summary className="text-xs font-bold text-[#58605A] cursor-pointer hover:text-[#202622]">
-                Webhook URL を手動で入力する（上級者向け・ローカル検証用）
-              </summary>
-              <div className="mt-3">
-                <label className="mb-1 block text-xs font-bold text-[#202622]">
-                  {room.webhookUrlHint ? "URLを変更する場合のみ入力" : "Webhook URL"}
-                </label>
-                <input
-                  type="url"
-                  value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
-                  placeholder="https://hooks.slack.com/services/... または https://discord.com/api/webhooks/..."
-                  className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
-                />
-              </div>
-            </details>
+            <TeamsSetup />
+            <div className="mt-4">
+              <label htmlFor="webhook-url" className="mb-1 block text-xs font-bold">
+                Webhook URL（Teams・Slack・Discord 共通）
+              </label>
+              <input
+                id="webhook-url"
+                type="password"
+                autoComplete="off"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder={room.webhookUrlHint ? "通知先を変更する場合のみ入力" : "コピーした URL をここに貼り付け"}
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] focus:border-[#176448] focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-[#58605A]">URL は暗号化して保存します。テスト送信は保存済みの通知先に届きます。</p>
+            </div>
 
             <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
               <button

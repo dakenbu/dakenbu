@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { normalizeReading } from "../../shared/typing-engine";
-import { DEFAULT_NOTIFY_CONFIG, type RoomSummary, type WordPackDetail } from "../../shared/types";
+import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary, type WordPackDetail } from "../../shared/types";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
@@ -92,8 +92,7 @@ roomRoutes.get("/", async (c) => {
       slug: r.slug,
       name: r.name,
       hasPasscode: Boolean(r.passcodeHash),
-      webhookProvider:
-        wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
+      webhookProvider: webhookProvider(wh?.provider),
       webhookEnabled: Boolean(wh?.enabled),
       webhookUrlHint: wh?.urlHint ?? null,
       webhookChannelLabel: wh?.channelLabel ?? null,
@@ -231,7 +230,7 @@ roomRoutes.get("/:roomId", async (c) => {
     slug: room.slug,
     name: room.name,
     hasPasscode: Boolean(room.passcodeHash),
-    webhookProvider: wh?.provider === "slack" || wh?.provider === "discord" ? wh.provider : null,
+    webhookProvider: webhookProvider(wh?.provider),
     webhookEnabled: Boolean(wh?.enabled),
     webhookUrlHint: wh?.urlHint ?? null,
     webhookChannelLabel: wh?.channelLabel ?? null,

@@ -3,6 +3,7 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getJstDayKey } from "../../shared/scoring";
 import type { RankGrade, WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
+import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
 import { decryptSecret } from "./crypto";
 
 const SLACK_PREFIX = "https://hooks.slack.com/services/";
@@ -45,11 +46,15 @@ export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
     provider = "discord";
   }
 
+  if (isTeamsWorkflow(parsed)) {
+    return { valid: true, provider: "teams", urlHint: "Microsoft Teams（Workflows）" };
+  }
+
   if (!provider) {
     return {
       valid: false,
       error:
-        "Slack (https://hooks.slack.com/services/...) または Discord (https://discord.com/api/webhooks/...) のWebhook URLのみ対応しています",
+        "Slack・Discord の Webhook URL か、Teams のワークフローで発行した URL を末尾まで貼り付けてください。Teams では送信元を「Anyone（誰でも）」に設定してください。",
     };
   }
 
@@ -409,6 +414,7 @@ export async function canSendPersonalBestToday(
 }
 
 export function buildWebhookPayload(provider: string, event: WebhookEventPayload) {
+  if (provider === "teams") return buildTeamsPayload(event);
   if (provider === "discord") return buildDiscordPayload(event);
   return {
     ...buildSlackPayload(event),
@@ -463,8 +469,8 @@ export async function dispatchRoomWebhook(params: {
   }
 
   const check = validateWebhookUrl(webhookUrl);
-  if (!check.valid) {
-    return { ok: false, error: check.error };
+  if (!check.valid || check.provider !== webhook.provider) {
+    return { ok: false, error: check.error ?? "通知先の種類を確認してください" };
   }
 
   const body = buildWebhookPayload(webhook.provider, event);
@@ -472,12 +478,12 @@ export async function dispatchRoomWebhook(params: {
   try {
     const res = await fetch(webhookUrl, {
       method: "POST",
+      redirect: "manual",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 
     if (!res.ok) {
-      const errSnippet = (await res.text()).slice(0, 200);
       console.error(
         JSON.stringify({
           level: "error",
@@ -485,7 +491,6 @@ export async function dispatchRoomWebhook(params: {
           roomId,
           provider: webhook.provider,
           status: res.status,
-          errSnippet,
         }),
       );
       return { ok: false, error: `Webhook送信エラー (HTTP ${res.status})` };
@@ -502,9 +507,9 @@ export async function dispatchRoomWebhook(params: {
     });
 
     return { ok: true };
-  } catch (err) {
+  } catch {
     console.error(
-      JSON.stringify({ level: "error", msg: "webhook_fetch_exception", roomId, err: String(err) }),
+      JSON.stringify({ level: "error", msg: "webhook_fetch_exception", roomId }),
     );
     return { ok: false, error: "Webhook送信中にネットワークエラーが発生しました" };
   }

@@ -110,7 +110,7 @@ export function HomePage({ user }: HomePageProps) {
                 className="btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-3.5 sm:text-[15px]"
               >
                 <span className="font-mono text-sm font-bold text-[#176448]">02</span>
-                <span>Slack・Discordで共有</span>
+                <span>Slack・Discord・Teamsで共有</span>
                 <span className="text-xs text-[#176448]">→</span>
               </Link>
             </li>
@@ -134,7 +134,7 @@ export function HomePage({ user }: HomePageProps) {
           <ul className="mt-6 space-y-1.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
             <li>・ルームの招待URLを貼るだけで、メンバーは登録なしですぐに参加できます。</li>
             <li>・標準の論文・IT問題に加え、チーム独自の専門用語リストを出題できます。</li>
-            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord に届きます。</li>
+            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord・Teams に届きます。</li>
           </ul>
         </section>
       )}
@@ -216,7 +216,7 @@ export function HomePage({ user }: HomePageProps) {
             <div className="mt-6 space-y-12">
               <div>
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
-                  記録の更新を Slack・Discord に自動通知
+                  記録の更新を Slack・Discord・Teams に自動通知
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
                   ルームを作って招待URLを貼るだけで、学生やチームメンバーはアカウント登録なしですぐに参加できます。

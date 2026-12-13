@@ -1,5 +1,9 @@
 export type UserPlan = "free" | "pro";
-export type WebhookProvider = "slack" | "discord";
+export type WebhookProvider = "slack" | "discord" | "teams";
+
+export function webhookProvider(value?: string): WebhookProvider | null {
+  return value === "slack" || value === "discord" || value === "teams" ? value : null;
+}
 export type PackVisibility = "preset" | "private" | "public";
 export type RankGrade = "S+" | "S" | "A" | "B" | "C" | "D";
 

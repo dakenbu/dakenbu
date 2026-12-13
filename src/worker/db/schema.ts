@@ -28,7 +28,7 @@ export const roomWebhooks = sqliteTable("room_webhooks", {
     .notNull()
     .unique()
     .references(() => rooms.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull(), // "slack" | "discord"
+  provider: text("provider").notNull(), // "slack" | "discord" | "teams"
   encryptedUrl: text("encrypted_url").notNull(),
   urlHint: text("url_hint").notNull(),
   channelLabel: text("channel_label"),

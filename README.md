@@ -1,6 +1,6 @@
 # 打鍵部 (Dakenbu)
 
-研究室・開発チームのための **Slack / Discord Webhook連携・AIカスタムお題対応タイピング競技プラットフォーム**。  
+研究室・開発チームのための **Slack / Discord / Teams Webhook連携・AIカスタムお題対応タイピング競技プラットフォーム**。
 Cloudflare Workers (Static Assets + Hono API) + D1 + Drizzle ORM + Vite + React + Tailwind CSS で構築されています。
 
 ## 主な機能
@@ -8,13 +8,17 @@ Cloudflare Workers (Static Assets + Hono API) + D1 + Drizzle ORM + Vite + React 
 - **URL共有だけで即参加**：学生・メンバーはブラウザ拡張やログイン不要で、ニックネーム入力だけでプレイ開始。
 - **日本語ローマ字＋英数字パススルー**：`shi/si`・`tsu/tu`・`n/nn`・促音 `っ`・拗音の揺れ吸収に加え、`API連携` などの英数字混在ワードにも対応。打鍵音（Web Audio API）＆IME ON警告つき。
 - **AI専門用語カスタムパック**：管理画面から「AIお題生成プロンプト」をワンクリックコピー → ChatGPT / Gemini / Claude の出力（CSV / TSV / Markdown表）をコピペして一括バリデーション取込。
-- **通知疲れしない Slack / Discord Webhook 連携**：
+- **通知疲れしない Slack / Discord / Teams Webhook 連携**：
   - Webhook URLはサーバー側で `AES-256-GCM` 暗号化保存＆SSRFホワイトリスト制限。
   - 王座交代・自己ベスト大幅更新（1日1回クールダウン付）・新パック追加・週次ダイジェスト（Cloudflare Cron Triggers：毎週金曜 17:00 JST）を厳選通知。
 - **初心者が萎えないランキング**：毎週月曜リセットの週間ランキング・歴代ベスト・今週の成長賞（伸び幅TOP）・ルーム全員の累計打鍵数。
 - **サーバー側スコア検証**：ワンタイムセッション＋ワード単位ログ検証＋物理上限速度チェックで改ざんを防止。
 
 ---
+
+## Microsoft Teams への通知
+
+[ルーム管理者向けの設定手順](docs/teams.md)に沿って、Teams のワークフローで発行した URL を登録してください。打鍵部に Teams 用のアプリ認証情報を追加する必要はありません。
 
 ## ローカル開発の始め方
 

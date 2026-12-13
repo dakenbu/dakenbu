@@ -83,7 +83,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#58605A]">
-          ルームの作成・お題の編集・Slack / Discord 通知の設定を行う管理者アカウントです。
+          ルームの作成・お題の編集・Slack / Discord / Teams 通知の設定を行う管理者アカウントです。
           参加する学生は登録不要です。
         </p>
 

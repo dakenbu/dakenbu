@@ -186,7 +186,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <div className="border-b border-[#D6D3C7] py-14 text-center">
             <p className="text-base font-bold text-[#202622]">まだルームがありません</p>
             <p className="mt-1 text-sm text-[#58605A]">
-              ルームを作成すると、招待URLの発行と Slack / Discord 通知の設定ができます。
+              ルームを作成すると、招待URLの発行と Slack / Discord / Teams 通知の設定ができます。
             </p>
             <button
               type="button"
@@ -208,7 +208,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                     <h3 className="text-lg font-bold text-[#202622]">{room.name}</h3>
                     <span className="font-mono text-xs text-[#58605A]">
                       {room.webhookEnabled && room.webhookProvider
-                        ? `${room.webhookProvider.toUpperCase()} 通知中`
+                        ? `${room.webhookProvider === "teams" ? "Teams" : room.webhookProvider.toUpperCase()} 通知中`
                         : "通知未設定"}
                     </span>
                   </div>
