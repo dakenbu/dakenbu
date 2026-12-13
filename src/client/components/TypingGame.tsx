@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import { JapaneseTypingEngine, type TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
@@ -15,7 +15,30 @@ export interface TypingRunSummary {
   completedHints: Array<{ display: string; hint: string }>;
 }
 
+// Both boards share the same queue, timer, scoring, and physical key handler.
+export interface GameBoardProps {
+  phase: "ready" | "starting" | "playing";
+  word: WordItem | null;
+  nextWord: WordItem | null;
+  typed: string;
+  remaining: string;
+  timeLeftMs: number;
+  durationSec: number;
+  accuracy: string;
+  kps: string;
+  completed: number;
+  missFlash: boolean;
+  imeWarning: boolean;
+  soundOn: boolean;
+  onToggleSound: () => void;
+  onStart: () => void;
+  onAbort: () => void;
+  onType: (key: string, code?: string) => void;
+  onIme: () => void;
+}
+
 interface TypingGameProps {
+  board?: ComponentType<GameBoardProps>;
   packTitle: string;
   words: WordItem[];
   onStartSession?: () => Promise<void>;
@@ -34,6 +57,7 @@ function shuffleWords(words: WordItem[]): WordItem[] {
 }
 
 export function TypingGame({
+  board: Board,
   words,
   onStartSession,
   onPlayingChange,
@@ -75,9 +99,9 @@ export function TypingGame({
 
   // Preview word is always guaranteed to be Question #1 when the game starts
   const previewWord = words[0] ?? null;
-  const previewRomaji = previewWord
+  const previewRomaji = useMemo(() => previewWord
     ? new JapaneseTypingEngine(previewWord.reading).getDisplayState().remainingRomaji
-    : "";
+    : "", [previewWord]);
 
   const notifyPlaying = useCallback(
     (playing: boolean) => {
@@ -95,7 +119,7 @@ export function TypingGame({
   useEffect(() => {
     soundEngine.preload();
     const onKeyUp = (e: KeyboardEvent) => soundEngine.release(e.code || e.key);
-    const cancel = () => soundEngine.cancelReleases();
+    const cancel = () => soundEngine.cancelPending();
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", cancel);
     return () => {
@@ -210,6 +234,7 @@ export function TypingGame({
     setMissKeys(0);
     setTimeLeftMs(durationSec * 1000);
     setImeWarning(false);
+    setMissFlash(false);
 
     loadWordAt(0);
     setPhase("playing");
@@ -218,11 +243,16 @@ export function TypingGame({
 
   const abortGame = useCallback(() => {
     finishedRef.current = true;
-    soundEngine.cancelReleases();
+    soundEngine.cancelPending();
     setPhase("ready");
     setTimeLeftMs(durationSec * 1000);
     notifyPlaying(false);
   }, [durationSec, notifyPlaying]);
+
+  // A pending or rejected session never enters play. Timer renders must stay silent.
+  useEffect(() => {
+    if (phase === "playing") soundEngine.playStart();
+  }, [phase]);
 
   useEffect(() => {
     if (phase !== "playing") return;
@@ -239,6 +269,80 @@ export function TypingGame({
 
     return () => window.clearInterval(interval);
   }, [durationSec, finishGame, phase]);
+
+  const warnIme = useCallback(() => {
+    setImeWarning(true);
+    if (imeTimerRef.current) window.clearTimeout(imeTimerRef.current);
+    imeTimerRef.current = window.setTimeout(() => {
+      imeTimerRef.current = null;
+      setImeWarning(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => () => {
+    if (imeTimerRef.current) window.clearTimeout(imeTimerRef.current);
+    if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
+  }, []);
+
+  const typeKey = useCallback((key: string, code = key) => {
+    if (phaseRef.current !== "playing" || finishedRef.current) return;
+    if (performance.now() - startTimeRef.current >= durationSec * 1000) {
+      finishGame();
+      return;
+    }
+    const eng = engineRef.current;
+    if (!eng) return;
+
+    const res = eng.inputKey(key);
+    const sound = !res.accepted ? "miss" : res.wordCompleted ? "clear" : "hit";
+    soundEngine.press(code, key, sound);
+    if (res.accepted) {
+      if (imeTimerRef.current !== null) {
+        window.clearTimeout(imeTimerRef.current);
+        imeTimerRef.current = null;
+        setImeWarning(false);
+      }
+      correctRef.current += 1;
+      wordCorrectRef.current += 1;
+      comboRef.current += 1;
+      if (comboRef.current > maxComboRef.current) {
+        maxComboRef.current = comboRef.current;
+      }
+      setCorrectKeys(correctRef.current);
+      setDisplayState(eng.getDisplayState());
+
+      if (res.wordCompleted) {
+        completedWordsRef.current += 1;
+        if (currentWordRef.current) {
+          if (currentWordRef.current.hint) {
+            completedHintsRef.current.set(
+              currentWordRef.current.display,
+              currentWordRef.current.hint,
+            );
+          }
+          wordLogsRef.current.push({
+            wordId: currentWordRef.current.id,
+            completedAtMs: Math.max(0, Math.round(performance.now() - startTimeRef.current)),
+            correctKeys: wordCorrectRef.current,
+            missKeys: wordMissRef.current,
+            completed: true,
+          });
+        }
+        loadWordAt(queueIdxRef.current + 1);
+      }
+    } else {
+      missRef.current += 1;
+      wordMissRef.current += 1;
+      comboRef.current = 0;
+      const missed = res.expectedKey || key.toLowerCase();
+      missKeyCountsRef.current[missed] = (missKeyCountsRef.current[missed] ?? 0) + 1;
+
+      setMissKeys(missRef.current);
+      setMissFlash(true);
+      if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
+      missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
+    }
+  }, [durationSec, finishGame, loadWordAt]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -266,67 +370,19 @@ export function TypingGame({
       }
 
       if (e.isComposing || e.key === "Process") {
-        setImeWarning(true);
-        if (imeTimerRef.current) window.clearTimeout(imeTimerRef.current);
-        imeTimerRef.current = window.setTimeout(() => setImeWarning(false), 3000);
+        warnIme();
         return;
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
 
       e.preventDefault();
-      const eng = engineRef.current;
-      if (!eng) return;
-
-      const res = eng.inputKey(e.key);
-      const sound = !res.accepted ? "miss" : res.wordCompleted ? "clear" : "hit";
-      soundEngine.press(e.code || e.key, e.key, sound);
-      if (res.accepted) {
-        correctRef.current += 1;
-        wordCorrectRef.current += 1;
-        comboRef.current += 1;
-        if (comboRef.current > maxComboRef.current) {
-          maxComboRef.current = comboRef.current;
-        }
-        setCorrectKeys(correctRef.current);
-        setDisplayState(eng.getDisplayState());
-
-        if (res.wordCompleted) {
-          completedWordsRef.current += 1;
-          if (currentWordRef.current) {
-            if (currentWordRef.current.hint) {
-              completedHintsRef.current.set(
-                currentWordRef.current.display,
-                currentWordRef.current.hint,
-              );
-            }
-            wordLogsRef.current.push({
-              wordId: currentWordRef.current.id,
-              completedAtMs: Math.max(0, Math.round(performance.now() - startTimeRef.current)),
-              correctKeys: wordCorrectRef.current,
-              missKeys: wordMissRef.current,
-              completed: true,
-            });
-          }
-          loadWordAt(queueIdxRef.current + 1);
-        }
-      } else {
-        missRef.current += 1;
-        wordMissRef.current += 1;
-        comboRef.current = 0;
-        const missed = res.expectedKey || e.key.toLowerCase();
-        missKeyCountsRef.current[missed] = (missKeyCountsRef.current[missed] ?? 0) + 1;
-
-        setMissKeys(missRef.current);
-        setMissFlash(true);
-        if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
-        missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
-      }
+      typeKey(e.key, e.code || e.key);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortGame, loadWordAt, startGame]);
+  }, [abortGame, startGame, typeKey, warnIme]);
 
   const elapsedSec = Math.max(0.5, (durationSec * 1000 - timeLeftMs) / 1000);
   const liveKps = phase === "playing" ? (correctKeys / elapsedSec).toFixed(1) : "0.0";
@@ -334,6 +390,32 @@ export function TypingGame({
   const liveAcc =
     totalAttempts > 0 ? ((correctKeys / totalAttempts) * 100).toFixed(1) : "100.0";
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / (durationSec * 1000)) * 100));
+
+  if (Board) {
+    const playing = phase === "playing";
+    return (
+      <Board
+        phase={phase}
+        word={playing ? currentWord : previewWord}
+        nextWord={playing ? nextWord : null}
+        typed={playing ? displayState?.typedRomaji ?? "" : ""}
+        remaining={playing ? displayState?.remainingRomaji ?? "" : previewRomaji}
+        timeLeftMs={timeLeftMs}
+        durationSec={durationSec}
+        accuracy={liveAcc}
+        kps={liveKps}
+        completed={playing ? completedWordsRef.current : 0}
+        missFlash={playing && missFlash}
+        imeWarning={playing && imeWarning}
+        soundOn={soundOn}
+        onToggleSound={toggleSound}
+        onStart={startGame}
+        onAbort={abortGame}
+        onType={typeKey}
+        onIme={warnIme}
+      />
+    );
+  }
 
   if (phase === "ready" || phase === "starting") {
     return (

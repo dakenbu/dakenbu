@@ -5,6 +5,11 @@ const REFLECTIONS = new URL("../audio/desk-reflections.wav", import.meta.url);
 // Each key has two adjacent 80 ms samples, down then up. Keep repeated letters consistent.
 const SAMPLE_SECONDS = 0.08;
 const KEY_GROUPS = ["dtj", "wgv", "np", "ey", "oz", "kh", "am", "rq", "bc", "il", "ux", "fs"];
+// Short C5–G5 pickup. The second note ends 160 ms after the game begins.
+const START_NOTES = [
+  { hz: 523.25, offset: 0, level: 0.10, duration: 0.08 },
+  { hz: 783.99, offset: 0.055, level: 0.12, duration: 0.105 },
+];
 type KeySound = "hit" | "miss" | "clear";
 type HeldKey = { timer: number; release: () => void };
 
@@ -84,6 +89,7 @@ function addReflections(output: ReturnType<typeof createOutput>, impulse: AudioB
 class SoundEngine {
   private output: ReturnType<typeof createOutput> | null = null;
   private bank: AudioBuffer | null = null;
+  private startCue: GainNode | null = null;
   private readonly samples = audioFile(KEY_BANK);
   private readonly reflections = audioFile(REFLECTIONS);
   private readonly held = new Map<string, HeldKey>();
@@ -108,7 +114,7 @@ class SoundEngine {
     } catch {
       // Keep the in-memory setting for this page.
     }
-    if (!value) this.cancelReleases();
+    if (!value) this.cancelPending();
     if (this.output) this.output.master.gain.value = value ? 1 : 0;
     if (value) void this.prepare();
   }
@@ -151,7 +157,44 @@ class SoundEngine {
     }
   }
 
+  public playStart() {
+    if (!this.enabled || !this.output) return;
+    const { ctx, master } = this.output;
+    this.fadeStart();
+    try {
+      // Synthesize the cue even when the keyboard samples are still loading.
+      const cue = ctx.createGain();
+      cue.connect(master);
+      this.startCue = cue;
+      const now = ctx.currentTime;
+      for (const { hz, offset, level, duration } of START_NOTES) {
+        const start = now + offset;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(hz, start);
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(level, start + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+        osc.connect(gain).connect(cue);
+        osc.start(start);
+        osc.stop(start + duration);
+      }
+    } catch {
+      // The first question must remain playable even if audio is unavailable.
+      this.fadeStart();
+    }
+  }
+
+  private fadeStart() {
+    if (!this.startCue || !this.output) return;
+    // Fade both notes together, including a second note that hasn't started yet.
+    this.startCue.gain.setTargetAtTime(0, this.output.ctx.currentTime, 0.002);
+    this.startCue = null;
+  }
+
   public press(code: string, key: string, kind: KeySound) {
+    this.fadeStart();
     if (!this.enabled || !this.output || !this.bank) return;
     const { ctx, keys, miss } = this.output;
     if (ctx.state === "suspended") void ctx.resume().catch(() => {});
@@ -193,13 +236,14 @@ class SoundEngine {
     held.release();
   }
 
-  public cancelReleases() {
+  public cancelPending() {
+    this.fadeStart();
     for (const held of this.held.values()) window.clearTimeout(held.timer);
     this.held.clear();
   }
 
   public playFinish() {
-    this.cancelReleases();
+    this.cancelPending();
     if (!this.enabled || !this.output) return;
     const { ctx, master } = this.output;
     const now = ctx.currentTime;

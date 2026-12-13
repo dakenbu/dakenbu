@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { ScoreResultData } from "../../shared/types";
 import { Link } from "../lib/router";
+import { PageLinkIcon } from "./PageLinkIcon";
 
 interface ScoreResultProps {
   packTitle: string;
@@ -9,7 +10,10 @@ interface ScoreResultProps {
   missKeyCounts: Record<string, number>;
   completedHints?: Array<{ display: string; hint: string }>;
   rankingHref?: string;
+  rankingPanel?: ReactNode;
   isDemo?: boolean;
+  practiceAction?: ReactNode;
+  notesTitle?: string;
   onRetry: () => void;
 }
 
@@ -20,14 +24,19 @@ export function ScoreResult({
   missKeyCounts,
   completedHints = [],
   rankingHref,
+  rankingPanel,
   isDemo,
+  practiceAction,
+  notesTitle = "今回打った用語メモ",
   onRetry,
 }: ScoreResultProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const alignStart = Boolean(practiceAction);
 
   useEffect(() => {
-    containerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, []);
+    // A list of six notes can be taller than a phone's entire screen.
+    containerRef.current?.scrollIntoView({ behavior: "smooth", block: alignStart ? "start" : "center" });
+  }, [alignStart]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -136,6 +145,8 @@ export function ScoreResult({
         </div>
       </dl>
 
+      {rankingPanel}
+
       {/* Sculpted PBT keycaps for missed keys */}
       {topMissed.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center gap-3 text-xs text-[#58605A]">
@@ -155,7 +166,7 @@ export function ScoreResult({
 
       {completedHints.length > 0 && (
         <div className="mt-5 border-t border-[#D6D3C7] pt-4">
-          <div className="text-xs font-bold text-[#58605A]">今回打った用語メモ</div>
+          <div className="text-xs font-bold text-[#58605A]">{notesTitle}</div>
           <ul className="mt-2 space-y-1 text-xs text-[#58605A]">
             {completedHints.map((item) => (
               <li key={item.display} className="flex flex-wrap gap-x-2">
@@ -182,14 +193,16 @@ export function ScoreResult({
             今週の番付を見る
           </Link>
         ) : (
-          isDemo && (
+          practiceAction ??
+          (isDemo && (
             <Link
               to="/login?mode=register"
               className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
             >
-              ルームを作る →
+              ルームを作る
+              <PageLinkIcon />
             </Link>
-          )
+          ))
         )}
       </div>
     </div>

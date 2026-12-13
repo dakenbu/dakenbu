@@ -1,0 +1,47 @@
+// Produce two entry points for offline testing without publishing either page.
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { build } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+const { output } = await build({
+  configFile: false,
+  publicDir: false,
+  plugins: [react(), tailwindcss()],
+  build: {
+    write: false,
+    assetsInlineLimit: 1_000_000,
+    cssCodeSplit: false,
+    rollupOptions: {
+      input: "src/client/physics-preview.tsx",
+      output: { format: "iife", inlineDynamicImports: true },
+    },
+  },
+});
+
+const script = output.find(file => file.type === "chunk")?.code;
+const css = output.find(file => file.fileName.endsWith(".css"))?.source;
+if (!script || !css || output.length !== 2 || (script.match(/data:audio\//g) ?? []).length !== 2) {
+  throw new Error("Expected a self-contained script with two audio samples and one stylesheet");
+}
+
+const icon = (await readFile("public/apple-touch-icon.png")).toString("base64");
+const out = "dist/physics-preview";
+await mkdir(out, { recursive: true });
+for (const [topic, title] of [["quantum", "量子力学タイピング"], ["physics", "物理学者なら打てるタイピング"]]) {
+  const html = `<!doctype html>
+<html lang="ja" data-topic="${topic}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'">
+  <title>${title} | 打鍵部</title>
+  <link rel="icon" href="data:image/png;base64,${icon}">
+  <style>${css}</style>
+</head>
+<body><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></body>
+</html>`;
+  const destination = `${out}/${title}.html`;
+  await writeFile(destination, html);
+  console.log(destination);
+}

@@ -5,9 +5,16 @@ async function setup(enabled = true) {
   vi.useFakeTimers();
   const taps: { rate: number; when: number; offset: number; duration: number }[] = [];
   const tone = vi.fn();
+  const stopTone = vi.fn();
+  const pitch = vi.fn();
+  const fade = vi.fn();
+  const attack = vi.fn();
   const stored = new Map([["dakenbu_sound_enabled", String(enabled)]]);
   const fetchFile = vi.fn(async (_url: URL) => new Response(new Uint8Array(8)));
-  const param = () => ({ value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() });
+  const param = () => ({
+    value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
+    linearRampToValueAtTime: attack, setTargetAtTime: fade,
+  });
   const node = () => ({ connect: (target: unknown) => target });
 
   class TestContext {
@@ -22,7 +29,9 @@ async function setup(enabled = true) {
     });
     createConvolver = node;
     decodeAudioData = async () => ({});
-    createOscillator = () => ({ ...node(), frequency: param(), start: tone, stop: vi.fn() });
+    createOscillator() {
+      return { ...node(), frequency: { ...param(), setValueAtTime: pitch }, start: tone, stop: stopTone };
+    }
     createBufferSource() {
       const playbackRate = param();
       return {
@@ -41,7 +50,7 @@ async function setup(enabled = true) {
   });
   vi.stubGlobal("fetch", fetchFile);
   const { soundEngine: sound } = await import("./sound");
-  return { sound, stored, taps, tone, fetchFile };
+  return { sound, stored, taps, tone, stopTone, pitch, fade, attack, fetchFile };
 }
 
 afterEach(() => {
@@ -85,7 +94,38 @@ describe("close mechanical key sounds", () => {
     expect(taps[3].when).toBeCloseTo(1.023);
   });
 
-  it("uses the same recording per key, changes tone for clears and misses, and chimes only at finish", async () => {
+  it("plays a short rising start cue without waiting for keyboard samples", async () => {
+    const { sound, taps, tone, stopTone, pitch, attack } = await setup();
+    const preparing = sound.prepare();
+    expect(tone).not.toHaveBeenCalled();
+    sound.playStart();
+    expect(tone.mock.calls).toEqual([[1], [1.055]]);
+    expect(pitch.mock.calls).toEqual([[523.25, 1], [783.99, 1.055]]);
+    expect(attack).toHaveBeenCalledTimes(2);
+    expect(stopTone).toHaveBeenCalledTimes(2);
+    expect(stopTone.mock.calls[1][0]).toBeCloseTo(1.16);
+    await preparing;
+    expect(taps).toHaveLength(0);
+    expect(tone).toHaveBeenCalledTimes(2);
+  });
+
+  it("fades the cue on the first keystroke and on abort, without dropping the first tap", async () => {
+    const { sound, taps, tone, fade } = await setup();
+    await sound.prepare();
+    sound.playStart();
+    sound.press("KeyD", "d", "hit");
+    expect(fade).toHaveBeenCalledWith(0, 1, 0.002);
+    expect(taps[0].when).toBe(1);
+    sound.press("KeyA", "a", "hit");
+    expect(fade).toHaveBeenCalledTimes(1);
+    sound.cancelPending();
+    sound.playStart();
+    sound.cancelPending();
+    expect(tone).toHaveBeenCalledTimes(4);
+    expect(fade).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the same key recording, changes tone for clears and misses, and plays four finish notes", async () => {
     const { sound, taps, tone } = await setup();
     await sound.prepare();
     for (const kind of ["hit", "hit", "clear", "miss"] as const) {
@@ -108,7 +148,7 @@ describe("close mechanical key sounds", () => {
     expect(taps).toHaveLength(2);
     sound.release("KeyX");
     sound.press("KeyD", "d", "hit");
-    sound.cancelReleases();
+    sound.cancelPending();
     vi.advanceTimersByTime(300);
     sound.release("KeyD");
     expect(taps).toHaveLength(3);
@@ -118,11 +158,13 @@ describe("close mechanical key sounds", () => {
     const { sound, stored, taps, tone, fetchFile } = await setup(false);
     sound.preload();
     await sound.prepare();
+    sound.playStart();
     expect(fetchFile).not.toHaveBeenCalled();
     sound.setEnabled(true);
     await vi.advanceTimersByTimeAsync(1);
     sound.press("KeyD", "d", "hit");
     sound.setEnabled(false);
+    sound.playStart();
     sound.release("KeyD");
     sound.press("KeyX", "x", "miss");
     sound.playFinish();
@@ -143,12 +185,22 @@ describe("close mechanical key sounds", () => {
     expect(fetchFile.mock.calls[2][0].pathname).toMatch(/desk-reflections/);
   });
 
-  it("does not block gameplay when audio is unavailable", async () => {
+  it("can start without an audio device", async () => {
+    const { sound, fetchFile, tone } = await setup();
+    Reflect.deleteProperty(window, "AudioContext");
+    await sound.prepare();
+    expect(() => sound.playStart()).not.toThrow();
+    expect(fetchFile).not.toHaveBeenCalled();
+    expect(tone).not.toHaveBeenCalled();
+  });
+
+  it("plays the synthesized start cue even if the recordings cannot load", async () => {
     const { sound, fetchFile, taps, tone } = await setup();
     fetchFile.mockResolvedValue(new Response(null, { status: 404 }));
     await sound.prepare();
     sound.press("KeyD", "d", "hit");
     expect(taps).toHaveLength(0);
-    expect(tone).not.toHaveBeenCalled();
+    sound.playStart();
+    expect(tone).toHaveBeenCalledTimes(2);
   });
 });
