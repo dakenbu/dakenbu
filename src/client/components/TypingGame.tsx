@@ -92,6 +92,19 @@ export function TypingGame({
     };
   }, [onPlayingChange]);
 
+  useEffect(() => {
+    soundEngine.preload();
+    const onKeyUp = (e: KeyboardEvent) => soundEngine.release(e.code || e.key);
+    const cancel = () => soundEngine.cancelReleases();
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, []);
+
   const toggleSound = () => {
     const next = !soundOn;
     setSoundOn(next);
@@ -168,6 +181,7 @@ export function TypingGame({
 
   const startGame = useCallback(async () => {
     if (words.length === 0 || phaseRef.current !== "ready") return;
+    void soundEngine.prepare();
     setPhase("starting");
     try {
       if (onStartSession) {
@@ -204,6 +218,7 @@ export function TypingGame({
 
   const abortGame = useCallback(() => {
     finishedRef.current = true;
+    soundEngine.cancelReleases();
     setPhase("ready");
     setTimeLeftMs(durationSec * 1000);
     notifyPlaying(false);
@@ -229,10 +244,12 @@ export function TypingGame({
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (
+        (e.key === " " || e.key === "Enter") &&
+        target?.closest("a, button, [role='button'], [role='switch']")
+      ) return;
 
       if (phaseRef.current === "ready") {
-        // Do not hijack Enter/Space when a link, button, or switch has keyboard focus
-        if (target?.closest("a, button, [role='button'], [role='switch']")) return;
         if ((e.key === " " || e.key === "Enter") && !e.repeat) {
           e.preventDefault();
           void startGame();
@@ -262,6 +279,8 @@ export function TypingGame({
       if (!eng) return;
 
       const res = eng.inputKey(e.key);
+      const sound = !res.accepted ? "miss" : res.wordCompleted ? "clear" : "hit";
+      soundEngine.press(e.code || e.key, e.key, sound);
       if (res.accepted) {
         correctRef.current += 1;
         wordCorrectRef.current += 1;
@@ -289,10 +308,7 @@ export function TypingGame({
               completed: true,
             });
           }
-          soundEngine.playWordClear();
           loadWordAt(queueIdxRef.current + 1);
-        } else {
-          soundEngine.playKeyHit(comboRef.current);
         }
       } else {
         missRef.current += 1;
@@ -305,7 +321,6 @@ export function TypingGame({
         setMissFlash(true);
         if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
         missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
-        soundEngine.playKeyMiss();
       }
     };
 
