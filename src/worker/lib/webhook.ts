@@ -408,6 +408,15 @@ export async function canSendPersonalBestToday(
   return !existing;
 }
 
+export function buildWebhookPayload(provider: string, event: WebhookEventPayload) {
+  if (provider === "discord") return buildDiscordPayload(event);
+  return {
+    ...buildSlackPayload(event),
+    unfurl_links: false,
+    unfurl_media: false,
+  };
+}
+
 export async function dispatchRoomWebhook(params: {
   db: DrizzleD1Database<typeof schema>;
   encryptionKey: string;
@@ -458,8 +467,7 @@ export async function dispatchRoomWebhook(params: {
     return { ok: false, error: check.error };
   }
 
-  const body =
-    webhook.provider === "discord" ? buildDiscordPayload(event) : buildSlackPayload(event);
+  const body = buildWebhookPayload(webhook.provider, event);
 
   try {
     const res = await fetch(webhookUrl, {
