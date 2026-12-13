@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
+import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
 import * as schema from "../db/schema";
 import {
   clearAdminSessionCookie,
@@ -27,7 +28,12 @@ const VERIFICATION_TTL_MS = VERIFICATION_TTL_MINUTES * 60_000;
 
 const registerSchema = z.object({
   email: z.string().trim().email("有効なメールアドレスを入力してください"),
-  name: z.string().trim().min(1, "名前を入力してください").max(40),
+  name: z
+    .string()
+    .trim()
+    .min(1, "名前を入力してください")
+    .max(40)
+    .refine((v) => !isReservedAdminName(v), RESERVED_ADMIN_NAME_ERROR),
   password: z.string().min(8, "パスワードは8文字以上にしてください").max(100),
 });
 
@@ -216,6 +222,10 @@ authRoutes.post("/verify-email", async (c) => {
       { error: "確認リンクはすでに使用されているか、有効期限が切れています。" },
       400,
     );
+  }
+
+  if (isReservedAdminName(pending.name)) {
+    return c.json({ error: RESERVED_ADMIN_NAME_ERROR }, 400);
   }
 
   const existing = await db.query.users.findFirst({
@@ -465,11 +475,20 @@ authRoutes.get("/google/callback", async (c) => {
   if (existing) {
     userId = existing.id;
   } else {
+    const trimmedProfileName = profile.name?.trim() ?? "";
+    if (trimmedProfileName && isReservedAdminName(trimmedProfileName)) {
+      return c.redirect("/login?auth_error=reserved_name");
+    }
+    const emailLocal = email.split("@")[0]?.trim() ?? "";
+    const resolvedName =
+      trimmedProfileName ||
+      (emailLocal && !isReservedAdminName(emailLocal) ? emailLocal : "ルーム作成者");
+
     userId = crypto.randomUUID();
     await db.insert(schema.users).values({
       id: userId,
       email,
-      name: profile.name?.trim() || email.split("@")[0] || "Admin",
+      name: resolvedName,
       googleSub: profile.sub,
       plan: "free",
       createdAt: Date.now(),

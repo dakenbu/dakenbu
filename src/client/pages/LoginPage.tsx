@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
 import { navigate, useLocation } from "../lib/router";
@@ -15,6 +16,8 @@ function authErrorMessage(code: string | null): string | null {
       return "このメールアドレスはすでにパスワードで登録されています。メールアドレスとパスワードでログインしてください。";
     case "unverified_email":
       return "Google アカウントのメールアドレスが確認されていません。";
+    case "reserved_name":
+      return "この管理者名は予約されているため使用できません。Google アカウントの表示名を変更するか、メールアドレスで登録してください。";
     case "invalid_state":
       return "認証セッションの有効期限が切れました。もう一度お試しください。";
     default:
@@ -49,6 +52,10 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
     e.preventDefault();
     setError(null);
     setResentNotice(false);
+    if (mode === "register" && isReservedAdminName(name)) {
+      setError(RESERVED_ADMIN_NAME_ERROR);
+      return;
+    }
     setSubmitting(true);
     try {
       if (mode === "register") {
@@ -179,8 +186,8 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#58605A]">
-          ルームの作成・お題の編集・Slack / Discord / Teams 通知の設定を行う管理者アカウントです。
-          参加する学生は登録不要です。
+          ルームの作成・お題の編集・Slack / Discord / Teams / Google Chat 通知の設定を行う管理者アカウントです。
+          参加するユーザは登録不要です。
         </p>
 
         {googleEnabled && (
