@@ -433,6 +433,50 @@ describe("Auth, visits, and webhook test rate limits", () => {
     });
     expect(blocked.status).toBe(429);
 
+    // Inflating durationMs must NEVER bypass the 18 keys/sec cap
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 56_000);
+    const inflatedDuration120s = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId: lastSessionId,
+        durationMs: 120_000,
+        correctKeys: 2160,
+        missKeys: 0,
+        completedWords: 360,
+        wordLogs: Array.from({ length: 360 }, (_, idx) => ({
+          wordId: "w-2",
+          completedAtMs: (idx + 1) * 150,
+          correctKeys: 6,
+          missKeys: 0,
+          completed: true,
+        })),
+      }),
+    });
+    expect(inflatedDuration120s.status).toBe(400);
+
+    // Even with a plausible slightly lagged durationMs (65s at 66s elapsed), speed is still divided by 60s
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 66_000);
+    const inflatedDuration65s = await apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST",
+      body: JSON.stringify({
+        anonymousToken,
+        sessionId: lastSessionId,
+        durationMs: 65_000,
+        correctKeys: 1140,
+        missKeys: 0,
+        completedWords: 190,
+        wordLogs: Array.from({ length: 190 }, (_, idx) => ({
+          wordId: "w-2",
+          completedAtMs: (idx + 1) * 300,
+          correctKeys: 6,
+          missKeys: 0,
+          completed: true,
+        })),
+      }),
+    });
+    expect(inflatedDuration65s.status).toBe(400);
+
     // 190 * 6 = 1140 keys in 60s => 19 keys/sec > MAX_PLAUSIBLE_KEYS_PER_SEC (18)
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
     const superhumanLogs = Array.from({ length: 190 }, (_, idx) => ({

@@ -44,7 +44,7 @@ const startSessionSchema = z.object({
 const submitScoreSchema = z.object({
   anonymousToken: z.string().trim().min(8).max(128),
   sessionId: z.string().trim().min(1),
-  durationMs: z.number().int().min(5000).max(120000),
+  durationMs: z.number().int().min(5000).max(GAME_DURATION_SEC * 1000 + 10_000),
   correctKeys: z.number().int().min(0).max(3000),
   missKeys: z.number().int().min(0).max(3000),
   completedWords: z.number().int().min(0).max(500),
@@ -429,10 +429,14 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     return c.json({ error: "セッションの有効期限が切れました" }, 400);
   }
 
-  // Anti-cheat sanity check 1: elapsed server wall-clock time
+  // Anti-cheat sanity check 1: elapsed server wall-clock time & durationMs consistency
+  const GAME_MS = GAME_DURATION_SEC * 1000;
   const elapsedServerMs = now - session.startedAt;
   if (elapsedServerMs < (GAME_DURATION_SEC - 5) * 1000) {
     return c.json({ error: "経過時間が不整合のためスコアを拒否しました" }, 400);
+  }
+  if (parsed.data.durationMs > Math.min(GAME_MS + 10_000, elapsedServerMs + 5_000)) {
+    return c.json({ error: "プレイ時間が不整合のためスコアを拒否しました" }, 400);
   }
 
   // Anti-cheat sanity check 2: verify word IDs, timeline, & exact keystroke bounds
@@ -446,7 +450,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   let verifiedMissKeys = 0;
   let verifiedCompletedWords = 0;
   let prevCompletedAtMs = 0;
-  const maxLogTimeMs = parsed.data.durationMs + 2000;
+  const maxLogTimeMs = GAME_MS + 5_000;
 
   for (let i = 0; i < parsed.data.wordLogs.length; i++) {
     const log = parsed.data.wordLogs[i];
@@ -487,7 +491,8 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   const finalMiss = verifiedMissKeys;
   const finalCompleted = verifiedCompletedWords;
 
-  const effectiveDurationMs = Math.max(GAME_DURATION_SEC * 1000, parsed.data.durationMs);
+  // Always compute speed against the fixed official 60s game duration (never client-inflated durationMs)
+  const effectiveDurationMs = GAME_MS;
   const metrics = computeScoreMetrics(finalCorrect, finalMiss, effectiveDurationMs);
 
   // Anti-cheat sanity check 3: impossible superhuman speed
