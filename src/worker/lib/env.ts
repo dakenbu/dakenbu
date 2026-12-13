@@ -1,4 +1,5 @@
 export interface AppBindings extends Env {
+  EMAIL?: SendEmail;
   SESSION_SECRET?: string;
   WEBHOOK_ENCRYPTION_KEY?: string;
   GOOGLE_CLIENT_ID?: string;

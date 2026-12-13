@@ -34,22 +34,35 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(() => authErrorMessage(params.get("auth_error")));
   const [submitting, setSubmitting] = useState(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [resentNotice, setResentNotice] = useState(false);
 
   useEffect(() => {
     const sp = new URLSearchParams(search);
     setMode(sp.get("mode") === "register" ? "register" : "login");
     setError(authErrorMessage(sp.get("auth_error")));
+    setPendingEmail(null);
+    setResentNotice(false);
   }, [search]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setResentNotice(false);
     setSubmitting(true);
     try {
-      const res =
-        mode === "register"
-          ? await api.register({ email, name, password })
-          : await api.login({ email, password });
+      if (mode === "register") {
+        const res = await api.register({ email, name, password });
+        if ("pendingVerification" in res) {
+          setPendingEmail(res.email);
+          return;
+        }
+        onAuthSuccess(res.user);
+        window.location.assign(nextTarget);
+        return;
+      }
+
+      const res = await api.login({ email, password });
       onAuthSuccess(res.user);
       // Full navigation helps Safari / macOS Passwords.app detect credential submission reliably
       window.location.assign(nextTarget);
@@ -59,6 +72,75 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
       setSubmitting(false);
     }
   };
+
+  const handleResend = async () => {
+    setError(null);
+    setResentNotice(false);
+    setSubmitting(true);
+    try {
+      const res = await api.register({ email, name, password });
+      if ("pendingVerification" in res) {
+        setPendingEmail(res.email);
+        setResentNotice(true);
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "確認メールの再送に失敗しました");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (pendingEmail) {
+    return (
+      <div className="mx-auto max-w-md px-5 py-14">
+        <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
+          <div className="text-xs font-bold text-[#176448]">仮登録を受け付けました</div>
+          <h1 className="mt-1 text-xl font-bold text-[#202622]">確認メールを送信しました</h1>
+          <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
+            <strong className="font-mono text-[#202622]">{pendingEmail}</strong>{" "}
+            宛に確認リンクを送りました。メール内のリンクを開いて登録を完了してください。
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-[#7E857F]">
+            リンクの有効期限は 30 分です。届かない場合は迷惑メールフォルダもご確認ください。
+          </p>
+
+          {resentNotice && (
+            <div className="mt-4 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2.5 text-xs font-medium text-[#176448]">
+              確認メールを再送しました。最新のメール内のリンクを開いてください。
+            </div>
+          )}
+
+          {error && (
+            <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+              {error}
+            </div>
+          )}
+
+          <div className="mt-6 flex flex-col gap-2.5">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleResend()}
+              className="btn-keycap-light w-full py-2.5 text-xs font-bold"
+            >
+              {submitting ? "送信中…" : "確認メールを再送する"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingEmail(null);
+                setError(null);
+                setResentNotice(false);
+              }}
+              className="w-full py-2 text-xs text-[#7E857F] underline underline-offset-2 hover:text-[#202622] cursor-pointer"
+            >
+              入力画面に戻る
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-md px-5 py-14">

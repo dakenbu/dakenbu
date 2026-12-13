@@ -14,7 +14,7 @@ const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
 
 function createTestD1() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta"]) {
+  for (const name of ["0000_init", "0001_webhook_meta", "0004_email_verification"]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
 
@@ -552,5 +552,140 @@ describe("Auth, visits, and webhook test rate limits", () => {
     });
     expect(unverified.status).toBe(302);
     expect(unverified.headers.get("location")).toBe("/login?auth_error=unverified_email");
+  });
+});
+
+describe("Email verification on registration", () => {
+  it("sends a verification link without creating an unverified user, verifies once, and blocks replay/expiry", async () => {
+    const sentMessages: EmailMessageBuilder[] = [];
+    env = {
+      ...env,
+      EMAIL: {
+        send: vi.fn(async (msg: EmailMessageBuilder) => {
+          sentMessages.push(msg);
+          return { messageId: "msg-1" };
+        }),
+      } as unknown as SendEmail,
+    };
+
+    const reg = await apiFetch("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "newadmin@university.ac.jp",
+        name: "山田 <太郎>",
+        password: "strong-password-123",
+      }),
+    });
+    expect(reg.status).toBe(202);
+    expect(await reg.json()).toEqual({
+      pendingVerification: true,
+      email: "newadmin@university.ac.jp",
+    });
+    expect(reg.headers.get("set-cookie")).toBeNull();
+
+    const userBefore = db.sqlite
+      .prepare("SELECT id FROM users WHERE email = ?")
+      .get("newadmin@university.ac.jp");
+    expect(userBefore).toBeUndefined();
+
+    expect(sentMessages).toHaveLength(1);
+    const mail = sentMessages[0];
+    expect(mail.to).toBe("newadmin@university.ac.jp");
+    expect(mail.html).toContain("山田 &lt;太郎&gt;");
+    const match = mail.text?.match(/https:\/\/dakenbu\.example\/verify-email\?token=([A-Za-z0-9_-]+)/);
+    expect(match).toBeTruthy();
+    const token = match![1];
+
+    const verify = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    expect(verify.status).toBe(201);
+    expect(verify.headers.get("set-cookie")).toContain("dakenbu_session=");
+    const verifyData = (await verify.json()) as { user: { email: string; name: string } };
+    expect(verifyData.user.email).toBe("newadmin@university.ac.jp");
+    expect(verifyData.user.name).toBe("山田 <太郎>");
+
+    const replay = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    });
+    expect(replay.status).toBe(400);
+  });
+
+  it("rate-limits confirmation emails per address and rejects expired tokens", async () => {
+    const tokens: string[] = [];
+    env = {
+      ...env,
+      EMAIL: {
+        send: vi.fn(async (msg: EmailMessageBuilder) => {
+          const m = msg.text?.match(/token=([A-Za-z0-9_-]+)/);
+          if (m) tokens.push(m[1]);
+          return { messageId: "msg-x" };
+        }),
+      } as unknown as SendEmail,
+    };
+
+    for (let i = 0; i < 3; i++) {
+      const r = await apiFetch("/api/auth/register", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `203.0.113.${20 + i}` },
+        body: JSON.stringify({
+          email: "target@university.ac.jp",
+          name: "対象者",
+          password: "password-123456",
+        }),
+      });
+      expect(r.status).toBe(202);
+    }
+
+    const fourth = await apiFetch("/api/auth/register", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "203.0.113.99" },
+      body: JSON.stringify({
+        email: "target@university.ac.jp",
+        name: "対象者",
+        password: "password-123456",
+      }),
+    });
+    expect(fourth.status).toBe(429);
+
+    const oldTokenRes = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token: tokens[0] }),
+    });
+    expect(oldTokenRes.status).toBe(400);
+
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 31 * 60_000);
+    const expiredRes = await apiFetch("/api/auth/verify-email", {
+      method: "POST",
+      body: JSON.stringify({ token: tokens[2] }),
+    });
+    expect(expiredRes.status).toBe(400);
+  });
+
+  it("rolls back pending registration if email delivery fails", async () => {
+    env = {
+      ...env,
+      EMAIL: {
+        send: vi.fn(async () => {
+          throw new Error("E_RECIPIENT_PLAN_RESTRICTED");
+        }),
+      } as unknown as SendEmail,
+    };
+
+    const res = await apiFetch("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "fail@university.ac.jp",
+        name: "失敗テスト",
+        password: "password-123456",
+      }),
+    });
+    expect(res.status).toBe(502);
+    const pendingCount = db.sqlite
+      .prepare("SELECT COUNT(*) as c FROM pending_registrations")
+      .get() as { c: number };
+    expect(pendingCount.c).toBe(0);
   });
 });

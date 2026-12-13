@@ -10,6 +10,15 @@ export const users = sqliteTable("users", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const pendingRegistrations = sqliteTable("pending_registrations", {
+  tokenHash: text("token_hash").primaryKey(),
+  email: text("email").notNull(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
 export const rooms = sqliteTable("rooms", {
   id: text("id").primaryKey(),
   ownerId: text("owner_id")

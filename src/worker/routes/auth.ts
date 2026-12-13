@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -9,16 +9,30 @@ import {
   createAdminSessionCookie,
   getAuthenticatedUser,
 } from "../lib/auth";
-import { generateRandomSlug, hashPassword, verifyPassword } from "../lib/crypto";
+import {
+  generateOpaqueToken,
+  generateRandomSlug,
+  hashPassword,
+  sha256Base64Url,
+  verifyPassword,
+} from "../lib/crypto";
+import { sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp } from "../lib/rate-limit";
 
 const authRoutes = new Hono<{ Bindings: AppBindings }>();
 
+const VERIFICATION_TTL_MINUTES = 30;
+const VERIFICATION_TTL_MS = VERIFICATION_TTL_MINUTES * 60_000;
+
 const registerSchema = z.object({
   email: z.string().trim().email("有効なメールアドレスを入力してください"),
   name: z.string().trim().min(1, "名前を入力してください").max(40),
   password: z.string().min(8, "パスワードは8文字以上にしてください").max(100),
+});
+
+const verifyEmailSchema = z.object({
+  token: z.string().trim().min(16, "確認トークンが不正です").max(256),
 });
 
 const loginSchema = z.object({
@@ -50,6 +64,19 @@ authRoutes.post("/register", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
+  const emailRl = checkRateLimit({
+    key: `auth-register-email:${email}`,
+    limit: 3,
+    windowMs: 10 * 60_000,
+  });
+  if (!emailRl.allowed) {
+    c.header("Retry-After", String(emailRl.retryAfterSec));
+    return c.json(
+      { error: "このメールアドレスへの確認メール送信が上限に達しました。しばらく待ってから再度お試しください。" },
+      429,
+    );
+  }
+
   const db = drizzle(c.env.DB, { schema });
 
   const existing = await db.query.users.findFirst({ where: eq(schema.users.email, email) });
@@ -57,15 +84,130 @@ authRoutes.post("/register", async (c) => {
     return c.json({ error: "このメールアドレスは既に登録されています" }, 409);
   }
 
-  const userId = crypto.randomUUID();
-  const passwordHash = await hashPassword(parsed.data.password);
-  const now = Date.now();
+  if (!c.env.EMAIL) {
+    return c.json(
+      { error: "メール送信機能が設定されていないため登録できません。Google アカウントでのログインをお試しください。" },
+      503,
+    );
+  }
 
-  await db.insert(schema.users).values({
-    id: userId,
+  const passwordHash = await hashPassword(parsed.data.password);
+  const rawToken = generateOpaqueToken(32);
+  const tokenHash = await sha256Base64Url(rawToken);
+  const now = Date.now();
+  const expiresAt = now + VERIFICATION_TTL_MS;
+
+  // Clean up expired rows and any prior pending registration for this email
+  await db
+    .delete(schema.pendingRegistrations)
+    .where(
+      or(
+        eq(schema.pendingRegistrations.email, email),
+        lt(schema.pendingRegistrations.expiresAt, now),
+      ),
+    );
+
+  await db.insert(schema.pendingRegistrations).values({
+    tokenHash,
     email,
     name: parsed.data.name,
     passwordHash,
+    expiresAt,
+    createdAt: now,
+  });
+
+  const verifyUrl = `${getAppUrl(c.env, c.req.url)}/verify-email?token=${encodeURIComponent(rawToken)}`;
+
+  try {
+    await sendVerificationEmail(c.env.EMAIL, {
+      to: email,
+      name: parsed.data.name,
+      verifyUrl,
+      expiresMinutes: VERIFICATION_TTL_MINUTES,
+    });
+  } catch (err) {
+    await db
+      .delete(schema.pendingRegistrations)
+      .where(eq(schema.pendingRegistrations.tokenHash, tokenHash));
+    console.error(
+      JSON.stringify({
+        level: "error",
+        msg: "verification_email_send_failed",
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return c.json(
+      { error: "確認メールの送信に失敗しました。しばらく待ってから再度お試しください。" },
+      502,
+    );
+  }
+
+  return c.json({ pendingVerification: true, email }, 202);
+});
+
+authRoutes.post("/verify-email", async (c) => {
+  const rl = checkRateLimit({
+    key: `auth-verify-email:${getClientIp(c)}`,
+    limit: 20,
+    windowMs: 10 * 60_000,
+  });
+  if (!rl.allowed) {
+    c.header("Retry-After", String(rl.retryAfterSec));
+    return c.json({ error: "リクエスト回数が上限に達しました。しばらく待ってからお試しください。" }, 429);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = verifyEmailSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: "確認リンクが正しくありません" }, 400);
+  }
+
+  const now = Date.now();
+  const tokenHash = await sha256Base64Url(parsed.data.token);
+  const db = drizzle(c.env.DB, { schema });
+
+  const pending = await db.query.pendingRegistrations.findFirst({
+    where: and(
+      eq(schema.pendingRegistrations.tokenHash, tokenHash),
+      gte(schema.pendingRegistrations.expiresAt, now),
+    ),
+  });
+  if (!pending) {
+    return c.json(
+      { error: "確認リンクが無効または有効期限（30分）が切れています。新規登録画面からやり直してください。" },
+      400,
+    );
+  }
+
+  // Atomically consume single-use token before creating account
+  const consumeRes = await c.env.DB.prepare(
+    "DELETE FROM pending_registrations WHERE token_hash = ?1 AND expires_at >= ?2",
+  )
+    .bind(tokenHash, now)
+    .run();
+  if ((consumeRes.meta?.changes ?? 0) !== 1) {
+    return c.json(
+      { error: "確認リンクはすでに使用されているか、有効期限が切れています。" },
+      400,
+    );
+  }
+
+  const existing = await db.query.users.findFirst({
+    where: eq(schema.users.email, pending.email),
+  });
+  if (existing) {
+    return c.json(
+      { error: "このメールアドレスは既に登録されています。ログイン画面からお試しください。" },
+      409,
+    );
+  }
+
+  const userId = crypto.randomUUID();
+  await db.insert(schema.users).values({
+    id: userId,
+    email: pending.email,
+    name: pending.name,
+    passwordHash: pending.passwordHash,
     plan: "free",
     createdAt: now,
   });
@@ -76,14 +218,18 @@ authRoutes.post("/register", async (c) => {
     {
       user: {
         id: userId,
-        email,
-        name: parsed.data.name,
-        plan: "free",
+        email: pending.email,
+        name: pending.name,
+        plan: "free" as const,
       },
     },
     201,
   );
 });
+
+export async function prunePendingRegistrations(db: D1Database, now = Date.now()) {
+  await db.prepare("DELETE FROM pending_registrations WHERE expires_at < ?").bind(now).run();
+}
 
 authRoutes.post("/login", async (c) => {
   const ip = getClientIp(c);

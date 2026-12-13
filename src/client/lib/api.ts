@@ -41,9 +41,17 @@ export const api = {
   // Auth
   getMe: () => request<{ user: AuthUser | null; googleEnabled: boolean }>("/api/auth/me"),
   register: (payload: { email: string; name: string; password: string }) =>
-    request<{ user: AuthUser }>("/api/auth/register", {
+    request<{ pendingVerification: true; email: string } | { user: AuthUser }>(
+      "/api/auth/register",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  verifyEmail: (token: string) =>
+    request<{ user: AuthUser }>("/api/auth/verify-email", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ token }),
     }),
   login: (payload: { email: string; password: string }) =>
     request<{ user: AuthUser }>("/api/auth/login", {

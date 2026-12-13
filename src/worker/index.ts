@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
-import { authRoutes } from "./routes/auth";
+import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
 import { playRoutes } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
@@ -72,5 +72,10 @@ export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
     ctx.waitUntil(runWeeklyDigestCron(env));
+    ctx.waitUntil(
+      prunePendingRegistrations(env.DB).catch(() =>
+        console.error("pending_registration_cleanup_failed"),
+      ),
+    );
   },
 };

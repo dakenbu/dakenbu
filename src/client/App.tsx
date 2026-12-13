@@ -12,6 +12,7 @@ import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { TermsPage } from "./pages/TermsPage";
+import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 
 export function App() {
   const path = useLocationPath();
@@ -35,6 +36,8 @@ export function App() {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
     } else if (path === "/login") {
       document.title = "ログイン・新規登録 | 打鍵部";
+    } else if (path === "/verify-email") {
+      document.title = "メールアドレスの確認 | 打鍵部";
     } else if (path === "/dashboard") {
       document.title = "管理画面 | 打鍵部";
     } else if (/^\/dashboard\/rooms\/[^/]+$/.test(path)) {
@@ -79,6 +82,10 @@ export function App() {
     if (path === "/login") {
       if (authLoaded && user) return null;
       return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={(u) => setUser(u)} />;
+    }
+
+    if (path === "/verify-email") {
+      return <VerifyEmailPage onAuthSuccess={(u) => setUser(u)} />;
     }
 
     if (path === "/dashboard") {

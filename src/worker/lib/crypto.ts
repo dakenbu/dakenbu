@@ -46,6 +46,23 @@ export function generateRandomSlug(length = 10): string {
   return out;
 }
 
+/**
+ * Cryptographically strong opaque URL-safe token (default 256-bit entropy).
+ */
+export function generateOpaqueToken(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+/**
+ * SHA-256 hash encoded as base64url (for storing single-use verification tokens safely).
+ */
+export async function sha256Base64Url(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(input));
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
 async function deriveAesKey(secret: string): Promise<CryptoKey> {
   const hash = await crypto.subtle.digest("SHA-256", textEncoder.encode(secret));
   return crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
