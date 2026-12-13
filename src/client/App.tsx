@@ -1,21 +1,50 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
 import { api } from "./lib/api";
+import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
+import { GoogleChatGuidePage } from "./pages/GoogleChatGuidePage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { PrivacyPage } from "./pages/PrivacyPage";
 import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
+import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 
+const ChallengePage = lazy(() => import("./pages/ChallengePage"));
+
 export function App() {
   const path = useLocationPath();
+  const redirectTarget = legacyChallengeRedirect(path);
+
+  useEffect(() => {
+    if (redirectTarget) {
+      navigate(redirectTarget, { replace: true });
+    }
+  }, [redirectTarget]);
+
+  if (redirectTarget) {
+    return null;
+  }
+
+  const topic = challengeForPath(path);
+  if (topic) {
+    return (
+      <Suspense fallback={<p className="p-10 text-center text-ink-muted">お題を読み込み中…</p>}>
+        <ChallengePage key={topic} topic={topic} />
+      </Suspense>
+    );
+  }
+  return <Site path={path} />;
+}
+
+function Site({ path }: { path: string }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
@@ -50,6 +79,10 @@ export function App() {
       document.title = "利用規約 | 打鍵部";
     } else if (path === "/privacy") {
       document.title = "プライバシーポリシー | 打鍵部";
+    } else if (path === "/guide/teams") {
+      document.title = "Microsoft Teams 連携ガイド | 打鍵部";
+    } else if (path === "/guide/google-chat") {
+      document.title = "Google Chat 連携ガイド | 打鍵部";
     } else {
       document.title = "ページが見つかりません | 打鍵部";
     }
@@ -77,6 +110,14 @@ export function App() {
 
     if (path === "/privacy") {
       return <PrivacyPage />;
+    }
+
+    if (path === "/guide/teams") {
+      return <TeamsGuidePage />;
+    }
+
+    if (path === "/guide/google-chat") {
+      return <GoogleChatGuidePage />;
     }
 
     if (path === "/login") {

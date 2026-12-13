@@ -9,7 +9,7 @@ export function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日：2026年12月13日</p>
+        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日：2026年12月14日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">
@@ -25,8 +25,20 @@ export function PrivacyPage() {
               入力されたニックネーム、ブラウザに保存されるランダムな匿名トークン、タイピングのスコア・速度・正確率等のプレイ記録
             </li>
             <li>
+              <strong className="text-[#202622]">公開問題（/open/）の番付登録情報：</strong>
+              完走後に公開番付への登録を選択した場合に限り、入力されたニックネーム、ブラウザに保存されるランダムな匿名トークン、およびスコア・速度・正確率等のプレイ記録を保存・公開します（登録しない場合はスコアを保存しません）
+            </li>
+            <li>
               <strong className="text-[#202622]">Webhook 設定情報：</strong>
-              登録された Slack / Discord / Teams の Incoming Webhook URL（サーバー側で AES-256-GCM 方式により暗号化して保存します）
+              登録された Slack / Discord / Teams / Google Chat の Incoming Webhook URL（サーバー側で AES-256-GCM 方式により暗号化して保存します）
+            </li>
+            <li>
+              <strong className="text-[#202622]">トップページ・デモの利用状況</strong>
+              <p>
+                ページを表示した時刻、端末の区分、リンク元の区分、30分以内にデモを開始・完走したかを、表示ごとに発行するランダムな番号で記録します。
+                この集計にはアカウント情報、IPアドレス、リンク元のURL、入力した文字やデモの得点を保存しません。
+                表示から30日を過ぎた記録は毎週の削除処理で消去します。
+              </p>
             </li>
           </ul>
         </section>
@@ -36,7 +48,8 @@ export function PrivacyPage() {
           <ul className="mt-2.5 space-y-1.5 text-[#58605A]">
             <li>・管理者認証およびルーム・カスタム問題集の管理機能の提供</li>
             <li>・ルーム内の週間ランキング・歴代記録・伸び幅賞の集計および表示</li>
-            <li>・管理者が設定した条件に基づく Slack / Discord / Teams への通知送信</li>
+            <li>・管理者が設定した条件に基づく Slack / Discord / Teams / Google Chat への通知送信</li>
+            <li>・デモ、ルーム参加、継続利用の状況を集計し、サービスを改善するため</li>
             <li>・不正なスコア送信やレート超過などの防止およびシステム障害の調査</li>
           </ul>
         </section>
@@ -44,7 +57,7 @@ export function PrivacyPage() {
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">3. 第三者提供および外部サービス連携</h2>
           <p className="mt-2.5 text-[#58605A]">
-            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams Webhook 宛てに、ルーム内のニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1）を利用しています。
+            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams / Google Chat Webhook 宛てに、ルーム内のニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1）を利用しています。
           </p>
         </section>
 
@@ -52,6 +65,9 @@ export function PrivacyPage() {
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">4. Cookie および LocalStorage の利用</h2>
           <p className="mt-2.5 text-[#58605A]">
             本サービスでは、管理者のログインセッション維持のために HttpOnly Cookie を使用します。また、参加者のニックネーム復元および打鍵音の ON/OFF 設定保存のためにブラウザの LocalStorage を使用します。広告トラッキング目的の Cookie は使用していません。
+          </p>
+          <p className="mt-2.5 text-[#58605A]">
+            ブラウザが Do Not Track（DNT）または Global Privacy Control（GPC）の拒否信号を送信している場合は、上記のトップページ・デモの利用状況を記録しません。
           </p>
         </section>
 

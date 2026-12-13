@@ -2,15 +2,19 @@ import type {
   AuthUser,
   IntegrationAvailability,
   NotifyConfig,
+  OpenRankingResponse,
+  OpenScoreSubmitResponse,
   RoomMemberInfo,
   RoomPublicInfo,
   RoomRankingResponse,
   RoomSummary,
   ScoreResultData,
   ScoreSubmissionPayload,
+  TeamsLinkCodeResponse,
   WordItem,
   WordPackDetail,
 } from "../../shared/types";
+import type { ChallengeId } from "../../shared/challenges";
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -92,7 +96,7 @@ export const api = {
   deleteRoom: (roomId: string) =>
     request<{ ok: boolean }>(`/api/rooms/${roomId}`, { method: "DELETE" }),
 
-  // Webhook
+  // Webhook & Teams App
   saveWebhook: (roomId: string, payload: { url?: string; enabled?: boolean; remove?: boolean }) =>
     request<{
       ok: boolean;
@@ -101,6 +105,8 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  createTeamsLinkCode: (roomId: string) =>
+    request<TeamsLinkCodeResponse>(`/api/rooms/${roomId}/teams-link-code`, { method: "POST" }),
   testWebhook: (roomId: string) =>
     request<{ ok: boolean }>(`/api/rooms/${roomId}/webhook/test`, { method: "POST" }),
   sendWeeklyDigest: (roomId: string) =>
@@ -166,4 +172,24 @@ export const api = {
     const q = packId ? `?packId=${encodeURIComponent(packId)}` : "";
     return request<RoomRankingResponse>(`/api/r/${slug}/ranking${q}`);
   },
+
+  // Open Challenges (/open/quantum, /open/physics)
+  startOpenSession: (topic: ChallengeId) =>
+    request<{ sessionId: string; startedAt: number }>(`/api/open/${topic}/sessions`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  submitOpenScore: (
+    topic: ChallengeId,
+    payload: Omit<ScoreSubmissionPayload, "missKeyCounts"> & {
+      nickname: string;
+      playerToken?: string;
+    },
+  ) =>
+    request<OpenScoreSubmitResponse>(`/api/open/${topic}/scores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getOpenRanking: (topic: ChallengeId) =>
+    request<OpenRankingResponse>(`/api/open/${topic}/ranking`),
 };

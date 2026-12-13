@@ -14,7 +14,14 @@ const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
 
 function createTestD1() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta", "0004_email_verification"]) {
+  for (const name of [
+    "0000_init",
+    "0001_webhook_meta",
+    "0002_teams_bot",
+    "0003_home_visits",
+    "0004_email_verification",
+    "0005_open_rankings",
+  ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
 
@@ -380,6 +387,23 @@ describe("Auth, visits, and webhook test rate limits", () => {
     expect(blocked.status).toBe(429);
   });
 
+  it("rate-limits /api/visits view bursts per IP", async () => {
+    for (let i = 0; i < 30; i++) {
+      const r = await apiFetch("/api/visits", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.8" },
+        body: JSON.stringify({ event: "view", device: "desktop", source: "direct" }),
+      });
+      expect(r.status).toBe(201);
+    }
+    const blocked = await apiFetch("/api/visits", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.8" },
+      body: JSON.stringify({ event: "view", device: "desktop", source: "direct" }),
+    });
+    expect(blocked.status).toBe(429);
+  });
+
   it("rate-limits repeated webhook test sends per room", async () => {
     const { userId, roomId } = await seedRoomAndPack();
     const webhookUrl = "https://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop";
@@ -583,6 +607,7 @@ describe("Email verification on registration", () => {
     });
     expect(reg.headers.get("set-cookie")).toBeNull();
 
+    // User row must NOT exist yet (prevents pre-registration DoS & unverified pollution)
     const userBefore = db.sqlite
       .prepare("SELECT id FROM users WHERE email = ?")
       .get("newadmin@university.ac.jp");
@@ -591,18 +616,21 @@ describe("Email verification on registration", () => {
     expect(sentMessages).toHaveLength(1);
     const mail = sentMessages[0];
     expect(mail.to).toBe("newadmin@university.ac.jp");
+    // User-supplied name must NEVER appear in the verification email body (prevents phishing relay)
     expect(mail.text).not.toContain("evil.example");
     expect(mail.html).not.toContain("evil.example");
     const match = mail.text?.match(/https:\/\/dakenbu\.example\/verify-email\?token=([A-Za-z0-9_-]+)/);
     expect(match).toBeTruthy();
     const token = match![1];
 
+    // Wrong password (e.g. victim clicking attacker-swapped link with victim's password) -> 401 & token NOT consumed
     const wrongPw = await apiFetch("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token, password: "different-password-999" }),
     });
     expect(wrongPw.status).toBe(401);
 
+    // Matching password completes verification
     const verify = await apiFetch("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token, password: "strong-password-123" }),
@@ -613,6 +641,7 @@ describe("Email verification on registration", () => {
     expect(verifyData.user.email).toBe("newadmin@university.ac.jp");
     expect(verifyData.user.name).toBe("至急 evil.example で再認証してください");
 
+    // Replay of the same token must fail
     const replay = await apiFetch("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token, password: "strong-password-123" }),
@@ -646,6 +675,7 @@ describe("Email verification on registration", () => {
       expect(r.status).toBe(202);
     }
 
+    // 4th attempt to the same email within 10 minutes is blocked
     const fourth = await apiFetch("/api/auth/register", {
       method: "POST",
       headers: { "CF-Connecting-IP": "203.0.113.99" },
@@ -657,12 +687,14 @@ describe("Email verification on registration", () => {
     });
     expect(fourth.status).toBe(429);
 
+    // Earlier token was invalidated by newer resend
     const oldTokenRes = await apiFetch("/api/auth/verify-email", {
       method: "POST",
       body: JSON.stringify({ token: tokens[0], password: "password-123456" }),
     });
     expect(oldTokenRes.status).toBe(400);
 
+    // 5 wrong password attempts on the active token lock it out
     for (let i = 0; i < 5; i++) {
       const bad = await apiFetch("/api/auth/verify-email", {
         method: "POST",
@@ -678,6 +710,7 @@ describe("Email verification on registration", () => {
     });
     expect(locked.status).toBe(429);
 
+    // Latest token also expires after 31 minutes
     clearRateLimits();
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 31 * 60_000);
     const expiredRes = await apiFetch("/api/auth/verify-email", {
@@ -710,5 +743,78 @@ describe("Email verification on registration", () => {
       .prepare("SELECT COUNT(*) as c FROM pending_registrations")
       .get() as { c: number };
     expect(pendingCount.c).toBe(0);
+  });
+
+  it("rejects reserved admin names on email registration and Google OAuth signup", async () => {
+    const sendSpy = vi.fn(async () => ({ messageId: "msg-1" }));
+    env = {
+      ...env,
+      EMAIL: { send: sendSpy } as unknown as SendEmail,
+      GOOGLE_CLIENT_ID: "test-google-client-id",
+      GOOGLE_CLIENT_SECRET: "test-google-client-secret",
+    };
+
+    for (const [idx, badName] of ["test", "ADMIN", "ＴＥＳＴ", "ﾃｽﾄ", "管理者"].entries()) {
+      const res = await apiFetch("/api/auth/register", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `203.0.113.${100 + idx}` },
+        body: JSON.stringify({
+          email: `user${idx}@university.ac.jp`,
+          name: badName,
+          password: "strong-password-123",
+        }),
+      });
+      expect(res.status, `expected "${badName}" to be rejected`).toBe(400);
+    }
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    // Non-exact names remain allowed
+    for (const [idx, okName] of ["test1", "テスト研"].entries()) {
+      const res = await apiFetch("/api/auth/register", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `203.0.113.${150 + idx}` },
+        body: JSON.stringify({
+          email: `allowed${idx}@university.ac.jp`,
+          name: okName,
+          password: "strong-password-123",
+        }),
+      });
+      expect(res.status, `expected "${okName}" to be allowed`).toBe(202);
+    }
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+
+    // Google OAuth with reserved display name must be rejected
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("oauth2.googleapis.com/token")) {
+          return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+        }
+        if (url.includes("googleapis.com/oauth2/v3/userinfo")) {
+          return new Response(
+            JSON.stringify({
+              sub: "google-sub-reserved",
+              email: "someone@university.ac.jp",
+              email_verified: true,
+              name: "Admin",
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+
+    const oauthRes = await apiFetch("/api/auth/google/callback?code=abc&state=st-res", {
+      method: "GET",
+      headers: { Cookie: "dakenbu_oauth_state=st-res" },
+    });
+    expect(oauthRes.status).toBe(302);
+    expect(oauthRes.headers.get("location")).toBe("/login?auth_error=reserved_name");
+    const created = db.sqlite
+      .prepare("SELECT id FROM users WHERE email = ?")
+      .get("someone@university.ac.jp");
+    expect(created).toBeUndefined();
   });
 });

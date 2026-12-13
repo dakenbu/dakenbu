@@ -1,8 +1,12 @@
 import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useState } from "react";
 
-export function navigate(to: string): void {
+export function navigate(to: string, options?: { replace?: boolean }): void {
   if (window.location.pathname + window.location.search === to) return;
-  window.history.pushState({}, "", to);
+  if (options?.replace) {
+    window.history.replaceState({}, "", to);
+  } else {
+    window.history.pushState({}, "", to);
+  }
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo({ top: 0, behavior: "instant" });
 }
