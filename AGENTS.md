@@ -1,0 +1,50 @@
+# 打鍵部 (dakenbu) — Project Guide for AI Agents
+
+## Overview
+**打鍵部 (`dakenbu.com`)** is a typing-practice & weekly ranking web app for university research labs and engineering teams, with frictionless participant entry, AI-importable custom vocabulary packs, and 1-click Slack / Discord OAuth notifications.
+
+## Tech Stack
+- **Frontend**: Vite 6, React 19, TypeScript, Tailwind CSS v4
+- **Backend**: Hono on Cloudflare Workers (Static Assets + API + Cron Trigger)
+- **Database**: Cloudflare D1 (SQLite) + Drizzle ORM (`src/worker/db/schema.ts`, `drizzle/*.sql`)
+- **Tests**: Vitest (`vitest.config.ts`, separate from the Cloudflare Vite plugin)
+
+## Directory Layout
+- `src/shared/` — Pure shared logic & unit tests:
+  - `typing-engine.ts`: Flexible Japanese Romaji (`shi/si/ci`, `tsu/tu`, `chi/ti`, `fu/hu`, context-aware `n/nn`, sokuon `っ`) + alphanumeric passthrough
+  - `scoring.ts`: Score formula `round(correctKeys * accuracy^2 * 10)`, grades `S+..D`, JST ISO week/day keys
+  - `csv-import.ts`: AI prompt generator & CSV/TSV/Markdown table parser (normalizes kana/full-width, strips stray whitespace in Japanese readings)
+  - `presets.ts`: Built-in packs (`日常`, `論文・レポート`, `情報科学・AI`, 100 words each)
+- `src/worker/` — Hono API (`routes/auth.ts`, `routes/rooms.ts`, `routes/play.ts`, `routes/integrations.ts`), crypto (`lib/crypto.ts`), webhook formatting & SSRF guard (`lib/webhook.ts`), weekly digest Cron (`lib/digest.ts`)
+- `src/client/` — React pages & components (`TypingGame.tsx`, `ScoreResult.tsx`, `Navbar.tsx`, `Footer.tsx`, etc.)
+- `public/` — Brand icons (`icon-512.png`, `favicon.png`, `apple-touch-icon.png`) and 1280×640 OGP image (`og-image.png`)
+
+## Common Commands
+```bash
+npm run dev               # Local dev server (Vite + Workers + local D1)
+npm run db:migrate:local  # Apply D1 migrations locally
+npm run db:migrate:remote # Apply D1 migrations to production D1
+npm run typecheck         # TypeScript check
+npm test                  # Run Vitest unit tests
+npm run build             # Type-check + build Worker & client bundle
+npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
+```
+> Note: On macOS non-login shells, ensure `/opt/homebrew/bin` is in `PATH` if `node`/`npm` is not found.
+
+## Design & UX Guardrails
+- **Palette (strict)**: Warm kinari `#F7F6F0`, sumi `#202622`, deep pine `#176448`. Keep the Japanese club bulletin / editorial feel.
+- **Forbidden styles**: No dark slate/indigo defaults, no gradient text or glowing buttons, no sparkle badges (`✦`), no rainbow icon-card grids, no negative `letter-spacing` on Japanese headings.
+- **Typography**: `Zen Kaku Gothic New` (`0` to `0.02em` letter-spacing) for Japanese copy; `JetBrains Mono` for romaji, timers, and leaderboard numbers.
+- **Navbar alignment**: Float the `だけんぶ` ruby above `打鍵部` (`position: absolute`) so the emblem, title, and nav buttons share the exact vertical center. Keep scroll shrink hysteresis (`y > 60` shrink, `y <= 12` expand) to prevent height oscillation.
+- **Typing flow invariants**:
+  - Keep `<TypingGame>` in a fixed JSX tree position when entering/exiting focus mode (do not conditionally unmount/remount it on `isPlaying`).
+  - Keep the pre-start preview word identical to Q1, and keep the "次" preview identical to the actual next word (including across shuffle wraparound).
+  - Never hijack `Enter` or `Space` when focus is on links, buttons, inputs, or switches.
+  - Keep copy concrete and natural Japanese (avoid generic SaaS buzzwords and avoid surfacing internal crypto specs on public LP copy).
+
+## Security & Operations Rules
+- **Secrets**: `.dev.vars` is gitignored. Never commit, log, or print secret values.
+- **Production encryption key**: Never overwrite or rotate `WEBHOOK_ENCRYPTION_KEY` in Cloudflare Secrets unless migrating existing `room_webhooks.encrypted_url` records — rotating it breaks decryption of stored Slack/Discord webhook URLs. When adding new OAuth secrets, upload only the new keys.
+- **Production env guard**: `src/worker/lib/env.ts` must throw if `SESSION_SECRET` or `WEBHOOK_ENCRYPTION_KEY` is missing/`< 16` chars in production (dev fallback is strictly for `localhost` / `127.0.0.1`).
+- **SSRF guard**: Keep strict webhook URL allowlist (`hooks.slack.com/services/`, `discord.com/api/webhooks/`) in `src/worker/lib/webhook.ts`.
+- **Verification**: Run `npm run typecheck`, `npm test`, and `npm run build` before committing or deploying.
