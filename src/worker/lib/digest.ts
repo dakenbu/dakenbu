@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { getJstWeekKey } from "../../shared/scoring";
 import { DEFAULT_NOTIFY_CONFIG, type NotifyConfig } from "../../shared/types";
 import * as schema from "../db/schema";
-import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "./env";
+import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "./env";
 import { dispatchRoomWebhook } from "./webhook";
 
 export function parseNotifyConfig(json: string): NotifyConfig {
@@ -119,6 +119,7 @@ export async function sendWeeklyDigestForRoom(
   return dispatchRoomWebhook({
     db,
     encryptionKey: getWebhookEncryptionKey(env),
+    teamsBot: getTeamsBotCredentials(env),
     roomId,
     bypassRateLimit: true,
     event: {

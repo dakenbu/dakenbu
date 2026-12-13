@@ -1,0 +1,67 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "1.0.0",
+  "id": "{{TEAMS_APP_ID}}",
+  "developer": {
+    "name": "{{DEVELOPER_NAME}}",
+    "websiteUrl": "https://dakenbu.com",
+    "privacyUrl": "https://dakenbu.com/privacy",
+    "termsOfUseUrl": "https://dakenbu.com/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "打鍵部",
+    "full": "打鍵部 — チーム週間タイピング番付"
+  },
+  "description": {
+    "short": "研究室・チームのタイピング週間番付や自己ベスト更新を Teams チャネルに自動通知します。",
+    "full": "「打鍵部（dakenbu.com）」は、研究室や開発チームでタイピングの週間番付をつけて楽しむための Web サービスです。この Teams アプリをチームに追加し、管理画面で発行した連携コードをチャネルで送信するだけで、王座交代・自己ベスト更新・新問題集・毎週金曜の週間番付まとめがチャネルに自動通知されます。"
+  },
+  "accentColor": "#176448",
+  "bots": [
+    {
+      "botId": "{{TEAMS_BOT_APP_ID}}",
+      "scopes": ["team", "personal"],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["team"],
+          "commands": [
+            {
+              "title": "link",
+              "description": "連携コードを指定してこのチャネルと打鍵部ルームを連携（例: link DKB-123456）"
+            },
+            {
+              "title": "status",
+              "description": "このチャネルに連携中の打鍵部ルームを確認"
+            },
+            {
+              "title": "unlink",
+              "description": "このチャネルの打鍵部通知連携を解除"
+            },
+            {
+              "title": "help",
+              "description": "コマンド一覧と使い方を表示"
+            }
+          ]
+        },
+        {
+          "scopes": ["personal"],
+          "commands": [
+            {
+              "title": "help",
+              "description": "打鍵部アプリの連携手順とコマンド一覧を表示"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": ["dakenbu.com"]
+}

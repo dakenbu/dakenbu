@@ -5,10 +5,12 @@ import type {
   ScoreResultData,
   WordItem,
 } from "../../shared/types";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { ApiError, api } from "../lib/api";
-import { Link } from "../lib/router";
+import { initialPackId, packLinks } from "../../shared/pack-links";
+import { Link, useLocation } from "../lib/router";
 
 interface RoomPlayPageProps {
   slug: string;
@@ -24,6 +26,7 @@ interface StoredMember {
 }
 
 export function RoomPlayPage({ slug }: RoomPlayPageProps) {
+  const { search } = useLocation();
   const [room, setRoom] = useState<RoomPublicInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,9 +61,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
         const res = await api.getRoomPublic(slug);
         if (cancelled) return;
         setRoom(res.room);
-        if (res.room.packs[0]) {
-          setSelectedPackId(res.room.packs[0].id);
-        }
+        setSelectedPackId(initialPackId(res.room.packs, search));
 
         const raw = window.localStorage.getItem(getMemberStorageKey(slug));
         if (raw) {
@@ -93,7 +94,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, search]);
 
   useEffect(() => {
     if (!selectedPackId || !room) return;
@@ -270,10 +271,11 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
 
           <div className="mt-5 border-t border-[#D6D3C7] pt-4 text-center">
             <Link
-              to={`/r/${slug}/ranking`}
-              className="text-xs font-bold text-[#176448] hover:underline"
+              to={packLinks(`/r/${slug}`, selectedPackId).ranking}
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#176448] hover:underline"
             >
-              今週の番付を見る →
+              今週の番付を見る
+              <PageLinkIcon />
             </Link>
           </div>
         </div>
@@ -309,10 +311,11 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
           </div>
 
           <Link
-            to={`/r/${slug}/ranking`}
+            to={packLinks(`/r/${slug}`, selectedPackId).ranking}
             className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
           >
-            今週の番付を見る →
+            今週の番付を見る
+            <PageLinkIcon />
           </Link>
         </div>
       )}
@@ -365,7 +368,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
               maxCombo={lastResult.maxCombo}
               missKeyCounts={lastResult.missKeyCounts}
               completedHints={lastResult.completedHints}
-              rankingHref={`/r/${slug}/ranking`}
+              rankingHref={packLinks(`/r/${slug}`, selectedPackId).ranking}
               onRetry={() => {
                 setLastResult(null);
                 setRunKey((k) => k + 1);

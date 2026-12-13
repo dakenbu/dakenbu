@@ -2,6 +2,8 @@ import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
+import { packLinks } from "../../shared/pack-links";
+import { priorRecords, rankedBests } from "../lib/leaderboard";
 import { PRESET_PACKS } from "../../shared/presets";
 import {
   GAME_DURATION_SEC,
@@ -24,7 +26,7 @@ import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
 import { verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
-import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
+import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit, recordRateLimitHit } from "../lib/rate-limit";
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 
@@ -512,45 +514,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
 
   const weekKey = getJstWeekKey();
 
-  // Query prior personal best & prior weekly leader BEFORE inserting new score
-  const [priorMemberScores, priorWeekScores, packRow] = await Promise.all([
-    db
-      .select({ score: schema.scores.score })
-      .from(schema.scores)
-      .where(
-        and(
-          eq(schema.scores.roomId, room.id),
-          eq(schema.scores.packId, session.packId),
-          eq(schema.scores.memberId, member.id),
-        ),
-      ),
-    db
-      .select({
-        memberId: schema.scores.memberId,
-        score: schema.scores.score,
-        nickname: schema.roomMembers.nickname,
-      })
-      .from(schema.scores)
-      .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
-      .where(
-        and(
-          eq(schema.scores.roomId, room.id),
-          eq(schema.scores.packId, session.packId),
-          eq(schema.scores.weekKey, weekKey),
-        ),
-      ),
-    db.query.wordPacks.findFirst({ where: eq(schema.wordPacks.id, session.packId) }),
-  ]);
-
-  const previousPersonalBest =
-    priorMemberScores.length > 0 ? Math.max(...priorMemberScores.map((s) => s.score)) : null;
-
-  let previousLeader: { memberId: string; nickname: string; score: number } | null = null;
-  for (const row of priorWeekScores) {
-    if (!previousLeader || row.score > previousLeader.score) {
-      previousLeader = row;
-    }
-  }
+  const packRow = await db.query.wordPacks.findFirst({ where: eq(schema.wordPacks.id, session.packId) });
 
   // Insert verified score
   const scoreId = crypto.randomUUID();
@@ -574,30 +538,20 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     .select({
       memberId: schema.scores.memberId,
       score: schema.scores.score,
+      id: schema.scores.id,
+      nickname: schema.roomMembers.nickname,
       weekKey: schema.scores.weekKey,
+      createdAt: schema.scores.createdAt,
     })
     .from(schema.scores)
+    .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
     .where(and(eq(schema.scores.roomId, room.id), eq(schema.scores.packId, session.packId)));
 
-  const weeklyBestMap = new Map<string, number>();
-  const allTimeBestMap = new Map<string, number>();
+  const weeklySorted = rankedBests(allPackScores, weekKey);
+  const weeklyRank = weeklySorted.findIndex(row => row.memberId === member.id) + 1;
+  const allTimeRank = rankedBests(allPackScores).findIndex(row => row.memberId === member.id) + 1;
 
-  for (const row of allPackScores) {
-    const prevAll = allTimeBestMap.get(row.memberId) ?? -1;
-    if (row.score > prevAll) allTimeBestMap.set(row.memberId, row.score);
-
-    if (row.weekKey === weekKey) {
-      const prevW = weeklyBestMap.get(row.memberId) ?? -1;
-      if (row.score > prevW) weeklyBestMap.set(row.memberId, row.score);
-    }
-  }
-
-  const weeklySorted = [...weeklyBestMap.entries()].sort((a, b) => b[1] - a[1]);
-  const allTimeSorted = [...allTimeBestMap.entries()].sort((a, b) => b[1] - a[1]);
-
-  const weeklyRank = weeklySorted.findIndex(([mid]) => mid === member.id) + 1;
-  const allTimeRank = allTimeSorted.findIndex(([mid]) => mid === member.id) + 1;
-
+  const { previousLeader, previousPersonalBest } = priorRecords(allPackScores, scoreId, member.id, weekKey);
   const isPersonalBest = previousPersonalBest === null || metrics.score > previousPersonalBest;
   const personalBestDiff =
     previousPersonalBest !== null && metrics.score > previousPersonalBest
@@ -621,7 +575,9 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   // Decide notification event (avoid spamming: pick single highest-priority event)
   const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
   const packTitle = packRow?.title ?? "お題パック";
-  const roomUrl = `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`;
+  const { play: roomUrl, ranking: rankingUrl } = packLinks(
+    `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`, session.packId,
+  );
   let notifiedReason: string | null = null;
 
   if (metrics.score > 0 && activeWebhook) {
@@ -633,11 +589,14 @@ playRoutes.post("/r/:slug/scores", async (c) => {
         dispatchRoomWebhook({
           db,
           encryptionKey: getWebhookEncryptionKey(c.env),
+          teamsBot: getTeamsBotCredentials(c.env),
           roomId: room.id,
           memberId: member.id,
           packId: session.packId,
           event: {
             type: "new_leader",
+            rankingUrl,
+            top3: weeklySorted.slice(0, 3).map(({ nickname, score }) => ({ nickname, score })),
             roomName: room.name,
             roomUrl,
             packTitle,
@@ -671,6 +630,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
           dispatchRoomWebhook({
             db,
             encryptionKey: getWebhookEncryptionKey(c.env),
+            teamsBot: getTeamsBotCredentials(c.env),
             roomId: room.id,
             memberId: member.id,
             packId: session.packId,
@@ -695,6 +655,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
         dispatchRoomWebhook({
           db,
           encryptionKey: getWebhookEncryptionKey(c.env),
+          teamsBot: getTeamsBotCredentials(c.env),
           roomId: room.id,
           memberId: member.id,
           packId: session.packId,
@@ -800,36 +761,18 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
   ]);
 
   type RowShape = (typeof packScores)[number];
-  const weekBestByMember = new Map<string, RowShape>();
-  const allBestByMember = new Map<string, RowShape>();
-
-  for (const row of packScores) {
-    const prevAll = allBestByMember.get(row.memberId);
-    if (!prevAll || row.score > prevAll.score) {
-      allBestByMember.set(row.memberId, row);
-    }
-    if (row.weekKey === weekKey) {
-      const prevW = weekBestByMember.get(row.memberId);
-      if (!prevW || row.score > prevW.score) {
-        weekBestByMember.set(row.memberId, row);
-      }
-    }
-  }
-
   const toRankingEntries = (rows: RowShape[]): RankingEntry[] =>
-    rows
-      .sort((a, b) => b.score - a.score || a.createdAt - b.createdAt)
-      .map((r, idx) => ({
-        rank: idx + 1,
-        memberId: r.memberId,
-        nickname: r.nickname,
-        score: r.score,
-        rankGrade: getRankGrade(r.score),
-        keysPerSec: r.keysPerSec,
-        accuracy: r.accuracy,
-        completedWords: r.completedWords,
-        achievedAt: r.createdAt,
-      }));
+    rows.map((r, idx) => ({
+      rank: idx + 1,
+      memberId: r.memberId,
+      nickname: r.nickname,
+      score: r.score,
+      rankGrade: getRankGrade(r.score),
+      keysPerSec: r.keysPerSec,
+      accuracy: r.accuracy,
+      completedWords: r.completedWords,
+      achievedAt: r.createdAt,
+    }));
 
   // Compute Weekly Growth leaderboard (across all packs in the room)
   const priorBestByMemberPack = new Map<string, number>();
@@ -885,8 +828,8 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
     weekKey,
     packId: targetPack.id,
     packTitle: targetPack.title,
-    weeklyRanking: toRankingEntries([...weekBestByMember.values()]),
-    allTimeRanking: toRankingEntries([...allBestByMember.values()]),
+    weeklyRanking: toRankingEntries(rankedBests(packScores, weekKey)),
+    allTimeRanking: toRankingEntries(rankedBests(packScores)),
     weeklyGrowth,
     weeklyTotalKeys,
     weeklyTotalPlays: allRoomWeekScores.length,

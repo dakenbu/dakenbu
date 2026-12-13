@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -6,6 +6,7 @@ import type { WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
 import { getAuthenticatedUser } from "../lib/auth";
 import {
+  decryptSecret,
   encryptSecret,
   generateRandomSlug,
   signSessionToken,
@@ -15,8 +16,25 @@ import {
   type AppBindings,
   getAppUrl,
   getSessionSecret,
+  getTeamsBotCredentials,
   getWebhookEncryptionKey,
 } from "../lib/env";
+import {
+  buildHelpActivity,
+  buildLinkSuccessActivity,
+  buildPersonalWelcomeActivity,
+  buildTeamWelcomeActivity,
+  buildTextActivity,
+  extractChannelConversationId,
+  fetchTeamsChannelMeta,
+  isAllowedTeamsServiceUrl,
+  normalizeServiceUrl,
+  parseTeamsBotCommand,
+  sendTeamsBotActivity,
+  type TeamsBotActivity,
+  type TeamsBotTarget,
+  verifyBotFrameworkJwt,
+} from "../lib/teams-bot";
 import { validateWebhookUrl } from "../lib/webhook";
 
 const integrationRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -63,6 +81,7 @@ async function saveOAuthWebhook(params: {
         urlHint: check.urlHint,
         channelLabel,
         workspaceName,
+        externalTargetId: null,
         enabled: 1,
         updatedAt: now,
       })
@@ -76,6 +95,7 @@ async function saveOAuthWebhook(params: {
       urlHint: check.urlHint,
       channelLabel,
       workspaceName,
+      externalTargetId: null,
       enabled: 1,
       createdAt: now,
       updatedAt: now,
@@ -377,6 +397,371 @@ integrationRoutes.get("/discord/callback", async (c) => {
   }
 
   return c.redirect(`/dashboard/rooms/${room.id}?tab=webhook&connected=discord`);
+});
+
+// ---------- MICROSOFT TEAMS BOT APP (Bot Framework Activity Endpoint) ----------
+
+integrationRoutes.post("/teams/messages", async (c) => {
+  const creds = getTeamsBotCredentials(c.env);
+  if (!creds) {
+    return c.json({ error: "Teams Bot is not configured" }, 503);
+  }
+
+  const activity = (await c.req.json().catch(() => null)) as TeamsBotActivity | null;
+  if (!activity || !activity.type || !activity.serviceUrl || !activity.conversation?.id) {
+    return c.json({ error: "Invalid activity payload" }, 400);
+  }
+
+  if (!isAllowedTeamsServiceUrl(activity.serviceUrl)) {
+    return c.json({ error: "Disallowed serviceUrl" }, 400);
+  }
+
+  const jwtCheck = await verifyBotFrameworkJwt({
+    authHeader: c.req.header("Authorization"),
+    expectedAppId: creds.appId,
+    expectedServiceUrl: activity.serviceUrl,
+  });
+  if (!jwtCheck.valid) {
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        msg: "teams_bot_jwt_rejected",
+        reason: jwtCheck.reason,
+      }),
+    );
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const appUrl = getAppUrl(c.env, c.req.url);
+  const serviceUrl = normalizeServiceUrl(activity.serviceUrl);
+  const replyConversationId = activity.conversation.id;
+  const replyToId = activity.id;
+  const conversationType = activity.conversation.conversationType ?? "";
+  const db = drizzle(c.env.DB, { schema });
+
+  const reply = async (payload: Record<string, unknown>) => {
+    try {
+      await sendTeamsBotActivity({
+        creds,
+        serviceUrl,
+        conversationId: replyConversationId,
+        replyToId,
+        activity: payload,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: "error",
+          msg: "teams_bot_reply_failed",
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  };
+
+  // App uninstalled from a team/chat -> clean up linked targets
+  if (activity.type === "installationUpdate" && activity.action === "remove") {
+    const teamId = activity.channelData?.team?.id?.trim();
+    const channelConvId = extractChannelConversationId(activity);
+    if (channelConvId) {
+      await db
+        .delete(schema.roomWebhooks)
+        .where(
+          and(
+            eq(schema.roomWebhooks.provider, "teams_bot"),
+            eq(schema.roomWebhooks.externalTargetId, channelConvId),
+          ),
+        );
+    }
+    if (teamId) {
+      const botHooks = await db
+        .select()
+        .from(schema.roomWebhooks)
+        .where(eq(schema.roomWebhooks.provider, "teams_bot"));
+      const key = getWebhookEncryptionKey(c.env);
+      for (const row of botHooks) {
+        try {
+          const parsed = JSON.parse(await decryptSecret(row.encryptedUrl, key)) as TeamsBotTarget;
+          if (parsed.teamId === teamId) {
+            await db.delete(schema.roomWebhooks).where(eq(schema.roomWebhooks.id, row.id));
+          }
+        } catch {
+          // ignore malformed rows
+        }
+      }
+    }
+    return c.json({ ok: true });
+  }
+
+  // Bot added to a personal chat or team -> AppSource-required welcome message
+  if (activity.type === "conversationUpdate") {
+    const botId = activity.recipient?.id;
+    const botWasAdded =
+      Boolean(botId) &&
+      Array.isArray(activity.membersAdded) &&
+      activity.membersAdded.some((m) => m.id === botId);
+
+    if (botWasAdded) {
+      if (conversationType === "personal") {
+        await reply(buildPersonalWelcomeActivity(appUrl));
+      } else if (conversationType === "channel") {
+        await reply(buildTeamWelcomeActivity(appUrl));
+      }
+    }
+    return c.json({ ok: true });
+  }
+
+  if (activity.type !== "message") {
+    return c.json({ ok: true });
+  }
+
+  const cmd = parseTeamsBotCommand(activity.text);
+
+  if (cmd.type === "help") {
+    await reply(buildHelpActivity(appUrl));
+    return c.json({ ok: true });
+  }
+
+  if (cmd.type === "link") {
+    if (conversationType !== "channel") {
+      await reply(
+        buildTextActivity(
+          "チャネル連携は、通知を受け取りたい Teams チャネル内で `@打鍵部 link 連携コード` と送信してください。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    if (!cmd.code) {
+      await reply(
+        buildTextActivity(
+          "連携コードを指定してください（例: `@打鍵部 link DKB-123456`）。コードは打鍵部の管理画面「通知設定 → Teams に追加」から発行できます。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    const now = Date.now();
+    const linkRow = await db.query.teamsLinkCodes.findFirst({
+      where: and(
+        eq(schema.teamsLinkCodes.code, cmd.code),
+        isNull(schema.teamsLinkCodes.consumedAt),
+        gte(schema.teamsLinkCodes.expiresAt, now),
+      ),
+    });
+
+    if (!linkRow) {
+      await reply(
+        buildTextActivity(
+          "連携コードが見つからないか、有効期限（10分）が切れています。打鍵部の管理画面で新しい連携コードを発行してからお試しください。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    const room = await db.query.rooms.findFirst({
+      where: eq(schema.rooms.id, linkRow.roomId),
+    });
+    if (!room) {
+      await reply(buildTextActivity("連携先のルームが見つかりませんでした。"));
+      return c.json({ ok: true });
+    }
+
+    const channelConversationId = extractChannelConversationId(activity);
+    if (!channelConversationId) {
+      await reply(buildTextActivity("チャネル情報の取得に失敗しました。もう一度お試しください。"));
+      return c.json({ ok: true });
+    }
+
+    // Consume code (single-use)
+    await db
+      .update(schema.teamsLinkCodes)
+      .set({ consumedAt: now })
+      .where(
+        and(
+          eq(schema.teamsLinkCodes.code, linkRow.code),
+          isNull(schema.teamsLinkCodes.consumedAt),
+        ),
+      );
+
+    const tenantId =
+      activity.channelData?.tenant?.id?.trim() || activity.conversation.tenantId?.trim() || "";
+    const teamId = activity.channelData?.team?.id?.trim() || null;
+    const channelId = activity.channelData?.channel?.id?.trim() || channelConversationId;
+
+    const fetchedMeta = await fetchTeamsChannelMeta({
+      creds,
+      serviceUrl,
+      teamId,
+      channelId,
+    });
+    const workspaceName = fetchedMeta.workspaceName || activity.channelData?.team?.name?.trim() || null;
+    const channelLabel = fetchedMeta.channelLabel || activity.channelData?.channel?.name?.trim() || null;
+
+    const target: TeamsBotTarget = {
+      serviceUrl,
+      conversationId: channelConversationId,
+      tenantId,
+      teamId,
+      channelId,
+    };
+
+    const encryptedTarget = await encryptSecret(
+      JSON.stringify(target),
+      getWebhookEncryptionKey(c.env),
+    );
+
+    const existing = await db.query.roomWebhooks.findFirst({
+      where: eq(schema.roomWebhooks.roomId, room.id),
+    });
+
+    if (existing) {
+      await db
+        .update(schema.roomWebhooks)
+        .set({
+          provider: "teams_bot",
+          encryptedUrl: encryptedTarget,
+          urlHint: "Microsoft Teams（アプリ）",
+          workspaceName,
+          channelLabel,
+          externalTargetId: channelConversationId,
+          enabled: 1,
+          updatedAt: now,
+        })
+        .where(eq(schema.roomWebhooks.roomId, room.id));
+    } else {
+      await db.insert(schema.roomWebhooks).values({
+        id: crypto.randomUUID(),
+        roomId: room.id,
+        provider: "teams_bot",
+        encryptedUrl: encryptedTarget,
+        urlHint: "Microsoft Teams（アプリ）",
+        workspaceName,
+        channelLabel,
+        externalTargetId: channelConversationId,
+        enabled: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await reply(
+      buildLinkSuccessActivity({
+        roomName: room.name,
+        roomUrl: `${appUrl}/r/${room.slug}`,
+        rankingUrl: `${appUrl}/r/${room.slug}/ranking`,
+      }),
+    );
+    return c.json({ ok: true });
+  }
+
+  if (cmd.type === "status") {
+    if (conversationType !== "channel") {
+      await reply(
+        buildTextActivity(
+          "連携状態の確認は、通知先の Teams チャネル内で `@打鍵部 status` と送信してください。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    const channelConversationId = extractChannelConversationId(activity);
+    if (!channelConversationId) {
+      await reply(buildTextActivity("チャネル情報を取得できませんでした。"));
+      return c.json({ ok: true });
+    }
+
+    const linkedHooks = await db
+      .select()
+      .from(schema.roomWebhooks)
+      .where(
+        and(
+          eq(schema.roomWebhooks.provider, "teams_bot"),
+          eq(schema.roomWebhooks.externalTargetId, channelConversationId),
+        ),
+      );
+
+    if (linkedHooks.length === 0) {
+      await reply(
+        buildTextActivity(
+          "このチャネルは現在、打鍵部のルームと連携されていません。管理画面で連携コードを発行し、`@打鍵部 link 連携コード` を送信してください。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    const lines: string[] = [];
+    for (const hook of linkedHooks) {
+      const room = await db.query.rooms.findFirst({
+        where: eq(schema.rooms.id, hook.roomId),
+      });
+      if (room) {
+        const stateLabel = hook.enabled ? "通知オン" : "一時停止中";
+        lines.push(`・${room.name}（${stateLabel}） — ${appUrl}/r/${room.slug}`);
+      }
+    }
+
+    await reply(
+      buildTextActivity(
+        lines.length > 0
+          ? `このチャネルに連携中の打鍵部ルーム：\n${lines.join("\n")}`
+          : "連携中のルーム情報を取得できませんでした。",
+      ),
+    );
+    return c.json({ ok: true });
+  }
+
+  if (cmd.type === "unlink") {
+    if (conversationType !== "channel") {
+      await reply(
+        buildTextActivity(
+          "連携解除は、通知先の Teams チャネル内で `@打鍵部 unlink` と送信してください。",
+        ),
+      );
+      return c.json({ ok: true });
+    }
+
+    const channelConversationId = extractChannelConversationId(activity);
+    if (!channelConversationId) {
+      await reply(buildTextActivity("チャネル情報を取得できませんでした。"));
+      return c.json({ ok: true });
+    }
+
+    const linkedHooks = await db
+      .select({ id: schema.roomWebhooks.id })
+      .from(schema.roomWebhooks)
+      .where(
+        and(
+          eq(schema.roomWebhooks.provider, "teams_bot"),
+          eq(schema.roomWebhooks.externalTargetId, channelConversationId),
+        ),
+      );
+
+    if (linkedHooks.length === 0) {
+      await reply(buildTextActivity("このチャネルには現在、連携中のルームはありません。"));
+      return c.json({ ok: true });
+    }
+
+    await db
+      .delete(schema.roomWebhooks)
+      .where(
+        and(
+          eq(schema.roomWebhooks.provider, "teams_bot"),
+          eq(schema.roomWebhooks.externalTargetId, channelConversationId),
+        ),
+      );
+
+    await reply(buildTextActivity("このチャネルの打鍵部通知連携を解除しました。"));
+    return c.json({ ok: true });
+  }
+
+  // Graceful fallback for unrecognized input (AppSource requirement)
+  await reply(
+    buildTextActivity(
+      "コマンドを認識できませんでした。使い方を見るには `help`（チャネルでは `@打鍵部 help`）と送信してください。",
+    ),
+  );
+  return c.json({ ok: true });
 });
 
 export { integrationRoutes };

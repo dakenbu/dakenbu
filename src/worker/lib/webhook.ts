@@ -1,10 +1,18 @@
+import { challengeActions, podiumLines, type PodiumEntry } from "./leaderboard";
 import { and, eq, gte } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getJstDayKey } from "../../shared/scoring";
 import type { RankGrade, WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
-import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
 import { decryptSecret } from "./crypto";
+import type { TeamsBotCredentials } from "./env";
+import { buildGoogleChatPayload, isGoogleChatWebhook } from "./google-chat";
+import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
+import {
+  isAllowedTeamsServiceUrl,
+  sendTeamsBotProactive,
+  type TeamsBotTarget,
+} from "./teams-bot";
 
 const MAX_NOTIFICATIONS_PER_MINUTE = 5;
 
@@ -34,6 +42,7 @@ function isDiscordWebhook(url: URL): boolean {
   ) {
     return false;
   }
+  // Allow only an optional numeric thread_id query parameter.
   for (const [key, val] of url.searchParams.entries()) {
     if (key !== "thread_id" || !/^\d+$/.test(val)) return false;
   }
@@ -74,11 +83,15 @@ export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
     return { valid: true, provider: "teams", urlHint: "Microsoft Teams（Workflows）" };
   }
 
+  if (isGoogleChatWebhook(parsed)) {
+    return { valid: true, provider: "google_chat", urlHint: "Google Chat（Webhook）" };
+  }
+
   if (!provider) {
     return {
       valid: false,
       error:
-        "Slack・Discord の Webhook URL か、Teams のワークフローで発行した URL を末尾まで貼り付けてください。Teams では送信元を「Anyone（誰でも）」に設定してください。",
+        "Slack・Discord・Google Chat の Webhook URL か、Teams のワークフローで発行した URL を末尾まで貼り付けてください。",
     };
   }
 
@@ -95,6 +108,8 @@ export type WebhookEventPayload =
     }
   | {
       type: "new_leader";
+      rankingUrl: string;
+      top3: PodiumEntry[];
       roomName: string;
       roomUrl: string;
       packTitle: string;
@@ -147,6 +162,10 @@ export type WebhookEventPayload =
       weeklyTotalPlays: number;
     };
 
+/**
+ * Escape user-controlled strings in Slack mrkdwn / fallback text so mentions
+ * (`<!channel>`, `<!here>`, `<@U...>`) and spoofed `<url|label>` links cannot fire.
+ */
 function escapeSlack(value: string): string {
   return value
     .replace(/[\r\n]+/g, " ")
@@ -155,6 +174,9 @@ function escapeSlack(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+/**
+ * Escape user-controlled strings in Discord embed Markdown.
+ */
 function escapeDiscord(value: string): string {
   return value
     .replace(/[\r\n]+/g, " ")
@@ -180,29 +202,32 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
     }
 
     case "new_leader": {
-      const packTitle = escapeSlack(event.packTitle);
-      const nickname = escapeSlack(event.nickname);
-      const takeover = event.previousLeader
-        ? `*${nickname}* さんが *${escapeSlack(event.previousLeader)}* さんを抜いて今週の1位を奪還しました！`
-        : `*${nickname}* さんが今週の初代1位に輝きました！`;
+      const title = event.previousLeader ? "王座交代！" : "今週の初代1位！";
+      const headline = `👑 ${title}【${event.packTitle}】`;
       return {
-        text: `👑 王座交代！${nickname}さんが「${packTitle}」で ${event.score}pt！`,
+        text: `👑 ${title}【${escapeSlack(event.packTitle)}】 ${escapeSlack(event.nickname)}さんが ${event.score} pt で今週の1位に！`,
         blocks: [
           {
             type: "section",
             text: {
-              type: "mrkdwn",
-              text: `👑 *王座交代！* 【${packTitle}】\n${takeover}`,
+              type: "plain_text",
+              text: [headline, `${event.nickname}さんが今週の1位になりました！`,
+                ...podiumLines(event.top3, name => name)].join("\n"),
             },
           },
           {
             type: "context",
-            elements: [
-              {
-                type: "mrkdwn",
-                text: `スコア: *${event.score} pt* (${event.rankGrade}) ｜ 速度: *${event.keysPerSec} 打/秒* ｜ 正確率: *${event.accuracy}%* ｜ <${event.roomUrl}|挑戦する>`,
-              },
-            ],
+            elements: [{
+              type: "plain_text",
+              text: `${event.rankGrade} ｜ ${event.keysPerSec} 打/秒 ｜ 正確率 ${event.accuracy}%`,
+            }],
+          },
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: challengeActions(event).map(a => `<${a.url}|${a.title}>`).join("　｜　"),
+            },
           },
         ],
       };
@@ -344,10 +369,13 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
         ...noMentions,
         embeds: [
           {
-            title: `👑 王座交代！【${event.packTitle}】`,
-            description: event.previousLeader
-              ? `**${escapeDiscord(event.nickname)}** さんが **${escapeDiscord(event.previousLeader)}** さんを抜いて今週の1位を奪還しました！\n[▶ 挑戦する](${event.roomUrl})`
-              : `**${escapeDiscord(event.nickname)}** さんが今週の初代1位に輝きました！\n[▶ 挑戦する](${event.roomUrl})`,
+            title: `👑 ${event.previousLeader ? "王座交代！" : "今週の初代1位！"}【${event.packTitle}】`,
+            description: [
+              "今週の番付",
+              ...podiumLines(event.top3, escapeDiscord),
+              "",
+              challengeActions(event).map(a => `[▶ ${a.title}](${a.url})`).join("　｜　"),
+            ].join("\n"),
             color: colorMap.new_leader,
             fields: [
               { name: "スコア", value: `${event.score} pt (${event.rankGrade})`, inline: true },
@@ -472,6 +500,7 @@ export async function canSendPersonalBestToday(
 
 export function buildWebhookPayload(provider: string, event: WebhookEventPayload) {
   if (provider === "teams") return buildTeamsPayload(event);
+  if (provider === "google_chat") return buildGoogleChatPayload(event);
   if (provider === "discord") return buildDiscordPayload(event);
   return {
     ...buildSlackPayload(event),
@@ -483,13 +512,14 @@ export function buildWebhookPayload(provider: string, event: WebhookEventPayload
 export async function dispatchRoomWebhook(params: {
   db: DrizzleD1Database<typeof schema>;
   encryptionKey: string;
+  teamsBot?: TeamsBotCredentials | null;
   roomId: string;
   event: WebhookEventPayload;
   memberId?: string;
   packId?: string;
   bypassRateLimit?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
-  const { db, encryptionKey, roomId, event, memberId, packId, bypassRateLimit } = params;
+  const { db, encryptionKey, teamsBot, roomId, event, memberId, packId, bypassRateLimit } = params;
 
   const webhook = await db.query.roomWebhooks.findFirst({
     where: eq(schema.roomWebhooks.roomId, roomId),
@@ -517,14 +547,72 @@ export async function dispatchRoomWebhook(params: {
     }
   }
 
-  let webhookUrl: string;
+  let decryptedPayload: string;
   try {
-    webhookUrl = await decryptSecret(webhook.encryptedUrl, encryptionKey);
+    decryptedPayload = await decryptSecret(webhook.encryptedUrl, encryptionKey);
   } catch (err) {
     console.error(JSON.stringify({ level: "error", msg: "webhook_decrypt_failed", roomId, err: String(err) }));
     return { ok: false, error: "Webhook URLの復号に失敗しました" };
   }
 
+  if (webhook.provider === "teams_bot") {
+    if (!teamsBot) {
+      return { ok: false, error: "Teams アプリの認証情報がサーバーに設定されていません" };
+    }
+
+    let target: TeamsBotTarget;
+    try {
+      target = JSON.parse(decryptedPayload) as TeamsBotTarget;
+    } catch {
+      return { ok: false, error: "Teams アプリの連携情報が破損しています。再連携してください。" };
+    }
+
+    if (
+      !target.serviceUrl ||
+      !target.conversationId ||
+      !isAllowedTeamsServiceUrl(target.serviceUrl)
+    ) {
+      return { ok: false, error: "Teams アプリの連携先情報が不正です。再連携してください。" };
+    }
+
+    try {
+      const res = await sendTeamsBotProactive({ creds: teamsBot, target, event });
+      if (!res.ok) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            msg: "teams_bot_delivery_failed",
+            roomId,
+            status: res.status,
+          }),
+        );
+        if (res.status === 403 || res.status === 404) {
+          return {
+            ok: false,
+            error: "Teams チャネルへの投稿権限がありません。アプリが削除された場合は再連携してください。",
+          };
+        }
+        return { ok: false, error: `Teams アプリ送信エラー (HTTP ${res.status})` };
+      }
+
+      await db.insert(schema.notificationLogs).values({
+        id: crypto.randomUUID(),
+        roomId,
+        memberId: memberId ?? null,
+        packId: packId ?? null,
+        eventType: event.type,
+        dayKey: getJstDayKey(),
+        createdAt: Date.now(),
+      });
+
+      return { ok: true };
+    } catch {
+      console.error(JSON.stringify({ level: "error", msg: "teams_bot_fetch_exception", roomId }));
+      return { ok: false, error: "Teams アプリへの送信中にネットワークエラーが発生しました" };
+    }
+  }
+
+  const webhookUrl = decryptedPayload;
   const check = validateWebhookUrl(webhookUrl);
   if (!check.valid || check.provider !== webhook.provider) {
     return { ok: false, error: check.error ?? "通知先の種類を確認してください" };

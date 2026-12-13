@@ -1,0 +1,29 @@
+export function Wordmark({ scrolled = false, icon = "/icon-512.png" }: { scrolled?: boolean; icon?: string }) {
+  return (
+    <>
+      <img
+        src={icon}
+        alt=""
+        className={`shrink-0 rounded-[4px] transition-all duration-200 ${
+          scrolled ? "h-[20px] w-[20px]" : "h-[24px] w-[24px] sm:h-[30px] sm:w-[30px]"
+        }`}
+      />
+      <span className="relative inline-flex items-center">
+        <span
+          className={`pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 whitespace-nowrap pb-1 pl-[0.3em] text-[10px] font-bold leading-none tracking-[0.32em] text-[#58605A] transition-opacity duration-200 sm:text-[11px] ${
+            scrolled ? "opacity-0" : "opacity-100"
+          }`}
+        >
+          だけんぶ
+        </span>
+        <span
+          className={`pl-[0.12em] font-black leading-none tracking-[0.12em] transition-all duration-200 ${
+            scrolled ? "text-xl" : "text-2xl sm:text-3xl"
+          }`}
+        >
+          打鍵部
+        </span>
+      </span>
+    </>
+  );
+}

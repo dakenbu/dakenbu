@@ -16,7 +16,7 @@ export function TermsPage() {
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">1. 本サービスについて</h2>
           <p className="mt-2.5 text-[#58605A]">
-            「打鍵部」（以下「本サービス」）は、研究室・開発チーム等のメンバー間でタイピングの記録を競い、Slack・Discord・Teams 等のチャットツールへ通知できるWebサービスです。本サービスを利用することで、本規約に同意したものとみなします。
+            「打鍵部」（以下「本サービス」）は、研究室・開発チーム等のメンバー間でタイピングの記録を競い、Slack・Discord・Teams・Google Chat 等のチャットツールへ通知できるWebサービスです。本サービスを利用することで、本規約に同意したものとみなします。
           </p>
         </section>
 
@@ -24,7 +24,7 @@ export function TermsPage() {
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">2. ルーム管理者の責任</h2>
           <ul className="mt-2.5 space-y-1.5 text-[#58605A]">
             <li>・ルーム管理者は、招待URL・合言葉・Webhook URL を適切に管理するものとします。</li>
-            <li>・登録する Slack / Discord / Teams の Webhook URL は、自身が投稿権限を持つチャンネルのものに限ります。</li>
+            <li>・登録する Slack / Discord / Teams / Google Chat の Webhook URL は、自身が投稿権限を持つチャンネル・スペースのものに限ります。</li>
             <li>・カスタム問題集に登録する用語・文章について、第三者の権利を侵害しない内容とする責任は登録者が負います。</li>
           </ul>
         </section>

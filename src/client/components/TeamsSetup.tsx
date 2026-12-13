@@ -1,51 +1,330 @@
-export function TeamsSetup() {
+import { type FormEvent, useCallback, useEffect, useState } from "react";
+import type { TeamsLinkCodeResponse } from "../../shared/types";
+import { ApiError, api } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
+
+interface TeamsSetupModalProps {
+  roomId: string;
+  teamsAppEnabled: boolean;
+  teamsAppInstallUrl: string | null;
+  hasExistingWebhook: boolean;
+  isReplacingTeams: boolean;
+  onClose: () => void;
+  onSaveWebhookUrl: (url: string) => Promise<void>;
+  onRefresh: () => Promise<void>;
+}
+
+export function TeamsSetupModal({
+  roomId,
+  teamsAppEnabled,
+  teamsAppInstallUrl,
+  hasExistingWebhook,
+  isReplacingTeams,
+  onClose,
+  onSaveWebhookUrl,
+  onRefresh,
+}: TeamsSetupModalProps) {
+  const [linkData, setLinkData] = useState<TeamsLinkCodeResponse | null>(null);
+  const [loadingCode, setLoadingCode] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const [url, setUrl] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const busy = saving || refreshing;
+
+  const issueCode = useCallback(async () => {
+    setLoadingCode(true);
+    setError(null);
+    try {
+      const res = await api.createTeamsLinkCode(roomId);
+      setLinkData(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "連携コードの発行に失敗しました。");
+    } finally {
+      setLoadingCode(false);
+    }
+  }, [roomId]);
+
+  useEffect(() => {
+    if (teamsAppEnabled) {
+      void issueCode();
+    }
+  }, [teamsAppEnabled, issueCode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, busy]);
+
+  const handleCopyCommand = async () => {
+    if (!linkData) return;
+    const ok = await copyToClipboard(linkData.command);
+    if (ok) {
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 2000);
+    }
+  };
+
+  const handleConfirmLinked = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh();
+      onClose();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleSubmitWebhook = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = url.trim();
+    if (!trimmed) {
+      setError("Teams の Webhook URL を貼り付けてください。");
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      setError("有効な URL 形式で入力してください。");
+      return;
+    }
+
+    if (
+      parsed.protocol !== "https:" ||
+      !parsed.hostname.endsWith(".environment.api.powerplatform.com")
+    ) {
+      setError(
+        "Teams のワークフローで発行した Webhook URL（.environment.api.powerplatform.com）を末尾まで貼り付けてください。",
+      );
+      return;
+    }
+
+    if (
+      hasExistingWebhook &&
+      !window.confirm(
+        "現在の通知先を置き換えます。今後の通知は新しい通知先にだけ届きます。保存しますか？",
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    try {
+      await onSaveWebhookUrl(trimmed);
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "保存に失敗しました。もう一度お試しください。");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const installUrl = linkData?.installUrl ?? teamsAppInstallUrl;
+
   return (
-    <details className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-4 py-3 text-sm leading-7">
-      <summary className="cursor-pointer font-bold text-[#176448]">
-        Microsoft Teams に通知する手順（全5ステップ）
-      </summary>
-      <p className="mt-3">
-        通知先のチャネルに投稿でき、Teams でワークフローを作成できる方が設定してください。
-        ニックネームやスコアを共有してよいチャネルを選びましょう。
-      </p>
-      <ol className="mt-3 list-decimal space-y-3 pl-6 marker:font-bold marker:text-[#176448]">
-        <li>
-          <strong>Teams で通知先を開く</strong><br />
-          チャネル名の横の「…」から「ワークフロー（Workflows）」を開きます。
-          見つからない場合は Teams の「アプリ」で Workflows を検索してください。
-        </li>
-        <li>
-          <strong>チャネル用のテンプレートを選ぶ</strong><br />
-          「Webhook」で検索し、「Webhook アラートをチャネルに送信する」を選びます。
-          送信元は「Anyone（誰でも）」を使います。組織内や特定のユーザーに限定すると、打鍵部から送信できません。
-        </li>
-        <li>
-          <strong>保存して URL をコピーする</strong><br />
-          必要に応じてサインインし、チームとチャネルを確認して保存します。
-          詳細画面の「Webhook URL」をコピーしてください。URL を知る人は投稿できるので、チャットには貼らないでください。
-        </li>
-        <li>
-          <strong>打鍵部で通知を設定する</strong><br />
-          下の「Webhook URL」に貼り付け、「Webhook 通知を有効にする」をオンにします。
-          通知するイベントを選び、ページ下部の「通知設定を保存」を押します。
-        </li>
-        <li>
-          <strong>Teams で受信を確認する</strong><br />
-          この画面の上部に「連携済み（Microsoft Teams）」と表示されたら「テスト送信」を押します。
-          選んだチャネルに「打鍵部｜接続テスト」とルーム名が届けば完了です。
-        </li>
-      </ol>
-      <div className="mt-4 border-t border-[#D6D3C7] pt-3 text-xs leading-6">
-        <strong>設定できないとき</strong>
-        <p>Workflows や Anyone が使えない場合は、組織の Microsoft 365 管理者に利用可否を確認してください。</p>
-        <p>URL が拒否されたら、ワークフローの詳細から末尾までコピーし直してください。チャネルの共有リンクや旧コネクタの URL は使えません。</p>
-        <p>受け付け後も届かない場合は、Workflows で実行履歴を開き、投稿先と Teams 接続のサインイン状態を確認してください。</p>
-        <p>担当者の卒業・異動に備え、ワークフローに共同所有者を追加しておくと安心です。</p>
-        <a className="font-bold text-[#176448] underline" target="_blank" rel="noopener noreferrer"
-          href="https://support.microsoft.com/ja-jp/workflows/send-messages-in-teams-using-incoming-webhooks">
-          Microsoft の図解付き手順を開く（別タブ）
-        </a>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#202622]/55 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="teams-setup-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden border border-[#B8B4A4] bg-[#F7F6F0]">
+        <div className="flex items-center justify-between border-b border-[#D6D3C7] px-6 py-4">
+          <h3 id="teams-setup-title" className="text-base font-bold text-[#202622]">
+            {isReplacingTeams ? "Microsoft Teams 連携先を変更" : "Microsoft Teams に追加"}
+          </h3>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClose}
+            className="text-sm text-[#58605A] hover:text-[#202622] disabled:opacity-50 cursor-pointer"
+          >
+            閉じる
+          </button>
+        </div>
+
+        {teamsAppEnabled ? (
+          <>
+            <div className="space-y-5 overflow-y-auto p-6">
+              <p className="text-xs leading-relaxed text-[#58605A]">
+                Teams の通知先チャネルに「打鍵部」アプリを追加し、下の連携コマンドを送信するだけで連携できます。
+                {hasExistingWebhook && "（新しく連携すると、以前の通知先には届かなくなります）"}
+              </p>
+
+              <ol className="list-decimal space-y-4 pl-5 text-xs leading-6 text-[#202622] marker:font-bold marker:text-[#176448]">
+                <li>
+                  <strong>チームに「打鍵部」アプリを追加する</strong>
+                  {installUrl && (
+                    <div className="mt-2">
+                      <a
+                        href={installUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-keycap-light px-4 py-2 text-xs font-bold"
+                      >
+                        Teams で「打鍵部」を開く（別タブ）
+                      </a>
+                    </div>
+                  )}
+                </li>
+                <li>
+                  <strong>通知先チャネルで連携コマンドを送信する</strong>
+                  <div className="mt-2 border border-[#D6D3C7] bg-[#FCFBF7] p-3">
+                    {loadingCode ? (
+                      <div className="font-mono text-xs text-[#7E857F]">連携コードを発行中…</div>
+                    ) : linkData ? (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <code className="font-mono text-sm font-bold text-[#176448]">
+                            {linkData.command}
+                          </code>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyCommand()}
+                              className="rounded-sm bg-[#176448] px-3 py-1.5 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+                            >
+                              {copiedCmd ? "コピーしました" : "コマンドをコピー"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void issueCode()}
+                              className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-2.5 py-1.5 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+                            >
+                              再発行
+                            </button>
+                          </div>
+                        </div>
+                        <p className="mt-2 text-[11px] text-[#7E857F]">
+                          有効期限：10分間（1回限り有効）。送信後、Bot から完了メッセージが届きます。
+                        </p>
+                      </>
+                    ) : null}
+                  </div>
+                </li>
+              </ol>
+
+              {error && (
+                <div className="border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3 py-2 text-xs leading-relaxed text-[#B83B2A]">
+                  {error}
+                </div>
+              )}
+
+              <p className="border-t border-[#D6D3C7] pt-3 text-xs leading-relaxed text-[#58605A]">
+                組織の制限で Teams アプリを追加できない場合は、
+                <a
+                  href="/guide/teams#workflows"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-[#176448] underline"
+                >
+                  Workflows 連携手順（別タブ）
+                </a>
+                を確認のうえ、設定画面下の「Webhook URL を手動で入力する」から登録してください。
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onClose}
+                className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+              >
+                閉じる
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmLinked()}
+                className="btn-keycap px-5 py-2 text-xs font-bold"
+              >
+                {refreshing ? "確認中…" : "連携状態を更新"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={(e) => void handleSubmitWebhook(e)} className="flex min-h-0 flex-1 flex-col">
+            <div className="space-y-4 overflow-y-auto p-6">
+              <p className="text-xs leading-relaxed text-[#58605A]">
+                Microsoft Teams の「ワークフロー（Workflows）」で発行した Webhook URL を登録して連携します。
+                詳しい取得手順は{" "}
+                <a
+                  href="/guide/teams#workflows"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-[#176448] underline"
+                >
+                  Microsoft Teams 連携ガイド（別タブ）
+                </a>{" "}
+                をご覧ください。
+              </p>
+
+              <div>
+                <label
+                  htmlFor="teams-webhook-url"
+                  className="mb-1 block text-xs font-bold text-[#202622]"
+                >
+                  Teams の Webhook URL
+                </label>
+                <input
+                  id="teams-webhook-url"
+                  type="password"
+                  autoComplete="off"
+                  autoFocus
+                  value={url}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="コピーした Workflows の Webhook URL を末尾まで貼り付け"
+                  className="w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+                />
+                <p className="mt-1 text-xs text-[#58605A]">
+                  URL はサーバー側で暗号化して保存します。保存後、「テスト送信」で動作確認できます。
+                </p>
+                {error && (
+                  <div className="mt-2 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3 py-2 text-xs leading-relaxed text-[#B83B2A]">
+                    {error}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={onClose}
+                className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+              >
+                キャンセル
+              </button>
+              <button
+                type="submit"
+                disabled={!url.trim() || saving}
+                className="btn-keycap px-5 py-2 text-xs font-bold"
+              >
+                {saving ? "保存中…" : isReplacingTeams ? "連携先を更新" : "Teams に連携する"}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
-    </details>
+    </div>
   );
 }

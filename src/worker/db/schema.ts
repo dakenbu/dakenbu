@@ -1,5 +1,13 @@
 import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+export const homeVisits = sqliteTable("home_visits", {
+  id: text("id").primaryKey(),
+  createdAt: integer("created_at").notNull(),
+  device: text("device").notNull(),
+  source: text("source").notNull(),
+  stage: integer("stage").notNull().default(0),
+});
+
 export const users = sqliteTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
@@ -37,14 +45,28 @@ export const roomWebhooks = sqliteTable("room_webhooks", {
     .notNull()
     .unique()
     .references(() => rooms.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull(), // "slack" | "discord" | "teams"
+  provider: text("provider").notNull(), // "slack" | "discord" | "teams" | "teams_bot"
   encryptedUrl: text("encrypted_url").notNull(),
   urlHint: text("url_hint").notNull(),
   channelLabel: text("channel_label"),
   workspaceName: text("workspace_name"),
+  externalTargetId: text("external_target_id"),
   enabled: integer("enabled").notNull().default(1),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
+});
+
+export const teamsLinkCodes = sqliteTable("teams_link_codes", {
+  code: text("code").primaryKey(),
+  roomId: text("room_id")
+    .notNull()
+    .references(() => rooms.id, { onDelete: "cascade" }),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  expiresAt: integer("expires_at").notNull(),
+  consumedAt: integer("consumed_at"),
+  createdAt: integer("created_at").notNull(),
 });
 
 export const wordPacks = sqliteTable("word_packs", {
@@ -125,5 +147,37 @@ export const notificationLogs = sqliteTable("notification_logs", {
   packId: text("pack_id"),
   eventType: text("event_type").notNull(),
   dayKey: text("day_key").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const openPlayers = sqliteTable("open_players", {
+  id: text("id").primaryKey(),
+  playerToken: text("player_token").notNull().unique(),
+  nickname: text("nickname").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const openPlaySessions = sqliteTable("open_play_sessions", {
+  id: text("id").primaryKey(),
+  topic: text("topic").notNull(),
+  startedAt: integer("started_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  consumed: integer("consumed").notNull().default(0),
+});
+
+export const openScores = sqliteTable("open_scores", {
+  id: text("id").primaryKey(),
+  topic: text("topic").notNull(),
+  playerId: text("player_id")
+    .notNull()
+    .references(() => openPlayers.id, { onDelete: "cascade" }),
+  score: integer("score").notNull(),
+  keysPerSec: real("keys_per_sec").notNull(),
+  accuracy: real("accuracy").notNull(),
+  correctKeys: integer("correct_keys").notNull(),
+  missKeys: integer("miss_keys").notNull(),
+  completedWords: integer("completed_words").notNull(),
+  weekKey: text("week_key").notNull(),
   createdAt: integer("created_at").notNull(),
 });

@@ -1,8 +1,34 @@
 export type UserPlan = "free" | "pro";
-export type WebhookProvider = "slack" | "discord" | "teams";
+export type WebhookProvider = "slack" | "discord" | "teams" | "teams_bot" | "google_chat";
 
 export function webhookProvider(value?: string): WebhookProvider | null {
-  return value === "slack" || value === "discord" || value === "teams" ? value : null;
+  return value === "slack" ||
+    value === "discord" ||
+    value === "teams" ||
+    value === "teams_bot" ||
+    value === "google_chat"
+    ? value
+    : null;
+}
+
+export function isTeamsProvider(provider: WebhookProvider | null | undefined): boolean {
+  return provider === "teams" || provider === "teams_bot";
+}
+
+export function providerDisplayName(provider: WebhookProvider | null | undefined): string {
+  if (provider === "slack") return "SLACK";
+  if (provider === "discord") return "DISCORD";
+  if (provider === "teams" || provider === "teams_bot") return "Microsoft Teams";
+  if (provider === "google_chat") return "Google Chat";
+  return "";
+}
+
+export function providerShortName(provider: WebhookProvider | null | undefined): string {
+  if (provider === "slack") return "SLACK";
+  if (provider === "discord") return "DISCORD";
+  if (provider === "teams" || provider === "teams_bot") return "Teams";
+  if (provider === "google_chat") return "Google Chat";
+  return "";
 }
 export type PackVisibility = "preset" | "private" | "public";
 export type RankGrade = "S+" | "S" | "A" | "B" | "C" | "D";
@@ -71,6 +97,15 @@ export interface RoomSummary {
 export interface IntegrationAvailability {
   slack: boolean;
   discord: boolean;
+  teamsApp: boolean;
+  teamsAppInstallUrl: string | null;
+}
+
+export interface TeamsLinkCodeResponse {
+  code: string;
+  command: string;
+  expiresAt: number;
+  installUrl: string;
 }
 
 export interface RoomPublicInfo {
@@ -155,4 +190,23 @@ export interface RoomRankingResponse {
   weeklyGrowth: GrowthEntry[];
   weeklyTotalKeys: number;
   weeklyTotalPlays: number;
+}
+
+export interface OpenRankingResponse {
+  topic: string;
+  weekKey: string;
+  weeklyRanking: RankingEntry[];
+  allTimeRanking: RankingEntry[];
+  weeklyTotalKeys: number;
+  weeklyTotalPlays: number;
+  weeklyTotalPlayers: number;
+  allTimeTotalPlayers: number;
+}
+
+export interface OpenScoreSubmitResponse {
+  result: ScoreResultData;
+  playerId: string;
+  playerToken: string;
+  nickname: string;
+  ranking: OpenRankingResponse;
 }

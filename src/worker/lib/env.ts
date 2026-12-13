@@ -1,4 +1,5 @@
 export interface AppBindings extends Env {
+  ASSETS?: Fetcher;
   EMAIL?: SendEmail;
   SESSION_SECRET?: string;
   WEBHOOK_ENCRYPTION_KEY?: string;
@@ -8,6 +9,32 @@ export interface AppBindings extends Env {
   SLACK_CLIENT_SECRET?: string;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
+  TEAMS_BOT_APP_ID?: string;
+  TEAMS_BOT_APP_PASSWORD?: string;
+  TEAMS_BOT_TENANT_ID?: string;
+  TEAMS_APP_CATALOG_ID?: string;
+}
+
+export interface TeamsBotCredentials {
+  appId: string;
+  appPassword: string;
+  tenantId: string;
+  catalogAppId: string;
+}
+
+export function getTeamsBotCredentials(env: AppBindings): TeamsBotCredentials | null {
+  const appId = env.TEAMS_BOT_APP_ID?.trim();
+  const appPassword = env.TEAMS_BOT_APP_PASSWORD?.trim();
+  const tenantId = env.TEAMS_BOT_TENANT_ID?.trim();
+  if (!appId || !appPassword || !tenantId) {
+    return null;
+  }
+  return {
+    appId,
+    appPassword,
+    tenantId,
+    catalogAppId: env.TEAMS_APP_CATALOG_ID?.trim() || appId,
+  };
 }
 
 const DEV_FALLBACK_SESSION_SECRET = "dakenbu-local-dev-session-secret-not-for-prod";

@@ -39,7 +39,7 @@ describe("Teams Workflows", () => {
     [{ ...play, type: "personal_best", diff: 150 }, "+150 pt"],
     [{ ...play, type: "personal_best", diff: null }, "初記録"],
     [{ ...play, type: "every_play" }, "正確率 93%"],
-    [{ ...play, type: "new_leader", previousLeader: "前任" }, "前任"],
+    [{ ...play, type: "new_leader", rankingUrl: room.roomUrl + "/ranking", top3: [play], previousLeader: "前任" }, "前任"],
     [{ ...room, type: "new_pack", packTitle: "英語", wordCount: 12 }, "全12問"],
     [{
       ...room, type: "weekly_digest", roomUrl: room.roomUrl + "/ranking", weekKey: "2026-W50",

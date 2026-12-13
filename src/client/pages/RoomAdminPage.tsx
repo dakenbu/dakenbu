@@ -1,12 +1,15 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import type {
-  IntegrationAvailability,
-  NotifyConfig,
-  RoomSummary,
-  WordPackDetail,
+import {
+  isTeamsProvider,
+  providerDisplayName,
+  type IntegrationAvailability,
+  type NotifyConfig,
+  type RoomSummary,
+  type WordPackDetail,
 } from "../../shared/types";
-import { TeamsSetup } from "../components/TeamsSetup";
 import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
+import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
+import { TeamsSetupModal } from "../components/TeamsSetup";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
@@ -33,6 +36,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [integrations, setIntegrations] = useState<IntegrationAvailability>({
     slack: false,
     discord: false,
+    teamsApp: false,
+    teamsAppInstallUrl: null,
   });
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
@@ -59,6 +64,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     { display: "", reading: "", hint: "" },
   ]);
   const [showAiModal, setShowAiModal] = useState(false);
+  const [showTeamsModal, setShowTeamsModal] = useState(false);
+  const [showGoogleChatModal, setShowGoogleChatModal] = useState(false);
   const [savingPack, setSavingPack] = useState(false);
 
   const showMessage = (type: "ok" | "err", text: string) => {
@@ -145,6 +152,24 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
+  const handleSaveTeamsWebhook = async (url: string) => {
+    if (!room) return;
+    await api.saveWebhook(room.id, { url, enabled: true });
+    setWebhookUrl("");
+    showMessage("ok", "Microsoft Teams との連携が完了しました。「テスト送信」で動作確認できます。");
+    await loadDetail();
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleSaveGoogleChatWebhook = async (url: string) => {
+    if (!room) return;
+    await api.saveWebhook(room.id, { url, enabled: true });
+    setWebhookUrl("");
+    showMessage("ok", "Google Chat との連携が完了しました。「テスト送信」で動作確認できます。");
+    await loadDetail();
+    window.scrollTo({ top: 0 });
+  };
+
   const handleRemoveWebhook = async () => {
     if (!room || !window.confirm("登録済みのWebhook URLを削除しますか？")) return;
     try {
@@ -161,7 +186,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.testWebhook(room.id);
-      showMessage("ok", room.webhookProvider === "teams"
+      showMessage("ok", isTeamsProvider(room.webhookProvider)
         ? "Teams が送信を受け付けました。チャネルに「打鍵部｜接続テスト」が届いたか確認してください。"
         : "テスト通知を送信しました。通知先をご確認ください。");
     } catch (err) {
@@ -176,7 +201,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setTestingWebhook(true);
     try {
       await api.sendWeeklyDigest(room.id);
-      showMessage("ok", room.webhookProvider === "teams"
+      showMessage("ok", isTeamsProvider(room.webhookProvider)
         ? "Teams が週次まとめを受け付けました。チャネルでご確認ください。"
         : "今週のダイジェストを送信しました。");
     } catch (err) {
@@ -693,10 +718,11 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {tab === "webhook" && (
         <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
           <div className="border-b border-[#D6D3C7] pb-6">
-            <h2 className="text-base font-bold text-[#202622]">Slack・Discord・Microsoft Teams 連携</h2>
+            <h2 className="text-base font-bold text-[#202622]">
+              Slack・Discord・Teams・Google Chat 連携
+            </h2>
             <p className="mt-1 text-xs leading-relaxed text-[#58605A]">
               通知先は1ルームにつき1か所です。新しく連携すると、以前の通知先には届かなくなります。
-              Teams は下の手順に沿って Webhook URL を登録してください。
             </p>
 
             {/* Connected status banner */}
@@ -704,15 +730,15 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-[#176448] bg-[#E7F0EC] px-4 py-3 text-xs">
                 <div>
                   <strong className="text-[#114D37]">
-                    連携済み（{room.webhookProvider === "teams" ? "Microsoft Teams" : room.webhookProvider?.toUpperCase()}）
+                    連携済み（{providerDisplayName(room.webhookProvider)}）
                   </strong>{" "}
-                  {room.webhookProvider === "teams" ? null : room.webhookWorkspaceName || room.webhookChannelLabel ? (
+                  {room.webhookWorkspaceName || room.webhookChannelLabel ? (
                     <span className="font-bold text-[#202622]">
                       {[room.webhookWorkspaceName, room.webhookChannelLabel]
                         .filter(Boolean)
                         .join(" / ")}
                     </span>
-                  ) : (
+                  ) : room.webhookProvider === "teams" || room.webhookProvider === "google_chat" ? null : (
                     <code className="text-[#202622]">{room.webhookUrlHint}</code>
                   )}
                 </div>
@@ -744,12 +770,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               </div>
             )}
 
-            {/* 1-Click Slack / Discord App OAuth buttons */}
+            {/* Unified Slack / Discord / Teams buttons */}
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {integrations.slack ? (
                 <a
                   href={`/api/integrations/slack/connect?roomId=${encodeURIComponent(room.id)}`}
-                  className="btn-keycap px-5 py-2.5 text-sm font-bold"
+                  className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
                 >
                   {room.webhookProvider === "slack" ? "Slack 連携先を変更" : "Slack に追加"}
                 </a>
@@ -781,30 +807,73 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   Discord に追加（環境変数未設定）
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setShowTeamsModal(true)}
+                className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+              >
+                {isTeamsProvider(room.webhookProvider) ? "Teams 連携先を変更" : "Teams に追加"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowGoogleChatModal(true)}
+                className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+              >
+                {room.webhookProvider === "google_chat"
+                  ? "Google Chat 連携先を変更"
+                  : "Google Chat に追加"}
+              </button>
             </div>
 
             {(!integrations.slack || !integrations.discord) && (
               <p className="mt-2 text-[11px] text-[#7E857F]">
-                ※ ワンクリック追加を有効にするには、サーバー環境変数に Slack / Discord App の Client ID・Secret を設定してください（手動 Webhook URL は下の欄からすぐ使えます）。
+                ※ Slack / Discord のワンクリック追加を有効にするには、サーバー環境変数に各アプリの Client ID・Secret を設定してください（手動 Webhook URL は下の欄からすぐ使えます）。
               </p>
             )}
 
-            <TeamsSetup />
-            <div className="mt-4">
-              <label htmlFor="webhook-url" className="mb-1 block text-xs font-bold">
-                Webhook URL（Teams・Slack・Discord 共通）
-              </label>
-              <input
-                id="webhook-url"
-                type="password"
-                autoComplete="off"
-                value={webhookUrl}
-                onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder={room.webhookUrlHint ? "通知先を変更する場合のみ入力" : "コピーした URL をここに貼り付け"}
-                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] focus:border-[#176448] focus:outline-none"
-              />
-              <p className="mt-1 text-xs text-[#58605A]">URL は暗号化して保存します。テスト送信は保存済みの通知先に届きます。</p>
-            </div>
+            {/* Manual Webhook URL fallback */}
+            <details className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-4 py-3">
+              <summary className="text-xs font-bold text-[#58605A] cursor-pointer hover:text-[#202622]">
+                Webhook URL を手動で入力する（上級者向け）
+              </summary>
+              <div className="mt-3">
+                <label htmlFor="webhook-url" className="mb-1 block text-xs font-bold text-[#202622]">
+                  Webhook URL（Slack・Discord・Teams・Google Chat 共通）
+                </label>
+                <input
+                  id="webhook-url"
+                  type="password"
+                  autoComplete="off"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder={room.webhookUrlHint ? "通知先を変更する場合のみ入力" : "コピーした URL をここに貼り付け"}
+                  className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+                />
+                <p className="mt-1 text-xs text-[#58605A]">
+                  URL は暗号化して保存します。テスト送信は保存済みの通知先に届きます（手順：
+                  <a
+                    href="/guide/teams#workflows"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#176448] underline"
+                  >
+                    Teams
+                  </a>
+                  {" / "}
+                  <a
+                    href="/guide/google-chat"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#176448] underline"
+                  >
+                    Google Chat
+                  </a>
+                  ）。
+                </p>
+              </div>
+            </details>
 
             <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
               <button
@@ -966,6 +1035,28 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
       {showAiModal && (
         <AiImportModal onClose={() => setShowAiModal(false)} onImport={handleAiImported} />
+      )}
+
+      {showTeamsModal && (
+        <TeamsSetupModal
+          roomId={room.id}
+          teamsAppEnabled={integrations.teamsApp}
+          teamsAppInstallUrl={integrations.teamsAppInstallUrl}
+          hasExistingWebhook={Boolean(room.webhookUrlHint)}
+          isReplacingTeams={isTeamsProvider(room.webhookProvider)}
+          onClose={() => setShowTeamsModal(false)}
+          onSaveWebhookUrl={handleSaveTeamsWebhook}
+          onRefresh={loadDetail}
+        />
+      )}
+
+      {showGoogleChatModal && (
+        <GoogleChatSetupModal
+          hasExistingWebhook={Boolean(room.webhookUrlHint)}
+          isReplacingGoogleChat={room.webhookProvider === "google_chat"}
+          onClose={() => setShowGoogleChatModal(false)}
+          onSaveWebhookUrl={handleSaveGoogleChatWebhook}
+        />
       )}
     </div>
   );

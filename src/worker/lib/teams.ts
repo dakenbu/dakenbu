@@ -1,3 +1,4 @@
+import { challengeActions, podiumLines } from "./leaderboard";
 import type { WebhookEventPayload } from "./webhook";
 
 // Only signed Power Automate workflow triggers in Microsoft's public cloud.
@@ -42,7 +43,7 @@ function lines(event: WebhookEventPayload): string[] {
       let title = "プレイ結果";
       let detail = "";
       if (event.type === "new_leader") {
-        title = "今週の1位";
+        title = event.previousLeader ? "王座交代！" : "今週の初代1位！";
         if (event.previousLeader) detail = `（前回の1位　${literal(event.previousLeader)}）`;
       } else if (event.type === "personal_best") {
         title = event.diff ? "自己ベスト更新" : "初記録";
@@ -50,7 +51,8 @@ function lines(event: WebhookEventPayload): string[] {
       }
       return [`${title}｜${literal(event.packTitle)}`,
         `${literal(event.nickname)}　${event.score} pt（${event.rankGrade}）${detail}`,
-        `${event.keysPerSec} 打/秒　正確率 ${event.accuracy}%`];
+        `${event.keysPerSec} 打/秒　正確率 ${event.accuracy}%`,
+        ...(event.type === "new_leader" ? podiumLines(event.top3, literal) : [])];
     }
   }
 }
@@ -68,11 +70,13 @@ export function buildTeamsPayload(event: WebhookEventPayload) {
           type: "TextBlock", text, wrap: true, spacing: "Small",
           weight: index === 0 ? "Bolder" : "Default",
         })),
-        actions: [{
-          type: "Action.OpenUrl",
-          title: event.type === "weekly_digest" ? "番付を見る" : "プレイする",
-          url: event.roomUrl,
-        }],
+        actions: event.type === "new_leader"
+          ? challengeActions(event).map(action => ({ type: "Action.OpenUrl", ...action }))
+          : [{
+              type: "Action.OpenUrl",
+              title: event.type === "weekly_digest" ? "番付を見る" : "プレイする",
+              url: event.roomUrl,
+            }],
       },
     }],
   };

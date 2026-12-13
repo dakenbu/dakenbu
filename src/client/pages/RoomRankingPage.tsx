@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import type { RoomPublicInfo, RoomRankingResponse } from "../../shared/types";
 import { api } from "../lib/api";
-import { Link } from "../lib/router";
+import { initialPackId, packLinks } from "../../shared/pack-links";
+import { Link, useLocation } from "../lib/router";
 
 interface RoomRankingPageProps {
   slug: string;
 }
 
 export function RoomRankingPage({ slug }: RoomRankingPageProps) {
+  const { search } = useLocation();
   const [room, setRoom] = useState<RoomPublicInfo | null>(null);
   const [selectedPackId, setSelectedPackId] = useState<string>("");
   const [scope, setScope] = useState<"weekly" | "all">("weekly");
@@ -15,26 +17,31 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     void api.getRoomPublic(slug).then((res) => {
+      if (cancelled) return;
       setRoom(res.room);
-      if (res.room.packs[0]) setSelectedPackId(res.room.packs[0].id);
+      setSelectedPackId(initialPackId(res.room.packs, search));
     });
-  }, [slug]);
+    return () => { cancelled = true; };
+  }, [slug, search]);
 
   useEffect(() => {
     if (!selectedPackId) return;
+    let cancelled = false;
     setLoading(true);
     void api
       .getRanking(slug, selectedPackId)
-      .then((res) => setRanking(res))
-      .finally(() => setLoading(false));
+      .then((res) => { if (!cancelled) setRanking(res); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [selectedPackId, slug]);
 
   const rows = scope === "weekly" ? (ranking?.weeklyRanking ?? []) : (ranking?.allTimeRanking ?? []);
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
-      <Link to={`/r/${slug}`} className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
+      <Link to={packLinks(`/r/${slug}`, selectedPackId).play} className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
         ← プレイ画面に戻る
       </Link>
 
@@ -52,7 +59,7 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
         </div>
 
         <Link
-          to={`/r/${slug}`}
+          to={packLinks(`/r/${slug}`, selectedPackId).play}
           className="btn-keycap px-4 py-2 text-xs font-bold"
         >
           記録に挑戦する

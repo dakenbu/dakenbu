@@ -14,7 +14,8 @@
     "db:migrate:local": "wrangler d1 migrations apply dakenbu-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply dakenbu-db --remote",
     "deploy": "npm run build && wrangler deploy",
-    "deploy:dry-run": "npm run build && wrangler deploy --dry-run"
+    "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
+    "teams:pack": "node scripts/pack-teams-app.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.1",

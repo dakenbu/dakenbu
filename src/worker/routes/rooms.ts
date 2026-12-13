@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -9,7 +9,8 @@ import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
 import { encryptSecret, generateRandomSlug, hashPassword } from "../lib/crypto";
 import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
-import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
+import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
+import { generateTeamsLinkCode } from "../lib/teams-bot";
 import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
 
 const roomRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -241,9 +242,14 @@ roomRoutes.get("/:roomId", async (c) => {
     createdAt: room.createdAt,
   };
 
+  const teamsBot = getTeamsBotCredentials(c.env);
   const integrations = {
     slack: Boolean(c.env.SLACK_CLIENT_ID && c.env.SLACK_CLIENT_SECRET),
     discord: Boolean(c.env.DISCORD_CLIENT_ID && c.env.DISCORD_CLIENT_SECRET),
+    teamsApp: Boolean(teamsBot),
+    teamsAppInstallUrl: teamsBot
+      ? `https://teams.microsoft.com/l/app/${encodeURIComponent(teamsBot.catalogAppId)}`
+      : null,
   };
 
   return c.json({ room: summary, packs, integrations });
@@ -346,6 +352,7 @@ roomRoutes.put("/:roomId/webhook", async (c) => {
           urlHint: check.urlHint,
           channelLabel: null,
           workspaceName: null,
+          externalTargetId: null,
           enabled,
           updatedAt: now,
         })
@@ -359,6 +366,7 @@ roomRoutes.put("/:roomId/webhook", async (c) => {
         urlHint: check.urlHint,
         channelLabel: null,
         workspaceName: null,
+        externalTargetId: null,
         enabled,
         createdAt: now,
         updatedAt: now,
@@ -393,6 +401,61 @@ roomRoutes.put("/:roomId/webhook", async (c) => {
   return c.json({ error: "Webhook URLを入力してください" }, 400);
 });
 
+roomRoutes.post("/:roomId/teams-link-code", async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+
+  const teamsBot = getTeamsBotCredentials(c.env);
+  if (!teamsBot) {
+    return c.json({ error: "Teams アプリ連携はサーバー環境変数が未設定のため利用できません" }, 503);
+  }
+
+  const roomId = c.req.param("roomId");
+  const db = drizzle(c.env.DB, { schema });
+  const room = await db.query.rooms.findFirst({
+    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
+  });
+  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+
+  const now = Date.now();
+  const expiresAt = now + 10 * 60 * 1000; // 10 minutes
+
+  // Clean up expired codes and any previous unconsumed codes for this room
+  await db
+    .delete(schema.teamsLinkCodes)
+    .where(or(eq(schema.teamsLinkCodes.roomId, roomId), lt(schema.teamsLinkCodes.expiresAt, now)));
+
+  let code = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = generateTeamsLinkCode();
+    try {
+      await db.insert(schema.teamsLinkCodes).values({
+        code: candidate,
+        roomId: room.id,
+        userId: user.id,
+        expiresAt,
+        consumedAt: null,
+        createdAt: now,
+      });
+      code = candidate;
+      break;
+    } catch {
+      // retry on unlikely collision
+    }
+  }
+
+  if (!code) {
+    return c.json({ error: "連携コードの発行に失敗しました。もう一度お試しください。" }, 500);
+  }
+
+  return c.json({
+    code,
+    command: `@打鍵部 link ${code}`,
+    expiresAt,
+    installUrl: `https://teams.microsoft.com/l/app/${encodeURIComponent(teamsBot.catalogAppId)}`,
+  });
+});
+
 roomRoutes.post("/:roomId/webhook/test", async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
@@ -423,6 +486,7 @@ roomRoutes.post("/:roomId/webhook/test", async (c) => {
   const result = await dispatchRoomWebhook({
     db,
     encryptionKey: getWebhookEncryptionKey(c.env),
+    teamsBot: getTeamsBotCredentials(c.env),
     roomId,
     bypassRateLimit: true,
     event: {
@@ -537,6 +601,7 @@ roomRoutes.post("/:roomId/packs", async (c) => {
       dispatchRoomWebhook({
         db,
         encryptionKey: getWebhookEncryptionKey(c.env),
+        teamsBot: getTeamsBotCredentials(c.env),
         roomId,
         packId,
         event: {
