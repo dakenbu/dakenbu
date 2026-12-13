@@ -1,0 +1,120 @@
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../index";
+import type { AppBindings } from "../lib/env";
+import { pruneVisits } from "./traffic";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+const origin = "https://dakenbu.example";
+const DAY = 86_400_000;
+const midnight = Date.parse("2026-12-14T00:00:00+09:00");
+
+function database() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits"]) {
+    sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
+  }
+  const prepare = (sql: string) => {
+    const query = sqlite.prepare(sql);
+    const bind = (...args: (string | number)[]) => ({
+      run: async () => query.run(...args),
+      all: () => query.all(...args),
+    });
+    return { ...bind(), bind };
+  };
+  const d1 = {
+    prepare, batch: (stmts: { all: () => unknown[] }[]) =>
+      stmts.map(q => ({ success: true, results: q.all() })),
+  } as unknown as D1Database;
+  return { sqlite, d1 };
+}
+
+let db: ReturnType<typeof database>;
+beforeEach(() => {
+  db = database();
+  vi.spyOn(Date, "now").mockReturnValue(midnight);
+});
+afterEach(() => {
+  db.sqlite.close();
+  vi.restoreAllMocks();
+});
+
+const view = { event: "view", device: "mobile", source: "x" };
+
+function send(payload: unknown, headers: Record<string, string> = {}, method = "POST") {
+  const request = new Request(origin + "/api/visits", {
+    method, body: method === "POST" ? JSON.stringify(payload) : undefined,
+    headers: { Origin: origin, "Content-Type": "application/json", ...headers },
+  });
+  return worker.fetch(request, { DB: db.d1, APP_URL: origin } as unknown as AppBindings);
+}
+
+async function openPage() {
+  const response = await send(view);
+  expect(response.status).toBe(201);
+  expect(response.headers.get("cache-control")).toContain("no-store");
+  expect(response.headers.has("set-cookie")).toBe(false);
+  const data = await response.json() as { id: string };
+  expect(Object.keys(data)).toEqual(["id"]);
+  expect(data.id).toMatch(/^[0-9a-f-]{36}$/);
+  return data.id;
+}
+
+function summary() {
+  return db.sqlite.prepare("SELECT device,source,stage FROM home_visits").all();
+}
+
+describe("anonymous demo measurement", () => {
+  it("only advances the current page, merging retries and out-of-order delivery", async () => {
+    const id = await openPage();
+    const other = await openPage();
+    expect(other).not.toBe(id);
+    for (const event of ["start", "start", "finish", "finish", "start"]) {
+      const r = await send({ event, id });
+      expect(r.status).toBe(204);
+      expect(await r.text()).toBe("");
+    }
+    expect((await send({ id: crypto.randomUUID(), event: "finish" })).status).toBe(204);
+    expect(summary()).toEqual([
+      { device: "mobile", source: "x", stage: 2 },
+      { device: "mobile", source: "x", stage: 0 },
+    ]);
+    vi.mocked(Date.now).mockReturnValue(midnight + 30 * 60_000 + 1);
+    await send({ event: "start", id: other });
+    expect(summary()[1].stage).toBe(0);
+  });
+
+  it("refuses reads, other origins, extraneous identifiers and oversized or malformed requests", async () => {
+    expect((await send(null, {}, "GET")).status).toBe(404);
+    expect((await send(null, {}, "DELETE")).status).toBe(404);
+    expect((await send(view, { Origin: "https://unrelated.example" })).status).toBe(403);
+    expect((await send(view, { Origin: "null" })).status).toBe(403);
+    expect((await send(view, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+    expect((await send(view, { "Content-Type": "text/plain" })).status).toBe(415);
+    expect((await send({ ...view, name: "x".repeat(512) })).status).toBe(413);
+    for (const payload of [
+      { ...view, id: crypto.randomUUID() }, { ...view, device: "unknown" },
+      { ...view, source: "https://example.org/private" }, { ...view, userId: "a" },
+      { ...view, email: "private@example.org" }, { ...view, created_at: 123 },
+      { event: "signup", id: crypto.randomUUID() }, { event: "finish", id: "123" }, null,
+    ]) expect((await send(payload)).status).toBe(400);
+    expect(summary()).toEqual([]);
+  });
+
+  it("ignores browser opt-outs and common link previews", async () => {
+    for (const [key, value] of [["DNT", "1"], ["Sec-GPC", "1"], ["User-Agent", "Twitterbot/1.0"]]) {
+      expect((await send(view, { [key]: value })).status).toBe(204);
+    }
+    expect(summary()).toEqual([]);
+  });
+
+  it("prunes visits older than 30 days", async () => {
+    vi.mocked(Date.now).mockReturnValue(midnight - 1);
+    await openPage();
+    vi.mocked(Date.now).mockReturnValue(midnight);
+    await openPage();
+    await pruneVisits(db.d1, midnight + 30 * DAY);
+    expect(summary()).toHaveLength(1);
+  });
+});
