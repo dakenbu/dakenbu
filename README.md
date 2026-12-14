@@ -92,3 +92,9 @@ npm test            # ローマ字エンジン・採点・AIインポートパ�
 npm run build       # クライアント＋Worker本番ビルド
 npm run cf-typegen  # wrangler.jsonc から binding 型を再生成
 ```
+
+---
+
+## ライセンス
+
+[MIT License](LICENSE)
