@@ -27,7 +27,12 @@ import { getAuthenticatedUser } from "../lib/auth";
 import { verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
-import { checkRateLimit, getClientIp, peekRateLimit, recordRateLimitHit } from "../lib/rate-limit";
+import {
+  checkRateLimit,
+  getClientIp,
+  peekSharedRateLimit,
+  recordSharedRateLimitHit,
+} from "../lib/rate-limit";
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -210,7 +215,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
     }
     const rlKey = `join-passcode:${getClientIp(c)}:${room.id}`;
     const rlWindowMs = 10 * 60_000;
-    const rl = peekRateLimit({
+    const rl = await peekSharedRateLimit(c.env.DB, {
       key: rlKey,
       limit: 10,
       windowMs: rlWindowMs,
@@ -224,7 +229,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
     }
     const ok = await verifyPassword(parsed.data.passcode, room.passcodeHash);
     if (!ok) {
-      recordRateLimitHit({ key: rlKey, windowMs: rlWindowMs });
+      await recordSharedRateLimitHit(c.env.DB, { key: rlKey, windowMs: rlWindowMs });
       return c.json({ error: "合言葉が正しくありません" }, 403);
     }
   }

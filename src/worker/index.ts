@@ -1,8 +1,10 @@
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { challengeForPath, legacyChallengeRedirect } from "../shared/challenges";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./lib/ogp";
+import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
@@ -14,6 +16,18 @@ export const app = new Hono<{ Bindings: AppBindings }>();
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const CSRF_EXEMPT_PATHS = new Set(["/api/integrations/teams/messages"]);
+
+function maxApiBodyBytes(path: string): number | null {
+  // /api/visits enforces its own stricter 256-byte limit with empty 413 response.
+  if (path === "/api/visits" || path === "/api/visits/") return null;
+  if (path.startsWith("/api/auth/")) return 16 * 1024;
+  if (/^\/api\/r\/[^/]+\/(?:join|sessions)$/.test(path)) return 16 * 1024;
+  if (/^\/api\/r\/[^/]+\/scores$/.test(path)) return 256 * 1024;
+  if (path.startsWith("/api/open/")) return 256 * 1024;
+  if (/^\/api\/rooms\/[^/]+\/packs(?:\/[^/]+)?$/.test(path)) return 256 * 1024;
+  if (path.startsWith("/api/integrations/")) return 128 * 1024;
+  return 32 * 1024;
+}
 
 app.use("/api/*", async (c, next) => {
   c.header("X-Content-Type-Options", "nosniff");
@@ -45,6 +59,16 @@ app.use("/api/*", async (c, next) => {
     const contentType = c.req.header("Content-Type") ?? "";
     if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
       return c.json({ error: "Content-Type は application/json を指定してください" }, 415);
+    }
+  }
+
+  if (STATE_CHANGING_METHODS.has(c.req.method)) {
+    const maxSize = maxApiBodyBytes(c.req.path);
+    if (maxSize !== null) {
+      return bodyLimit({
+        maxSize,
+        onError: (ctx) => ctx.json({ error: "リクエストサイズが大きすぎます" }, 413),
+      })(c, next);
     }
   }
 
@@ -136,6 +160,9 @@ export default {
     );
     ctx.waitUntil(
       pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed")),
+    );
+    ctx.waitUntil(
+      pruneRateLimits(env.DB).catch(() => console.error("rate_limit_cleanup_failed")),
     );
   },
 };

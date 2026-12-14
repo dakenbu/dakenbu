@@ -21,6 +21,7 @@ function createTestD1() {
     "0003_home_visits",
     "0004_email_verification",
     "0005_open_rankings",
+    "0006_rate_limits",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
@@ -166,6 +167,20 @@ describe("API security headers and CSRF defense", () => {
     const ok = await apiFetch("/api/auth/logout", { method: "POST" });
     expect(ok.status).toBe(200);
   });
+
+  it("enforces per-route request body size limits", async () => {
+    const hugeAuth = await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "a@example.com", password: "x".repeat(20_000) }),
+    });
+    expect(hugeAuth.status).toBe(413);
+
+    const hugeScore = await apiFetch("/api/r/nonexistent/scores", {
+      method: "POST",
+      body: JSON.stringify({ pad: "x".repeat(270_000) }),
+    });
+    expect(hugeScore.status).toBe(413);
+  });
 });
 
 describe("Room join & passcode hardening", () => {
@@ -201,6 +216,8 @@ describe("Room join & passcode hardening", () => {
       });
       expect(r.status).toBe(403);
     }
+    // Simulate isolate restart (wipe in-memory buckets): D1-backed limit must still block!
+    clearRateLimits();
     const blocked = await apiFetch(`/api/r/${slug}/join`, {
       method: "POST",
       headers: { "CF-Connecting-IP": "203.0.113.10" },
@@ -379,6 +396,8 @@ describe("Auth, visits, and webhook test rate limits", () => {
       });
       expect(r.status).toBe(401);
     }
+    // Simulate isolate restart: D1-backed login limit must still enforce lockout
+    clearRateLimits();
     const blocked = await apiFetch("/api/auth/login", {
       method: "POST",
       headers: { "CF-Connecting-IP": "198.51.100.7" },

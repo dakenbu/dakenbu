@@ -19,7 +19,12 @@ import {
 } from "../lib/crypto";
 import { sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl } from "../lib/env";
-import { checkRateLimit, getClientIp, peekRateLimit, recordRateLimitHit } from "../lib/rate-limit";
+import {
+  checkSharedRateLimit,
+  getClientIp,
+  peekSharedRateLimit,
+  recordSharedRateLimitHit,
+} from "../lib/rate-limit";
 
 const authRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -54,7 +59,7 @@ authRoutes.get("/me", async (c) => {
 });
 
 authRoutes.post("/register", async (c) => {
-  const rl = checkRateLimit({
+  const rl = await checkSharedRateLimit(c.env.DB, {
     key: `auth-register:${getClientIp(c)}`,
     limit: 10,
     windowMs: 10 * 60_000,
@@ -71,7 +76,7 @@ authRoutes.post("/register", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
-  const emailRl = checkRateLimit({
+  const emailRl = await checkSharedRateLimit(c.env.DB, {
     key: `auth-register-email:${email}`,
     limit: 3,
     windowMs: 10 * 60_000,
@@ -152,7 +157,7 @@ authRoutes.post("/register", async (c) => {
 });
 
 authRoutes.post("/verify-email", async (c) => {
-  const rl = checkRateLimit({
+  const rl = await checkSharedRateLimit(c.env.DB, {
     key: `auth-verify-email:${getClientIp(c)}`,
     limit: 20,
     windowMs: 10 * 60_000,
@@ -172,10 +177,11 @@ authRoutes.post("/verify-email", async (c) => {
   const tokenHash = await sha256Base64Url(parsed.data.token);
   const tokenRlKey = `auth-verify-token:${tokenHash}`;
   const tokenRlWindowMs = 10 * 60_000;
-  const tokenRl = peekRateLimit({
+  const tokenRl = await peekSharedRateLimit(c.env.DB, {
     key: tokenRlKey,
     limit: 5,
     windowMs: tokenRlWindowMs,
+    now,
   });
   if (!tokenRl.allowed) {
     c.header("Retry-After", String(tokenRl.retryAfterSec));
@@ -204,7 +210,11 @@ authRoutes.post("/verify-email", async (c) => {
   // This prevents registration password-swap attacks if someone else sent a newer confirmation email.
   const passwordOk = await verifyPassword(parsed.data.password, pending.passwordHash);
   if (!passwordOk) {
-    recordRateLimitHit({ key: tokenRlKey, windowMs: tokenRlWindowMs });
+    await recordSharedRateLimitHit(c.env.DB, {
+      key: tokenRlKey,
+      windowMs: tokenRlWindowMs,
+      now,
+    });
     return c.json(
       { error: "パスワードが登録時のものと一致しません。入力内容をご確認ください。" },
       401,
@@ -269,7 +279,7 @@ export async function prunePendingRegistrations(db: D1Database, now = Date.now()
 
 authRoutes.post("/login", async (c) => {
   const ip = getClientIp(c);
-  const ipRl = checkRateLimit({
+  const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `auth-login-ip:${ip}`,
     limit: 10,
     windowMs: 10 * 60_000,
@@ -286,7 +296,7 @@ authRoutes.post("/login", async (c) => {
   }
 
   const email = parsed.data.email.toLowerCase();
-  const emailRl = checkRateLimit({
+  const emailRl = await checkSharedRateLimit(c.env.DB, {
     key: `auth-login-email:${email}`,
     limit: 10,
     windowMs: 10 * 60_000,

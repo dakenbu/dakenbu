@@ -160,6 +160,27 @@ describe("Teams Bot helpers", () => {
       }),
     ).toEqual({ valid: false, reason: "invalid_audience" });
 
+    // Missing serviceurl claim when expectedServiceUrl is provided
+    const missingServiceUrlJwt = await createSignedJwt({
+      privateKey: keyPair.privateKey,
+      kid: "test-key-1",
+      payload: {
+        iss: "https://api.botframework.com",
+        aud: appId,
+        nbf: nowSec - 60,
+        exp: nowSec + 3600,
+      },
+    });
+    expect(
+      await verifyBotFrameworkJwt({
+        authHeader: `Bearer ${missingServiceUrlJwt}`,
+        expectedAppId: appId,
+        expectedServiceUrl: "https://smba.trafficmanager.net/jp",
+        nowMs,
+        fetchImpl: mockFetch,
+      }),
+    ).toEqual({ valid: false, reason: "missing_service_url" });
+
     // Service URL mismatch
     expect(
       await verifyBotFrameworkJwt({

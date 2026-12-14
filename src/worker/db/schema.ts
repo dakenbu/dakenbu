@@ -27,6 +27,12 @@ export const pendingRegistrations = sqliteTable("pending_registrations", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const rateLimits = sqliteTable("rate_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: integer("reset_at").notNull(),
+});
+
 export const rooms = sqliteTable("rooms", {
   id: text("id").primaryKey(),
   ownerId: text("owner_id")

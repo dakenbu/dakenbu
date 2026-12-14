@@ -267,13 +267,16 @@ export async function verifyBotFrameworkJwt(params: {
     return { valid: false, reason: "token_not_yet_valid" };
   }
 
-  if (
-    expectedServiceUrl &&
-    payload.serviceurl &&
-    normalizeServiceUrl(payload.serviceurl).toLowerCase() !==
+  if (expectedServiceUrl) {
+    if (typeof payload.serviceurl !== "string" || !payload.serviceurl.trim()) {
+      return { valid: false, reason: "missing_service_url" };
+    }
+    if (
+      normalizeServiceUrl(payload.serviceurl).toLowerCase() !==
       normalizeServiceUrl(expectedServiceUrl).toLowerCase()
-  ) {
-    return { valid: false, reason: "service_url_mismatch" };
+    ) {
+      return { valid: false, reason: "service_url_mismatch" };
+    }
   }
 
   let keys: JwkEntry[];
