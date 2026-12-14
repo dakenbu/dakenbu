@@ -4,7 +4,7 @@
 **打鍵部 (`dakenbu.com`)** is a typing-practice & weekly ranking web app for university research labs and engineering teams, with frictionless participant entry, AI-importable custom vocabulary packs, and 1-click Slack / Discord OAuth notifications.
 
 ## Tech Stack
-- **Frontend**: Vite 6, React 19, TypeScript, Tailwind CSS v4
+- **Frontend**: Vite 8, React 19, TypeScript 7, Tailwind CSS v4
 - **Backend**: Hono on Cloudflare Workers (Static Assets + API + Cron Trigger)
 - **Database**: Cloudflare D1 (SQLite) + Drizzle ORM (`src/worker/db/schema.ts`, `drizzle/*.sql`)
 - **Tests**: Vitest (`vitest.config.ts`, separate from the Cloudflare Vite plugin)

@@ -21,3 +21,4 @@ dist
 .DS_Store
 
 /src/worker/private/
+.cloudflare/

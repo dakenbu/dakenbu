@@ -12,9 +12,9 @@ const { output } = await build({
     write: false,
     assetsInlineLimit: 1_000_000,
     cssCodeSplit: false,
-    rollupOptions: {
+    rolldownOptions: {
       input: "src/client/physics-preview.tsx",
-      output: { format: "iife", inlineDynamicImports: true },
+      output: { format: "es", codeSplitting: false },
     },
   },
 });
@@ -39,7 +39,7 @@ for (const [topic, title] of [["quantum", "量子力学タイピング"], ["phys
   <link rel="icon" href="data:image/png;base64,${icon}">
   <style>${css}</style>
 </head>
-<body><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></body>
+<body><div id="root"></div><script type="module">${script.replace(/<\/script/gi, "<\\/script")}</script></body>
 </html>`;
   const destination = `${out}/${title}.html`;
   await writeFile(destination, html);

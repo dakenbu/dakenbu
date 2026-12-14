@@ -53,10 +53,10 @@ PC ではスペースキー、スマホでは「スタート」で始めます�
 
 ## ローカル開発
 
-フロントエンドは React 19、TypeScript、Vite、Tailwind CSS v4、API は Cloudflare Workers 上の Hono で構築しています。
+フロントエンドは React 19、TypeScript 7、Vite 8、Tailwind CSS v4、API は Cloudflare Workers 上の Hono で構築しています。
 データベースには Cloudflare D1（SQLite）と Drizzle ORM を使っています。
 
-Node.js 22.19 以降の 22 系または 24 系と npm を用意し、リポジトリのルートで実行します。
+Node.js 24 系（24.22.0 以降）と npm を推奨します。リポジトリのルートで以下を実行してください。
 
 ```bash
 npm ci
@@ -92,9 +92,17 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 ## Cloudflare へのデプロイ
 
+[cloudflare.config.ts](cloudflare.config.ts) が `wrangler.jsonc` から打鍵部の設定を読み取り、Vite と Cloudflare CLI（`cf`）に渡します。
+バインディングを追加する場合は両方の設定を更新してください。
+D1 のマイグレーションと型生成には引き続き Wrangler を使います。
+開発サーバーと Wrangler はローカル D1 の保存先 `.wrangler/state` を共有します。
+
+`npm run deploy:dry-run` はビルド後に `.cloudflare/output` の内容を検証します。
+`npm run deploy` はビルド後に `cf deploy --prebuilt` で公開します。
+
 ### 新しい環境を作る
 
-1. `npx wrangler login` でログインし、`npx wrangler d1 create dakenbu-db` で D1 を作成します。
+1. `npx wrangler login` でログインし、`npx cf whoami` でデプロイ先のアカウントを確認します。`npx wrangler d1 create dakenbu-db` で D1 を作成します。
 2. [wrangler.jsonc](wrangler.jsonc) の `d1_databases` の `database_id` を作成した D1 の ID に変更します。`routes` のドメインと `vars.APP_URL` も自分の環境に合わせます。
 3. メールアドレスでの管理者登録には、確認メールを送る `EMAIL` バインディングが必要です。[送信元アドレス](src/worker/lib/email.ts)を自分の環境で送信可能なものに変更します。
 4. 初回のみ、以下のコマンドでそれぞれ異なるランダムな32文字以上の値を登録します。
