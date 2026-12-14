@@ -1,99 +1,130 @@
-# 打鍵部 (Dakenbu)
+# 打鍵部（Dakenbu）
 
-研究室・開発チームのための **Slack / Discord / Teams Webhook連携・AIカスタムお題対応タイピング競技プラットフォーム**。
-Cloudflare Workers (Static Assets + Hono API) + D1 + Drizzle ORM + Vite + React + Tailwind CSS で構築されています。
+[打鍵部](https://dakenbu.com)は、研究室や開発チームで使える日本語タイピング練習アプリです。
+普段使っている専門用語をお題にして、仲間と週間番付を競えます。
 
-## 主な機能
+## ひとりで遊ぶ
 
-- **URL共有だけで即参加**：学生・メンバーはブラウザ拡張やログイン不要で、ニックネーム入力だけでプレイ開始。
-- **日本語ローマ字＋英数字パススルー**：`shi/si`・`tsu/tu`・`n/nn`・促音 `っ`・拗音の揺れ吸収に加え、`API連携` などの英数字混在ワードにも対応。打鍵音（Web Audio API）＆IME ON警告つき。
-- **AI専門用語カスタムパック**：管理画面から「AIお題生成プロンプト」をワンクリックコピー → ChatGPT / Gemini / Claude の出力（CSV / TSV / Markdown表）をコピペして一括バリデーション取込。
-- **通知疲れしない Slack / Discord / Teams Webhook 連携**：
-  - Webhook URLはサーバー側で `AES-256-GCM` 暗号化保存＆SSRFホワイトリスト制限。
-  - 王座交代・自己ベスト大幅更新（1日1回クールダウン付）・新パック追加・週次ダイジェスト（Cloudflare Cron Triggers：毎週金曜 17:00 JST）を厳選通知。
-- **初心者が萎えないランキング**：毎週月曜リセットの週間ランキング・歴代ベスト・今週の成長賞（伸び幅TOP）・ルーム全員の累計打鍵数。
-- **サーバー側スコア検証**：ワンタイムセッション＋ワード単位ログ検証＋物理上限速度チェックで改ざんを防止。
+ログインせずに、PC やスマホから挑戦できます。各コースは解説メモ付きの全200問。制限時間は1回60秒です。
 
----
+| 公開コース | お題の例 |
+| --- | --- |
+| [量子力学タイピング](https://dakenbu.com/open/quantum) | 波動関数、量子もつれなど、量子力学の用語 |
+| [物理学者なら打てるタイピング](https://dakenbu.com/open/often) | 「あとは自明である」など、講義やゼミで耳にするひと言 |
 
-## Microsoft Teams への通知
+PC ではスペースキー、スマホでは「スタート」で始めます。
+半角英字で入力し、長音「ー」にはハイフン `-` を使います。
+「し」は `shi` と `si`、「つ」は `tsu` と `tu` のどちらでも入力できます。
 
-[ルーム管理者向けの設定手順](docs/teams.md)に沿って、Teams のワークフローで発行した URL を登録してください。打鍵部に Teams 用のアプリ認証情報を追加する必要はありません。
+プレイ後、希望する人はニックネームを入力して公開番付（週間・歴代）にスコアを登録できます。
 
-## ローカル開発の始め方
+## チームで遊ぶ
+
+1. 管理者が[ログイン](https://dakenbu.com/login)し、[ダッシュボード](https://dakenbu.com/dashboard)でルームを作ります。必要に応じて合言葉を設定します。
+2. メンバーにルームの URL と、設定した場合は合言葉を共有します。参加者はアカウント登録不要で、ニックネームを入力して遊べます。
+3. ルームの番付で、今週の順位や歴代ベストを確認します。週間番付は毎週月曜に切り替わり、前週からのスコアの伸びも競えます。
+
+スコアは `正しく打ったキー数 × 正確率² × 10` を四捨五入した値です。
+たとえば、正しく打ったキーが270回、ミスが30回なら、正確率は90%で、スコアは `270 × 0.9² × 10 = 2,187` 点です。
+
+### 専門用語をお題にする
+
+標準の問題集は「日常」「論文・レポート」「情報科学・AI」の3種類です。
+独自の問題集を作るには、ルームの「設定・お題管理」でプロンプトをコピーし、ChatGPT などに渡します。
+生成されたお題と読みを CSV、TSV、Markdown 表のいずれかで貼り付け、取り込み前に内容を確認します。
+
+### 番付をチャットに通知する
+
+「設定・お題管理」から「通知設定」を開き、ルームごとに通知先を1か所選びます。
+通知先を変更すると、以前の通知先への送信は止まります。
+
+| 通知先 | 設定方法 |
+| --- | --- |
+| Slack / Discord | 「Slack に追加」「Discord に追加」から連携するか、Webhook URL を登録 |
+| Microsoft Teams | [ワークフローで Webhook URL を発行](docs/teams.md)して登録 |
+| Google Chat | [スペースで Webhook URL を発行](https://dakenbu.com/guide/google-chat)して登録 |
+
+今週の1位交代、自己ベスト更新、問題集の追加、週次まとめを個別にオン・オフできます。
+週次まとめだけを選ぶと、毎週金曜の17時（日本時間）に番付が届きます。
+
+## ローカル開発
+
+フロントエンドは React 19、TypeScript、Vite、Tailwind CSS v4、API は Cloudflare Workers 上の Hono で構築しています。
+データベースには Cloudflare D1（SQLite）と Drizzle ORM を使っています。
+
+Node.js 22.19 以降の 22 系または 24 系と npm を用意し、リポジトリのルートで実行します。
 
 ```bash
-# 1. 依存パッケージをインストール
-npm install
-
-# 2. ローカルD1データベースへマイグレーション適用
+npm ci
+cp -n .dev.vars.example .dev.vars
 npm run db:migrate:local
-
-# 3. 開発サーバー起動（Vite + Cloudflare Workers ローカル実行）
 npm run dev
 ```
 
-ブラウザで `http://localhost:5173` を開くと利用できます。
+[http://localhost:5173](http://localhost:5173) を開きます。
+別のポートを使う場合は、`.dev.vars` の `APP_URL` も開発サーバーの URL に合わせてください。
+ローカル用の設定は `.dev.vars` に置き、Git にコミットしないでください。
 
-- **お試しプレイ**：`/demo`（ログイン不要）
-- **管理者ログイン・ルーム作成**：`/login` → `/dashboard`
+| パス | 画面 |
+| --- | --- |
+| `/`、`/demo` | トップページとお試しプレイ |
+| `/open/quantum`、`/open/often` | 物理の公開コース |
+| `/login`、`/dashboard` | 管理者の登録・ログインとルーム管理 |
+| `/r/<slug>`、`/r/<slug>/ranking` | ルームでのプレイと番付 |
 
-### 物理の特別問題をローカルで試す
+公開コースだけをサーバーなしで試すには、`npm ci` の後に `node scripts/pack-physics.mjs` を実行します。
+`dist/physics-preview/` に出力された HTML ファイルをブラウザで直接開けます。
 
-開発サーバーの `/open/quantum` で「量子力学タイピング」、`/open/often` で「物理学者なら打てるタイピング」を遊べます（旧URL `/quantum`・`/physics`・`/open/physics`・`/often` は自動で `/open/*` へリダイレクトされます）。
-各コースに200問ずつ用意しています。1回の制限時間は60秒で、ログインせずに遊べます。
-完走後はニックネームを入力して、ログイン不要の公開番付（週間・歴代）へ任意でスコアを登録できます。登録しない場合、スコアは保存されません。
-
-PCではスペースキーで開始します。スマホでは「スタート」をタップし、端末のキーボードを半角英字に切り替えて、表示されたローマ字を入力します。長音「ー」はハイフン `-` で入力します。
-
-開発サーバーを使わずに試すには、依存パッケージのインストール後に `node scripts/pack-physics.mjs` を実行します。`dist/physics-preview/` に出力されるHTMLファイルは、それぞれ単体でブラウザから開けます。どちらのファイルでも上部のリンクで問題集を切り替えられます。
-
----
-
-## Cloudflare 本番デプロイ手順
+### テストとビルド
 
 ```bash
-# 1. Cloudflareにログイン
-npx wrangler login
+npm run typecheck       # TypeScript の型チェック
+npm test                # 入力判定・採点・問題集の取り込み・Worker API などのテスト
+npm run build           # クライアントと Worker の本番ビルド
+npm run deploy:dry-run  # デプロイせずにビルドとパッケージングを確認
+```
 
-# 2. 本番用D1データベースを作成し、出力された database_id を wrangler.jsonc に反映
-npx wrangler d1 create dakenbu-db
+`wrangler.jsonc` のバインディングを変更したときは、`npm run cf-typegen` で型定義を再生成します。
 
-# 3. 本番D1へマイグレーション適用
-npm run db:migrate:remote
+## Cloudflare へのデプロイ
 
-# 4. 本番用シークレットを設定（ランダムな32文字以上の文字列を設定）
+### 新しい環境を作る
+
+1. `npx wrangler login` でログインし、`npx wrangler d1 create dakenbu-db` で D1 を作成します。
+2. [wrangler.jsonc](wrangler.jsonc) の `d1_databases` の `database_id` を作成した D1 の ID に変更します。`routes` のドメインと `vars.APP_URL` も自分の環境に合わせます。
+3. メールアドレスでの管理者登録には、確認メールを送る `EMAIL` バインディングが必要です。[送信元アドレス](src/worker/lib/email.ts)を自分の環境で送信可能なものに変更します。
+4. 初回のみ、以下のコマンドでそれぞれ異なるランダムな32文字以上の値を登録します。
+
+```bash
 npx wrangler secret put SESSION_SECRET
 npx wrangler secret put WEBHOOK_ENCRYPTION_KEY
-
-# （任意）Google OAuth ログインを有効にする場合
-npx wrangler secret put GOOGLE_CLIENT_ID
-npx wrangler secret put GOOGLE_CLIENT_SECRET
-
-# （任意）「Slack に追加」「Discord に追加」ワンクリック連携を有効にする場合
-# Slack Redirect URL:   https://<your-domain>/api/integrations/slack/callback   (scope: incoming-webhook)
-# Discord Redirect URL: https://<your-domain>/api/integrations/discord/callback (scope: webhook.incoming)
-npx wrangler secret put SLACK_CLIENT_ID
-npx wrangler secret put SLACK_CLIENT_SECRET
-npx wrangler secret put DISCORD_CLIENT_ID
-npx wrangler secret put DISCORD_CLIENT_SECRET
-
-# 5. wrangler.jsonc の vars.APP_URL を本番ドメインへ変更しデプロイ
-npm run deploy
 ```
 
----
+**既存環境では `WEBHOOK_ENCRYPTION_KEY` を再設定しないでください。**
+保存済みの Webhook URL の復号や、この鍵を使ってハッシュ化したパスワード・合言葉の検証に必要です。
 
-## テスト・チェック
+### 任意の連携を有効にする
+
+必要な連携の認証情報だけを `npx wrangler secret put <変数名>` で追加します。
+OAuth アプリには、本番の `APP_URL` に次のパスを付けた URL を登録します。
+
+| 機能 | シークレット | コールバックパス |
+| --- | --- | --- |
+| Google ログイン | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | `/api/auth/google/callback` |
+| Slack（`incoming-webhook`） | `SLACK_CLIENT_ID`、`SLACK_CLIENT_SECRET` | `/api/integrations/slack/callback` |
+| Discord（`webhook.incoming`） | `DISCORD_CLIENT_ID`、`DISCORD_CLIENT_SECRET` | `/api/integrations/discord/callback` |
+
+Teams のワークフローを使う場合、Teams 用のアプリ認証情報は不要です。
+Bot として配布する場合は [Teams アプリの構築・配布手順](docs/teams-app.md)を参照してください。
+
+### 本番へ反映する
+
+型チェック、テスト、ビルドが通ったら、対象の Cloudflare アカウント、D1、ドメインを確認してから実行します。
 
 ```bash
-npm run typecheck   # TypeScript 型チェック
-npm test            # ローマ字エンジン・採点・AIインポートパーサー単体テスト
-npm run build       # クライアント＋Worker本番ビルド
-npm run cf-typegen  # wrangler.jsonc から binding 型を再生成
+npm run db:migrate:remote
+npm run deploy
 ```
-
----
 
 ## ライセンス
 
