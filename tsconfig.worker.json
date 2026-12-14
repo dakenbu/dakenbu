@@ -14,7 +14,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["./worker-configuration.d.ts"]
+    "types": ["./worker-configuration.d.ts", "node"]
   },
   "include": ["src/worker", "src/shared", "worker-configuration.d.ts"],
   "exclude": ["src/shared/**/*.test.ts"]
