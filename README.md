@@ -1,5 +1,9 @@
 # 打鍵部（Dakenbu）
 
+[![CI](https://github.com/dakenbu/dakenbu/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dakenbu/dakenbu/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-176448)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/dakenbu/dakenbu?color=176448)](https://github.com/dakenbu/dakenbu/releases/latest)
+
 [打鍵部](https://dakenbu.com)は、研究室や開発チームで使える日本語タイピング練習アプリです。
 普段使っている専門用語をお題にして、仲間と週間番付を競えます。
 
