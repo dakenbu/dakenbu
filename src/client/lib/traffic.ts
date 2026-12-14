@@ -1,4 +1,4 @@
-import type { DemoStage, VisitDevice, VisitSource } from "../../shared/traffic";
+import type { DemoStage, VisitPage, VisitDevice, VisitSource } from "../../shared/traffic";
 
 // Reduce the referrer in the browser. Paths, query strings and unknown domains
 // never enter the payload, even if they contain a private invitation link.
@@ -26,7 +26,7 @@ export function deviceGroup(agent: string, touchPoints: number): VisitDevice {
     ? "mobile" : "desktop";
 }
 
-async function post(data: { event: "view"; device: VisitDevice; source: VisitSource } |
+async function post(data: { event: "view"; page?: VisitPage; device: VisitDevice; source: VisitSource } |
   { event: DemoStage; id: string }): Promise<string | null> {
   try {
     const response = await fetch("/api/visits", {
@@ -49,12 +49,13 @@ async function post(data: { event: "view"; device: VisitDevice; source: VisitSou
 
 // Kept in memory for this mount only. Retrying or changing packs within one
 // view cannot inflate the number of visits that started or finished the demo.
-export function beginVisit() {
+export function beginVisit(page: VisitPage = "home") {
   if (navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) {
     return () => {};
   }
   const pending = post({
     event: "view",
+    page: page === "home" ? undefined : page,
     device: deviceGroup(navigator.userAgent, navigator.maxTouchPoints),
     source: sourceGroup(document.referrer, window.location.origin),
   });

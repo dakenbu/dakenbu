@@ -10,6 +10,10 @@ if (errors.length) throw new Error("Invalid wrangler.jsonc");
 const overrides = new URL("./src/worker/private/worker.json", import.meta.url);
 const local = existsSync(overrides) ? JSON.parse(readFileSync(overrides, "utf8")) : {};
 const assets = { ...config.assets, ...local.assets };
+const runWorkerFirst =
+  Array.isArray(config.assets?.run_worker_first) && Array.isArray(local.assets?.run_worker_first)
+    ? [...new Set([...config.assets.run_worker_first, ...local.assets.run_worker_first])]
+    : assets.run_worker_first;
 const [db] = config.d1_databases;
 
 export default defineConfig({
@@ -22,7 +26,7 @@ export default defineConfig({
     triggers: config.triggers.crons.map((schedule: string) => triggers.scheduled({ schedule })),
     assets: {
       notFoundHandling: assets.not_found_handling,
-      runWorkerFirst: assets.run_worker_first,
+      runWorkerFirst,
     },
     env: {
       ASSETS: bindings.assets(),

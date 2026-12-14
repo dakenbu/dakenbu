@@ -22,6 +22,7 @@ function createTestD1() {
     "0004_email_verification",
     "0005_open_rankings",
     "0006_rate_limits",
+    "0008_visit_page",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }

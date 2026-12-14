@@ -3,6 +3,7 @@ import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 export const homeVisits = sqliteTable("home_visits", {
   id: text("id").primaryKey(),
   createdAt: integer("created_at").notNull(),
+  page: text("page", { enum: ["home", "quantum", "physics"] }).notNull().default("home"),
   device: text("device").notNull(),
   source: text("source").notNull(),
   stage: integer("stage").notNull().default(0),

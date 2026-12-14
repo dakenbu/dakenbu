@@ -1,4 +1,5 @@
 import { Check, Copy, Timer } from "lucide-react";
+import { useVisit } from "../lib/useVisit";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { OpenRankingResponse, OpenScoreSubmitResponse } from "../../shared/types";
@@ -84,6 +85,7 @@ interface ChallengeProps {
 export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps) {
   const challenge = CHALLENGES[topic];
   const online = !standaloneIcon;
+  const visit = useVisit(online ? topic : null);
 
   const [playing, setPlaying] = useState(false);
   const [result, setResult] = useState<PracticeResult | null>(null);
@@ -169,7 +171,13 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     }
   }, [online, topic]);
 
+  const handlePlaying = useCallback((active: boolean) => {
+    setPlaying(active);
+    if (active) visit("start");
+  }, [visit]);
+
   const handleComplete = useCallback((summary: TypingRunSummary) => {
+    visit("finish");
     setLastSummary(summary);
     setCompletedSessionId(sessionIdRef.current);
     setCompletedSessionError(sessionErrorRef.current);
@@ -178,7 +186,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     setSubmitted(null);
     setSubmitError(null);
     setResult(practiceResult(summary));
-  }, []);
+  }, [visit]);
 
   const handleRegisterScore = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -372,7 +380,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             packTitle={challenge.title}
             words={words}
             onStartSession={online ? handleStartSession : undefined}
-            onPlayingChange={setPlaying}
+            onPlayingChange={handlePlaying}
             onComplete={handleComplete}
           />
         )}

@@ -1,3 +1,5 @@
+export const VISIT_PAGES = ["home", "quantum", "physics"] as const;
+export type VisitPage = typeof VISIT_PAGES[number];
 export const VISIT_SOURCES = ["direct", "x", "search", "chat", "internal", "other"] as const;
 export const VISIT_DEVICES = ["desktop", "mobile"] as const;
 export type VisitSource = typeof VISIT_SOURCES[number];

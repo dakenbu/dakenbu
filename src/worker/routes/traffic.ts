@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { VISIT_DEVICES, VISIT_SOURCES } from "../../shared/traffic";
+import { VISIT_PAGES, VISIT_DEVICES, VISIT_SOURCES } from "../../shared/traffic";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp } from "../lib/rate-limit";
 
 const WINDOW_MS = 30 * 60_000;
 const event = z.discriminatedUnion("event", [
-  z.object({ event: z.literal("view"), device: z.enum(VISIT_DEVICES), source: z.enum(VISIT_SOURCES) }).strict(),
+  z.object({ event: z.literal("view"), page: z.enum(VISIT_PAGES).default("home"), device: z.enum(VISIT_DEVICES), source: z.enum(VISIT_SOURCES) }).strict(),
   z.object({ event: z.enum(["start", "finish"]), id: z.string().uuid() }).strict(),
 ]);
 
@@ -42,8 +42,8 @@ trafficRoutes.post("/", bodyLimit({ maxSize: 256, onError: c => c.body(null, 413
       return c.body(null, 429);
     }
     const id = crypto.randomUUID();
-    await c.env.DB.prepare("INSERT INTO home_visits (id, created_at, device, source) VALUES (?, ?, ?, ?)")
-      .bind(id, now, data.device, data.source).run();
+    await c.env.DB.prepare("INSERT INTO home_visits (id, created_at, device, source, page) VALUES (?, ?, ?, ?, ?)")
+      .bind(id, now, data.device, data.source, data.page).run();
     return c.json({ id }, 201);
   }
   const stage = data.event === "start" ? 1 : 2;

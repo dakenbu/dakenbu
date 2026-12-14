@@ -12,7 +12,7 @@ const midnight = Date.parse("2026-12-14T00:00:00+09:00");
 
 function database() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits"]) {
+  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page"]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
   const prepare = (sql: string) => {
@@ -66,6 +66,21 @@ function summary() {
 }
 
 describe("anonymous demo measurement", () => {
+  it("keeps legacy visits on home and binds each visit to its original page", async () => {
+    await openPage();
+    for (const page of ["quantum", "physics"]) {
+      const response = await send({ ...view, page });
+      expect(response.status).toBe(201);
+      const { id } = await response.json() as { id: string };
+      expect((await send({ event: "finish", id, page: "home" })).status).toBe(400);
+      await send({ event: "start", id });
+    }
+    expect((await send({ ...view, page: "/open/often?secret=1" })).status).toBe(400);
+    expect(db.sqlite.prepare("SELECT page,stage FROM home_visits ORDER BY rowid").all()).toEqual([
+      { page: "home", stage: 0 }, { page: "quantum", stage: 1 }, { page: "physics", stage: 1 },
+    ]);
+  });
+
   it("only advances the current page, merging retries and out-of-order delivery", async () => {
     const id = await openPage();
     const other = await openPage();

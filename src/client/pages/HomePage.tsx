@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { PhysicsFigure } from "../components/PhysicsFigure";
@@ -8,7 +8,7 @@ import { api } from "../lib/api";
 import { CHALLENGES, type ChallengeId } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
-import { beginVisit } from "../lib/traffic";
+import { useVisit } from "../lib/useVisit";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -35,26 +35,17 @@ const SAMPLE_BOARD = [
 ];
 
 export function HomePage({ user }: HomePageProps) {
-  const visit = useRef<ReturnType<typeof beginVisit> | null>(null);
+  const visit = useVisit("home");
   const [packs, setPacks] = useState<WordPackDetail[]>([]);
   const [selectedPackId, setSelectedPackId] = useState<string>("preset-ja-academic");
   const [isPlaying, setIsPlaying] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const [lastResult, setLastResult] = useState<PracticeResult | null>(null);
 
-  useEffect(() => {
-    const whenVisible = () => {
-      if (document.visibilityState === "visible") visit.current ??= beginVisit();
-    };
-    whenVisible();
-    document.addEventListener("visibilitychange", whenVisible);
-    return () => document.removeEventListener("visibilitychange", whenVisible);
-  }, []);
-
   const handlePlaying = useCallback((playing: boolean) => {
     setIsPlaying(playing);
-    if (playing) visit.current?.("start");
-  }, []);
+    if (playing) visit("start");
+  }, [visit]);
 
   useEffect(() => {
     void api.getDemoPacks().then((res) => {
@@ -72,7 +63,7 @@ export function HomePage({ user }: HomePageProps) {
   const selectedPack = packs.find((p) => p.id === selectedPackId) ?? packs[0] ?? null;
 
   const handleComplete = (summary: TypingRunSummary) => {
-    visit.current?.("finish");
+    visit("finish");
     setLastResult(practiceResult(summary));
   };
 

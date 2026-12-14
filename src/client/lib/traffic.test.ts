@@ -32,6 +32,20 @@ describe("home page measurement", () => {
     expect(calls.every(c => c.credentials === "omit")).toBe(true);
   });
 
+  it.each(["quantum", "physics"] as const)("counts %s independently of ranking submission", async page => {
+    const { id, calls } = setup();
+    const mark = beginVisit(page);
+    mark("start");
+    mark("finish");
+    mark("start");
+    mark("finish");
+    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.map(call => JSON.parse(String(call.body)))).toEqual([
+      { event: "view", page, device: "mobile", source: "x" },
+      { event: "start", id }, { event: "finish", id },
+    ]);
+  });
+
   it("does not block play or retry when measurement is unavailable", async () => {
     const { mock } = setup();
     mock.mockRejectedValueOnce(new Error("offline"));
