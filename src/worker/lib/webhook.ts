@@ -620,8 +620,18 @@ export async function dispatchRoomWebhook(params: {
 
   const body = buildWebhookPayload(webhook.provider, event);
 
+  // Discord can acknowledge unsaved messages unless we request confirmation.
+  const confirmDiscord = event.type === "test" && webhook.provider === "discord";
+  const confirmChat = event.type === "test" && webhook.provider === "google_chat";
+  let destination = webhookUrl;
+  if (confirmDiscord) {
+    const url = new URL(webhookUrl);
+    url.searchParams.set("wait", "true");
+    destination = url.href;
+  }
+
   try {
-    const res = await fetch(webhookUrl, {
+    const res = await fetch(destination, {
       method: "POST",
       redirect: "manual",
       headers: { "Content-Type": "application/json" },
@@ -639,6 +649,16 @@ export async function dispatchRoomWebhook(params: {
         }),
       );
       return { ok: false, error: `Webhook送信エラー (HTTP ${res.status})` };
+    }
+
+    if (confirmDiscord || confirmChat) {
+      const receipt = await res.json<{ id?: unknown; name?: unknown }>().catch(() => null);
+      const confirmed = confirmDiscord
+        ? typeof receipt?.id === "string" && /^\d+$/.test(receipt.id)
+        : typeof receipt?.name === "string" && /^spaces\/[^/]+\/messages\/[^/]+$/.test(receipt.name);
+      if (!confirmed) {
+        return { ok: false, error: "投稿を確認できませんでした。再送する前に通知先をご確認ください。" };
+      }
     }
 
     await db.insert(schema.notificationLogs).values({

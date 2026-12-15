@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
-import { encryptSecret, hashPassword, signSessionToken } from "../lib/crypto";
+import { decryptSecret, encryptSecret, hashPassword, signSessionToken } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
 
@@ -836,5 +836,72 @@ describe("Email verification on registration", () => {
       .prepare("SELECT id FROM users WHERE email = ?")
       .get("someone@university.ac.jp");
     expect(created).toBeUndefined();
+  });
+});
+
+describe("Room webhook setup and test delivery", () => {
+  const discord = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnop?thread_id=123";
+  const chat = "https://chat.googleapis.com/v1/spaces/demo/messages?key=example&token=example";
+  const teams = "https://demo.ab.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/" +
+    "a".repeat(32) + "/triggers/manual/paths/invoke?api-version=1&sp=%2Frun&sv=1.0&sig=example";
+
+  async function setup(url: string, provider: string) {
+    const { userId, roomId, slug } = await seedRoomAndPack();
+    const token = await signSessionToken({ uid: userId, exp: BASE_TIME + 3600_000 }, SESSION_SECRET);
+    const headers = { Cookie: `dakenbu_session=${token}` };
+    const path = `/api/rooms/${roomId}/webhook`;
+    const saved = await apiFetch(path, { method: "PUT", headers, body: JSON.stringify({ url }) });
+    expect(saved.status).toBe(200);
+    const data = await saved.json();
+    expect(data).toMatchObject({ ok: true, webhook: { provider, enabled: true } });
+    expect(JSON.stringify(data)).not.toContain(url);
+    const row = db.sqlite.prepare("SELECT encrypted_url FROM room_webhooks WHERE room_id = ?").get(roomId);
+    expect(await decryptSecret(row.encrypted_url, WEBHOOK_KEY)).toBe(url);
+    return {
+      send: () => apiFetch(path + "/test", { method: "POST", headers }),
+      logs: () => db.sqlite.prepare("SELECT event_type FROM notification_logs WHERE room_id = ?").all(roomId),
+      roomUrl: `${origin}/r/${slug}`,
+    };
+  }
+
+  it.each([
+    ["discord", discord, { id: "123456789" }],
+    ["google_chat", chat, { name: "spaces/demo/messages/abc" }],
+    ["teams", teams, null],
+  ] as const)("sends a %s test using the saved destination", async (provider, url, receipt) => {
+    const post = vi.fn(async (_url: string, _init: RequestInit) =>
+      receipt ? Response.json(receipt) : new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", post);
+    const { send, logs, roomUrl } = await setup(url, provider);
+    expect(post).not.toHaveBeenCalled();
+    expect((await send()).status).toBe(200);
+    expect(post).toHaveBeenCalledTimes(1);
+    const [target, init] = post.mock.calls[0];
+    expect(target).toBe(provider === "discord" ? discord + "&wait=true" : url);
+    expect(init).toMatchObject({ method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" } });
+    const body = JSON.parse(String(init.body));
+    expect(init.body).toContain("テスト研");
+    expect(init.body).toContain("接続テスト");
+    if (provider === "discord") {
+      expect(body.allowed_mentions.parse).toEqual([]);
+      expect(body.embeds[0].description).toContain(roomUrl);
+    } else if (provider === "teams") {
+      expect(body.attachments[0].content.actions[0].url).toBe(roomUrl);
+    } else {
+      expect(body.cardsV2[0].card.sections[0].widgets[1].buttonList.buttons[0].onClick.openLink.url).toBe(roomUrl);
+    }
+    expect(logs()).toEqual([{ event_type: "test" }]);
+  });
+
+  it.each([
+    ["discord", discord, new Response(null, { status: 204 })],
+    ["google_chat", chat, Response.json({ thread: { name: "spaces/demo/threads/abc" } })],
+  ] as const)("does not report %s success without a message receipt", async (provider, url, response) => {
+    vi.stubGlobal("fetch", vi.fn(async () => response));
+    const { send, logs } = await setup(url, provider);
+    const result = await send();
+    expect(result.status).toBe(400);
+    expect(await result.text()).toContain("投稿を確認できませんでした");
+    expect(logs()).toEqual([]);
   });
 });
