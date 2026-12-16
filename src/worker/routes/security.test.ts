@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
 import { decryptSecret, encryptSecret, hashPassword, signSessionToken, verifyPassword } from "../lib/crypto";
+import { getJstWeekKey } from "../../shared/scoring";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
 import { pruneRoomSessions } from "./play";
@@ -479,6 +480,8 @@ describe("Auth, visits, and webhook test rate limits", () => {
       expect(r.status).toBe(200);
       lastSessionId = ((await r.json()) as { sessionId: string }).sessionId;
     }
+    // A new Worker isolate must still see the D1-backed member limit.
+    clearRateLimits();
     const blocked = await apiFetch(`/api/r/${slug}/sessions`, {
       method: "POST",
       body: JSON.stringify({ anonymousToken, packId }),
@@ -724,6 +727,38 @@ describe("Stored password and public read regressions", () => {
     expect(presets.count).toBe(3);
   });
 
+  it("keeps weekly growth and best-score rankings after SQL aggregation", async () => {
+    const { slug, roomId, packId } = await seedRoomAndPack();
+    const week = getJstWeekKey(new Date(BASE_TIME));
+    const priorWeek = getJstWeekKey(new Date(BASE_TIME - 8 * 24 * 60 * 60 * 1000));
+    const insertMember = db.sqlite.prepare(`INSERT INTO room_members
+      (id, room_id, anonymous_token, nickname, created_at) VALUES (?, ?, ?, ?, ?)`);
+    insertMember.run("member-a", roomId, "token-member-a", "甲", BASE_TIME);
+    insertMember.run("member-b", roomId, "token-member-b", "乙", BASE_TIME);
+    const insertScore = db.sqlite.prepare(`INSERT INTO scores
+      (id, room_id, member_id, pack_id, score, keys_per_sec, accuracy, correct_keys,
+       miss_keys, completed_words, week_key, created_at)
+      VALUES (?, ?, ?, ?, ?, 1, 1, ?, 0, 1, ?, ?)`);
+    insertScore.run("score-a-old", roomId, "member-a", packId, 100, 10, priorWeek, BASE_TIME - 8 * 24 * 60 * 60 * 1000);
+    insertScore.run("score-a-new", roomId, "member-a", packId, 140, 12, week, BASE_TIME);
+    insertScore.run("score-a-new-lower", roomId, "member-a", packId, 130, 15, week, BASE_TIME + 1);
+    insertScore.run("score-b-old", roomId, "member-b", packId, 150, 8, priorWeek, BASE_TIME - 8 * 24 * 60 * 60 * 1000);
+    insertScore.run("score-b-new", roomId, "member-b", packId, 80, 9, week, BASE_TIME);
+
+    const res = await apiFetch(`/api/r/${slug}/ranking?packId=${packId}`);
+    expect(res.status).toBe(200);
+    const ranking = await res.json() as {
+      weeklyRanking: { nickname: string; score: number }[];
+      allTimeRanking: { nickname: string; score: number }[];
+      weeklyGrowth: { improvement: number; improvementPct: number }[];
+      weeklyTotalKeys: number; weeklyTotalPlays: number;
+    };
+    expect(ranking.weeklyRanking.map((r) => r.score)).toEqual([140, 80]);
+    expect(ranking.allTimeRanking.map((r) => r.score)).toEqual([150, 140]);
+    expect(ranking.weeklyGrowth).toMatchObject([{ improvement: 40, improvementPct: 40 }]);
+    expect(ranking.weeklyTotalKeys).toBe(36);
+    expect(ranking.weeklyTotalPlays).toBe(3);
+  });
 });
 
 describe("OAuth webhook connection boundaries", () => {

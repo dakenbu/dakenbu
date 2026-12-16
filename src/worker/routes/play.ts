@@ -1,9 +1,8 @@
-import { and, desc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { packLinks } from "../../shared/pack-links";
-import { priorRecords, rankedBests } from "../lib/leaderboard";
 import { PRESET_PACKS } from "../../shared/presets";
 import {
   GAME_DURATION_SEC,
@@ -28,6 +27,7 @@ import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import {
   checkRateLimit,
+  checkSharedRateLimit,
   getClientIp,
   peekSharedRateLimit,
   recordSharedRateLimitHit,
@@ -35,6 +35,92 @@ import {
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
+
+interface RoomBestScoreRow {
+  id: string;
+  memberId: string;
+  nickname: string;
+  score: number;
+  keysPerSec: number;
+  accuracy: number;
+  completedWords: number;
+  weekKey: string;
+  createdAt: number;
+}
+
+async function fetchRoomPackBests(
+  db: D1Database, roomId: string, packId: string, weekKey?: string,
+): Promise<RoomBestScoreRow[]> {
+  const weekFilter = weekKey ? "AND s.week_key = ?3" : "";
+  const result = await db.prepare(`WITH best AS (
+      SELECT s.id, s.member_id AS memberId, m.nickname, s.score,
+        s.keys_per_sec AS keysPerSec, s.accuracy,
+        s.completed_words AS completedWords, s.week_key AS weekKey,
+        s.created_at AS createdAt,
+        ROW_NUMBER() OVER (
+          PARTITION BY s.member_id ORDER BY s.score DESC, s.created_at ASC, s.rowid ASC
+        ) AS bestPosition
+      FROM scores s JOIN room_members m ON m.id = s.member_id
+      WHERE s.room_id = ?1 AND s.pack_id = ?2 ${weekFilter}
+    ) SELECT id, memberId, nickname, score, keysPerSec, accuracy,
+        completedWords, weekKey, createdAt
+      FROM best WHERE bestPosition = 1
+      ORDER BY score DESC, createdAt ASC, memberId ASC`)
+    .bind(...(weekKey ? [roomId, packId, weekKey] : [roomId, packId]))
+    .all<RoomBestScoreRow>();
+  return result.results;
+}
+
+async function fetchPreviousRoomRecords(
+  db: D1Database, roomId: string, packId: string, memberId: string,
+  weekKey: string, scoreId: string,
+): Promise<{
+  previousPersonalBest: number | null;
+  previousLeader: { memberId: string; nickname: string; score: number } | null;
+}> {
+  const [personal, leader] = await Promise.all([
+    db.prepare(`SELECT MAX(score) AS score FROM scores
+      WHERE room_id = ?1 AND pack_id = ?2 AND member_id = ?3 AND id <> ?4`)
+      .bind(roomId, packId, memberId, scoreId).first<{ score: number | null }>(),
+    db.prepare(`SELECT s.member_id AS memberId, m.nickname, s.score
+      FROM scores s JOIN room_members m ON m.id = s.member_id
+      WHERE s.room_id = ?1 AND s.pack_id = ?2 AND s.week_key = ?3 AND s.id <> ?4
+      ORDER BY s.score DESC, s.created_at ASC, s.member_id ASC LIMIT 1`)
+      .bind(roomId, packId, weekKey, scoreId)
+      .first<{ memberId: string; nickname: string; score: number }>(),
+  ]);
+  return { previousPersonalBest: personal?.score ?? null, previousLeader: leader };
+}
+
+async function fetchWeeklyGrowth(
+  db: D1Database, roomId: string, weekKey: string,
+): Promise<GrowthEntry[]> {
+  const result = await db.prepare(`WITH prior AS (
+      SELECT member_id, pack_id, MAX(score) AS previousBest FROM scores
+      WHERE room_id = ?1 AND week_key <> ?2 GROUP BY member_id, pack_id
+    ), current AS (
+      SELECT member_id, pack_id, MAX(score) AS currentBest FROM scores
+      WHERE room_id = ?1 AND week_key = ?2 GROUP BY member_id, pack_id
+    ), gains AS (
+      SELECT c.member_id AS memberId, m.nickname, p.previousBest, c.currentBest,
+        c.currentBest - p.previousBest AS improvement,
+        ROW_NUMBER() OVER (
+          PARTITION BY c.member_id
+          ORDER BY c.currentBest - p.previousBest DESC, c.pack_id ASC
+        ) AS memberPosition
+      FROM current c JOIN prior p ON p.member_id = c.member_id AND p.pack_id = c.pack_id
+      JOIN room_members m ON m.id = c.member_id
+      WHERE p.previousBest > 0 AND c.currentBest > p.previousBest
+    ) SELECT memberId, nickname, previousBest, currentBest, improvement
+      FROM gains WHERE memberPosition = 1
+      ORDER BY improvement DESC, memberId ASC LIMIT 5`)
+    .bind(roomId, weekKey)
+    .all<Omit<GrowthEntry, "improvementPct">>();
+  return result.results.map((row) => ({
+    ...row,
+    improvementPct: Math.round((row.improvement / row.previousBest) * 100),
+  }));
+}
 
 export async function pruneRoomSessions(db: D1Database, now = Date.now()): Promise<void> {
   await db.prepare("DELETE FROM play_sessions WHERE expires_at < ?1")
@@ -326,7 +412,7 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
 });
 
 playRoutes.post("/r/:slug/sessions", async (c) => {
-  const ipRl = checkRateLimit({
+  const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `sessions-ip:${getClientIp(c)}`,
     limit: 60,
     windowMs: 60_000,
@@ -353,7 +439,7 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
   });
   if (!member) return c.json({ error: "先にニックネームを登録してください" }, 401);
 
-  const memberRl = checkRateLimit({
+  const memberRl = await checkSharedRateLimit(c.env.DB, {
     key: `sessions-member:${member.id}`,
     limit: 10,
     windowMs: 60_000,
@@ -389,7 +475,7 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
 });
 
 playRoutes.post("/r/:slug/scores", async (c) => {
-  const ipRl = checkRateLimit({
+  const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `scores-ip:${getClientIp(c)}`,
     limit: 60,
     windowMs: 60_000,
@@ -418,7 +504,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   });
   if (!member) return c.json({ error: "メンバー認証に失敗しました" }, 401);
 
-  const memberRl = checkRateLimit({
+  const memberRl = await checkSharedRateLimit(c.env.DB, {
     key: `scores-member:${member.id}`,
     limit: 10,
     windowMs: 60_000,
@@ -547,24 +633,14 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   });
 
   // Compute updated weekly & all-time ranks (distinct best per member)
-  const allPackScores = await db
-    .select({
-      memberId: schema.scores.memberId,
-      score: schema.scores.score,
-      id: schema.scores.id,
-      nickname: schema.roomMembers.nickname,
-      weekKey: schema.scores.weekKey,
-      createdAt: schema.scores.createdAt,
-    })
-    .from(schema.scores)
-    .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
-    .where(and(eq(schema.scores.roomId, room.id), eq(schema.scores.packId, session.packId)));
-
-  const weeklySorted = rankedBests(allPackScores, weekKey);
+  const [weeklySorted, allTimeSorted, { previousLeader, previousPersonalBest }] =
+    await Promise.all([
+      fetchRoomPackBests(c.env.DB, room.id, session.packId, weekKey),
+      fetchRoomPackBests(c.env.DB, room.id, session.packId),
+      fetchPreviousRoomRecords(c.env.DB, room.id, session.packId, member.id, weekKey, scoreId),
+    ]);
   const weeklyRank = weeklySorted.findIndex(row => row.memberId === member.id) + 1;
-  const allTimeRank = rankedBests(allPackScores).findIndex(row => row.memberId === member.id) + 1;
-
-  const { previousLeader, previousPersonalBest } = priorRecords(allPackScores, scoreId, member.id, weekKey);
+  const allTimeRank = allTimeSorted.findIndex(row => row.memberId === member.id) + 1;
   const isPersonalBest = previousPersonalBest === null || metrics.score > previousPersonalBest;
   const personalBestDiff =
     previousPersonalBest !== null && metrics.score > previousPersonalBest
@@ -736,44 +812,16 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
     return c.json({ error: "有効なお題パックがありません" }, 404);
   }
 
-  const [packScores, allRoomWeekScores, allRoomPriorScores] = await Promise.all([
-    db
-      .select({
-        memberId: schema.scores.memberId,
-        nickname: schema.roomMembers.nickname,
-        score: schema.scores.score,
-        keysPerSec: schema.scores.keysPerSec,
-        accuracy: schema.scores.accuracy,
-        completedWords: schema.scores.completedWords,
-        weekKey: schema.scores.weekKey,
-        createdAt: schema.scores.createdAt,
-      })
-      .from(schema.scores)
-      .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
-      .where(and(eq(schema.scores.roomId, room.id), eq(schema.scores.packId, targetPack.id))),
-    db
-      .select({
-        memberId: schema.scores.memberId,
-        nickname: schema.roomMembers.nickname,
-        packId: schema.scores.packId,
-        score: schema.scores.score,
-        correctKeys: schema.scores.correctKeys,
-      })
-      .from(schema.scores)
-      .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
-      .where(and(eq(schema.scores.roomId, room.id), eq(schema.scores.weekKey, weekKey))),
-    db
-      .select({
-        memberId: schema.scores.memberId,
-        packId: schema.scores.packId,
-        score: schema.scores.score,
-      })
-      .from(schema.scores)
-      .where(and(eq(schema.scores.roomId, room.id), ne(schema.scores.weekKey, weekKey))),
+  const [weeklyBests, allTimeBests, weeklyGrowth, weeklyStats] = await Promise.all([
+    fetchRoomPackBests(c.env.DB, room.id, targetPack.id, weekKey),
+    fetchRoomPackBests(c.env.DB, room.id, targetPack.id),
+    fetchWeeklyGrowth(c.env.DB, room.id, weekKey),
+    c.env.DB.prepare(`SELECT COUNT(*) AS plays, COALESCE(SUM(correct_keys), 0) AS keys
+      FROM scores WHERE room_id = ?1 AND week_key = ?2`)
+      .bind(room.id, weekKey).first<{ plays: number; keys: number }>(),
   ]);
 
-  type RowShape = (typeof packScores)[number];
-  const toRankingEntries = (rows: RowShape[]): RankingEntry[] =>
+  const toRankingEntries = (rows: RoomBestScoreRow[]): RankingEntry[] =>
     rows.map((r, idx) => ({
       rank: idx + 1,
       memberId: r.memberId,
@@ -786,65 +834,15 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
       achievedAt: r.createdAt,
     }));
 
-  // Compute Weekly Growth leaderboard (across all packs in the room)
-  const priorBestByMemberPack = new Map<string, number>();
-  for (const row of allRoomPriorScores) {
-    const key = `${row.memberId}:${row.packId}`;
-    const prev = priorBestByMemberPack.get(key) ?? 0;
-    if (row.score > prev) priorBestByMemberPack.set(key, row.score);
-  }
-
-  const weekBestByMemberPack = new Map<
-    string,
-    { memberId: string; nickname: string; score: number }
-  >();
-  let weeklyTotalKeys = 0;
-
-  for (const row of allRoomWeekScores) {
-    weeklyTotalKeys += row.correctKeys;
-    const key = `${row.memberId}:${row.packId}`;
-    const prev = weekBestByMemberPack.get(key);
-    if (!prev || row.score > prev.score) {
-      weekBestByMemberPack.set(key, {
-        memberId: row.memberId,
-        nickname: row.nickname,
-        score: row.score,
-      });
-    }
-  }
-
-  const growthByMember = new Map<string, GrowthEntry>();
-  for (const [key, curr] of weekBestByMemberPack.entries()) {
-    const prevBest = priorBestByMemberPack.get(key);
-    if (!prevBest || curr.score <= prevBest) continue;
-    const improvement = curr.score - prevBest;
-    const improvementPct = Math.round((improvement / prevBest) * 100);
-    const existing = growthByMember.get(curr.memberId);
-    if (!existing || improvement > existing.improvement) {
-      growthByMember.set(curr.memberId, {
-        memberId: curr.memberId,
-        nickname: curr.nickname,
-        previousBest: prevBest,
-        currentBest: curr.score,
-        improvement,
-        improvementPct,
-      });
-    }
-  }
-
-  const weeklyGrowth = [...growthByMember.values()]
-    .sort((a, b) => b.improvement - a.improvement)
-    .slice(0, 5);
-
   const response: RoomRankingResponse = {
     weekKey,
     packId: targetPack.id,
     packTitle: targetPack.title,
-    weeklyRanking: toRankingEntries(rankedBests(packScores, weekKey)),
-    allTimeRanking: toRankingEntries(rankedBests(packScores)),
+    weeklyRanking: toRankingEntries(weeklyBests),
+    allTimeRanking: toRankingEntries(allTimeBests),
     weeklyGrowth,
-    weeklyTotalKeys,
-    weeklyTotalPlays: allRoomWeekScores.length,
+    weeklyTotalKeys: weeklyStats?.keys ?? 0,
+    weeklyTotalPlays: weeklyStats?.plays ?? 0,
   };
 
   return c.json(response);
