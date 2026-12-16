@@ -6,6 +6,7 @@
 
 [打鍵部](https://dakenbu.com)は、研究室や開発チームで使える日本語タイピング練習アプリです。
 普段使っている専門用語をお題にして、仲間と週間番付を競えます。
+以下のプレイ用リンクは公式サイトに移動します。自分の環境で運用する場合は[公開先と公式Xを設定する](#公開先と公式xを設定する)を参照してください。
 
 ## ひとりで遊ぶ
 
@@ -67,7 +68,8 @@ npm run dev
 
 [http://localhost:5173](http://localhost:5173) を開きます。
 別のポートを使う場合は、`.dev.vars` の `APP_URL` も開発サーバーの URL に合わせてください。
-ローカル用の設定は `.dev.vars` に置き、Git にコミットしないでください。
+ローカル用の Worker の秘密情報は `.dev.vars` に置き、Git にコミットしないでください。
+公式Xのリンクを開発サーバーで試す場合は `.env.development.local` に `VITE_X_ACCOUNT` を設定します。
 
 | パス | 画面 |
 | --- | --- |
@@ -90,11 +92,34 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 `wrangler.jsonc` のバインディングを変更したときは、`npm run cf-typegen` で型定義を再生成します。
 
+## 公開先と公式Xを設定する
+
+[.env.example](.env.example) を `.env.production.local` にコピーし、公開先に合わせて編集します。
+ビルドを実行する環境に同名の変数があれば、その値を優先します。変更後は再ビルドしてください。
+
+| 環境変数 | 設定内容 |
+| --- | --- |
+| `APP_URL` | 公開時に使うサイトの URL。例として `https://typing.example.org` のようにパスなしで指定します。 |
+| `VITE_X_ACCOUNT` | 任意の公式Xアカウント名。先頭の `@` は省略できます。未設定・空欄・形式が不正な場合はフッターに表示しません。 |
+| `EMAIL_FROM` | 任意の確認メール送信元。省略時は `noreply@<公開先のホスト名>` を使います。 |
+| `D1_DATABASE_ID` | 既存の D1 を ID で指定する場合に設定します。省略時は `wrangler.jsonc` の DB 名を使います。 |
+
+`APP_URL` は Cloudflare のカスタムドメイン、招待・成績共有リンク、SNS プレビュー、認証、通知、Teams の配布ファイルで共通です。
+`*.workers.dev` とローカル開発用の URL はカスタムドメインに登録しません。
+未設定でもビルドはでき、ブラウザでは表示中のサイトを使います。週次通知や Teams アプリの作成には公開先の指定が必要です。
+
+公式Xを設定しなくても、プレイヤーは自分の成績を X で共有できます。
+`VITE_` で始まる値はブラウザに配布されます。API キーやトークンは入れないでください。
+
+**既存の環境を引き継ぐ場合**は、以前の `database_id` を `.env.local` の `D1_DATABASE_ID` に設定してください。
+ローカルの SQLite ファイルの選択にも同じ ID が使われます。開発用と本番用を分けたい場合は `.env.development.local` と `.env.production.local` にそれぞれ設定します。
+`.env*.local` は Git 管理外です。
+
 ## Cloudflare へのデプロイ
 
-[cloudflare.config.ts](cloudflare.config.ts) が `wrangler.jsonc` から打鍵部の設定を読み取り、Vite と Cloudflare CLI（`cf`）に渡します。
+[cloudflare.config.ts](cloudflare.config.ts) が `wrangler.jsonc` と環境変数から設定を読み取り、Vite と Cloudflare CLI（`cf`）に渡します。
 バインディングを追加する場合は両方の設定を更新してください。
-D1 のマイグレーションと型生成には引き続き Wrangler を使います。
+D1 のマイグレーションと型生成には Wrangler を使います。DB の ID を反映するには、下記の `npm run db:migrate:*` を使ってください。
 開発サーバーと Wrangler はローカル D1 の保存先 `.wrangler/state` を共有します。
 
 `npm run deploy:dry-run` はビルド後に `.cloudflare/output` の内容を検証します。
@@ -103,8 +128,8 @@ D1 のマイグレーションと型生成には引き続き Wrangler を使い�
 ### 新しい環境を作る
 
 1. `npx wrangler login` でログインし、`npx cf whoami` でデプロイ先のアカウントを確認します。`npx wrangler d1 create dakenbu-db` で D1 を作成します。
-2. [wrangler.jsonc](wrangler.jsonc) の `d1_databases` の `database_id` を作成した D1 の ID に変更します。`routes` のドメインと `vars.APP_URL` も自分の環境に合わせます。
-3. メールアドレスでの管理者登録には、確認メールを送る `EMAIL` バインディングが必要です。[送信元アドレス](src/worker/lib/email.ts)を自分の環境で送信可能なものに変更します。
+2. [公開先と公式Xの設定](#公開先と公式xを設定する)に沿って、`.env.production.local` に `APP_URL` と作成した D1 の `D1_DATABASE_ID` を設定します。
+3. メールアドレスでの管理者登録には、確認メールを送る `EMAIL` バインディングが必要です。送信元として利用できるアドレスを `EMAIL_FROM` に設定します。
 4. 初回のみ、以下のコマンドでそれぞれ異なるランダムな32文字以上の値を登録します。
 
 ```bash

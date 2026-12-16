@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadSiteConfig } from "./site-config.ts";
 
 const root = process.cwd();
 const templatePath = path.join(root, "teams-app", "manifest.template.json");
@@ -12,6 +13,11 @@ const outlineIconPath = path.join(root, "teams-app", "outline.png");
 const botAppId = (process.env.TEAMS_BOT_APP_ID ?? "").trim();
 const teamsAppId = (process.env.TEAMS_APP_CATALOG_ID ?? botAppId).trim();
 const developerName = (process.env.TEAMS_DEVELOPER_NAME ?? "打鍵部").trim();
+const { appUrl } = loadSiteConfig();
+if (!appUrl || appUrl.protocol !== "https:") {
+  console.error("Teams アプリの公開先を APP_URL に https:// から始まる形式で指定してください。");
+  process.exit(1);
+}
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 if (!uuidPattern.test(botAppId)) {
@@ -29,6 +35,8 @@ if (!uuidPattern.test(teamsAppId)) {
 
 const template = fs.readFileSync(templatePath, "utf8");
 const manifest = template
+  .replaceAll("{{APP_URL}}", appUrl.origin)
+  .replaceAll("{{APP_DOMAIN}}", appUrl.hostname)
   .replaceAll("{{TEAMS_APP_ID}}", teamsAppId)
   .replaceAll("{{TEAMS_BOT_APP_ID}}", botAppId)
   .replaceAll("{{DEVELOPER_NAME}}", developerName.replaceAll('"', '\\"'));

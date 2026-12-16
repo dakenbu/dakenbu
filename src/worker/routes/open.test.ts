@@ -425,7 +425,7 @@ describe("Open challenge public rankings (/api/open/*)", () => {
 
     const localEnv = {
       ...env,
-      APP_URL: "https://dakenbu.com",
+      APP_URL: "https://typing.example.org",
     } as unknown as AppBindings;
 
     // Cross-origin request to localhost is still blocked

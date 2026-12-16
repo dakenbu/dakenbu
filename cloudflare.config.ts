@@ -1,11 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { bindings, defineConfig, triggers } from "cf/config";
-import { parse, type ParseError } from "jsonc-parser";
-
-// Wrangler remains the source of truth for migrations, type generation and deployment.
-const errors: ParseError[] = [];
-const config = parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url), "utf8"), errors, { allowTrailingComma: true });
-if (errors.length) throw new Error("Invalid wrangler.jsonc");
+import { customDomains, loadSiteConfig } from "./scripts/site-config.ts";
+import { config, databaseConfig } from "./scripts/worker-config.ts";
 
 const overrides = new URL("./src/worker/private/worker.json", import.meta.url);
 const local = existsSync(overrides) ? JSON.parse(readFileSync(overrides, "utf8")) : {};
@@ -14,25 +10,30 @@ const runWorkerFirst =
   Array.isArray(config.assets?.run_worker_first) && Array.isArray(local.assets?.run_worker_first)
     ? [...new Set([...config.assets.run_worker_first, ...local.assets.run_worker_first])]
     : assets.run_worker_first;
-const [db] = config.d1_databases;
+const crons = [...new Set<string>([...config.triggers.crons, ...(local.triggers?.crons ?? [])])];
 
-export default defineConfig({
-  worker: {
-    name: config.name,
-    entrypoint: local.main ?? config.main,
-    compatibilityDate: config.compatibility_date,
-    observability: config.observability,
-    domains: config.routes.map(({ pattern }: { pattern: string }) => pattern),
-    triggers: config.triggers.crons.map((schedule: string) => triggers.scheduled({ schedule })),
-    assets: {
-      notFoundHandling: assets.not_found_handling,
-      runWorkerFirst,
+export default defineConfig(({ mode }) => {
+  const { appUrl, emailFrom } = loadSiteConfig(mode);
+  const db = databaseConfig(mode);
+  return {
+    worker: {
+      name: config.name,
+      entrypoint: local.main ?? config.main,
+      compatibilityDate: config.compatibility_date,
+      observability: { ...config.observability, ...local.observability },
+      domains: customDomains(appUrl),
+      triggers: crons.map(schedule => triggers.scheduled({ schedule })),
+      assets: {
+        notFoundHandling: assets.not_found_handling,
+        runWorkerFirst,
+      },
+      env: {
+        ASSETS: bindings.assets(),
+        DB: bindings.d1({ id: db.database_id, name: db.database_name }),
+        EMAIL: bindings.sendEmail(),
+        APP_URL: bindings.text(appUrl?.origin ?? (mode === "development" ? "http://localhost:5173" : "")),
+        EMAIL_FROM: bindings.text(emailFrom),
+      },
     },
-    env: {
-      ASSETS: bindings.assets(),
-      DB: bindings.d1({ id: db.database_id, name: db.database_name }),
-      EMAIL: bindings.sendEmail(),
-      APP_URL: bindings.text(config.vars.APP_URL),
-    },
-  },
+  };
 });

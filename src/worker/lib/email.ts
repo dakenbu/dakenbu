@@ -1,8 +1,3 @@
-export const EMAIL_SENDER = {
-  name: "打鍵部",
-  email: "noreply@dakenbu.com",
-} as const;
-
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -17,11 +12,13 @@ export async function sendVerificationEmail(
   params: {
     to: string;
     verifyUrl: string;
+    from?: string;
     expiresMinutes?: number;
   },
 ): Promise<EmailSendResult> {
   const expiresMinutes = params.expiresMinutes ?? 30;
   const safeUrl = escapeHtml(params.verifyUrl);
+  const site = new URL(params.verifyUrl);
 
   const subject = "【打鍵部】メールアドレスの確認";
 
@@ -34,7 +31,7 @@ export async function sendVerificationEmail(
     `※このリンクの有効期限は ${expiresMinutes} 分です。`,
     "※心当たりがない場合は、このメールをそのまま破棄してください。",
     "",
-    "打鍵部 (https://dakenbu.com)",
+    `打鍵部 (${site.origin})`,
   ].join("\n");
 
   const html = `<!doctype html>
@@ -66,7 +63,7 @@ export async function sendVerificationEmail(
 </html>`;
 
   return binding.send({
-    from: EMAIL_SENDER,
+    from: { name: "打鍵部", email: params.from?.trim() || `noreply@${site.hostname}` },
     to: params.to,
     subject,
     text,

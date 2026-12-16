@@ -3,6 +3,7 @@ import { providerShortName, type AuthUser, type RoomSummary } from "../../shared
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
+import { siteOrigin } from "../lib/site";
 
 interface DashboardPageProps {
   user: AuthUser;
@@ -73,7 +74,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   };
 
   const copyInviteUrl = async (room: RoomSummary) => {
-    const url = `${window.location.origin}/r/${room.slug}`;
+    const url = `${siteOrigin()}/r/${room.slug}`;
     const ok = await copyToClipboard(url);
     if (ok) {
       setCopiedId(room.id);

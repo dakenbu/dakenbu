@@ -1,4 +1,5 @@
-export interface AppBindings extends Env {
+export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"> {
+  EMAIL_FROM?: string;
   ASSETS?: Fetcher;
   EMAIL?: SendEmail;
   SESSION_SECRET?: string;
@@ -41,7 +42,7 @@ const DEV_FALLBACK_SESSION_SECRET = "dakenbu-local-dev-session-secret-not-for-pr
 const DEV_FALLBACK_WEBHOOK_KEY = "dakenbu-local-dev-webhook-key-not-for-prod";
 
 function isLocalDev(env: AppBindings): boolean {
-  return !env.APP_URL || env.APP_URL.startsWith("http://localhost") || env.APP_URL.startsWith("http://127.0.0.1");
+  return /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/?$/.test(env.APP_URL);
 }
 
 export function getSessionSecret(env: AppBindings): string {
@@ -70,5 +71,5 @@ export function getAppUrl(env: AppBindings, requestUrl?: string): string {
     const u = new URL(requestUrl);
     return u.origin;
   }
-  return "http://localhost:5173";
+  throw new Error("APP_URL must be configured for scheduled tasks");
 }

@@ -1,6 +1,7 @@
 import { computeScoreMetrics } from "../../shared/scoring";
 import type { ScoreResultData } from "../../shared/types";
 import type { TypingRunSummary } from "../components/TypingGame";
+import { siteOrigin } from "./site";
 
 export function practiceResult(summary: TypingRunSummary) {
   const { correctKeys, missKeys, durationMs, completedWords, maxCombo, missKeyCounts, completedHints } = summary;
@@ -29,11 +30,11 @@ export function resultText(
   options?: { path?: string; weeklyRank?: number },
 ) {
   const rankSuffix = options?.weeklyRank ? `｜今週 ${options.weeklyRank}位` : "";
-  const url = `https://dakenbu.com${options?.path ?? "/"}`;
+  const origin = siteOrigin();
   return [
     `「${title}」${seconds}秒で${result.completedWords}問${rankSuffix}`,
     `${result.score.toLocaleString("ja-JP")} pt（${result.rankGrade}）｜${result.keysPerSec} 打/秒｜正確率 ${result.accuracy}%`,
     "#打鍵部",
-    url,
+    ...(origin ? [`${origin}${options?.path ?? "/"}`] : []),
   ].join("\n");
 }

@@ -1,6 +1,8 @@
 import { Link } from "../lib/router";
+import { officialXAccount } from "../lib/site";
 
 export function Footer() {
+  const xAccount = officialXAccount();
   return (
     <footer className="mt-16 border-t border-[#D6D3C7] bg-[#F7F6F0]">
       <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-xs text-[#7E857F] sm:px-6">
@@ -11,13 +13,24 @@ export function Footer() {
           <span>© 2026 dakenbu</span>
         </div>
 
-        <nav className="flex flex-wrap items-center gap-5">
+        <nav className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-5">
           <Link to="/terms" className="transition hover:text-[#202622]">
             利用規約
           </Link>
           <Link to="/privacy" className="transition hover:text-[#202622]">
             プライバシーポリシー
           </Link>
+          {xAccount && (
+            <a
+              href={`https://x.com/${xAccount}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`公式X（@${xAccount}、新しいタブで開く）`}
+              className="font-bold text-[#176448] underline-offset-4 hover:underline"
+            >
+              公式X
+            </a>
+          )}
           <a
             href="https://github.com/dakenbu/dakenbu"
             target="_blank"

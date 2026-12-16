@@ -18,7 +18,6 @@
     {
       "binding": "DB",
       "database_name": "dakenbu-db",
-      "database_id": "18c7343c-7404-4d95-a27f-02549b0c5038",
       "migrations_dir": "drizzle"
     }
   ],
@@ -27,16 +26,11 @@
       "name": "EMAIL"
     }
   ],
-  "routes": [
-    {
-      "pattern": "dakenbu.com",
-      "custom_domain": true
-    }
-  ],
   "triggers": {
     "crons": ["0 8 * * 5", "0 9 * * *"]
   },
   "vars": {
-    "APP_URL": "https://dakenbu.com"
+    "APP_URL": "",
+    "EMAIL_FROM": ""
   }
 }

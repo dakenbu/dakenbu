@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import { CHALLENGES, challengeForPath, legacyChallengeRedirect } from "./challenges";
 import { CHALLENGE_WORDS } from "./physics-words";
 import { practiceResult, resultText } from "./practice";
 
 describe("guest physics challenges", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   it.each(["quantum", "physics"] as const)("provides 200 different typeable prompts and notes for %s", topic => {
     const words = CHALLENGE_WORDS[topic];
     expect(words).toHaveLength(200);
@@ -66,6 +68,7 @@ describe("guest physics challenges", () => {
   });
 
   it.each(["quantum", "physics"] as const)("formats %s share text cleanly with and without weekly rank", topic => {
+    vi.stubEnv("APP_URL", "https://typing.example.org");
     const run = practiceResult({
       durationMs: 60_000, correctKeys: 240, missKeys: 10, completedWords: 13,
       maxCombo: 95, missKeyCounts: { x: 4 }, completedHints: [{ display: "word", hint: "private" }],
@@ -78,7 +81,7 @@ describe("guest physics challenges", () => {
       `「${title}」60秒で13問`,
       "2,212 pt（A）｜4 打/秒｜正確率 96%",
       "#打鍵部",
-      `https://dakenbu.com${expectedPath}`,
+      `https://typing.example.org${expectedPath}`,
     ]);
     expect(
       resultText(title, run.result, 60, { path: expectedPath, weeklyRank: 2 }).split("\n"),
@@ -86,7 +89,7 @@ describe("guest physics challenges", () => {
       `「${title}」60秒で13問｜今週 2位`,
       "2,212 pt（A）｜4 打/秒｜正確率 96%",
       "#打鍵部",
-      `https://dakenbu.com${expectedPath}`,
+      `https://typing.example.org${expectedPath}`,
     ]);
   });
 });

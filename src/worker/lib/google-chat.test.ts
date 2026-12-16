@@ -53,10 +53,10 @@ describe("Google Chat Incoming Webhooks", () => {
   it("builds HTML-escaped cardsV2 payloads for all events", () => {
     const payload = buildGoogleChatPayload({
       type: "new_leader",
-      rankingUrl: "https://dakenbu.com/r/lab/ranking",
+      rankingUrl: "https://typing.example.org/r/lab/ranking",
       top3: [{ nickname: "<script>太郎</script>", score: 1850 }],
       roomName: "A&B <Lab>",
-      roomUrl: "https://dakenbu.com/r/lab",
+      roomUrl: "https://typing.example.org/r/lab",
       packTitle: "<b>論文</b>用語",
       nickname: "<script>太郎</script>",
       previousLeader: "花子 & 次郎",
@@ -73,13 +73,13 @@ describe("Google Chat Incoming Webhooks", () => {
     expect(paragraph).toContain("&lt;script&gt;太郎&lt;/script&gt;");
     expect(paragraph).toContain("花子 &amp; 次郎");
     expect(card.sections[0].widgets[1].buttonList?.buttons[0].onClick.openLink.url).toBe(
-      "https://dakenbu.com/r/lab",
+      "https://typing.example.org/r/lab",
     );
 
     const digest = buildWebhookPayload("google_chat", {
       type: "weekly_digest",
       roomName: "研究室",
-      roomUrl: "https://dakenbu.com/r/lab/ranking",
+      roomUrl: "https://typing.example.org/r/lab/ranking",
       weekKey: "2026-W50",
       top3: [{ rank: 1, nickname: "たろう", score: 2100, packTitle: "日常" }],
       growthMvp: { nickname: "はなこ", improvement: 320, improvementPct: 24 },
@@ -129,7 +129,7 @@ describe("Google Chat Incoming Webhooks", () => {
       event: {
         type: "test",
         roomName: "情報科学研",
-        roomUrl: "https://dakenbu.com/r/lab",
+        roomUrl: "https://typing.example.org/r/lab",
       },
     });
 

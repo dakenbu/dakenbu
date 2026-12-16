@@ -3,10 +3,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { loadSiteConfig } from "./site-config.ts";
 
 const { output } = await build({
   configFile: false,
   publicDir: false,
+  define: { "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig().appUrl?.origin ?? "") },
   plugins: [react(), tailwindcss()],
   build: {
     write: false,

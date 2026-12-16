@@ -269,7 +269,7 @@ describe("Teams Bot helpers", () => {
       event: {
         type: "test",
         roomName: "テスト研究室",
-        roomUrl: "https://dakenbu.com/r/lab",
+        roomUrl: "https://typing.example.org/r/lab",
       },
     });
 

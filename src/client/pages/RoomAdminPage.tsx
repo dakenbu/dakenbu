@@ -13,6 +13,7 @@ import { TeamsSetupModal } from "../components/TeamsSetup";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
+import { siteOrigin } from "../lib/site";
 
 interface RoomAdminPageProps {
   roomId: string;
@@ -116,7 +117,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const copyInviteUrl = async () => {
     if (!room) return;
-    const url = `${window.location.origin}/r/${room.slug}`;
+    const url = `${siteOrigin()}/r/${room.slug}`;
     const ok = await copyToClipboard(url);
     if (ok) {
       setCopiedUrl(true);
@@ -351,7 +352,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const customPacks = packs.filter((p) => p.roomId !== null);
   const presetPacks = packs.filter((p) => p.roomId === null);
-  const inviteUrl = `${window.location.origin}/r/${room.slug}`;
+  const inviteUrl = `${siteOrigin()}/r/${room.slug}`;
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">

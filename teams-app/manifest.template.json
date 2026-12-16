@@ -5,9 +5,9 @@
   "id": "{{TEAMS_APP_ID}}",
   "developer": {
     "name": "{{DEVELOPER_NAME}}",
-    "websiteUrl": "https://dakenbu.com",
-    "privacyUrl": "https://dakenbu.com/privacy",
-    "termsOfUseUrl": "https://dakenbu.com/terms"
+    "websiteUrl": "{{APP_URL}}",
+    "privacyUrl": "{{APP_URL}}/privacy",
+    "termsOfUseUrl": "{{APP_URL}}/terms"
   },
   "icons": {
     "color": "color.png",
@@ -19,7 +19,7 @@
   },
   "description": {
     "short": "研究室・チームのタイピング週間番付や自己ベスト更新を Teams チャネルに自動通知します。",
-    "full": "「打鍵部（dakenbu.com）」は、研究室や開発チームでタイピングの週間番付をつけて楽しむための Web サービスです。この Teams アプリをチームに追加し、管理画面で発行した連携コードをチャネルで送信するだけで、王座交代・自己ベスト更新・新問題集・毎週金曜の週間番付まとめがチャネルに自動通知されます。"
+    "full": "「打鍵部（{{APP_DOMAIN}}）」は、研究室や開発チームでタイピングの週間番付をつけて楽しむための Web サービスです。この Teams アプリをチームに追加し、管理画面で発行した連携コードをチャネルで送信するだけで、王座交代・自己ベスト更新・新問題集・毎週金曜の週間番付まとめがチャネルに自動通知されます。"
   },
   "accentColor": "#176448",
   "bots": [
@@ -63,5 +63,5 @@
     }
   ],
   "permissions": ["identity", "messageTeamMembers"],
-  "validDomains": ["dakenbu.com"]
+  "validDomains": ["{{APP_DOMAIN}}"]
 }

@@ -134,6 +134,7 @@ authRoutes.post("/register", async (c) => {
   try {
     await sendVerificationEmail(c.env.EMAIL, {
       to: email,
+      from: c.env.EMAIL_FROM,
       verifyUrl,
       expiresMinutes: VERIFICATION_TTL_MINUTES,
     });

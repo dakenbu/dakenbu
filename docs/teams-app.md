@@ -1,6 +1,7 @@
 # 打鍵部 Microsoft Teams アプリ 構築・配布手順
 
-打鍵部（`dakenbu.com`）の通知 Bot を Microsoft Teams アプリとして動かすための管理者向け手順です。  
+打鍵部の通知 Bot を Microsoft Teams アプリとして動かすための管理者向け手順です。
+以下の `<APP_URL>` には、[公開先の設定](../README.md#公開先と公式xを設定する)と同じ URL を使います。
 まずは**カスタムアプリ（ZIP アップロード）**で自組織・研究室向けにすぐ動かせます。Microsoft Teams ストア（AppSource）への一般公開は、同じパッケージとエンドポイントのまま後から進められます。
 
 ## 1. Azure Bot を作成する（Single-Tenant・無料枠 F0 で可）
@@ -10,7 +11,7 @@
    - **アプリの種類**: `シングル テナント`（Single-Tenant）
    - **作成タイプ**: `新しい Microsoft アプリ ID を作成する`
 2. 作成後、リソースの **構成（Configuration）** を開きます。
-   - **メッセージング エンドポイント**: `https://dakenbu.com/api/integrations/teams/messages`
+   - **メッセージング エンドポイント**: `<APP_URL>/api/integrations/teams/messages`
    - **Microsoft アプリ ID**（`TEAMS_BOT_APP_ID`）と **アプリ テナント ID**（`TEAMS_BOT_TENANT_ID`）を控えます。
    - **パスワードの管理**（Entra ID の証明書とシークレット）から新しいクライアントシークレットを作成し、**値**（`TEAMS_BOT_APP_PASSWORD`）を控えます。
 3. 左メニューの **チャネル（Channels）** から **Microsoft Teams** を追加し、保存します。
@@ -32,6 +33,8 @@ npx wrangler secret put TEAMS_BOT_TENANT_ID
 デプロイ後、打鍵部の管理画面「通知設定 → Teams に追加」を開くと、自動的に **Teams アプリ連携モード**（ワンタイム連携コード発行）へ切り替わります。
 
 ## 3. Teams アプリパッケージ（ZIP）を作成する
+
+環境変数または `.env.production.local` の `APP_URL` から、アプリのリンクと許可ドメインを生成します。
 
 ```bash
 TEAMS_BOT_APP_ID="<手順1のアプリID>" npm run teams:pack
