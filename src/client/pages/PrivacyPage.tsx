@@ -9,7 +9,7 @@ export function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日：2026年12月14日</p>
+        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日　2026年12月15日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">
@@ -36,8 +36,9 @@ export function PrivacyPage() {
               <strong className="text-[#202622]">トップページ・デモ・特別問題の利用状況</strong>
               <p>
                 表示したページの種類（トップ・量子力学・物理あるある）、表示時刻、端末の区分、リンク元の区分、30分以内に開始・完走したかを、表示ごとに発行するランダムな番号で記録します。
+                打鍵部が案内したリンクから訪れた場合は、どの案内からプレイにつながったかを集計するため、リンクごとに共通の識別子も記録します。同じリンクを使う人には同じ識別子が付きます。
                 特別問題は番付への登録にかかわらず集計します。この集計にはアカウント情報、IPアドレス、リンク元のURL、入力した文字や得点を保存しません。
-                表示から30日を過ぎた記録は毎週の削除処理で消去します。
+                表示から30日を過ぎた記録は定期処理で消去します。
               </p>
             </li>
           </ul>

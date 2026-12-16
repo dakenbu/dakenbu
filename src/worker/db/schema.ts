@@ -1,5 +1,12 @@
 import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+export const visitCampaigns = sqliteTable("visit_campaigns", {
+  code: text("code").primaryKey(),
+  page: text("page", { enum: ["home", "quantum", "physics"] }).notNull(),
+  startsAt: integer("starts_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});
+
 export const homeVisits = sqliteTable("home_visits", {
   id: text("id").primaryKey(),
   createdAt: integer("created_at").notNull(),
@@ -7,6 +14,7 @@ export const homeVisits = sqliteTable("home_visits", {
   device: text("device").notNull(),
   source: text("source").notNull(),
   stage: integer("stage").notNull().default(0),
+  campaign: text("campaign"),
 });
 
 export const users = sqliteTable("users", {

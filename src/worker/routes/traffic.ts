@@ -1,13 +1,17 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { VISIT_PAGES, VISIT_DEVICES, VISIT_SOURCES } from "../../shared/traffic";
+import { CAMPAIGN_CODE, VISIT_PAGES, VISIT_DEVICES, VISIT_SOURCES } from "../../shared/traffic";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp } from "../lib/rate-limit";
 
 const WINDOW_MS = 30 * 60_000;
 const event = z.discriminatedUnion("event", [
-  z.object({ event: z.literal("view"), page: z.enum(VISIT_PAGES).default("home"), device: z.enum(VISIT_DEVICES), source: z.enum(VISIT_SOURCES) }).strict(),
+  z.object({
+    event: z.literal("view"), page: z.enum(VISIT_PAGES).default("home"),
+    device: z.enum(VISIT_DEVICES), source: z.enum(VISIT_SOURCES),
+    campaign: z.string().regex(CAMPAIGN_CODE).optional(),
+  }).strict(),
   z.object({ event: z.enum(["start", "finish"]), id: z.string().uuid() }).strict(),
 ]);
 
@@ -42,8 +46,18 @@ trafficRoutes.post("/", bodyLimit({ maxSize: 256, onError: c => c.body(null, 413
       return c.body(null, 429);
     }
     const id = crypto.randomUUID();
-    await c.env.DB.prepare("INSERT INTO home_visits (id, created_at, device, source, page) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, now, data.device, data.source, data.page).run();
+    if (data.campaign) {
+      // The same 201 response for unknown, expired and mismatched codes prevents
+      // this public endpoint from acting as a registry of issued links.
+      await c.env.DB.prepare(`
+        INSERT INTO home_visits (id, created_at, device, source, page, campaign)
+        VALUES (?1, ?2, ?3, ?4, ?5, (SELECT code FROM visit_campaigns
+          WHERE code = ?6 AND page = ?5 AND starts_at <= ?2 AND expires_at > ?2))
+      `).bind(id, now, data.device, data.source, data.page, data.campaign).run();
+    } else {
+      await c.env.DB.prepare("INSERT INTO home_visits (id, created_at, device, source, page) VALUES (?, ?, ?, ?, ?)")
+        .bind(id, now, data.device, data.source, data.page).run();
+    }
     return c.json({ id }, 201);
   }
   const stage = data.event === "start" ? 1 : 2;
@@ -56,4 +70,5 @@ trafficRoutes.post("/", bodyLimit({ maxSize: 256, onError: c => c.body(null, 413
 
 export async function pruneVisits(db: D1Database, now = Date.now()) {
   await db.prepare("DELETE FROM home_visits WHERE created_at < ?").bind(now - 30 * 86_400_000).run();
+  await db.prepare("DELETE FROM visit_campaigns WHERE expires_at <= ?").bind(now).run();
 }

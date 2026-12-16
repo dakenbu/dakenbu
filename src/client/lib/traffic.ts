@@ -1,4 +1,4 @@
-import type { DemoStage, VisitPage, VisitDevice, VisitSource } from "../../shared/traffic";
+import { CAMPAIGN_CODE, type DemoStage, type VisitPage, type VisitDevice, type VisitSource } from "../../shared/traffic";
 
 // Reduce the referrer in the browser. Paths, query strings and unknown domains
 // never enter the payload, even if they contain a private invitation link.
@@ -26,7 +26,7 @@ export function deviceGroup(agent: string, touchPoints: number): VisitDevice {
     ? "mobile" : "desktop";
 }
 
-async function post(data: { event: "view"; page?: VisitPage; device: VisitDevice; source: VisitSource } |
+async function post(data: { event: "view"; page?: VisitPage; device: VisitDevice; source: VisitSource; campaign?: string } |
   { event: DemoStage; id: string }): Promise<string | null> {
   try {
     const response = await fetch("/api/visits", {
@@ -53,8 +53,10 @@ export function beginVisit(page: VisitPage = "home") {
   if (navigator.doNotTrack === "1" || (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl) {
     return () => {};
   }
+  const codes = new URLSearchParams(window.location.search).getAll("via");
   const pending = post({
     event: "view",
+    campaign: codes.length === 1 && CAMPAIGN_CODE.test(codes[0]) ? codes[0] : undefined,
     page: page === "home" ? undefined : page,
     device: deviceGroup(navigator.userAgent, navigator.maxTouchPoints),
     source: sourceGroup(document.referrer, window.location.origin),

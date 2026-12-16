@@ -19,6 +19,20 @@ function setup() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("home page measurement", () => {
+  it("sends only a single well-formed campaign code, independent of the referrer", () => {
+    const { calls } = setup();
+    const code = "Aa-_123456789012";
+    vi.stubGlobal("document", { referrer: "" });
+    for (const search of ["?via=" + code + "&key=ignored", "?via=ignored", "?via=" + code + "&via=" + code]) {
+      vi.stubGlobal("window", { location: { origin, search } });
+      beginVisit("quantum");
+    }
+    const events = calls.map(call => JSON.parse(String(call.body)));
+    expect(events.map(e => e.campaign)).toEqual([code, undefined, undefined]);
+    expect(events[0].source).toBe("direct");
+    expect(JSON.stringify(events)).not.toContain("ignored");
+  });
+
   it("only sends the allowlisted groups and the first start and finish per page", async () => {
     const { calls, id } = setup();
     const mark = beginVisit();

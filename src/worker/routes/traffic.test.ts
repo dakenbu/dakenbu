@@ -12,7 +12,7 @@ const midnight = Date.parse("2026-12-14T00:00:00+09:00");
 
 function database() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page"]) {
+  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page", "0009_visit_campaigns"]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
   const prepare = (sql: string) => {
@@ -66,6 +66,30 @@ function summary() {
 }
 
 describe("anonymous demo measurement", () => {
+  it("attributes only matching, active links, without leaking the registry or bypassing opt-outs", async () => {
+    const campaign = "abcdefghijklmnop";
+    db.sqlite.prepare("INSERT INTO visit_campaigns VALUES (?, 'quantum', ?, ?)").run(campaign, midnight, midnight + DAY);
+    const payload = { ...view, campaign, source: "direct", page: "quantum" };
+    for (const header of [{ DNT: "1" }, { "Sec-GPC": "1" }] as Record<string, string>[]) {
+      expect((await send(payload, header)).status).toBe(204);
+    }
+    expect((await send({ ...payload, campaign: "https://other.example" })).status).toBe(400);
+    for (const [index, data] of [payload, { ...payload, page: "physics" }, { ...payload, campaign: "a".repeat(16) }, payload].entries()) {
+      if (index === 3) vi.mocked(Date.now).mockReturnValue(midnight + DAY);
+      const res = await send(data);
+      expect(res.status).toBe(201);
+      const event = await res.json() as { id: string };
+      expect(Object.keys(event)).toEqual(["id"]);
+      expect((await send({ event: "finish", id: event.id, campaign })).status).toBe(400);
+      await send({ event: "finish", id: event.id });
+    }
+    expect(db.sqlite.prepare("SELECT campaign FROM home_visits WHERE stage = 2 AND source = 'direct' ORDER BY rowid").all())
+      .toEqual([campaign, null, null, null].map(campaign => ({ campaign })));
+    await pruneVisits(db.d1, midnight + 31 * DAY + 1);
+    expect(summary()).toHaveLength(0);
+    expect(db.sqlite.prepare("SELECT code FROM visit_campaigns").all()).toHaveLength(0);
+  });
+
   it("keeps legacy visits on home and binds each visit to its original page", async () => {
     await openPage();
     for (const page of ["quantum", "physics"]) {
