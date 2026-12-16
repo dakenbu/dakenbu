@@ -1,4 +1,4 @@
-// Generate 1280x640 OGP / X share card PNGs for /open/quantum and /open/physics
+// Generate domain-independent 1280x640 OGP / X cards for the home page and public courses
 // using headless Google Chrome so Japanese typography and SVG figures render razor-sharp.
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -444,13 +444,17 @@ function renderHtml(card, iconDataUrl) {
 
 const CARDS = [
   {
+    output: "public/og-image.png",
+    index: "home",
+  },
+  {
     output: "public/og-quantum.png",
     index: "01",
     titleSize: 56,
     titleHtml: `<span class="hl">量子力学</span><br>タイピング`,
     subtitle: "波動関数から量子もつれまで。<br>60秒で何語打てる？",
     pills: ["全200問・解説メモ付", "公開番付あり", "スマホ対応"],
-    urlText: "dakenbu.com/open/quantum",
+    urlText: "/open/quantum",
     motifSvg: QUANTUM_SVG,
     qNum: "Q.07",
     timeLeft: "42.8",
@@ -475,7 +479,7 @@ const CARDS = [
     titleHtml: `<span class="hl">物理学者なら</span><br>打てるタイピング`,
     subtitle: "講義やゼミの“あるある”200連発。<br>60秒で何問打てる？",
     pills: ["物理あるある200問", "公開番付あり", "スマホ対応"],
-    urlText: "dakenbu.com/open/often",
+    urlText: "/open/often",
     motifSvg: PHYSICS_SVG,
     qNum: "Q.12",
     timeLeft: "38.4",
@@ -497,17 +501,21 @@ const CARDS = [
 
 const iconBase64 = (await readFile("public/icon-512.png")).toString("base64");
 const iconDataUrl = `data:image/png;base64,${iconBase64}`;
+const homeHtml = await readFile(new URL("./og-home.html", import.meta.url), "utf8");
 const workDir = await mkdtemp(join(tmpdir(), "dakenbu-og-"));
 
 try {
   for (const card of CARDS) {
     const htmlPath = join(workDir, `${card.index}.html`);
     const outPath = resolve(card.output);
-    await writeFile(htmlPath, renderHtml(card, iconDataUrl), "utf8");
+    const html = card.index === "home" ? homeHtml.replace("{{ICON}}", iconDataUrl) : renderHtml(card, iconDataUrl);
+    await writeFile(htmlPath, html, "utf8");
     await execFileAsync(CHROME, [
       "--headless=new",
       "--disable-gpu",
-      "--no-sandbox",
+      `--user-data-dir=${join(workDir, "profile")}`,
+      "--disable-background-networking",
+      "--no-first-run",
       "--hide-scrollbars",
       "--force-device-scale-factor=1",
       "--window-size=1280,640",

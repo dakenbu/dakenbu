@@ -14,7 +14,7 @@ export const OPEN_CHALLENGE_OGP: Record<ChallengeId, OgpMeta> = {
     description:
       "シュレーディンガー方程式から量子もつれまで60秒チャレンジ。ログイン不要・解説メモ付きで公開ランキングに参加できます。",
     path: "/open/quantum",
-    imagePath: "/og-quantum.png?v=1",
+    imagePath: "/og-quantum.png?v=2",
     imageAlt: "量子力学タイピング — シュレーディンガー方程式などを60秒で打つ公開タイピング（打鍵部）",
   },
   physics: {
@@ -22,7 +22,7 @@ export const OPEN_CHALLENGE_OGP: Record<ChallengeId, OgpMeta> = {
     description:
       "「あとは自明である」「摩擦は無視する」など講義・ゼミの物理あるあるを60秒で打鍵。ログイン不要で公開ランキングに参加できます。",
     path: "/open/often",
-    imagePath: "/og-often.png?v=1",
+    imagePath: "/og-often.png?v=2",
     imageAlt: "物理学者なら打てるタイピング — 「あとは自明である」など物理あるあるを60秒で打つ公開タイピング（打鍵部）",
   },
 };
