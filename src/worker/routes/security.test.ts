@@ -587,6 +587,31 @@ describe("Auth, visits, and webhook test rate limits", () => {
       .get("owner@example.com") as { google_sub: string | null };
     expect(row.google_sub).toBeNull();
 
+    // A reassigned email with a new Google sub must not inherit a Google-only account.
+    db.sqlite.prepare(`INSERT INTO users (id, email, name, google_sub, plan, created_at)
+      VALUES (?, ?, ?, ?, 'free', ?)`).run(
+      "google-owner", "reassigned@example.com", "Original", "google-sub-original", BASE_TIME,
+    );
+    const reassigned = await runCallback({
+      sub: "google-sub-new",
+      email: "reassigned@example.com",
+      email_verified: true,
+      name: "New owner",
+    });
+    expect(reassigned.headers.get("location")).toBe("/login?auth_error=email_exists");
+    expect(reassigned.headers.get("set-cookie") ?? "").not.toContain("dakenbu_session=");
+    const original = db.sqlite.prepare("SELECT google_sub FROM users WHERE id = ?")
+      .get("google-owner") as { google_sub: string };
+    expect(original.google_sub).toBe("google-sub-original");
+
+    const sameAccount = await runCallback({
+      sub: "google-sub-original",
+      email: "reassigned@example.com",
+      email_verified: true,
+      name: "Original",
+    });
+    expect(sameAccount.headers.get("location")).toBe("/dashboard");
+
     // 2. Unverified Google email must be rejected
     const unverified = await runCallback({
       sub: "google-sub-unverified",
@@ -596,6 +621,103 @@ describe("Auth, visits, and webhook test rate limits", () => {
     });
     expect(unverified.status).toBe(302);
     expect(unverified.headers.get("location")).toBe("/login?auth_error=unverified_email");
+  });
+});
+
+describe("OAuth webhook connection boundaries", () => {
+  async function beginConnection(provider: "slack" | "discord", roomId: string, userId = "user-1") {
+    const session = await signSessionToken(
+      { uid: userId, exp: BASE_TIME + 60_000 }, SESSION_SECRET,
+    );
+    const response = await apiFetch(`/api/integrations/${provider}/connect?roomId=${roomId}`, {
+      headers: { Cookie: `dakenbu_session=${session}` },
+    });
+    const location = response.headers.get("location") ?? "";
+    const state = new URL(location).searchParams.get("state");
+    const nonceCookie = response.headers.get("set-cookie")?.split(";")[0];
+    expect(response.status).toBe(302);
+    expect(state).toBeTruthy();
+    expect(nonceCookie).toMatch(/^dakenbu_integration_nonce=/);
+    return { session, state: state!, nonceCookie: nonceCookie! };
+  }
+
+  it.each(["slack", "discord"] as const)("rejects %s callback without the matching nonce or owner", async (provider) => {
+    const { roomId } = await seedRoomAndPack();
+    env = {
+      ...env,
+      SLACK_CLIENT_ID: "slack-id", SLACK_CLIENT_SECRET: "slack-secret",
+      DISCORD_CLIENT_ID: "discord-id", DISCORD_CLIENT_SECRET: "discord-secret",
+    };
+    const { session, state, nonceCookie } = await beginConnection(provider, roomId);
+    const tokenExchange = vi.fn(async () => new Response("unexpected"));
+    vi.stubGlobal("fetch", tokenExchange);
+
+    const withoutNonce = await apiFetch(
+      `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(state)}`,
+      { headers: { Cookie: `dakenbu_session=${session}` } },
+    );
+    expect(withoutNonce.headers.get("location")).toContain("integration_error=invalid_state");
+
+    db.sqlite.prepare(`INSERT INTO users (id, email, name, plan, created_at)
+      VALUES ('other-owner', 'other@example.com', 'Other', 'free', ?)`)
+      .run(BASE_TIME);
+    const otherSession = await signSessionToken(
+      { uid: "other-owner", exp: BASE_TIME + 60_000 }, SESSION_SECRET,
+    );
+    const wrongOwner = await apiFetch(
+      `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(state)}`,
+      { headers: { Cookie: `dakenbu_session=${otherSession}; ${nonceCookie}` } },
+    );
+    expect(wrongOwner.headers.get("location")).toBe("/login");
+    expect(tokenExchange).not.toHaveBeenCalled();
+    const saved = db.sqlite.prepare("SELECT id FROM room_webhooks WHERE room_id = ?").get(roomId);
+    expect(saved).toBeUndefined();
+  });
+
+  it.each([
+    ["slack", "https://hooks.slack.com/services/T123/B456/abcdefghijklmnop"],
+    ["discord", "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnop"],
+  ] as const)("encrypts a valid %s webhook and rejects an invalid provider URL", async (provider, webhookUrl) => {
+    const { roomId } = await seedRoomAndPack();
+    env = {
+      ...env,
+      SLACK_CLIENT_ID: "slack-id", SLACK_CLIENT_SECRET: "slack-secret",
+      DISCORD_CLIENT_ID: "discord-id", DISCORD_CLIENT_SECRET: "discord-secret",
+    };
+    const { session, state, nonceCookie } = await beginConnection(provider, roomId);
+    const callbackPath = `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(state)}`;
+    const tokenExchange = vi.fn(async (input: RequestInfo | URL) => {
+      const endpoint = String(input);
+      expect(endpoint).toContain(provider === "slack" ? "slack.com/api/oauth" : "discord.com/api/oauth2/token");
+      const body = provider === "slack"
+        ? { ok: true, incoming_webhook: { url: "https://attacker.example/webhook" } }
+        : { webhook: { url: "https://attacker.example/webhook" } };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    vi.stubGlobal("fetch", tokenExchange);
+    const rejected = await apiFetch(callbackPath, {
+      headers: { Cookie: `dakenbu_session=${session}; ${nonceCookie}` },
+    });
+    expect(rejected.headers.get("location")).toContain("integration_error=invalid_webhook_url");
+    expect(db.sqlite.prepare("SELECT id FROM room_webhooks WHERE room_id = ?").get(roomId)).toBeUndefined();
+
+    const next = await beginConnection(provider, roomId);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify(provider === "slack"
+        ? { ok: true, incoming_webhook: { url: webhookUrl, channel: "#lab" }, team: { name: "Lab" } }
+        : { webhook: { url: webhookUrl, name: "lab" } }),
+      { status: 200 },
+    )));
+    const connected = await apiFetch(
+      `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(next.state)}`,
+      { headers: { Cookie: `dakenbu_session=${next.session}; ${next.nonceCookie}` } },
+    );
+    expect(connected.headers.get("location")).toContain(`connected=${provider}`);
+    const row = db.sqlite.prepare("SELECT provider, encrypted_url FROM room_webhooks WHERE room_id = ?")
+      .get(roomId) as { provider: string; encrypted_url: string };
+    expect(row.provider).toBe(provider);
+    expect(row.encrypted_url).not.toContain(webhookUrl);
+    expect(await decryptSecret(row.encrypted_url, WEBHOOK_KEY)).toBe(webhookUrl);
   });
 });
 

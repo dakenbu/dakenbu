@@ -467,18 +467,9 @@ authRoutes.get("/google/callback", async (c) => {
     const emailMatch = await db.query.users.findFirst({
       where: eq(schema.users.email, email),
     });
-    if (emailMatch) {
-      // Prevent OAuth pre-hijacking: never auto-link a Google account onto an
-      // unverified password-registered account with the same email address.
-      if (emailMatch.passwordHash) {
-        return c.redirect("/login?auth_error=email_exists");
-      }
-      await db
-        .update(schema.users)
-        .set({ googleSub: profile.sub })
-        .where(eq(schema.users.id, emailMatch.id));
-      existing = emailMatch;
-    }
+    // An email address can be reassigned to a different Google account. Never
+    // use it to transfer an existing user's rooms or integrations to a new sub.
+    if (emailMatch) return c.redirect("/login?auth_error=email_exists");
   }
 
   let userId: string;
