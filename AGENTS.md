@@ -48,3 +48,13 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - **Production env guard**: `src/worker/lib/env.ts` must throw if `SESSION_SECRET` or `WEBHOOK_ENCRYPTION_KEY` is missing/`< 16` chars in production (dev fallback is strictly for `localhost` / `127.0.0.1`).
 - **SSRF guard**: Keep strict webhook URL allowlist (`hooks.slack.com/services/`, `discord.com/api/webhooks/`) in `src/worker/lib/webhook.ts`.
 - **Verification**: Run `npm run typecheck`, `npm test`, and `npm run build` before committing or deploying.
+
+## Production release order
+
+**Verify → commit → push → confirm remote revisions → deploy.** A commit or push alone does not authorize a production release.
+
+1. Check every repository included in the build separately, including the independent Git checkout at `src/worker/private/` when present. For dakenbu.com, require that checkout and its `worker.json`. Never stage private files in the public repository.
+2. Verify the changes, commit by feature with tests, and push each changed repository to its release branch (default `main`). Preserve unrelated work. Use a separate clean checkout if necessary.
+3. Before production D1 migrations or deployment, require empty `git status --porcelain --untracked-files=all` output in every release checkout. Compare each `git rev-parse HEAD` with the live SHA from `git ls-remote --exit-code origin refs/heads/main` (substitute the release branch if different). Stop on any error, mismatch or failed required CI check. Never deploy first and commit or push later.
+4. Rebuild from those exact revisions with production settings. Run verification and `npm run deploy:dry-run`. Check the target, pending migrations and changes against production. Skip deployment if nothing needs to change. Never reuse an unverified prebuilt bundle.
+5. Recheck revisions and clean status immediately before release. After deployment, verify production including the demo and report the Git SHAs and Cloudflare version ID.

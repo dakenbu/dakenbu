@@ -156,12 +156,20 @@ Bot として配布する場合は [Teams アプリの構築・配布手順](doc
 
 ### 本番へ反映する
 
-型チェック、テスト、ビルドが通ったら、対象の Cloudflare アカウント、D1、ドメインを確認してから実行します。
+**検証 → コミット → push → リモートとの一致確認 → デプロイ** の順で進めます。
+
+1. `npm run typecheck`、`npm test`、`npm run build` を実行します。変更とテストを機能ごとにコミットし、公開対象のブランチに push します。
+2. 本番の D1 更新やデプロイに進む前に、ビルドに含める各リポジトリで次のコマンドを実行します。最初の出力が空で、残りの2つのコミット ID が一致することを確認します。コマンドが失敗した場合や、未コミット・未 push の変更がある場合は中断します。公開対象が別のブランチなら `main` を読み替えてください。
 
 ```bash
-npm run db:migrate:remote
-npm run deploy
+git status --porcelain --untracked-files=all
+git rev-parse HEAD
+git ls-remote --exit-code origin refs/heads/main
 ```
+
+3. 必須の CI が通ったことを確認し、そのコミットから本番設定で再検証して `npm run deploy:dry-run` を実行します。対象の Cloudflare アカウント、D1、ドメイン、未適用のマイグレーション、本番との差分を確認します。本番に反映する変更がなければ、ここで終了します。
+4. 反映直前に手順2を再確認します。本体の DB 更新が必要な場合だけ `npm run db:migrate:remote` を実行し、Worker や配信ファイルの更新が必要なら `npm run deploy` を実行します。
+5. デプロイ後は本番のデモと変更した機能を確認し、各コミット ID と Cloudflare のバージョン ID を記録します。
 
 ## ライセンス
 
