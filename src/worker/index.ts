@@ -3,12 +3,15 @@ import { bodyLimit } from "hono/body-limit";
 import { challengeForPath, legacyChallengeRedirect } from "../shared/challenges";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
+import { ensurePresetPacksSeeded } from "./db/seed";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "./db/schema";
 import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./lib/ogp";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
-import { playRoutes } from "./routes/play";
+import { playRoutes, pruneRoomSessions } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
 import { pruneVisits, trafficRoutes } from "./routes/traffic";
 
@@ -150,19 +153,20 @@ for (const route of [
 
 export default {
   fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
-    ctx.waitUntil(runWeeklyDigestCron(env));
-    ctx.waitUntil(pruneVisits(env.DB).catch(() => console.error("visit_cleanup_failed")));
-    ctx.waitUntil(
-      prunePendingRegistrations(env.DB).catch(() =>
-        console.error("pending_registration_cleanup_failed"),
-      ),
-    );
-    ctx.waitUntil(
-      pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed")),
-    );
-    ctx.waitUntil(
-      pruneRateLimits(env.DB).catch(() => console.error("rate_limit_cleanup_failed")),
-    );
+  async scheduled(controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
+    if (controller.cron === "0 8 * * 5") {
+      ctx.waitUntil(runWeeklyDigestCron(env));
+      return;
+    }
+    ctx.waitUntil((async () => {
+      await ensurePresetPacksSeeded(drizzle(env.DB, { schema }))
+        .catch(() => console.error("preset_seed_failed"));
+      await pruneVisits(env.DB).catch(() => console.error("visit_cleanup_failed"));
+      await prunePendingRegistrations(env.DB)
+        .catch(() => console.error("pending_registration_cleanup_failed"));
+      await pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed"));
+      await pruneRoomSessions(env.DB).catch(() => console.error("room_session_cleanup_failed"));
+      await pruneRateLimits(env.DB).catch(() => console.error("rate_limit_cleanup_failed"));
+    })());
   },
 };

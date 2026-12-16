@@ -22,7 +22,6 @@ import type {
   WordPackSummary,
 } from "../../shared/types";
 import * as schema from "../db/schema";
-import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
 import { hashPassword, needsPasswordRehash, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
@@ -36,6 +35,12 @@ import {
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
+
+export async function pruneRoomSessions(db: D1Database, now = Date.now()): Promise<void> {
+  await db.prepare("DELETE FROM play_sessions WHERE expires_at < ?1")
+    .bind(now - 3_600_000)
+    .run();
+}
 
 const joinSchema = z.object({
   nickname: z.string().trim().min(1, "ニックネームを入力してください").max(24),
@@ -95,7 +100,6 @@ playRoutes.get("/demo/packs", (c) => {
 playRoutes.get("/r/:slug", async (c) => {
   const slug = c.req.param("slug");
   const db = drizzle(c.env.DB, { schema });
-  await ensurePresetPacksSeeded(db);
 
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
@@ -288,7 +292,6 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
   const slug = c.req.param("slug");
   const packId = c.req.param("packId");
   const db = drizzle(c.env.DB, { schema });
-  await ensurePresetPacksSeeded(db);
 
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
@@ -710,7 +713,6 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
   const slug = c.req.param("slug");
   const requestedPackId = c.req.query("packId");
   const db = drizzle(c.env.DB, { schema });
-  await ensurePresetPacksSeeded(db);
 
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);

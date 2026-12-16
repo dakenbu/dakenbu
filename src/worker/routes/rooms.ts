@@ -65,7 +65,6 @@ roomRoutes.get("/", async (c) => {
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
 
   const db = drizzle(c.env.DB, { schema });
-  await ensurePresetPacksSeeded(db);
 
   const ownedRooms = await db
     .select()
@@ -176,7 +175,6 @@ roomRoutes.get("/:roomId", async (c) => {
 
   const roomId = c.req.param("roomId");
   const db = drizzle(c.env.DB, { schema });
-  await ensurePresetPacksSeeded(db);
 
   const room = await db.query.rooms.findFirst({
     where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),

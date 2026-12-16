@@ -6,6 +6,7 @@ import worker from "../index";
 import { decryptSecret, encryptSecret, hashPassword, signSessionToken, verifyPassword } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
+import { pruneRoomSessions } from "./play";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 const origin = "https://dakenbu.example";
@@ -28,6 +29,7 @@ function createTestD1() {
     "0004_email_verification",
     "0005_open_rankings",
     "0006_rate_limits",
+    "0007_session_expiry_index",
     "0008_visit_page",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
@@ -658,6 +660,70 @@ describe("Stored password and public read regressions", () => {
       .get(roomId) as { hash: string };
     expect(roomHash.hash).toMatch(/^pbkdf2h\$100000\$/);
   });
+
+  it("does not write preset packs on anonymous room GETs, even for unknown slugs", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const before = db.sqlite.prepare("SELECT total_changes() AS changes").get() as { changes: number };
+    expect((await apiFetch("/api/r/unknown-slug")).status).toBe(404);
+    expect((await apiFetch(`/api/r/${slug}`)).status).toBe(200);
+    expect((await apiFetch(`/api/r/${slug}/packs/${packId}/words`)).status).toBe(200);
+    expect((await apiFetch(`/api/r/${slug}/ranking?packId=${packId}`)).status).toBe(200);
+    const after = db.sqlite.prepare("SELECT total_changes() AS changes").get() as { changes: number };
+    expect(after.changes).toBe(before.changes);
+  });
+
+  it("prunes expired room play sessions while retaining active sessions", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const join = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", body: JSON.stringify({ nickname: "部員" }),
+    });
+    const { anonymousToken } = await join.json() as { anonymousToken: string };
+    const start = await apiFetch(`/api/r/${slug}/sessions`, {
+      method: "POST", body: JSON.stringify({ anonymousToken, packId }),
+    });
+    expect(start.status).toBe(200);
+    db.sqlite.prepare(`INSERT INTO play_sessions
+      (id, room_id, member_id, pack_id, started_at, expires_at, consumed)
+      SELECT ?, room_id, member_id, pack_id, ?, ?, 0 FROM play_sessions LIMIT 1`)
+      .run("expired-session", BASE_TIME - 10_000_000, BASE_TIME - 4_000_000);
+    await pruneRoomSessions(db.d1, BASE_TIME);
+    const ids = db.sqlite.prepare("SELECT id FROM play_sessions ORDER BY id").all() as { id: string }[];
+    expect(ids).toHaveLength(1);
+    expect(ids[0].id).not.toBe("expired-session");
+  });
+
+  it("runs preset sync and both session cleanups from the daily Cron", async () => {
+    const { roomId, packId } = await seedRoomAndPack();
+    db.sqlite.prepare(`INSERT INTO room_members
+      (id, room_id, anonymous_token, nickname, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run("cron-member", roomId, "cron-member-token", "部員", BASE_TIME);
+    const roomSession = db.sqlite.prepare(`INSERT INTO play_sessions
+      (id, room_id, member_id, pack_id, started_at, expires_at, consumed)
+      VALUES (?, ?, 'cron-member', ?, ?, ?, 0)`);
+    roomSession.run("room-expired", roomId, packId, BASE_TIME - 5_000_000, BASE_TIME - 4_000_000);
+    roomSession.run("room-active", roomId, packId, BASE_TIME, BASE_TIME + 100_000);
+    const openSession = db.sqlite.prepare(`INSERT INTO open_play_sessions
+      (id, topic, started_at, expires_at, consumed) VALUES (?, 'quantum', ?, ?, 0)`);
+    openSession.run("open-expired", BASE_TIME - 5_000_000, BASE_TIME - 4_000_000);
+    openSession.run("open-active", BASE_TIME, BASE_TIME + 100_000);
+
+    const pending: Promise<unknown>[] = [];
+    const cronCtx = {
+      waitUntil: (promise: Promise<unknown>) => pending.push(promise),
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+    await worker.scheduled({ cron: "0 9 * * *" } as ScheduledController, env, cronCtx);
+    await Promise.all(pending);
+
+    const roomIds = db.sqlite.prepare("SELECT id FROM play_sessions ORDER BY id").all() as { id: string }[];
+    const openIds = db.sqlite.prepare("SELECT id FROM open_play_sessions ORDER BY id").all() as { id: string }[];
+    const presets = db.sqlite.prepare("SELECT COUNT(*) AS count FROM word_packs WHERE visibility = 'preset'")
+      .get() as { count: number };
+    expect(roomIds.map((row) => row.id)).toEqual(["room-active"]);
+    expect(openIds.map((row) => row.id)).toEqual(["open-active"]);
+    expect(presets.count).toBe(3);
+  });
+
 });
 
 describe("OAuth webhook connection boundaries", () => {

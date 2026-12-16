@@ -34,7 +34,7 @@
     }
   ],
   "triggers": {
-    "crons": ["0 8 * * 5"]
+    "crons": ["0 8 * * 5", "0 9 * * *"]
   },
   "vars": {
     "APP_URL": "https://dakenbu.com"
