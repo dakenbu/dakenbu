@@ -38,7 +38,7 @@
   background: #fcfbf7;
   border: 1px solid var(--line);
   border-top: 3px solid var(--pine);
-  border-radius: 9px;
+  border-radius: 0 0 9px 9px;
   padding: 16px 32px 36px;
   box-shadow: 0 3px 0 #e9e6dc;
 }

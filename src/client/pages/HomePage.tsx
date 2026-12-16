@@ -224,7 +224,7 @@ export function HomePage({ user }: HomePageProps) {
                   <Link
                     key={id}
                     to={path}
-                    className="group flex flex-col justify-between rounded-[7px] border border-[#D6D3C7] border-t-[3px] border-t-[#176448] bg-[#FCFBF7] p-5 shadow-[0_3px_0_#E9E6DC] transition hover:-translate-y-0.5 hover:border-[#176448] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#176448]"
+                    className="group flex flex-col justify-between rounded-b-[7px] border border-[#D6D3C7] border-t-[3px] border-t-[#176448] bg-[#FCFBF7] p-5 shadow-[0_3px_0_#E9E6DC] transition hover:-translate-y-0.5 hover:border-[#176448] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#176448]"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
