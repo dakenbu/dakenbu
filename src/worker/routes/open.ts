@@ -21,8 +21,7 @@ import type {
 } from "../../shared/types";
 import * as schema from "../db/schema";
 import type { AppBindings } from "../lib/env";
-import { priorRecords, rankedBests } from "../lib/leaderboard";
-import { checkRateLimit, getClientIp } from "../lib/rate-limit";
+import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
 
 const openRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -87,63 +86,98 @@ function toRankingEntries(rows: OpenScoreRow[]): RankingEntry[] {
   }));
 }
 
-function buildRankingSnapshot(
-  rows: OpenScoreRow[],
+async function buildRankingSnapshot(
+  db: D1Database,
   topic: ChallengeId,
   weekKey: string,
-): {
+): Promise<{
   ranking: OpenRankingResponse;
-  weeklySorted: OpenScoreRow[];
-  allTimeSorted: OpenScoreRow[];
-} {
-  const weeklySorted = rankedBests(rows, weekKey);
-  const allTimeSorted = rankedBests(rows);
-
-  let weeklyTotalKeys = 0;
-  let weeklyTotalPlays = 0;
-  for (const row of rows) {
-    if (row.weekKey === weekKey) {
-      weeklyTotalKeys += row.correctKeys;
-      weeklyTotalPlays += 1;
-    }
-  }
+}> {
+  const [weeklySorted, allTimeSorted, stats] = await Promise.all([
+    fetchTopicBestScores(db, topic, weekKey),
+    fetchTopicBestScores(db, topic),
+    db.prepare(`SELECT COUNT(DISTINCT player_id) AS allTimePlayers,
+        COUNT(DISTINCT CASE WHEN week_key = ?1 THEN player_id END) AS weeklyPlayers,
+        COALESCE(SUM(CASE WHEN week_key = ?1 THEN correct_keys ELSE 0 END), 0) AS weeklyKeys,
+        COALESCE(SUM(CASE WHEN week_key = ?1 THEN 1 ELSE 0 END), 0) AS weeklyPlays
+      FROM open_scores WHERE topic = ?2`)
+      .bind(weekKey, topic)
+      .first<{ allTimePlayers: number; weeklyPlayers: number; weeklyKeys: number; weeklyPlays: number }>(),
+  ]);
 
   return {
-    weeklySorted,
-    allTimeSorted,
     ranking: {
       topic,
       weekKey,
       weeklyRanking: toRankingEntries(weeklySorted),
       allTimeRanking: toRankingEntries(allTimeSorted),
-      weeklyTotalKeys,
-      weeklyTotalPlays,
-      weeklyTotalPlayers: weeklySorted.length,
-      allTimeTotalPlayers: allTimeSorted.length,
+      weeklyTotalKeys: stats?.weeklyKeys ?? 0,
+      weeklyTotalPlays: stats?.weeklyPlays ?? 0,
+      weeklyTotalPlayers: stats?.weeklyPlayers ?? 0,
+      allTimeTotalPlayers: stats?.allTimePlayers ?? 0,
     },
   };
 }
 
-async function fetchTopicScores(
-  db: ReturnType<typeof drizzle<typeof schema>>,
+async function fetchTopicBestScores(
+  db: D1Database,
   topic: ChallengeId,
+  weekKey?: string,
 ): Promise<OpenScoreRow[]> {
-  return db
-    .select({
-      id: schema.openScores.id,
-      memberId: schema.openScores.playerId,
-      nickname: schema.openPlayers.nickname,
-      score: schema.openScores.score,
-      keysPerSec: schema.openScores.keysPerSec,
-      accuracy: schema.openScores.accuracy,
-      correctKeys: schema.openScores.correctKeys,
-      completedWords: schema.openScores.completedWords,
-      weekKey: schema.openScores.weekKey,
-      createdAt: schema.openScores.createdAt,
-    })
-    .from(schema.openScores)
-    .innerJoin(schema.openPlayers, eq(schema.openScores.playerId, schema.openPlayers.id))
-    .where(eq(schema.openScores.topic, topic));
+  const weekFilter = weekKey ? "AND s.week_key = ?2" : "";
+  const result = await db.prepare(`WITH best AS (
+      SELECT s.id, s.player_id AS memberId, p.nickname, s.score,
+        s.keys_per_sec AS keysPerSec, s.accuracy, s.correct_keys AS correctKeys,
+        s.completed_words AS completedWords, s.week_key AS weekKey,
+        s.created_at AS createdAt,
+        ROW_NUMBER() OVER (
+          PARTITION BY s.player_id ORDER BY s.score DESC, s.created_at ASC, s.rowid ASC
+        ) AS bestPosition
+      FROM open_scores s JOIN open_players p ON p.id = s.player_id
+      WHERE s.topic = ?1 ${weekFilter}
+    )
+    SELECT id, memberId, nickname, score, keysPerSec, accuracy, correctKeys,
+      completedWords, weekKey, createdAt
+    FROM best WHERE bestPosition = 1
+    ORDER BY score DESC, createdAt ASC, memberId ASC LIMIT ${RANKING_LIMIT}`)
+    .bind(...(weekKey ? [topic, weekKey] : [topic]))
+    .all<OpenScoreRow>();
+  return result.results;
+}
+
+async function fetchTopicPlayerRank(
+  db: D1Database, topic: ChallengeId, playerId: string, weekKey?: string,
+): Promise<number> {
+  const weekFilter = weekKey ? "AND week_key = ?2" : "";
+  const playerParam = weekKey ? "?3" : "?2";
+  const row = await db.prepare(`WITH best AS (
+      SELECT player_id, score, created_at,
+        ROW_NUMBER() OVER (
+          PARTITION BY player_id ORDER BY score DESC, created_at ASC, rowid ASC
+        ) AS bestPosition
+      FROM open_scores WHERE topic = ?1 ${weekFilter}
+    ), ordered AS (
+      SELECT player_id,
+        ROW_NUMBER() OVER (ORDER BY score DESC, created_at ASC, player_id ASC) AS position
+      FROM best WHERE bestPosition = 1
+    ) SELECT position FROM ordered WHERE player_id = ${playerParam}`)
+    .bind(...(weekKey ? [topic, weekKey, playerId] : [topic, playerId]))
+    .first<{ position: number }>();
+  return row?.position ?? 0;
+}
+
+async function fetchPreviousOpenRecords(
+  db: D1Database, topic: ChallengeId, playerId: string, weekKey: string, scoreId: string,
+): Promise<{ previousPersonalBest: number | null; previousLeader: { memberId: string; score: number } | null }> {
+  const [personal, leader] = await Promise.all([
+    db.prepare("SELECT MAX(score) AS score FROM open_scores WHERE topic = ?1 AND player_id = ?2 AND id <> ?3")
+      .bind(topic, playerId, scoreId).first<{ score: number | null }>(),
+    db.prepare(`SELECT player_id AS memberId, score FROM open_scores
+      WHERE topic = ?1 AND week_key = ?2 AND id <> ?3
+      ORDER BY score DESC, created_at ASC, player_id ASC LIMIT 1`)
+      .bind(topic, weekKey, scoreId).first<{ memberId: string; score: number }>(),
+  ]);
+  return { previousPersonalBest: personal?.score ?? null, previousLeader: leader };
 }
 
 const OPEN_TABLES_DDL = [
@@ -206,7 +240,7 @@ openRoutes.post("/:topic/sessions", async (c) => {
     return c.json({ error: "お題が見つかりません" }, 404);
   }
 
-  const ipRl = checkRateLimit({
+  const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `open-sessions-ip:${getClientIp(c)}`,
     limit: 30,
     windowMs: 60_000,
@@ -239,7 +273,7 @@ openRoutes.post("/:topic/scores", async (c) => {
     return c.json({ error: "お題が見つかりません" }, 404);
   }
 
-  const ipRl = checkRateLimit({
+  const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `open-scores-ip:${getClientIp(c)}`,
     limit: 20,
     windowMs: 60_000,
@@ -345,7 +379,7 @@ openRoutes.post("/:topic/scores", async (c) => {
     : undefined;
 
   if (existingPlayer) {
-    const playerRl = checkRateLimit({
+    const playerRl = await checkSharedRateLimit(c.env.DB, {
       key: `open-scores-player:${existingPlayer.id}`,
       limit: 10,
       windowMs: 60_000,
@@ -405,12 +439,13 @@ openRoutes.post("/:topic/scores", async (c) => {
     createdAt: now,
   });
 
-  const rows = await fetchTopicScores(db, topic);
-  const { ranking, weeklySorted, allTimeSorted } = buildRankingSnapshot(rows, topic, weekKey);
-  const weeklyRank = weeklySorted.findIndex((r) => r.memberId === playerId) + 1;
-  const allTimeRank = allTimeSorted.findIndex((r) => r.memberId === playerId) + 1;
-
-  const { previousLeader, previousPersonalBest } = priorRecords(rows, scoreId, playerId, weekKey);
+  const { ranking } = await buildRankingSnapshot(c.env.DB, topic, weekKey);
+  const [weeklyRank, allTimeRank, { previousLeader, previousPersonalBest }] =
+    await Promise.all([
+      fetchTopicPlayerRank(c.env.DB, topic, playerId, weekKey),
+      fetchTopicPlayerRank(c.env.DB, topic, playerId),
+      fetchPreviousOpenRecords(c.env.DB, topic, playerId, weekKey, scoreId),
+    ]);
   const isPersonalBest = previousPersonalBest === null || metrics.score > previousPersonalBest;
   const personalBestDiff =
     previousPersonalBest !== null && metrics.score > previousPersonalBest
@@ -456,9 +491,7 @@ openRoutes.get("/:topic/ranking", async (c) => {
 
   c.header("Cache-Control", "no-store");
   await ensureOpenTables(c.env.DB);
-  const db = drizzle(c.env.DB, { schema });
-  const rows = await fetchTopicScores(db, topic);
-  const { ranking } = buildRankingSnapshot(rows, topic, getJstWeekKey(new Date(Date.now())));
+  const { ranking } = await buildRankingSnapshot(c.env.DB, topic, getJstWeekKey(new Date(Date.now())));
   return c.json(ranking);
 });
 

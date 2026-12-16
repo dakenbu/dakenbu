@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
+import { getJstWeekKey } from "../../shared/scoring";
 import { JapaneseTypingEngine, estimateKeystrokeBounds } from "../../shared/typing-engine";
 import type { OpenRankingResponse, OpenScoreSubmitResponse } from "../../shared/types";
 import worker from "../index";
@@ -22,6 +23,8 @@ function createTestD1() {
     "0003_home_visits",
     "0004_email_verification",
     "0005_open_rankings",
+    "0006_rate_limits",
+    "0007_session_expiry_index",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
@@ -123,6 +126,85 @@ describe("Open challenge public rankings (/api/open/*)", () => {
 
     const r2 = await apiFetch("/api/open/unknown/sessions", { method: "POST", body: "{}" });
     expect(r2.status).toBe(404);
+  });
+
+  it("enforces session limits across isolate restarts", async () => {
+    for (let i = 0; i < 30; i++) {
+      const res = await apiFetch("/api/open/quantum/sessions", {
+        method: "POST", body: "{}",
+      });
+      expect(res.status).toBe(200);
+    }
+    clearRateLimits();
+    const blocked = await apiFetch("/api/open/quantum/sessions", {
+      method: "POST", body: "{}",
+    });
+    expect(blocked.status).toBe(429);
+    const count = db.sqlite.prepare("SELECT COUNT(*) AS count FROM open_play_sessions")
+      .get() as { count: number };
+    expect(count.count).toBe(30);
+  });
+
+  it("returns the top 50 and accurate counts after many repeat plays", async () => {
+    const weekKey = getJstWeekKey(new Date(BASE_TIME));
+    const player = db.sqlite.prepare(`INSERT INTO open_players
+      (id, player_token, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
+    const score = db.sqlite.prepare(`INSERT INTO open_scores
+      (id, topic, player_id, score, keys_per_sec, accuracy, correct_keys,
+       miss_keys, completed_words, week_key, created_at)
+      VALUES (?, 'quantum', ?, ?, 1, 1, 10, 0, 1, ?, ?)`);
+    for (let i = 0; i < 55; i++) {
+      const id = `player-${i}`;
+      player.run(id, `token-${i}`, `選手${i}`, BASE_TIME, BASE_TIME);
+      score.run(`score-${i}-a`, id, i + 1, weekKey, BASE_TIME);
+      score.run(`score-${i}-b`, id, i, weekKey, BASE_TIME + 1);
+    }
+    const res = await apiFetch("/api/open/quantum/ranking");
+    expect(res.status).toBe(200);
+    const ranking = await res.json() as OpenRankingResponse;
+    expect(ranking.weeklyRanking).toHaveLength(50);
+    expect(ranking.allTimeRanking).toHaveLength(50);
+    expect(ranking.weeklyRanking[0].score).toBe(55);
+    expect(ranking.weeklyTotalPlayers).toBe(55);
+    expect(ranking.allTimeTotalPlayers).toBe(55);
+    expect(ranking.weeklyTotalPlays).toBe(110);
+    expect(ranking.weeklyTotalKeys).toBe(1100);
+  });
+
+  it("returns the actual rank for a new player below the displayed top 50", async () => {
+    const weekKey = getJstWeekKey(new Date(BASE_TIME));
+    const insertPlayer = db.sqlite.prepare(`INSERT INTO open_players
+      (id, player_token, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
+    const insertScore = db.sqlite.prepare(`INSERT INTO open_scores
+      (id, topic, player_id, score, keys_per_sec, accuracy, correct_keys,
+       miss_keys, completed_words, week_key, created_at)
+      VALUES (?, 'quantum', ?, ?, 1, 1, 10, 0, 1, ?, ?)`);
+    for (let i = 0; i < 55; i++) {
+      const id = `ahead-${i}`;
+      insertPlayer.run(id, `token-ahead-${i}`, `先行者${i}`, BASE_TIME, BASE_TIME);
+      insertScore.run(`score-ahead-${i}`, id, 1000 + i, weekKey, BASE_TIME);
+    }
+
+    const session = await apiFetch("/api/open/quantum/sessions", { method: "POST", body: "{}" });
+    expect(session.status).toBe(200);
+    const { sessionId } = await session.json() as { sessionId: string };
+    currentNow += 60_500;
+    const run = buildValidWordLogs("quantum", 5);
+    const submission = await apiFetch("/api/open/quantum/scores", {
+      method: "POST",
+      body: JSON.stringify({
+        nickname: "表示外の選手", sessionId, durationMs: 60_000,
+        correctKeys: run.totalCorrect, missKeys: 0,
+        completedWords: run.completedWords, wordLogs: run.wordLogs,
+      }),
+    });
+    expect(submission.status).toBe(200);
+    const result = await submission.json() as OpenScoreSubmitResponse;
+    expect(result.result.weeklyRank).toBe(56);
+    expect(result.result.allTimeRank).toBe(56);
+    expect(result.ranking.weeklyRanking).toHaveLength(50);
+    expect(result.ranking.weeklyTotalPlayers).toBe(56);
+    expect(result.ranking.weeklyRanking.some((entry) => entry.nickname === "表示外の選手")).toBe(false);
   });
 
   it("supports login-free score submission, personal best updates, weekly/all-time ranking, and no token leakage", async () => {
