@@ -44,7 +44,7 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 
 ## Security & Operations Rules
 - **Secrets**: `.dev.vars` is gitignored. Never commit, log, or print secret values.
-- **Production encryption key**: Never overwrite or rotate `WEBHOOK_ENCRYPTION_KEY` in Cloudflare Secrets unless migrating existing `room_webhooks.encrypted_url` records — rotating it breaks decryption of stored Slack/Discord webhook URLs. When adding new OAuth secrets, upload only the new keys.
+- **Production encryption key**: Never overwrite or rotate `WEBHOOK_ENCRYPTION_KEY` in Cloudflare Secrets. It encrypts stored webhook URLs and is also the server-side pepper for new password and room passcode hashes. Rotation requires webhook migration and password/passcode resets. When adding new OAuth secrets, upload only the new keys.
 - **Production env guard**: `src/worker/lib/env.ts` must throw if `SESSION_SECRET` or `WEBHOOK_ENCRYPTION_KEY` is missing/`< 16` chars in production (dev fallback is strictly for `localhost` / `127.0.0.1`).
 - **SSRF guard**: Keep strict webhook URL allowlist (`hooks.slack.com/services/`, `discord.com/api/webhooks/`) in `src/worker/lib/webhook.ts`.
 - **Verification**: Run `npm run typecheck`, `npm test`, and `npm run build` before committing or deploying.

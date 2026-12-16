@@ -24,7 +24,7 @@ import type {
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
-import { verifyPassword } from "../lib/crypto";
+import { hashPassword, needsPasswordRehash, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import {
@@ -227,10 +227,15 @@ playRoutes.post("/r/:slug/join", async (c) => {
         429,
       );
     }
-    const ok = await verifyPassword(parsed.data.passcode, room.passcodeHash);
+    const ok = await verifyPassword(parsed.data.passcode, room.passcodeHash, getWebhookEncryptionKey(c.env));
     if (!ok) {
       await recordSharedRateLimitHit(c.env.DB, { key: rlKey, windowMs: rlWindowMs });
       return c.json({ error: "合言葉が正しくありません" }, 403);
+    }
+    if (needsPasswordRehash(room.passcodeHash)) {
+      await db.update(schema.rooms)
+        .set({ passcodeHash: await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env)) })
+        .where(and(eq(schema.rooms.id, room.id), eq(schema.rooms.passcodeHash, room.passcodeHash)));
     }
   }
 

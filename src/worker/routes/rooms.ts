@@ -136,7 +136,9 @@ roomRoutes.post("/", async (c) => {
 
   const id = crypto.randomUUID();
   const slug = generateRandomSlug(10);
-  const passcodeHash = parsed.data.passcode ? await hashPassword(parsed.data.passcode) : null;
+  const passcodeHash = parsed.data.passcode
+    ? await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env))
+    : null;
   const now = Date.now();
 
   await db.insert(schema.rooms).values({
@@ -280,7 +282,7 @@ roomRoutes.patch("/:roomId", async (c) => {
   if (parsed.data.passcode !== undefined) {
     updates.passcodeHash =
       parsed.data.passcode && parsed.data.passcode.length > 0
-        ? await hashPassword(parsed.data.passcode)
+        ? await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env))
         : null;
   }
 

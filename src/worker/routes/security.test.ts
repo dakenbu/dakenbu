@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import { pbkdf2Sync } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
-import { decryptSecret, encryptSecret, hashPassword, signSessionToken } from "../lib/crypto";
+import { decryptSecret, encryptSecret, hashPassword, signSessionToken, verifyPassword } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
 
@@ -11,6 +12,11 @@ const origin = "https://dakenbu.example";
 const SESSION_SECRET = "test-session-secret-0123456789abcdef";
 const WEBHOOK_KEY = "test-webhook-encryption-key-0123456789";
 const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
+
+function legacyPasswordHash(password: string): string {
+  const salt = Buffer.alloc(16, 7);
+  return `pbkdf2$${salt.toString("base64url")}$${pbkdf2Sync(password, salt, 100_000, 32, "sha256").toString("base64url")}`;
+}
 
 function createTestD1() {
   const sqlite = new DatabaseSync(":memory:");
@@ -109,11 +115,11 @@ async function seedRoomAndPack(options: { passcode?: string } = {}) {
   const roomId = "room-1";
   const slug = "testroom01";
   const packId = "pack-1";
-  const passcodeHash = options.passcode ? await hashPassword(options.passcode) : null;
+  const passcodeHash = options.passcode ? await hashPassword(options.passcode, WEBHOOK_KEY) : null;
 
   db.sqlite
     .prepare("INSERT INTO users (id, email, name, password_hash, plan, created_at) VALUES (?, ?, ?, ?, 'free', ?)")
-    .run(userId, "owner@example.com", "Owner", await hashPassword("correct-password-123"), BASE_TIME);
+    .run(userId, "owner@example.com", "Owner", await hashPassword("correct-password-123", WEBHOOK_KEY), BASE_TIME);
   db.sqlite
     .prepare(
       "INSERT INTO rooms (id, owner_id, slug, name, passcode_hash, notify_config_json, created_at) VALUES (?, ?, ?, ?, ?, '{}', ?)",
@@ -621,6 +627,36 @@ describe("Auth, visits, and webhook test rate limits", () => {
     });
     expect(unverified.status).toBe(302);
     expect(unverified.headers.get("location")).toBe("/login?auth_error=unverified_email");
+  });
+});
+
+describe("Stored password and public read regressions", () => {
+  it("upgrades legacy admin passwords and room passcodes after successful verification", async () => {
+    const { slug, roomId } = await seedRoomAndPack({ passcode: "room-secret" });
+    db.sqlite.prepare("UPDATE users SET password_hash = ? WHERE email = ?")
+      .run(legacyPasswordHash("correct-password-123"), "owner@example.com");
+    db.sqlite.prepare("UPDATE rooms SET passcode_hash = ? WHERE id = ?")
+      .run(legacyPasswordHash("room-secret"), roomId);
+
+    const login = await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "owner@example.com", password: "correct-password-123" }),
+    });
+    expect(login.status).toBe(200);
+    const userHash = db.sqlite.prepare("SELECT password_hash AS hash FROM users WHERE email = ?")
+      .get("owner@example.com") as { hash: string };
+    expect(userHash.hash).toMatch(/^pbkdf2h\$100000\$/);
+    expect(await verifyPassword("correct-password-123", userHash.hash, WEBHOOK_KEY)).toBe(true);
+    expect(await verifyPassword("correct-password-123", userHash.hash, "different-stable-secret")).toBe(false);
+
+    const join = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST",
+      body: JSON.stringify({ nickname: "部員", passcode: "room-secret" }),
+    });
+    expect(join.status).toBe(201);
+    const roomHash = db.sqlite.prepare("SELECT passcode_hash AS hash FROM rooms WHERE id = ?")
+      .get(roomId) as { hash: string };
+    expect(roomHash.hash).toMatch(/^pbkdf2h\$100000\$/);
   });
 });
 

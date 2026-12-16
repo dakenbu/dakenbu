@@ -14,11 +14,12 @@ import {
   generateOpaqueToken,
   generateRandomSlug,
   hashPassword,
+  needsPasswordRehash,
   sha256Base64Url,
   verifyPassword,
 } from "../lib/crypto";
 import { sendVerificationEmail } from "../lib/email";
-import { type AppBindings, getAppUrl } from "../lib/env";
+import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
 import {
   checkSharedRateLimit,
   getClientIp,
@@ -103,7 +104,7 @@ authRoutes.post("/register", async (c) => {
     );
   }
 
-  const passwordHash = await hashPassword(parsed.data.password);
+  const passwordHash = await hashPassword(parsed.data.password, getWebhookEncryptionKey(c.env));
   const rawToken = generateOpaqueToken(32);
   const tokenHash = await sha256Base64Url(rawToken);
   const now = Date.now();
@@ -208,7 +209,7 @@ authRoutes.post("/verify-email", async (c) => {
 
   // Verify the registrant knows the password set during registration before consuming the token.
   // This prevents registration password-swap attacks if someone else sent a newer confirmation email.
-  const passwordOk = await verifyPassword(parsed.data.password, pending.passwordHash);
+  const passwordOk = await verifyPassword(parsed.data.password, pending.passwordHash, getWebhookEncryptionKey(c.env));
   if (!passwordOk) {
     await recordSharedRateLimitHit(c.env.DB, {
       key: tokenRlKey,
@@ -312,9 +313,15 @@ authRoutes.post("/login", async (c) => {
     return c.json({ error: "メールアドレスまたはパスワードが正しくありません" }, 401);
   }
 
-  const ok = await verifyPassword(parsed.data.password, user.passwordHash);
+  const ok = await verifyPassword(parsed.data.password, user.passwordHash, getWebhookEncryptionKey(c.env));
   if (!ok) {
     return c.json({ error: "メールアドレスまたはパスワードが正しくありません" }, 401);
+  }
+
+  if (needsPasswordRehash(user.passwordHash)) {
+    await db.update(schema.users)
+      .set({ passwordHash: await hashPassword(parsed.data.password, getWebhookEncryptionKey(c.env)) })
+      .where(and(eq(schema.users.id, user.id), eq(schema.users.passwordHash, user.passwordHash)));
   }
 
   await createAdminSessionCookie(c, user.id);
@@ -354,7 +361,7 @@ authRoutes.delete("/account", async (c) => {
     if (!body.password) {
       return c.json({ error: "確認のためパスワードを入力してください" }, 400);
     }
-    const ok = await verifyPassword(body.password, row.passwordHash);
+    const ok = await verifyPassword(body.password, row.passwordHash, getWebhookEncryptionKey(c.env));
     if (!ok) {
       return c.json({ error: "パスワードが正しくありません" }, 401);
     }

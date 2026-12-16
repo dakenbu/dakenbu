@@ -88,42 +88,70 @@ export async function decryptSecret(encoded: string, secret: string): Promise<st
   return textDecoder.decode(plaintext);
 }
 
-/**
- * PBKDF2-SHA256 password / passcode hashing.
- */
-export async function hashPassword(password: string): Promise<string> {
+// Cloudflare Workers rejects a single PBKDF2 call above 100,000 iterations.
+// A stable secret pepper protects hashes if D1 alone is exposed.
+const PASSWORD_HASH_ITERATIONS = 100_000;
+const LEGACY_PASSWORD_HASH_ITERATIONS = 100_000;
+
+async function pepperPassword(password: string, secret: string): Promise<ArrayBuffer> {
+  const key = await crypto.subtle.importKey(
+    "raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  return crypto.subtle.sign("HMAC", key, textEncoder.encode(`dakenbu-password-v1\0${password}`));
+}
+
+/** PBKDF2-SHA256 with a server-side HMAC pepper stored outside D1. */
+export async function hashPassword(password: string, pepper: string): Promise<string> {
   const salt = new Uint8Array(16);
   crypto.getRandomValues(salt);
+  const peppered = await pepperPassword(password, pepper);
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
-    textEncoder.encode(password),
+    peppered,
     "PBKDF2",
     false,
     ["deriveBits"],
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: PASSWORD_HASH_ITERATIONS, hash: "SHA-256" },
     keyMaterial,
     256,
   );
-  return `pbkdf2$${bytesToBase64Url(salt)}$${bytesToBase64Url(new Uint8Array(bits))}`;
+  return `pbkdf2h$${PASSWORD_HASH_ITERATIONS}$${bytesToBase64Url(salt)}$${bytesToBase64Url(new Uint8Array(bits))}`;
 }
 
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export function needsPasswordRehash(stored: string): boolean {
   const parts = stored.split("$");
-  if (parts.length !== 3 || parts[0] !== "pbkdf2") return false;
-  const salt = base64UrlToBytes(parts[1]);
-  const expectedHash = base64UrlToBytes(parts[2]);
+  return parts[0] === "pbkdf2" && parts.length === 3;
+}
 
+export async function verifyPassword(password: string, stored: string, pepper: string): Promise<boolean> {
+  const parts = stored.split("$");
+  const isLegacy = parts[0] === "pbkdf2" && parts.length === 3;
+  const isPeppered = parts[0] === "pbkdf2h" && parts.length === 4;
+  if (!isLegacy && !isPeppered) return false;
+  const iterations = isLegacy ? LEGACY_PASSWORD_HASH_ITERATIONS : Number(parts[1]);
+  if (!Number.isSafeInteger(iterations) || iterations !== PASSWORD_HASH_ITERATIONS) return false;
+  let salt: Uint8Array;
+  let expectedHash: Uint8Array;
+  try {
+    salt = base64UrlToBytes(parts[parts.length - 2]);
+    expectedHash = base64UrlToBytes(parts[parts.length - 1]);
+  } catch {
+    return false;
+  }
+  if (salt.length !== 16 || expectedHash.length !== 32) return false;
+
+  const passwordBytes = isLegacy ? textEncoder.encode(password) : await pepperPassword(password, pepper);
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
-    textEncoder.encode(password),
+    passwordBytes,
     "PBKDF2",
     false,
     ["deriveBits"],
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
     keyMaterial,
     256,
   );
