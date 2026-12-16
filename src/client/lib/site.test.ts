@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Footer } from "../components/Footer";
+import { RegistrationNotice } from "../pages/ChallengePage";
+import { PrivacyPage } from "../pages/PrivacyPage";
 import { siteOrigin } from "./site";
 
 afterEach(() => {
@@ -10,6 +12,41 @@ afterEach(() => {
 });
 
 describe("public links", () => {
+  it("discloses named X notices before registration and provides a board-only choice", () => {
+    const notice = (nickname: string, boardOnly = false, disabled = false) => renderToStaticMarkup(createElement(RegistrationNotice,
+      { nickname, boardOnly, disabled, onBoardOnlyChange: () => {} }));
+    vi.stubEnv("VITE_X_ACCOUNT", "dakenbu");
+    const registration = notice("量子猫");
+    const privacy = renderToStaticMarkup(createElement(PrivacyPage));
+    for (const page of [registration, privacy]) {
+      expect(page).toContain("上位20件");
+      expect(page).toContain("公式X（@dakenbu）");
+      expect(page).toContain("ニックネームと得点");
+      expect(page).toContain("このページの番付だけに掲載する");
+      expect(page).not.toContain("ニックネーム、得点、個人の順位は載せません");
+    }
+    expect(registration).toContain('type="checkbox"');
+    expect(registration).toContain('name="boardOnly"');
+    expect(registration).not.toContain("checked");
+    expect(notice("量子猫", true)).toContain('checked=""');
+    expect(notice("量子猫", true, true)).toContain('disabled=""');
+    expect(notice("@name")).toContain("番付だけに掲載します");
+    vi.stubEnv("VITE_X_ACCOUNT", "");
+    expect(notice("量子猫")).not.toMatch(/公式X|checkbox/);
+    expect(renderToStaticMarkup(createElement(PrivacyPage))).not.toContain("公式X");
+  });
+
+  it("explains plain reposts and opt-outs only when the official X profile is configured", () => {
+    vi.stubEnv("VITE_X_ACCOUNT", "Lab_42");
+    const html = renderToStaticMarkup(createElement(PrivacyPage));
+    expect(html).toContain("コメントを付けずに自動でリポスト");
+    expect(html).toContain("リポスト不要");
+    expect(html).toContain('href="https://x.com/Lab_42"');
+    expect(html).not.toContain("リポストで紹介");
+    vi.stubEnv("VITE_X_ACCOUNT", "");
+    expect(renderToStaticMarkup(createElement(PrivacyPage))).not.toContain("リポスト");
+  });
+
   it.each([undefined, "", "   ", "@", "https://x.com/lab", "lab/team", "abcdefghijklmnop"])(
     "omits the entire official X link for %s", value => {
       vi.stubEnv("VITE_X_ACCOUNT", value);

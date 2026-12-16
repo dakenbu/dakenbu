@@ -184,6 +184,7 @@ export const api = {
     payload: Omit<ScoreSubmissionPayload, "missKeyCounts"> & {
       nickname: string;
       playerToken?: string;
+      shareOnX: boolean;
     },
   ) =>
     request<OpenScoreSubmitResponse>(`/api/open/${topic}/scores`, {

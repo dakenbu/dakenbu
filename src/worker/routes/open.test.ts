@@ -172,6 +172,8 @@ describe("Open challenge public rankings (/api/open/*)", () => {
   });
 
   it("returns the actual rank for a new player below the displayed top 50", async () => {
+    const notify = vi.fn(async () => {});
+    env.onOpenRankingUpdate = notify;
     const weekKey = getJstWeekKey(new Date(BASE_TIME));
     const insertPlayer = db.sqlite.prepare(`INSERT INTO open_players
       (id, player_token, nickname, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`);
@@ -193,7 +195,7 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     const submission = await apiFetch("/api/open/quantum/scores", {
       method: "POST",
       body: JSON.stringify({
-        nickname: "表示外の選手", sessionId, durationMs: 60_000,
+        nickname: "表示外の選手", shareOnX: true, sessionId, durationMs: 60_000,
         correctKeys: run.totalCorrect, missKeys: 0,
         completedWords: run.completedWords, wordLogs: run.wordLogs,
       }),
@@ -205,6 +207,127 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     expect(result.ranking.weeklyRanking).toHaveLength(50);
     expect(result.ranking.weeklyTotalPlayers).toBe(56);
     expect(result.ranking.weeklyRanking.some((entry) => entry.nickname === "表示外の選手")).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("notifies once for the displayed record, never for ties, worse scores, reads or replays", async () => {
+    const notify = vi.fn(async () => {});
+    env.onOpenRankingUpdate = notify;
+    let playerToken: string | undefined;
+    async function submit(count: number, shareOnX = true) {
+      const session = await apiFetch("/api/open/physics/sessions", { method: "POST", body: "{}" });
+      const { sessionId } = await session.json() as { sessionId: string };
+      currentNow += 60_500;
+      const run = buildValidWordLogs("physics", count);
+      const body = JSON.stringify({
+        playerToken, sessionId, nickname: "テスト", shareOnX, durationMs: 60000, wordLogs: run.wordLogs,
+        correctKeys: run.totalCorrect, missKeys: 0, completedWords: count,
+      });
+      const response = await apiFetch("/api/open/physics/scores", { method: "POST", body });
+      expect(response.status).toBe(200);
+      playerToken = (await response.json() as OpenScoreSubmitResponse).playerToken;
+      return body;
+    }
+    const body = await submit(10);
+    expect(notify).toHaveBeenCalledExactlyOnceWith({
+      topic: "physics", updatedAt: currentNow, weekly: true, allTime: true, nickname: "テスト", scoreId: expect.any(String),
+    });
+    expect((await apiFetch("/api/open/physics/scores", { method: "POST", body })).status).toBe(400);
+    await apiFetch("/api/open/physics/ranking");
+    await submit(10);
+    await submit(3);
+    // A personal best on the same player token must honor the new board-only selection.
+    await submit(11, false);
+    expect(notify).toHaveBeenCalledTimes(1);
+    await submit(12);
+    expect(notify).toHaveBeenCalledTimes(2);
+    currentNow += 7 * 86_400_000;
+    await submit(4);
+    expect(notify).toHaveBeenLastCalledWith({
+      topic: "physics", updatedAt: currentNow, weekly: true, allTime: false, nickname: "テスト", scoreId: expect.any(String),
+    });
+    expect(notify).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [19, 0, true, true],
+    [19, 1, true, false],
+    [20, 0, false, false],
+  ] as const)("uses the top 20 separately from the visible 50 (%i this week, %i earlier)", async (recent, earlier, weekly, allTime) => {
+    const notify = vi.fn(async () => {});
+    env.onOpenRankingUpdate = notify;
+    const player = db.sqlite.prepare("INSERT INTO open_players VALUES (?,?,?,0,0)");
+    const score = db.sqlite.prepare(`INSERT INTO open_scores
+      (id,topic,player_id,score,keys_per_sec,accuracy,correct_keys,miss_keys,completed_words,week_key,created_at)
+      VALUES (?,'quantum',?,4000,7,100,400,0,20,?,?)`);
+    for (let index = 0; index < recent + earlier; index++) {
+      const id = "ahead-" + index;
+      const time = BASE_TIME - (index < recent ? 0 : 7 * 86_400_000);
+      player.run(id, "token-" + id, id);
+      score.run("score-" + id, id, getJstWeekKey(new Date(time)), time);
+    }
+    const s = await apiFetch("/api/open/quantum/sessions", { method: "POST", body: "{}" });
+    const { sessionId } = await s.json() as { sessionId: string };
+    currentNow += 60_500;
+    const run = buildValidWordLogs("quantum", 5);
+    const response = await apiFetch("/api/open/quantum/scores", { method: "POST",
+      body: JSON.stringify({
+        sessionId, nickname: "テスト", shareOnX: true, durationMs: 60000, wordLogs: run.wordLogs,
+        correctKeys: run.totalCorrect, missKeys: 0, completedWords: 5,
+      }),
+    });
+    expect(response.status).toBe(200);
+    const { ranking, result } = await response.json() as OpenScoreSubmitResponse;
+    expect(ranking.weeklyRanking.at(-1)?.rank).toBe(recent + 1);
+    expect(ranking.allTimeRanking.at(-1)?.rank).toBe(recent + earlier + 1);
+    if (weekly || allTime) {
+      expect(notify).toHaveBeenCalledExactlyOnceWith({
+        topic: "quantum", updatedAt: currentNow, weekly, allTime, nickname: "テスト", scoreId: result.id,
+      });
+    } else {
+      expect(notify).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ["旧画面", undefined], ["番付のみ", false], ["@handle", true], ["＃追加タグ", true],
+    ["長い名前.example", true], ["不可視\u202E文字", true], ["123-4567-8901", true],
+  ] as const)("keeps a valid score local when X publication is unavailable for %s", async (nickname, shareOnX) => {
+    const notify = vi.fn(async () => {});
+    env.onOpenRankingUpdate = notify;
+    const res = await apiFetch("/api/open/quantum/sessions", { method: "POST", body: "{}" });
+    const { sessionId } = await res.json() as { sessionId: string };
+    currentNow += 60_500;
+    const run = buildValidWordLogs("quantum", 3);
+    const response = await apiFetch("/api/open/quantum/scores", { method: "POST",
+      body: JSON.stringify({ sessionId, nickname, shareOnX, durationMs: 60000, wordLogs: run.wordLogs,
+        correctKeys: run.totalCorrect, missKeys: 0, completedWords: 3 }),
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json() as OpenScoreSubmitResponse).ranking.weeklyRanking[0].nickname).toBe(nickname);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("saves and returns the public score even when the background hook fails", async () => {
+    const pending: Promise<unknown>[] = [];
+    execCtx.waitUntil = promise => { pending.push(promise); };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    env.onOpenRankingUpdate = () => { throw new Error("notification detail"); };
+    const s = await apiFetch("/api/open/quantum/sessions", { method: "POST", body: "{}" });
+    const { sessionId } = await s.json() as { sessionId: string };
+    currentNow += 60_500;
+    const run = buildValidWordLogs("quantum", 4);
+    const response = await apiFetch("/api/open/quantum/scores", { method: "POST",
+      body: JSON.stringify({
+        sessionId, nickname: "テスト", shareOnX: true, durationMs: 60000, wordLogs: run.wordLogs,
+        correctKeys: run.totalCorrect, missKeys: 0, completedWords: 4,
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(pending).toHaveLength(1);
+    await Promise.all(pending);
+    expect(log).toHaveBeenCalledExactlyOnceWith("open_ranking_notification_failed");
+    expect((await response.json() as OpenScoreSubmitResponse).ranking.weeklyRanking).toHaveLength(1);
   });
 
   it("supports login-free score submission, personal best updates, weekly/all-time ranking, and no token leakage", async () => {

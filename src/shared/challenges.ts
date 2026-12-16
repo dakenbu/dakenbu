@@ -17,6 +17,19 @@ export type ChallengeId = keyof typeof CHALLENGES;
 
 export const CHALLENGE_IDS = Object.keys(CHALLENGES) as ChallengeId[];
 
+export const OPEN_NOTICE_LIMIT = 20;
+
+// X notices use a single, plain display name. Do not turn player input
+// into a link, mention, additional hashtag or another line in the notice.
+// The public leaderboard itself still accepts its usual range of names.
+export function canAnnounceNickname(name: string): boolean {
+  const normalized = name.normalize("NFKC");
+  return name.length > 0 && name.length <= 24 && name === name.trim() &&
+    /^[\p{L}\p{M}\p{N}\p{Extended_Pictographic} _・ー+!?'()~-]+$/u.test(normalized) &&
+    /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(normalized) &&
+    !/https?|www\b|(?:\d[ ()-]*){10}/i.test(normalized);
+}
+
 export function isChallengeId(value: string): value is ChallengeId {
   return value === "quantum" || value === "physics";
 }

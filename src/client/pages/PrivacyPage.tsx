@@ -1,6 +1,9 @@
 import { Link } from "../lib/router";
+import { officialXAccount } from "../lib/site";
+import { OPEN_NOTICE_LIMIT } from "../lib/challenges";
 
 export function PrivacyPage() {
+  const xAccount = officialXAccount();
   return (
     <article className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <Link to="/" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
@@ -26,7 +29,15 @@ export function PrivacyPage() {
             </li>
             <li>
               <strong className="text-[#202622]">公開問題（/open/）の番付登録情報：</strong>
-              完走後に公開番付への登録を選択した場合に限り、入力されたニックネーム、ブラウザに保存されるランダムな匿名トークン、およびスコア・速度・正確率等のプレイ記録を保存・公開します（登録しない場合はスコアを保存しません）
+              完走後に登録を選んだときだけ、ニックネームとスコア・速度・正確率などのプレイ記録を保存し、番付に公開します。
+              同じブラウザからの再挑戦を識別するために保存する匿名トークンは公開しません。
+              {xAccount && (
+                <p>
+                  週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{xAccount}）でコース名、番付の種類、更新時刻とともにニックネームと得点を公開することがあります。
+                  「このページの番付だけに掲載する」を選んだ記録や、登録時に公式Xへの掲載案内がなかった記録は対象外です。
+                  個人の順位や匿名トークンは投稿しません。
+                </p>
+              )}
             </li>
             <li>
               <strong className="text-[#202622]">Webhook 設定情報：</strong>
@@ -41,6 +52,23 @@ export function PrivacyPage() {
                 表示から30日を過ぎた記録は定期処理で消去します。
               </p>
             </li>
+            {xAccount && (
+              <li>
+                <strong className="text-[#202622]">Xで公開されたプレイ結果</strong>
+                <p>
+                  公式Xでは、ご本人が「#打鍵部」を付けて公開した定型のプレイ結果を、コメントを付けずに自動でリポストすることがあります。
+                  リポスト候補の投稿IDは確認用に最長12時間、重複を防ぐために投稿と投稿者のIDから作る照合用の値は7日間保持します。
+                  投稿本文や投稿者名は保存せず、打鍵部の会員情報やプレイ記録とは結び付けません。
+                </p>
+                <p>
+                  リポストの停止や取り消しをご希望の場合は、投稿したアカウントから
+                  <a href={`https://x.com/${xAccount}`} target="_blank" rel="noreferrer" className="mx-1 font-bold text-[#176448] underline">
+                    @{xAccount}
+                  </a>
+                  宛てに「リポスト不要」とお知らせください。今後のリポストを防ぐため、投稿者IDから作る停止用の照合値を保持します。
+                </p>
+              </li>
+            )}
           </ul>
         </section>
 
@@ -51,6 +79,8 @@ export function PrivacyPage() {
             <li>・ルーム内の週間ランキング・歴代記録・伸び幅賞の集計および表示</li>
             <li>・管理者が設定した条件に基づく Slack / Discord / Teams / Google Chat への通知送信</li>
             <li>・デモ、特別問題、ルーム参加、継続利用の状況を集計し、サービスを改善するため</li>
+            {xAccount && <li>・公式Xで公開番付の更新をお知らせするため</li>}
+            {xAccount && <li>・Xで公開されたプレイ結果をリポストし、停止や取り消しの依頼に対応するため</li>}
             <li>・不正なスコア送信やレート超過などの防止およびシステム障害の調査</li>
           </ul>
         </section>
@@ -60,6 +90,7 @@ export function PrivacyPage() {
           <p className="mt-2.5 text-[#58605A]">
             法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams / Google Chat Webhook 宛てに、ルーム内のニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1）を利用しています。
           </p>
+          {xAccount && <p className="mt-2.5 text-[#58605A]">公開番付の更新を公式Xでお知らせする場合は、上記の掲載内容をXに送信します。Xへの掲載を希望しない場合は、登録時に「このページの番付だけに掲載する」を選んでください。</p>}
         </section>
 
         <section>

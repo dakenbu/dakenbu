@@ -10,11 +10,12 @@ import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { Wordmark } from "../components/Wordmark";
 import { ApiError, api } from "../lib/api";
-import { CHALLENGES, type ChallengeId } from "../lib/challenges";
+import { canAnnounceNickname, CHALLENGES, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
 import { copyToClipboard } from "../lib/clipboard";
 import { CHALLENGE_WORDS } from "../lib/physics-words";
 import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
+import { officialXAccount } from "../lib/site";
 import "./challenges.css";
 
 const STORAGE_NICKNAME_KEY = "dakenbu_open_nickname";
@@ -82,6 +83,34 @@ interface ChallengeProps {
   standaloneIcon?: string;
 }
 
+interface NoticeProps {
+  nickname: string;
+  disabled: boolean;
+  boardOnly: boolean;
+  onBoardOnlyChange: (checked: boolean) => void;
+}
+
+export function RegistrationNotice({ nickname, disabled, boardOnly, onBoardOnlyChange }: NoticeProps) {
+  const account = officialXAccount();
+  const eligible = !nickname.trim() || canAnnounceNickname(nickname.trim());
+  return (
+    <div id="open-registration-notice" className="mt-2 text-xs leading-relaxed text-[#58605A]">
+      <p>ニックネームと記録をこのページの番付に公開します。</p>
+      {account && (
+        <>
+          <p>週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{account}）にもニックネームと得点を掲載することがあります。</p>
+          <label className="mt-1.5 flex items-center gap-2 font-medium text-[#202622]">
+            <input name="boardOnly" type="checkbox" disabled={disabled} checked={boardOnly}
+              onChange={e => onBoardOnlyChange(e.target.checked)} className="size-4 shrink-0 accent-[#176448]" />
+            このページの番付だけに掲載する
+          </label>
+          {!eligible && <p className="mt-1" role="status">このニックネームの場合は、番付だけに掲載します。</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps) {
   const challenge = CHALLENGES[topic];
   const online = !standaloneIcon;
@@ -93,6 +122,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   const [completedSessionId, setCompletedSessionId] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<OpenScoreSubmitResponse | null>(null);
   const [nickname, setNickname] = useState(() => (online ? readStorage(STORAGE_NICKNAME_KEY) : ""));
+  const [boardOnly, setBoardOnly] = useState(false);
   const [myPlayerToken, setMyPlayerToken] = useState(() => (online ? readStorage(STORAGE_TOKEN_KEY) : ""));
   const [myPlayerId, setMyPlayerId] = useState<string | null>(() => {
     if (!online) return null;
@@ -197,11 +227,13 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
       return;
     }
 
+    const shareOnX = !!officialXAccount() && !boardOnly && canAnnounceNickname(trimmed);
     setSubmitting(true);
     setSubmitError(null);
     try {
       const res = await api.submitOpenScore(topic, {
         nickname: trimmed,
+        shareOnX,
         playerToken: myPlayerToken || undefined,
         sessionId: completedSessionId,
         durationMs: Math.min(lastSummary.durationMs, GAME_DURATION_SEC * 1000 + 5_000),
@@ -270,9 +302,11 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             </label>
             <span className="text-[11px] text-[#7E857F]">ログイン不要・任意</span>
           </div>
+          <RegistrationNotice nickname={nickname} disabled={submitting} boardOnly={boardOnly} onBoardOnlyChange={setBoardOnly} />
           <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
             <input
               id="open-nickname-input"
+              aria-describedby="open-registration-notice"
               type="text"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
@@ -294,9 +328,6 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               {submitError}
             </p>
           )}
-          <p className="mt-2 text-[11px] text-[#7E857F]">
-            登録すると入力したニックネームと記録がこのページの公開番付に掲載されます。
-          </p>
         </form>
       ) : displayResult.score > 0 ? (
         <div className="open-register-box" role="alert">

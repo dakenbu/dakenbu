@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
-import { type ChallengeId, isChallengeId } from "../../shared/challenges";
+import { type ChallengeId, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import {
   GAME_DURATION_SEC,
@@ -20,7 +20,7 @@ import type {
   WordItem,
 } from "../../shared/types";
 import * as schema from "../db/schema";
-import type { AppBindings } from "../lib/env";
+import type { AppBindings, OpenRankingUpdate } from "../lib/env";
 import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
 
 const openRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -41,6 +41,8 @@ const submitOpenScoreSchema = z.object({
     .refine((s) => s.length >= 1, "ニックネームを入力してください")
     .refine((s) => s.length <= 24, "ニックネームは24文字以内で入力してください"),
   playerToken: z.string().trim().min(8).max(128).optional(),
+  // Older forms only disclosed publication on the site's leaderboard.
+  shareOnX: z.boolean().default(false),
   sessionId: z.string().trim().min(1).max(128),
   durationMs: z.number().int().min(5000).max(GAME_DURATION_SEC * 1000 + 10_000),
   correctKeys: z.number().int().min(0).max(3000),
@@ -90,8 +92,10 @@ async function buildRankingSnapshot(
   db: D1Database,
   topic: ChallengeId,
   weekKey: string,
+  submitted?: { id: string; updatedAt: number; nickname: string },
 ): Promise<{
   ranking: OpenRankingResponse;
+  update?: OpenRankingUpdate;
 }> {
   const [weeklySorted, allTimeSorted, stats] = await Promise.all([
     fetchTopicBestScores(db, topic, weekKey),
@@ -105,7 +109,14 @@ async function buildRankingSnapshot(
       .first<{ allTimePlayers: number; weeklyPlayers: number; weeklyKeys: number; weeklyPlays: number }>(),
   ]);
 
+  // The same score ID must actually win one of the displayed positions.
+  // An existing player's rank alone also matches ties and worse attempts.
+  const weekly = !!submitted && weeklySorted.slice(0, OPEN_NOTICE_LIMIT).some(row => row.id === submitted.id);
+  const allTime = !!submitted && allTimeSorted.slice(0, OPEN_NOTICE_LIMIT).some(row => row.id === submitted.id);
   return {
+    update: submitted && (weekly || allTime)
+      ? { topic, updatedAt: submitted.updatedAt, weekly, allTime, scoreId: submitted.id, nickname: submitted.nickname }
+      : undefined,
     ranking: {
       topic,
       weekKey,
@@ -439,7 +450,14 @@ openRoutes.post("/:topic/scores", async (c) => {
     createdAt: now,
   });
 
-  const { ranking } = await buildRankingSnapshot(c.env.DB, topic, weekKey);
+  const shareOnX = parsed.data.shareOnX && canAnnounceNickname(parsed.data.nickname);
+  const { ranking, update } = await buildRankingSnapshot(c.env.DB, topic, weekKey,
+    shareOnX ? { id: scoreId, updatedAt: now, nickname: parsed.data.nickname } : undefined);
+  const notify = c.env.onOpenRankingUpdate;
+  if (update && typeof notify === "function") {
+    c.executionCtx.waitUntil(Promise.resolve().then(() => notify(update))
+      .catch(() => console.error("open_ranking_notification_failed")));
+  }
   const [weeklyRank, allTimeRank, { previousLeader, previousPersonalBest }] =
     await Promise.all([
       fetchTopicPlayerRank(c.env.DB, topic, playerId, weekKey),

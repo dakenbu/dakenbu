@@ -1,4 +1,18 @@
+import type { ChallengeId } from "../../shared/challenges";
+
+// A public registration can opt into a named notice. The internal reference
+// identifies the winning score, never a player's session or browser token.
+export interface OpenRankingUpdate {
+  topic: ChallengeId;
+  updatedAt: number;
+  weekly: boolean;
+  allTime: boolean;
+  scoreId: string;
+  nickname: string;
+}
+
 export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"> {
+  onOpenRankingUpdate?: (update: OpenRankingUpdate) => Promise<void>;
   EMAIL_FROM?: string;
   ASSETS?: Fetcher;
   EMAIL?: SendEmail;
