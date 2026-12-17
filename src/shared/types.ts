@@ -36,6 +36,7 @@ export type RankGrade = "S+" | "S" | "A" | "B" | "C" | "D";
 export interface NotifyConfig {
   onNewLeader: boolean;
   onPersonalBest: boolean;
+  onTrainingPass: boolean;
   onNewPack: boolean;
   onWeeklyDigest: boolean;
   onEveryPlay: boolean;
@@ -44,6 +45,7 @@ export interface NotifyConfig {
 export const DEFAULT_NOTIFY_CONFIG: NotifyConfig = {
   onNewLeader: true,
   onPersonalBest: true,
+  onTrainingPass: true,
   onNewPack: true,
   onWeeklyDigest: false,
   onEveryPlay: false,

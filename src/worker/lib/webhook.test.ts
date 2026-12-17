@@ -15,6 +15,19 @@ const event: WebhookEventPayload = {
 };
 
 describe("buildWebhookPayload", () => {
+  it.each(["slack", "discord", "teams", "google_chat"])("links a %s grade notice to room practice", provider => {
+    const roomUrl = event.roomUrl + "/training";
+    const body = JSON.stringify(buildWebhookPayload(provider, {
+      type: "training_pass", roomName: event.roomName, roomUrl, nickname: event.nickname, grade: 3,
+    }));
+    expect(body).toContain(event.roomName);
+    expect(body).toContain(event.nickname);
+    expect(body).toContain("3級に合格");
+    expect(body).toContain("基礎練習を開く");
+    expect(body).toContain(roomUrl);
+    expect(body).not.toMatch(/番付|スコア|ミス|ガイド|正確率|打\/秒/);
+  });
+
   it("keeps the Slack play link without expanding links or media", () => {
     const body = buildWebhookPayload("slack", event);
     expect(body).toMatchObject({ unfurl_links: false, unfurl_media: false });

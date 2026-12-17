@@ -903,6 +903,11 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     desc: "初記録、または前回ベストから5%以上更新したとき（1人1日1回まで）",
                   },
                   {
+                    key: "onTrainingPass",
+                    label: "基礎練習の昇級",
+                    desc: "本人が通知を選んだ場合に、各級の初合格をニックネームとともに1回だけ通知",
+                  },
+                  {
                     key: "onNewPack",
                     label: "新しい問題集の追加",
                     desc: "管理者がカスタム問題集を追加したとき",

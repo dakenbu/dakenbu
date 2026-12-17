@@ -22,6 +22,8 @@ function literal(value: string) {
 function lines(event: WebhookEventPayload): string[] {
   const room = literal(event.roomName);
   switch (event.type) {
+    case "training_pass":
+      return [`基礎練習｜${room}`, `${literal(event.nickname)} さんが${event.grade}級に合格しました！`];
     case "test":
       return ["打鍵部｜接続テスト", `「${room}」の通知がこのチャネルに届きました。`];
     case "new_pack":
@@ -74,7 +76,8 @@ export function buildTeamsPayload(event: WebhookEventPayload) {
           ? challengeActions(event).map(action => ({ type: "Action.OpenUrl", ...action }))
           : [{
               type: "Action.OpenUrl",
-              title: event.type === "weekly_digest" ? "番付を見る" : "プレイする",
+              title: event.type === "weekly_digest" ? "番付を見る"
+                : event.type === "training_pass" ? "基礎練習を開く" : "プレイする",
               url: event.roomUrl,
             }],
       },

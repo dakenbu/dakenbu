@@ -2,9 +2,9 @@ import { challengeActions, podiumLines, type PodiumEntry } from "./leaderboard";
 import { and, eq, gte } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getJstDayKey } from "../../shared/scoring";
-import type { RankGrade, WebhookProvider } from "../../shared/types";
+import { webhookProvider, type RankGrade, type WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
-import { decryptSecret } from "./crypto";
+import { decryptSecret, sha256Base64Url } from "./crypto";
 import type { TeamsBotCredentials } from "./env";
 import { buildGoogleChatPayload, isGoogleChatWebhook } from "./google-chat";
 import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
@@ -102,6 +102,13 @@ export function validateWebhookUrl(rawUrl: string): WebhookValidationResult {
 
 export type WebhookEventPayload =
   | {
+      type: "training_pass";
+      roomName: string;
+      roomUrl: string;
+      nickname: string;
+      grade: number;
+    }
+  | {
       type: "test";
       roomName: string;
       roomUrl: string;
@@ -185,6 +192,16 @@ function escapeDiscord(value: string): string {
 
 function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> {
   switch (event.type) {
+    case "training_pass": {
+      const line = `${escapeSlack(event.nickname)} さんが基礎練習の${event.grade}級に合格しました！`;
+      return {
+        text: line,
+        blocks: [{
+          type: "section",
+          text: { type: "mrkdwn", text: `*${escapeSlack(event.roomName)}*　${line}\n<${event.roomUrl}|基礎練習を開く>` },
+        }],
+      };
+    }
     case "test": {
       const roomName = escapeSlack(event.roomName);
       return {
@@ -342,6 +359,7 @@ function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> 
 
 function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown> {
   const colorMap: Record<WebhookEventPayload["type"], number> = {
+    training_pass: 0x176448,
     test: 0x22c55e,
     new_leader: 0xf59e0b,
     personal_best: 0x6366f1,
@@ -352,6 +370,15 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
   const noMentions = { allowed_mentions: { parse: [] as string[] } };
 
   switch (event.type) {
+    case "training_pass":
+      return {
+        ...noMentions,
+        embeds: [{
+          title: `基礎練習｜${escapeDiscord(event.roomName)}`,
+          description: `**${escapeDiscord(event.nickname)}** さんが${event.grade}級に合格しました！\n[基礎練習を開く](${event.roomUrl})`,
+          color: colorMap.training_pass,
+        }],
+      };
     case "test":
       return {
         ...noMentions,
@@ -509,6 +536,18 @@ export function buildWebhookPayload(provider: string, event: WebhookEventPayload
   };
 }
 
+// Bind a member's opt-in to this nickname and this specific installation.
+// Replacing a webhook (even with one of the same type) requires a fresh choice.
+export async function trainingNotification(
+  hook: Pick<typeof schema.roomWebhooks.$inferSelect, "enabled" | "provider" | "encryptedUrl"> | undefined,
+  memberId: string, nickname: string,
+) {
+  const provider = webhookProvider(hook?.provider);
+  if (!hook?.enabled || !provider) return null;
+  const target = await sha256Base64Url(JSON.stringify([memberId, nickname, provider, hook.encryptedUrl]));
+  return { provider, target };
+}
+
 export async function dispatchRoomWebhook(params: {
   db: DrizzleD1Database<typeof schema>;
   encryptionKey: string;
@@ -516,6 +555,7 @@ export async function dispatchRoomWebhook(params: {
   roomId: string;
   event: WebhookEventPayload;
   memberId?: string;
+  trainingTarget?: string;
   packId?: string;
   bypassRateLimit?: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
@@ -527,6 +567,12 @@ export async function dispatchRoomWebhook(params: {
 
   if (!webhook || (!webhook.enabled && event.type !== "test")) {
     return { ok: false, error: "Webhookが設定されていないか無効です" };
+  }
+  if (event.type === "training_pass") {
+    const current = memberId && await trainingNotification(webhook, memberId, event.nickname);
+    if (!current || current.target !== params.trainingTarget) {
+      return { ok: false, error: "基礎練習の通知先かニックネームが変わりました" };
+    }
   }
 
   // Per-room rate limit (max 5 notifications / minute)

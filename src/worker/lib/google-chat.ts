@@ -36,6 +36,13 @@ function buildContent(event: WebhookEventPayload): {
   const room = escapeHtml(event.roomName);
 
   switch (event.type) {
+    case "training_pass":
+      return {
+        title: "基礎練習",
+        subtitle: room,
+        lines: [`<b>${escapeHtml(event.nickname)}</b> さんが${event.grade}級に合格しました！`],
+        buttonLabel: "基礎練習を開く",
+      };
     case "test":
       return {
         title: "打鍵部｜接続テスト",

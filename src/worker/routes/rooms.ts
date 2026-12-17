@@ -31,6 +31,7 @@ const updateRoomSchema = z.object({
     .object({
       onNewLeader: z.boolean(),
       onPersonalBest: z.boolean(),
+      onTrainingPass: z.boolean().optional(),
       onNewPack: z.boolean(),
       onWeeklyDigest: z.boolean(),
       onEveryPlay: z.boolean(),
@@ -276,7 +277,10 @@ roomRoutes.patch("/:roomId", async (c) => {
   const updates: Partial<typeof schema.rooms.$inferInsert> = {};
   if (parsed.data.name !== undefined) updates.name = parsed.data.name;
   if (parsed.data.notifyConfig !== undefined) {
-    updates.notifyConfigJson = JSON.stringify(parsed.data.notifyConfig);
+    updates.notifyConfigJson = JSON.stringify({
+      onTrainingPass: parseNotifyConfig(room.notifyConfigJson).onTrainingPass,
+      ...parsed.data.notifyConfig,
+    });
   }
   if (parsed.data.passcode !== undefined) {
     updates.passcodeHash =
