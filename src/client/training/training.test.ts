@@ -5,6 +5,7 @@ import { checkPublicReadings, compileTrainingCourse } from "../../shared/trainin
 import { physicalKey } from "../../shared/training-keyboard";
 import { begin, classifyKey, lessons, position, result, stages, strike, type Run } from "./lessons";
 import { makeExamDraw, makePlan } from "./plan";
+import { bestPass, finish, fresh, readProgress, saveProgress, lockedBy, nextStep } from "./progress";
 
 describe("the training course format", () => {
   it("creates a new grade, exam and links just by inserting data", () => {
@@ -173,5 +174,92 @@ describe("optional exams", () => {
     expect(attempt("test5", 1).speed).toBe(2);
     expect(attempt("test5", 0, false, 0).speed).toBeNull();
     expect(result("intro", strike(begin("intro", true), "f", 10)).speed).toBeNull();
+  });
+});
+
+describe("private progress", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("gates lessons and tests, opens both paths after 2級, and never relocks", () => {
+    let p = fresh();
+    const open = () => stages.filter(stage => !lockedBy(p, stage)).map(s => s.lessons[0].id);
+    expect(open()).toEqual(["intro"]);
+    expect(finish(p, "test1", "solo")).toBe(p);
+    p = finish(p, "intro", null);
+    expect(open()).toEqual(["intro", stages[1].lessons[0].id]);
+    for (const [index, stage] of stages.entries()) {
+      if (!stage.exam || stage.branch || !stages[index + 1]) continue;
+      const exam = stage.exam.id;
+      const last = stage.lessons.at(-1)!.id;
+      const next = stages[index + 1].lessons[0].id;
+      p = finish(p, last, null);
+      expect(open()).not.toContain(next);
+      expect(nextStep(p, last)).toBe(exam);
+      p = finish(p, exam, null);
+      expect(open()).not.toContain(next);
+      expect(nextStep(p, exam)).toBe(exam);
+      p = finish(p, exam, "guided");
+      expect(p.resume).toBe(next);
+      expect(open()).toContain(next);
+      p = finish(p, exam, null);
+      expect(open()).toContain(next);
+    }
+    expect(open()).toEqual(expect.arrayContaining(["kana", "semicolon"]));
+    expect(nextStep(p, "formulas")).toBe("test1");
+    expect(finish(p, "test1", "solo").exams.test1).toEqual(["solo"]);
+  });
+  it("does not unlock a higher grade via a saved resume pointer or practice history", () => {
+    const legacy = { ...fresh(), resume: "test1", completed: stages.flatMap(s => s.lessons.map(l => l.id)) };
+    vi.stubGlobal("window", { localStorage: { getItem: () => JSON.stringify(legacy) } });
+    expect(readProgress().resume).toBe(stages.find(s => s.exam)?.exam?.id);
+    expect(readProgress().completed).toContain("mix");
+    expect(readProgress().exams.test5).toBeNull();
+  });
+  it("never demotes and keeps both passes after retries", () => {
+    let afterEntry = finish(fresh(), "intro", null);
+    expect(afterEntry.resume).toBe(stages[1].lessons[0].id);
+    for (const stage of stages.slice(1, stages.indexOf(lessons.test5.stage))) {
+      if (stage.exam) afterEntry = finish(afterEntry, stage.exam.id, "guided");
+    }
+    expect(finish(afterEntry, "home", null).resume).toBe("test5");
+    const after5 = finish(afterEntry, "test5", "guided");
+    expect(after5.resume).toBe("reach");
+    const solo = finish(after5, "test4", "solo");
+    expect(solo.completed).toEqual(["intro"]);
+    expect(solo.resume).toBe("ei");
+    const both = finish(solo, "test4", "guided");
+    expect(finish(both, "test4", null).exams).toMatchObject({ test4: ["solo", "guided"], test5: ["guided"] });
+    const after3 = finish(both, "test3", "guided");
+    const after2 = finish(after3, "test2", "solo");
+    const top = finish(after2, "test1", "guided");
+    expect(bestPass(finish(top, "test3", "solo").exams)?.id).toBe("test1");
+    expect(finish(after3, "test2", null).resume).toBe("test2");
+    expect(finish(after3, "test2", "solo").resume).toBe("kana");
+  });
+  it("upgrades a 4級 save, preserves a later manual review, and clears only training data", () => {
+    const storage = "dakenbu_training_v1";
+    const data = new Map([["member", "kept"]]);
+    vi.stubGlobal("window", { localStorage: {
+      setItem: (k: string, v: string) => data.set(k, v), getItem: (k: string) => data.get(k),
+      removeItem: (k: string) => data.delete(k),
+    } });
+    data.set(storage, JSON.stringify({ guide: false, completed: ["intro", "mix"], resume: "mix",
+      exams: { test4: ["solo"], test5: null } }));
+    const p = readProgress();
+    expect(p).toMatchObject({ guide: false, layout: "jis", resume: "ei", exams: {test4: ["solo"], test1: null} });
+    p.layout = "us";
+    p.resume = "mix";
+    expect(saveProgress(p)).toBe(true);
+    expect(readProgress()).toEqual(p);
+    for (const bad of ["broken", JSON.stringify({ ...p, resume: "__proto__" }), '{"guide":true}']) {
+      data.set(storage, bad);
+      expect(readProgress()).toEqual(fresh());
+    }
+    expect(saveProgress(null)).toBe(true);
+    expect([...data.keys()]).toEqual(["member"]);
+  });
+  it("can run without storage", () => {
+    vi.stubGlobal("window", { get localStorage() { throw new Error("unavailable"); } });
+    expect(readProgress()).toEqual(fresh());
+    expect(saveProgress(fresh())).toBe(false);
   });
 });

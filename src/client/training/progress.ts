@@ -1,0 +1,114 @@
+import type { Layout } from "../../shared/training-keyboard";
+import { lessons, ranked, stages, type Lesson } from "./lessons";
+import type { Stage } from "./plan";
+
+export type Pass = "guided" | "solo";
+export interface Progress {
+  guide: boolean;
+  layout: Layout;
+  resume: Lesson | null;
+  completed: Lesson[];
+  exams: Record<Lesson, Pass[] | null>;
+}
+export function fresh(): Progress {
+  return { guide: true, layout: "jis", resume: null, completed: [],
+    exams: Object.fromEntries(ranked.map(({ id }) => [id, null])) };
+}
+
+export function bestPass(exams: Progress["exams"]) {
+  return ranked.find(item => exams[item.id]?.length);
+}
+
+export function achieved(p: Progress, stage: Stage) {
+  return stage.exam ? !!p.exams[stage.exam.id]?.length : stage.lessons.every(item => p.completed.includes(item.id));
+}
+
+// Passing a later grade in an older version keeps that achievement valid.
+// It opens earlier lessons without awarding the exams that were skipped.
+export function lockedBy(p: Progress, stage: Stage) {
+  const passed = stages.reduce((last, s, i) =>
+    !s.branch && s.exam && achieved(p, s) ? i : last, -1);
+  return stages.slice(passed + 1, stages.indexOf(stage)).find(s => !s.branch && !achieved(p, s));
+}
+
+export function nextStep(p: Progress, id: Lesson) {
+  const item = lessons[id];
+  if (item.exam && !achieved(p, item.stage)) return id;
+  if (item.next && !lockedBy(p, lessons[item.next].stage)) return item.next;
+  if (item.finalExam && !achieved(p, item.stage)) return item.finalExam;
+  if (!item.stage.exam && !item.stage.branch) return item.stage.lessons.find(l => !p.completed.includes(l.id))?.id;
+  return undefined;
+}
+
+export function finish(p: Progress, id: Lesson, pass: Pass | null): Progress {
+  const item = lessons[id];
+  if (lockedBy(p, item.stage)) return p;
+  const next = { ...p };
+  if (item.exam) {
+    const marks = p.exams[id] ?? [];
+    const updated = pass && !marks.includes(pass) ? [...marks, pass] : marks;
+    next.exams = { ...p.exams, [id]: updated };
+  } else if (!p.completed.includes(id)) next.completed = [...p.completed, id];
+  return { ...next, resume: nextStep(next, id) ?? item.stage.lessons[0].id };
+}
+
+const storageKey = "dakenbu_training_v1";
+const layoutKey = "dakenbu_training_layout";
+
+export function saveLayout(layout: Layout) {
+  try {
+    window.localStorage.setItem(layoutKey, layout);
+  } catch { /* The current screen still uses the selected layout. */ }
+}
+
+function readLocalProgress(): Progress {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (typeof p.guide !== "boolean" || (p.resume !== null && (typeof p.resume !== "string" || !lessons[p.resume])) ||
+          !Array.isArray(p.completed) || !p.exams || typeof p.exams !== "object" || Array.isArray(p.exams)) return fresh();
+      const progress = fresh();
+      progress.guide = p.guide;
+      progress.resume = p.resume;
+      progress.layout = p.layout === "us" ? "us" : "jis";
+      progress.completed = p.completed.filter((id: unknown) => typeof id === "string" && lessons[id]?.practice);
+      for (const { id } of ranked) {
+        const marks = p.exams[id];
+        if (Array.isArray(marks) && marks.every(m => m === "guided" || m === "solo")) progress.exams[id] = marks;
+      }
+      // The original version saved the last exercise as its own review shortcut.
+      const item = progress.resume && lessons[progress.resume];
+      if (!p.layout && item && item.finalExam && item.next &&
+          (progress.completed.includes(item.id) || progress.exams[item.finalExam]?.length)) {
+        progress.resume = nextStep(progress, item.id) ?? item.id;
+      }
+      if (progress.resume) {
+        const gate = lockedBy(progress, lessons[progress.resume].stage);
+        if (gate) progress.resume = gate.lessons.find(l => !progress.completed.includes(l.id))?.id
+          ?? gate.exam?.id ?? gate.lessons[0].id;
+      }
+      return progress;
+    }
+  } catch { /* Private browsing or corrupt data. */ }
+  return fresh();
+}
+
+export function readProgress(): Progress {
+  const progress = readLocalProgress();
+  try {
+    const layout = window.localStorage.getItem(layoutKey);
+    if (layout === "jis" || layout === "us") progress.layout = layout;
+  } catch { /* Storage is optional. */ }
+  return progress;
+}
+
+export function saveProgress(p: Progress | null) {
+  try {
+    if (p) window.localStorage.setItem(storageKey, JSON.stringify(p));
+    else window.localStorage.removeItem(storageKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
