@@ -131,8 +131,8 @@ function Summary({ session: { id, run, opened }, start, exit, progress, receipt 
   );
 }
 
-function CourseList({ progress, start, store, startButton }: Navigation & {
-  store: (p: Progress) => void; startButton: React.Ref<HTMLButtonElement>;
+function CourseList({ progress, start, store, startButton, inRoom }: Navigation & {
+  store: (p: Progress) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
 }) {
   const [pickedByKey, setPickedByKey] = useState(false);
   useEffect(() => {
@@ -175,7 +175,7 @@ function CourseList({ progress, start, store, startButton }: Navigation & {
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
-          <button ref={startButton} className={primary} onClick={() => start(id)}>
+          <button ref={startButton} className={primary} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : undefined}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
             <ArrowRight size={16} />
@@ -292,7 +292,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             setSession({ ...session, run, done: true, opened });
             window.scrollTo(0, 0);
           }} />
-        : <CourseList progress={progress} store={store} start={start} startButton={startButton} />}
+        : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room} />}
       {!active && <>
         <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">
           {returnTo && <Link className={secondary} to={returnTo}>元のルームに戻る</Link>}

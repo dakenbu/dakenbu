@@ -41,8 +41,10 @@ export function RoomNotice({ room, target, change }: NoticeProps) {
   const { member, name } = room;
   const notification = member.training.notification;
   return <section className="mb-4 border-t border-rule pt-3 text-sm">
-    <p><Link to={room.returnTo} className="font-bold text-pine hover:underline">← {name}</Link>
-      <strong>　{member.nickname} さん</strong>　合格した級とガイドの有無をこのルームに記録します。ガイドなしで合格すると記録を更新します。</p>
+    <p id="drill-room-info"><Link to={room.returnTo} className="font-bold text-pine hover:underline">← {name}</Link>
+      <strong>　{member.nickname} さん</strong>　合格した級とガイドの有無をこのルームに記録します。ガイドなしで合格すると記録を更新します。
+      <span className="sr-only">初合格の通知は{notification && target === notification.target ? "オン" : "オフ"}です。
+        Shift と Tab で{notification ? "通知の選択や" : ""}ルームへのリンクに戻れます。</span></p>
     {notification ? <div className="mt-2">
       <TrainingOptIn room={room} target={target} change={change} />
       <p className="ml-6 mt-1 text-xs text-ink-muted">
