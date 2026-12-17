@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { challengeForPath, legacyChallengeRedirect } from "../shared/challenges";
+import { isTrainingPath } from "../shared/training-page";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
@@ -119,7 +120,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
   }
 
   const topic = challengeForPath(path);
-  const meta = path === "/training" ? TRAINING_OGP : topic ? OPEN_CHALLENGE_OGP[topic] : null;
+  const meta = isTrainingPath(path) ? TRAINING_OGP : topic ? OPEN_CHALLENGE_OGP[topic] : null;
   if (meta) {
     const indexUrl = new URL("/", c.req.url);
     const assetRes = await c.env.ASSETS.fetch(
@@ -142,6 +143,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
 
 for (const route of [
   "/training",
+  "/training/",
   "/quantum",
   "/quantum/",
   "/physics",

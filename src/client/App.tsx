@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { isTrainingPath, trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
@@ -64,8 +65,8 @@ function Site({ path }: { path: string }) {
   useEffect(() => {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
-    } else if (path === "/training" || /^\/r\/[^/]+\/training$/.test(path)) {
-      document.title = "基礎練習 | 打鍵部";
+    } else if (isTrainingPath(path) || /^\/r\/[^/]+\/training$/.test(path)) {
+      document.title = trainingTitle;
     } else if (path === "/login") {
       document.title = "ログイン・新規登録 | 打鍵部";
     } else if (path === "/verify-email") {
@@ -107,7 +108,7 @@ function Site({ path }: { path: string }) {
       return <HomePage user={user} />;
     }
 
-    if (path === "/training") {
+    if (isTrainingPath(path)) {
       return <Suspense fallback={<p className="p-10 text-ink-muted">基礎練習を読み込み中…</p>}>
         <TrainingPage />
       </Suspense>;

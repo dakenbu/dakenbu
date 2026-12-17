@@ -1,4 +1,5 @@
 import { mapChallenges } from "../../shared/challenges";
+import { trainingTitle } from "../../shared/training-page";
 
 export interface OgpMeta {
   title: string;
@@ -9,7 +10,7 @@ export interface OgpMeta {
 }
 
 export const TRAINING_OGP: OgpMeta = {
-  title: "基礎練習｜打鍵部",
+  title: trainingTitle,
   description: "F と J に指を置くところから始めるタイピング練習。指の動きを見ながら、時間制限なしで自分のペースで進めます。",
   path: "/training",
   imagePath: "/og-image.png?v=3",
