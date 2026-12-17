@@ -1,20 +1,38 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
-import { CHALLENGES, challengeForPath, legacyChallengeRedirect } from "./challenges";
+import { CHALLENGES, CHALLENGE_IDS, isChallengeId, challengeForPath, legacyChallengeRedirect } from "./challenges";
 import { CHALLENGE_WORDS } from "./physics-words";
 import { practiceResult, resultText } from "./practice";
 
 describe("guest physics challenges", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it.each(["quantum", "physics"] as const)("provides 200 different typeable prompts and notes for %s", topic => {
+  it("keeps course IDs, public routes and offline filenames distinct", () => {
+    const courses = Object.values(CHALLENGES);
+    expect(new Set(courses.map(c => c.path)).size).toBe(courses.length);
+    expect(new Set(courses.map(c => c.title)).size).toBe(courses.length);
+    expect(CHALLENGES.quantum.path).toBe("/open/quantum");
+    expect(CHALLENGES.physics.path).toBe("/open/often");
+    for (const id of ["home", "__proto__", "constructor", "toString", ""]) {
+      expect(isChallengeId(id)).toBe(false);
+    }
+    for (const id of CHALLENGE_IDS) {
+      const course = CHALLENGES[id];
+      expect(id).toMatch(/^[a-z][a-z0-9-]{0,47}$/);
+      expect(course.path).toMatch(/^\/open\/[a-z][a-z0-9-]*$/);
+      expect(legacyChallengeRedirect(course.path)).toBeNull();
+      expect(course.title).not.toMatch(/[\\/:<>"|?*]/);
+      expect(course.title.startsWith(course.titleBreakAfter ?? "")).toBe(true);
+    }
+  });
+
+  it.each(CHALLENGE_IDS)("provides distinct typeable prompts and notes for %s", topic => {
     const words = CHALLENGE_WORDS[topic];
-    expect(words).toHaveLength(200);
+    expect(words).toHaveLength(CHALLENGES[topic].wordCount);
     for (const field of ["id", "reading", "display", "hint"] as const) {
       expect(new Set(words.map(word => word[field])).size, field).toBe(words.length);
     }
-    const expectedPath = topic === "quantum" ? "/open/quantum" : "/open/often";
-    expect(CHALLENGES[topic].path).toBe(expectedPath);
+
     expect(challengeForPath(CHALLENGES[topic].path)).toBe(topic);
     expect(challengeForPath(CHALLENGES[topic].path + "/")).toBe(topic);
     const guides = new Set<string>();
@@ -67,7 +85,7 @@ describe("guest physics challenges", () => {
     expect(legacyChallengeRedirect("/")).toBeNull();
   });
 
-  it.each(["quantum", "physics"] as const)("formats %s share text cleanly with and without weekly rank", topic => {
+  it.each(CHALLENGE_IDS)("formats %s share text cleanly with and without weekly rank", topic => {
     vi.stubEnv("APP_URL", "https://typing.example.org");
     const run = practiceResult({
       durationMs: 60_000, correctKeys: 240, missKeys: 10, completedWords: 13,

@@ -10,7 +10,7 @@ import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { Wordmark } from "../components/Wordmark";
 import { ApiError, api } from "../lib/api";
-import { canAnnounceNickname, CHALLENGES, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
+import { canAnnounceNickname, CHALLENGES, CHALLENGE_IDS, challengeNumber, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
 import { copyToClipboard } from "../lib/clipboard";
 import { CHALLENGE_WORDS } from "../lib/physics-words";
 import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
@@ -79,7 +79,7 @@ function CopyResult({ text, online }: { text: string; online: boolean }) {
 
 interface ChallengeProps {
   topic: ChallengeId;
-  // In the portable preview, both games are embedded in the same HTML file.
+  // In the portable preview, all courses are embedded in the same HTML file.
   standaloneIcon?: string;
 }
 
@@ -311,7 +311,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               maxLength={24}
-              placeholder={topic === "quantum" ? "ニックネーム（例：量子猫）" : "ニックネーム（例：摩擦ゼロ）"}
+              placeholder={`ニックネーム（例：${challenge.nickname ?? "打鍵猫"}）`}
               className="open-register-input"
               disabled={submitting}
             />
@@ -353,7 +353,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             </Link>
           )}
           <nav aria-label="問題集の切り替え">
-            {(["quantum", "physics"] as const).map((id) => {
+            {CHALLENGE_IDS.map((id) => {
               const info = CHALLENGES[id];
               const current = topic === id ? "page" : undefined;
               return standaloneIcon ? (
@@ -373,18 +373,12 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
         <div className="challenge-heading">
           <div className="topic-copy">
             <p className="topic-index">
-              物理の特別問題 <span>{topic === "quantum" ? "01" : "02"}</span>
+              物理の特別問題 <span>{challengeNumber(topic)}</span>
             </p>
             <h1>
-              {topic === "physics" ? (
-                <>
-                  物理学者なら
-                  <wbr />
-                  打てるタイピング
-                </>
-              ) : (
-                challenge.title
-              )}
+              {challenge.titleBreakAfter ? (
+                <>{challenge.titleBreakAfter}<wbr />{challenge.title.slice(challenge.titleBreakAfter.length)}</>
+              ) : challenge.title}
             </h1>
             <p className="topic-intro">{challenge.intro}</p>
           </div>
@@ -400,7 +394,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               packTitle={challenge.title}
               isDemo={!submitted}
               rankingPanel={rankingPanel}
-              notesTitle={topic === "quantum" ? "今回打った用語メモ" : "今回打った物理あるある"}
+              notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
               practiceAction={<CopyResult text={shareText} online={online} />}
               onRetry={retry}
             />

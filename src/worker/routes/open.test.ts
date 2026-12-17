@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { getJstWeekKey } from "../../shared/scoring";
 import { JapaneseTypingEngine, estimateKeystrokeBounds } from "../../shared/typing-engine";
@@ -78,7 +79,7 @@ function apiFetch(path: string, init: RequestInit = {}) {
   return worker.fetch(req, env, execCtx);
 }
 
-function buildValidWordLogs(topic: "quantum" | "physics", count: number, missPerWord = 0) {
+function buildValidWordLogs(topic: ChallengeId, count: number, missPerWord = 0) {
   const words = CHALLENGE_WORDS[topic].slice(0, count);
   let totalCorrect = 0;
   let totalMiss = 0;
@@ -120,6 +121,27 @@ afterEach(() => {
 });
 
 describe("Open challenge public rankings (/api/open/*)", () => {
+  it.each(CHALLENGE_IDS)("validates and ranks %s independently", async topic => {
+    const path = `/api/open/${topic}`;
+    const start = await apiFetch(path + "/sessions", { method: "POST", body: "{}" });
+    expect(start.status).toBe(200);
+    const { sessionId } = await start.json() as { sessionId: string };
+    currentNow += 60_500;
+    const run = buildValidWordLogs(topic, 1);
+    const posted = await apiFetch(path + "/scores", {
+      method: "POST",
+      body: JSON.stringify({
+        nickname: "テスト", sessionId, durationMs: 60_000, correctKeys: run.totalCorrect,
+        missKeys: 0, completedWords: run.completedWords, wordLogs: run.wordLogs,
+      }),
+    });
+    expect(posted.status).toBe(200);
+    for (const id of CHALLENGE_IDS) {
+      const response = await apiFetch(`/api/open/${id}/ranking`);
+      expect(await response.json()).toMatchObject({ topic: id, allTimeTotalPlayers: id === topic ? 1 : 0 });
+    }
+  });
+
   it("returns 404 for unknown topics", async () => {
     const r1 = await apiFetch("/api/open/unknown/ranking");
     expect(r1.status).toBe(404);
@@ -572,7 +594,7 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     expect(sessionId).toBeTruthy();
 
     // Every challenge word typed through JapaneseTypingEngine satisfies estimateKeystrokeBounds
-    for (const topic of ["quantum", "physics"] as const) {
+    for (const topic of CHALLENGE_IDS) {
       for (const word of CHALLENGE_WORDS[topic]) {
         const eng = new JapaneseTypingEngine(word.reading);
         const guide = eng.getDisplayState().remainingRomaji;

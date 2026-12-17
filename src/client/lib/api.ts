@@ -173,7 +173,7 @@ export const api = {
     return request<RoomRankingResponse>(`/api/r/${slug}/ranking${q}`);
   },
 
-  // Open Challenges (/open/quantum, /open/physics)
+  // Open challenges
   startOpenSession: (topic: ChallengeId) =>
     request<{ sessionId: string; startedAt: number }>(`/api/open/${topic}/sessions`, {
       method: "POST",

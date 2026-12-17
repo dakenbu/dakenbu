@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
 import type { AppBindings } from "./env";
 import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./ogp";
@@ -46,6 +47,16 @@ describe("Open challenge OGP / X share cards", () => {
       waitUntil: () => {},
       passThroughOnException: () => {},
     } as unknown as ExecutionContext;
+
+    for (const id of CHALLENGE_IDS) {
+      const { path, title } = CHALLENGES[id];
+      const res = await worker.fetch(new Request("https://typing.example.org" + path), env, ctx);
+      expect(res.status).toBe(200);
+      const page = await res.text();
+      expect(page).toContain(`<title>${title}`);
+      expect(page).toContain(`property="og:url" content="https://typing.example.org${path}"`);
+      expect(readFileSync("public" + OPEN_CHALLENGE_OGP[id].imagePath.split("?")[0]).length).toBeGreaterThan(0);
+    }
 
     const legacyQ = await worker.fetch(new Request("https://typing.example.org/quantum"), env, ctx);
     expect(legacyQ.status).toBe(301);

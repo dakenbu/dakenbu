@@ -5,7 +5,7 @@ import { PhysicsFigure } from "../components/PhysicsFigure";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { api } from "../lib/api";
-import { CHALLENGES, type ChallengeId } from "../lib/challenges";
+import { CHALLENGES, CHALLENGE_IDS, challengeNumber } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
@@ -22,11 +22,6 @@ const PACK_TAB_LABELS: Record<string, string> = {
 
 const STEP_LINK_CLASS =
   "btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-2 md:px-3.5 md:text-[15px]";
-
-const SPECIAL_CARDS: Array<{ id: ChallengeId; num: string; sample: string }> = [
-  { id: "quantum", num: "01", sample: "シュレーディンガー方程式 ／ 量子もつれ" },
-  { id: "physics", num: "02", sample: "あとは自明である ／ 摩擦は無視する" },
-];
 
 const SAMPLE_BOARD = [
   { rank: "01", name: "田中（M1）", kps: "5.82", score: "2,840" },
@@ -214,12 +209,12 @@ export function HomePage({ user }: HomePageProps) {
             </div>
 
             <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
-              ルームを作らなくても今すぐ挑戦できる公開タイピングです。各200問・解説メモ付きで、完走後にそのまま公開番付へ記録を残せます。
+              ルームを作らなくても今すぐ挑戦できる公開タイピングです。解説メモ付きで、完走後にそのまま公開番付へ記録を残せます。
             </p>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {SPECIAL_CARDS.map(({ id, num, sample }) => {
-                const { path, title, intro } = CHALLENGES[id];
+              {CHALLENGE_IDS.map(id => {
+                const { path, title, intro, sample, wordCount } = CHALLENGES[id];
                 return (
                   <Link
                     key={id}
@@ -230,8 +225,8 @@ export function HomePage({ user }: HomePageProps) {
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#176448]">
-                            <span>{num}</span>
-                            <span className="font-normal text-[#7E857F]">60秒 · 全200問</span>
+                            <span>{challengeNumber(id)}</span>
+                            <span className="font-normal text-[#7E857F]">60秒 · 全{wordCount}問</span>
                           </div>
                           <h3 className="mt-1.5 text-lg font-bold leading-snug text-[#202622] transition group-hover:text-[#176448]">
                             {title}

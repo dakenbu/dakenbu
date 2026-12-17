@@ -1,4 +1,4 @@
-import type { ChallengeId } from "../lib/challenges";
+import { CHALLENGES, type ChallengeId } from "../lib/challenges";
 
 // A real Gaussian wave packet and its two envelopes, in figure coordinates.
 function trace(mode: "wave" | "upper" | "lower") {
@@ -63,9 +63,11 @@ export function PhysicsFigure({
   topic: ChallengeId;
   className?: string;
 }) {
+  const figure = CHALLENGES[topic].figure;
+  if (!figure) return null;
   return (
     <svg className={className} viewBox="0 0 260 130" aria-hidden="true" fill="none" stroke="currentColor">
-      {topic === "quantum" ? <Packet /> : <Pendulum />}
+      {figure === "packet" ? <Packet /> : <Pendulum />}
     </svg>
   );
 }

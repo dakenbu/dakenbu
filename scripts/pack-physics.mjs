@@ -1,4 +1,5 @@
-// Produce two entry points for offline testing without publishing either page.
+// Build one offline entry point per course.
+import { CHALLENGES } from "../src/shared/challenges.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
@@ -30,7 +31,7 @@ if (!script || !css || output.length !== 2 || (script.match(/data:audio\//g) ?? 
 const icon = (await readFile("public/apple-touch-icon.png")).toString("base64");
 const out = "dist/physics-preview";
 await mkdir(out, { recursive: true });
-for (const [topic, title] of [["quantum", "量子力学タイピング"], ["physics", "物理学者なら打てるタイピング"]]) {
+for (const [topic, { title }] of Object.entries(CHALLENGES)) {
   const html = `<!doctype html>
 <html lang="ja" data-topic="${topic}">
 <head>

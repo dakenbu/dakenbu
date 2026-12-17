@@ -1,4 +1,4 @@
-import type { ChallengeId } from "../../shared/challenges";
+import { mapChallenges } from "../../shared/challenges";
 
 export interface OgpMeta {
   title: string;
@@ -8,24 +8,13 @@ export interface OgpMeta {
   imageAlt: string;
 }
 
-export const OPEN_CHALLENGE_OGP: Record<ChallengeId, OgpMeta> = {
-  quantum: {
-    title: "量子力学タイピング（全200問・公開番付）| 打鍵部",
-    description:
-      "シュレーディンガー方程式から量子もつれまで60秒チャレンジ。ログイン不要・解説メモ付きで公開ランキングに参加できます。",
-    path: "/open/quantum",
-    imagePath: "/og-quantum.png?v=2",
-    imageAlt: "量子力学タイピング — シュレーディンガー方程式などを60秒で打つ公開タイピング（打鍵部）",
-  },
-  physics: {
-    title: "物理学者なら打てるタイピング（あるある200問・公開番付）| 打鍵部",
-    description:
-      "「あとは自明である」「摩擦は無視する」など講義・ゼミの物理あるあるを60秒で打鍵。ログイン不要で公開ランキングに参加できます。",
-    path: "/open/often",
-    imagePath: "/og-often.png?v=2",
-    imageAlt: "物理学者なら打てるタイピング — 「あとは自明である」など物理あるあるを60秒で打つ公開タイピング（打鍵部）",
-  },
-};
+export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({
+  title: `${course.title}（${course.og?.countPrefix ?? "全"}${course.wordCount}問・公開番付）| 打鍵部`,
+  description: course.og?.description ?? course.intro,
+  path: course.path,
+  imagePath: course.og?.imagePath ?? "/og-image.png?v=3",
+  imageAlt: course.og?.imageAlt ?? "打鍵部",
+}));
 
 function escapeHtml(value: string): string {
   return value

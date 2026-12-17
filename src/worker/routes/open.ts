@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
-import { type ChallengeId, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT } from "../../shared/challenges";
+import { type ChallengeId, mapChallenges, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import {
   GAME_DURATION_SEC,
@@ -17,7 +17,6 @@ import type {
   OpenScoreSubmitResponse,
   RankingEntry,
   ScoreResultData,
-  WordItem,
 } from "../../shared/types";
 import * as schema from "../db/schema";
 import type { AppBindings, OpenRankingUpdate } from "../lib/env";
@@ -29,10 +28,7 @@ const openRoutes = new Hono<{ Bindings: AppBindings }>();
 const OPEN_SESSION_GRACE_SEC = 300;
 const RANKING_LIMIT = 50;
 
-const WORD_MAPS: Record<ChallengeId, Map<string, WordItem>> = {
-  quantum: new Map(CHALLENGE_WORDS.quantum.map((w) => [w.id, w])),
-  physics: new Map(CHALLENGE_WORDS.physics.map((w) => [w.id, w])),
-};
+const WORD_MAPS = mapChallenges(id => new Map(CHALLENGE_WORDS[id].map(word => [word.id, word])));
 
 const submitOpenScoreSchema = z.object({
   nickname: z

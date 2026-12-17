@@ -1,21 +1,69 @@
-export const CHALLENGES = {
+interface Challenge {
+  title: string;
+  label: string;
+  intro: string;
+  path: `/open/${string}`;
+  sample: string;
+  wordCount: number;
+  nickname?: string;
+  notesTitle?: string;
+  figure?: "packet" | "pendulum";
+  titleBreakAfter?: string;
+  og?: { description: string; imagePath: string; imageAlt: string; countPrefix?: string };
+}
+
+// Keys are persistent API, score and analytics IDs. Insertion order is display order.
+// Keep the prompts in separate CSV files so the home page never loads the question banks.
+const catalog = {
   quantum: {
     title: "量子力学タイピング",
     label: "量子力学",
     intro: "波動関数から量子もつれまで。60秒で何語打てる？",
     path: "/open/quantum",
+    sample: "シュレーディンガー方程式 ／ 量子もつれ",
+    wordCount: 200,
+    nickname: "量子猫",
+    figure: "packet",
+    og: {
+      description:
+        "シュレーディンガー方程式から量子もつれまで60秒チャレンジ。ログイン不要・解説メモ付きで公開ランキングに参加できます。",
+      imagePath: "/og-quantum.png?v=2",
+      imageAlt: "量子力学タイピング — シュレーディンガー方程式などを60秒で打つ公開タイピング（打鍵部）",
+    },
   },
   physics: {
     title: "物理学者なら打てるタイピング",
     label: "物理あるある",
     intro: "「あとは自明である」など、講義やゼミで耳にするひと言を60秒で。",
     path: "/open/often",
+    sample: "あとは自明である ／ 摩擦は無視する",
+    wordCount: 200,
+    nickname: "摩擦ゼロ",
+    notesTitle: "今回打った物理あるある",
+    figure: "pendulum",
+    titleBreakAfter: "物理学者なら",
+    og: {
+      countPrefix: "あるある",
+      description:
+        "「あとは自明である」「摩擦は無視する」など講義・ゼミの物理あるあるを60秒で打鍵。ログイン不要で公開ランキングに参加できます。",
+      imagePath: "/og-often.png?v=2",
+      imageAlt: "物理学者なら打てるタイピング — 「あとは自明である」など物理あるあるを60秒で打つ公開タイピング（打鍵部）",
+    },
   },
-} as const;
+} satisfies Record<string, Challenge>;
 
-export type ChallengeId = keyof typeof CHALLENGES;
+export type ChallengeId = keyof typeof catalog;
+export const CHALLENGES: Readonly<Record<ChallengeId, Challenge>> = catalog;
+export const CHALLENGE_IDS = Object.keys(catalog) as ChallengeId[];
+export const DEFAULT_CHALLENGE: ChallengeId = "quantum";
 
-export const CHALLENGE_IDS = Object.keys(CHALLENGES) as ChallengeId[];
+export function mapChallenges<T>(value: (id: ChallengeId, course: Challenge) => T) {
+  return Object.fromEntries(CHALLENGE_IDS.map(id => [id, value(id, CHALLENGES[id])])) as Record<ChallengeId, T>;
+}
+
+export function challengeNumber(id: ChallengeId) {
+  return String(CHALLENGE_IDS.indexOf(id) + 1).padStart(2, "0");
+}
 
 export const OPEN_NOTICE_LIMIT = 20;
 
@@ -31,14 +79,12 @@ export function canAnnounceNickname(name: string): boolean {
 }
 
 export function isChallengeId(value: string): value is ChallengeId {
-  return value === "quantum" || value === "physics";
+  return Object.hasOwn(CHALLENGES, value);
 }
 
 export function challengeForPath(path: string): ChallengeId | null {
   const normalized = path.replace(/\/$/, "");
-  if (normalized === CHALLENGES.quantum.path) return "quantum";
-  if (normalized === CHALLENGES.physics.path) return "physics";
-  return null;
+  return CHALLENGE_IDS.find(id => CHALLENGES[id].path === normalized) ?? null;
 }
 
 export function legacyChallengeRedirect(path: string): string | null {
@@ -47,6 +93,6 @@ export function legacyChallengeRedirect(path: string): string | null {
   if (normalized === "/physics" || normalized === "/open/physics" || normalized === "/often") {
     return CHALLENGES.physics.path;
   }
-  if (normalized === "/open") return CHALLENGES.quantum.path;
+  if (normalized === "/open") return CHALLENGES[DEFAULT_CHALLENGE].path;
   return null;
 }
