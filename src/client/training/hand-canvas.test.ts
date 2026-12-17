@@ -12,7 +12,10 @@ const home = { naturalWidth: 2160, naturalHeight: 1440 } as HTMLImageElement;
 const upper = { naturalWidth: 3840, naturalHeight: 1280 } as HTMLImageElement;
 const numbers = { naturalWidth: 3840, naturalHeight: 1920 } as HTMLImageElement;
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("打鍵中の手の描画", () => {
   it("左右と先読みで処理中の画像を共有し、連打でも同じ画像を再取得・再展開しない", async () => {
@@ -29,6 +32,26 @@ describe("打鍵中の手の描画", () => {
     for (let i = 0; i < 30; i++) expect(await load(1)).toBe(await pending);
     expect(init.mock.calls).toEqual([["upper"], ["home"]]);
     expect(decode).toHaveBeenCalledTimes(2);
+  });
+
+  it("失敗直後の連続描画は再取得を抑え、次の描画で失敗した段だけ再取得する", async () => {
+    vi.useFakeTimers();
+    const decode = vi.fn(async () => {});
+    vi.stubGlobal("Image", class { decode = decode; });
+    const load = createSheetLoader(["home", "upper"]);
+    const rest = load(0);
+    await rest;
+    decode.mockRejectedValueOnce(new Error("offline"));
+    expect(await load(1)).toBeNull();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(await load(1)).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(decode).toHaveBeenCalledTimes(2);
+    const retry = load(1);
+    expect(load(1)).toBe(retry);
+    expect(await retry).not.toBeNull();
+    expect(load(0)).toBe(rest);
+    expect(decode).toHaveBeenCalledTimes(3);
   });
 
   it("段をまたいでも、画像を描けるまでは手の大きさと描画を保つ", async () => {
