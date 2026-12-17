@@ -81,8 +81,8 @@ export function Practice({
   }, []);
 
   function type(e: ReactKeyEvent<HTMLInputElement>) {
-    if (pause || document.hidden) return;
-    switch (classifyKey(e.nativeEvent)) {
+    if (document.hidden) return;
+    switch (classifyKey(e.nativeEvent, !!pause)) {
       case "ime": setNotice(imeNotice); return;
       case "exit": e.preventDefault(); onExit(); return;
       case "ignore": return;

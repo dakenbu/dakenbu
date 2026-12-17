@@ -121,6 +121,14 @@ describe("literal keys and Japanese words", () => {
     expect(alt.correct).toBe(alt.target.length);
     expect(alt.misses).toBe(0);
   });
+  it("allows only unmodified Escape in a paused exercise", () => {
+    const paused = (event: Partial<KeyboardEvent>) => classifyKey(event as KeyboardEvent, true);
+    expect(paused({ key: "Escape" })).toBe("exit");
+    for (const event of [{ key: "f" }, { key: " " }, { key: "Escape", repeat: true },
+      { key: "Escape", isComposing: true }, { key: "Escape", ctrlKey: true }]) {
+      expect(paused(event)).toBe("ignore");
+    }
+  });
   it("keeps shortcuts, repeat, IME and dead keys out of scoring", () => {
     const check = (event: Partial<KeyboardEvent>) => classifyKey({ key: "f", ...event } as KeyboardEvent);
     for (const event of [{ key: "Process" }, { keyCode: 229 }, { key: "Escape", isComposing: true }])
