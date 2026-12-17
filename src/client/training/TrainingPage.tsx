@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import { Link } from "../lib/router";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, type Lesson, type Run } from "./lessons";
 import type { Stage } from "./plan";
-import { achieved, bestPass, finish, listenForOptOut, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
+import {
+  achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy, nextStep,
+  readProgress, syncHistory, type Progress, type ProgressChange,
+} from "./progress";
 import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
 import { createCheers, type Cheer } from "./cheers";
 import { createCheerPlayer, voices } from "./cheer-voices";
@@ -135,7 +138,7 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
 }
 
 function CourseList({ progress, start, store, startButton, inRoom }: Navigation & {
-  store: (p: Progress) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
+  store: (change: ProgressChange) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
 }) {
   const [pickedByKey, setPickedByKey] = useState(false);
   useEffect(() => {
@@ -145,7 +148,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
           e.target.closest("input:not([type=range]), textarea, select"))) return;
       setPickedByKey(true);
-      store({ ...progress, layout });
+      store({ layout });
     };
     window.addEventListener("keydown", pick);
     return () => window.removeEventListener("keydown", pick);
@@ -170,7 +173,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
         </p>
         <LayoutPicker layout={progress.layout} onLayout={layout => {
           setPickedByKey(false);
-          store({ ...progress, layout });
+          store({ layout });
         }} />
         <p role="status" className="mb-4 mt-2 text-xs text-ink-muted">
           {pickedByKey
@@ -198,7 +201,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
       <h2 className="text-lg font-bold">練習一覧</h2>
       <label className="flex items-center gap-2 text-sm">
         <input className="size-4 accent-pine" type="checkbox" checked={progress.guide}
-          onChange={e => store({ ...progress, guide: e.target.checked })} />キーと指のガイド
+          onChange={e => store({ guide: e.target.checked })} />キーと指のガイド
       </label>
     </div>
     <p className="my-3 text-sm text-ink-muted">
@@ -216,6 +219,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
 }
 
 export default function TrainingPage({ room }: { room?: TrainingRoom }) {
+  const [writer] = useState(createProgressWriter);
   const [progress, setProgress] = useState(() => readProgress(room?.member));
   const [cheers] = useState(() => createCheers());
   const [player] = useState(createCheerPlayer);
@@ -235,11 +239,16 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       player.stop();
     };
   }, [player]);
-  useEffect(() => {
-    if (!room || !progress.notifyTarget) return;
-    return listenForOptOut(room.member.id, progress.notifyTarget,
-      () => setProgress(prev => ({ ...prev, notifyTarget: undefined })));
-  }, [room?.member.id, progress.notifyTarget]);
+  const pending = useRef(0);
+  const onStorage = useEffectEvent((cleared: boolean) => {
+    if (cleared) {
+      resetHistory();
+      return;
+    }
+    const saved = writer.read(room?.member);
+    setProgress(prev => syncHistory(prev, saved));
+  });
+  useEffect(() => listenForProgress(room?.member.id, onStorage), [room?.member.id]);
   useEffect(() => {
     if (!session) startButton.current?.focus({ preventScroll: true });
   }, [session]);
@@ -248,16 +257,24 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   const from = window.history.state?.trainingFrom;
   const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
 
-  function store(next: Progress) {
-    if (progress.layout !== next.layout) saveLayout(next.layout);
-    setProgress(next);
-    setWarning(saveProgress(next, room?.member.id) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
+  function store(change: ProgressChange) {
+    setProgress(prev => applyChange(prev, change));
+    pending.current++;
+    void writer.update(room?.member, change).then(saved => {
+      pending.current--;
+      if (pending.current) return;
+      if (saved) {
+        const latest = readProgress(room?.member);
+        setProgress(prev => syncHistory(prev, latest));
+      }
+      setWarning(saved ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
+    });
   }
 
   function start(id: Lesson, guide = progress.guide) {
     if (lockedBy(progress, lessons[id].stage)) return;
     void soundEngine.prepare();
-    store({ ...progress, guide, resume: id });
+    store(guide === progress.guide ? { resume: id } : { guide, resume: id });
     player.stop();
     cheers.resetRun();
     setSession({ id, run: begin(id, guide), done: false });
@@ -268,18 +285,22 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     setSession(null);
     window.scrollTo(0, 0);
   }
-  function clearHistory() {
+  function resetHistory() {
+    player.stop();
+    setSession(null);
+    writer.discard();
+    passes.clearRetries();
+    setProgress(readProgress(room && {
+      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
+    }));
+    setWarning("");
+  }
+  async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
     if (!window.confirm(message)) return;
-    const removed = saveProgress(null, room?.member.id);
-    if (removed) {
-      passes.clearRetries();
-      setProgress(readProgress(room && {
-        ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
-      }));
-    }
-    setWarning(removed ? "" : "保存済みの記録を消去できませんでした。");
+    if (await writer.update(room?.member, null)) resetHistory();
+    else setWarning("保存済みの記録を消去できませんでした。");
   }
 
   return (
@@ -295,29 +316,32 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       </p>}
       {!session && room && <>
         <RoomNotice room={room} storageRestored={passes.storageRestored} target={progress.notifyTarget}
-          change={notifyTarget => store({ ...progress, notifyTarget })} />
+          change={notifyTarget => store({ notifyTarget })} />
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
         receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
-            <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />}
+            <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />}
           cheers={cheers} cheer={progress.cheer} voice={voice} player={player}
-          onCheer={(cheer, cheerVoice) => store({ ...progress, cheer, cheerVoice })}
-          onGuide={guide => store({ ...progress, guide })}
-          onLayout={layout => store({ ...progress, layout })}
+          onCheer={(cheer, cheerVoice) => store({ cheer, cheerVoice })}
+          onGuide={guide => store({ guide })}
+          onLayout={layout => store({ layout })}
           onExit={exit}
           onDone={run => {
             const { passed } = result(session.id, run);
             if (passed) passes.report(session.id, run);
-            const next = finish(progress, session.id, passed ? run.guided ? "guided" : "solo" : null);
+            const change: ProgressChange = {
+              lesson: session.id, pass: passed ? run.guided ? "guided" : "solo" : null, misses: run.misses,
+            };
+            const next = applyChange(progress, change);
             const stage = lessons[session.id].stage;
             const opened = !achieved(progress, stage) && achieved(next, stage)
               ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
             const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id]) : undefined;
             player.play(cheer && voice?.clips.get(cheer.id));
-            store({ ...next, lastMisses: { ...progress.lastMisses, [session.id]: run.misses } });
+            store(change);
             setSession({ ...session, run, done: true, opened, cheer });
             window.scrollTo(0, 0);
           }} />

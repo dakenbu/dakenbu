@@ -109,6 +109,14 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     return !known.current.has(pass.examId) && !!target && target === pass.notifyTarget;
   }
 
+  function blockingPrerequisite(examId: string) {
+    const previous = missingPrerequisite(examId, known.current);
+    if (!previous) return;
+    // A pass learned from another tab may already be in D1. Let the server
+    // check it, but keep this tab's own unsaved passes in course order.
+    if (records[previous] || pending.current.has(previous) || !progress.exams[previous]?.length) return previous;
+  }
+
   async function submit(pass: TrainingPass) {
     if (!room) return;
     const { examId } = pass;
@@ -122,7 +130,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       return;
     }
     keepRetry(room.member.id, pass);
-    if (missingPrerequisite(examId, known.current)) {
+    if (blockingPrerequisite(examId)) {
       update({ status: "error", retry: pass });
       return;
     }
@@ -174,7 +182,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         const r = records[examId];
         if (r?.status !== "error") return null;
         const { retry } = r;
-        const required = missingPrerequisite(examId, known.current);
+        const required = blockingPrerequisite(examId);
         const grade = lessons[examId].stage.grade;
         const solo = progress.exams[examId]?.includes("solo");
         return <p key={examId} className="my-3 text-shu">

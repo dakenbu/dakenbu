@@ -68,18 +68,27 @@ export function saveLayout(layout: Layout) {
   } catch { /* The current screen still uses the selected layout. */ }
 }
 
-export function listenForOptOut(memberId: string, target: string, revoke: () => void) {
+export function listenForProgress(memberId: string | undefined, sync: (cleared: boolean) => void) {
   const changed = (event: StorageEvent) => {
+    if (event.storageArea && event.storageArea !== window.localStorage) return;
     if (event.key !== null && event.key !== keyFor(memberId)) return;
-    if (readLocalProgress(memberId).notifyTarget !== target) revoke();
+    sync(event.key === null || event.newValue === null);
   };
   window.addEventListener("storage", changed);
   return () => window.removeEventListener("storage", changed);
 }
 
-function readLocalProgress(memberId?: string): Progress {
+// Keep the current exercise's controls stable. In particular, turning on the
+// guide elsewhere must not silently turn an unassisted attempt into a guided one.
+export function syncHistory(current: Progress, saved: Progress): Progress {
+  const { completed, exams, lastMisses, resume } = saved;
+  return { ...current, completed, exams, lastMisses, resume,
+    notifyTarget: current.notifyTarget === saved.notifyTarget ? current.notifyTarget : undefined };
+}
+
+function readLocalProgress(memberId?: string, raw?: string | null): Progress {
   try {
-    const raw = window.localStorage.getItem(keyFor(memberId));
+    if (raw === undefined) raw = window.localStorage.getItem(keyFor(memberId));
     if (raw) {
       const p = JSON.parse(raw);
       if (typeof p.guide !== "boolean" || (p.resume !== null && (typeof p.resume !== "string" || !lessons[p.resume])) ||
@@ -117,8 +126,8 @@ function readLocalProgress(memberId?: string): Progress {
   return fresh();
 }
 
-export function readProgress(member?: RoomMemberInfo): Progress {
-  const progress = readLocalProgress(member?.id);
+export function readProgress(member?: RoomMemberInfo, raw?: string | null): Progress {
+  const progress = readLocalProgress(member?.id, raw);
   try {
     const layout = window.localStorage.getItem(layoutKey);
     if (layout === "jis" || layout === "us") progress.layout = layout;
@@ -150,4 +159,50 @@ export function saveProgress(p: Progress | null, memberId?: string) {
   } catch {
     return false;
   }
+}
+
+// A tab contributes only the action it just performed, never its snapshot of
+// the other lessons. Replaying finish also preserves both kinds of pass.
+type LessonResult = { lesson: Lesson; pass: Pass | null; misses: number };
+export type ProgressChange =
+  | Partial<Pick<Progress, "guide" | "cheer" | "cheerVoice" | "layout" | "notifyTarget" | "resume">>
+  | LessonResult;
+
+export function applyChange(p: Progress, change: ProgressChange): Progress {
+  if (!("lesson" in change)) return { ...p, ...change };
+  const { lesson, pass, misses } = change;
+  const next = finish(p, lesson, pass);
+  if (next === p) return p;
+  return { ...next, lastMisses: { ...p.lastMisses, [lesson]: misses } };
+}
+
+// One instance per mounted practice page. If storage is temporarily unavailable,
+// retry just the results of this tab, never old preferences or notification consent.
+export function createProgressWriter() {
+  const unsaved: LessonResult[] = [];
+  function discard() {
+    unsaved.length = 0;
+  }
+  function read(member?: RoomMemberInfo, raw?: string | null) {
+    return unsaved.reduce(applyChange, readProgress(member, raw));
+  }
+  async function update(member: RoomMemberInfo | undefined, change: ProgressChange | null) {
+    const key = keyFor(member?.id);
+    function write() {
+      if (!change) return saveProgress(null, member?.id);
+      // A failed read must not be mistaken for an empty history.
+      const current = read(member, window.localStorage.getItem(key));
+      if ("layout" in change && change.layout) saveLayout(change.layout);
+      return saveProgress(applyChange(current, change), member?.id);
+    }
+    // Only the storage read/modify/write needs to be serialized across tabs.
+    let saved = false;
+    try {
+      saved = window.navigator?.locks ? await window.navigator.locks.request(key, write) : write();
+    } catch { /* Access to locks or local storage may be denied. */ }
+    if (saved) discard();
+    else if (change && "lesson" in change) unsaved.push(change);
+    return saved;
+  }
+  return { read, update, discard };
 }

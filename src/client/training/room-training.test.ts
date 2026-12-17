@@ -5,7 +5,7 @@ import type { RoomMemberInfo } from "../../shared/types";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
 import * as cheerAudio from "./cheer-voices";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
-import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
+import { createProgressWriter, fresh, listenForProgress, readProgress, saveLayout, saveProgress, syncHistory } from "./progress";
 import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
 import { TrainingShare } from "./TrainingShare";
 import { mergePassUpdate, passMessage, RoomNotice } from "./RoomTraining";
@@ -159,25 +159,143 @@ describe("room and private training", () => {
     expect(linked).not.toMatch(/member-secret|target-a|x.com\/intent/);
   });
 
-  it("revokes a choice when another tab turns off notifications or clears the browser history", () => {
-    const data = setup();
-    const notify = (key: string | null) => window.dispatchEvent(Object.assign(new Event("storage"), { key }));
-    const revoke = vi.fn();
-    const off = listenForOptOut(member.id, "target-a", revoke);
-    saveProgress({ ...fresh(), notifyTarget: "target-a" }, member.id);
-    const [key] = data.keys();
-    notify(key);
-    saveProgress(fresh(), member.id);
-    notify("another-member");
-    expect(revoke).not.toHaveBeenCalled();
-    notify(key);
-    expect(revoke).toHaveBeenCalledOnce();
-    data.clear();
-    notify(null);
-    expect(revoke).toHaveBeenCalledTimes(2);
+  it("keeps the latest grades, exercises and misses when a stale tab starts or finishes a different lesson", async () => {
+    setup();
+    const tab = createProgressWriter();
+    const top = fresh();
+    top.completed = ["intro", "middle"];
+    top.exams.test1 = ["solo"];
+    top.lastMisses.middle = 3;
+    top.guide = false;
+    top.cheer = true;
+    saveProgress(top);
+    await tab.update(undefined, { resume: "intro" });
+    expect(readProgress()).toEqual({ ...top, resume: "intro" });
+    await tab.update(undefined, { lesson: "ring", pass: null, misses: 1 });
+    expect(readProgress()).toMatchObject({
+      guide: false, cheer: true, completed: ["intro", "middle", "ring"],
+      exams: { test1: ["solo"] }, lastMisses: { middle: 3, ring: 1 },
+    });
+  });
+
+  it("reads inside the lock and preserves both passes and other members' progress", async () => {
+    setup();
+    const request = vi.fn(async (_key, write) => {
+      const newest = fresh();
+      newest.completed = ["intro"];
+      newest.exams.test5 = ["guided"];
+      saveProgress(newest, member.id);
+      return write();
+    });
+    Object.assign(window, { navigator: { locks: { request } } });
+    expect(await createProgressWriter().update(member, { lesson: "test5", pass: "solo", misses: 0 })).toBe(true);
+    expect(request).toHaveBeenCalledWith("dakenbu_training_v1:member-a", expect.any(Function));
+    expect(readProgress(member).exams.test5).toEqual(["guided", "solo"]);
+    expect(readProgress()).toEqual(fresh());
+    expect(readProgress({ ...member, id: "other" })).toEqual(fresh());
+  });
+
+  it("refreshes history without changing the current guide or opting in from another tab", () => {
+    setup();
+    const current = fresh();
+    const other = { ...fresh(), completed: ["intro"], guide: false, notifyTarget: "target-a" };
+    other.exams.test5 = ["solo"];
+    const synced = syncHistory(current, other);
+    expect(synced.exams.test5).toEqual(["solo"]);
+    expect(synced.completed).toEqual(["intro"]);
+    expect(synced.guide).toBe(true);
+    expect(synced.notifyTarget).toBeUndefined();
+    expect(syncHistory(other, current).notifyTarget).toBeUndefined();
+  });
+
+  it("keeps both marks if the other tab fails a later attempt and leaves unrelated settings alone", async () => {
+    setup();
+    const a = createProgressWriter();
+    const b = createProgressWriter();
+    await a.update(member, { lesson: "intro", pass: null, misses: 0 });
+    await a.update(member, { lesson: "test5", pass: "solo", misses: 1 });
+    await b.update(member, { lesson: "test5", pass: "guided", misses: 0 });
+    await a.update(member, { notifyTarget: "target-a" });
+    await b.update(member, { lesson: "test5", pass: null, misses: 10 });
+    expect(readProgress(member)).toMatchObject({
+      completed: ["intro"], exams: { test5: ["solo", "guided"] },
+      lastMisses: { intro: 0, test5: 10 }, notifyTarget: "target-a",
+    });
+  });
+
+  it("listens only to its own local record, including removal and clear", () => {
+    setup();
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync);
+    const key = "dakenbu_training_v1:member-a";
+    const notify = (key: string | null, newValue: string | null, storageArea = window.localStorage) =>
+      window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue, storageArea }));
+    notify("dakenbu_training_v1", "{}");
+    notify("another-member", "{}");
+    notify(null, null, window.sessionStorage);
+    expect(sync).not.toHaveBeenCalled();
+    notify(key, "{}");
+    notify(key, null);
+    notify(null, null);
     off();
-    notify(key);
-    expect(revoke).toHaveBeenCalledTimes(2);
+    notify(key, "{}");
+    expect(sync.mock.calls).toEqual([[false], [true], [true]]);
+  });
+
+  it("does not restore a revoked notification or deleted history from a stale tab", async () => {
+    setup();
+    const tab = createProgressWriter();
+    const other = createProgressWriter();
+    const old = { ...fresh(), completed: ["intro", "middle"], notifyTarget: "target-a" };
+    old.exams.test5 = ["guided"];
+    saveProgress(old, member.id);
+    await other.update(member, { notifyTarget: undefined });
+    await tab.update(member, { resume: "intro" });
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+    expect(readProgress(member).exams.test5).toEqual(["guided"]);
+    await other.update(member, null);
+    await tab.update(member, { cheer: true });
+    expect(readProgress(member)).toEqual({ ...fresh(), cheer: true });
+  });
+
+  it("never overwrites an unreadable record with defaults", async () => {
+    setup();
+    const write = vi.spyOn(window.localStorage, "setItem");
+    vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    expect(await createProgressWriter().update(undefined, { guide: false })).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("recovers failed results alongside another tab's work without retrying an opt-in", async () => {
+    setup();
+    const tab = createProgressWriter();
+    const other = createProgressWriter();
+    const blocked = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    expect(await tab.update(member, { lesson: "intro", pass: null, misses: 1 })).toBe(false);
+    expect(await tab.update(member, { lesson: "test5", pass: "guided", misses: 2 })).toBe(false);
+    expect(await tab.update(member, { notifyTarget: "target-a" })).toBe(false);
+    blocked.mockRestore();
+    await other.update(member, { lesson: "intro", pass: null, misses: 0 });
+    await other.update(member, { lesson: "middle", pass: null, misses: 1 });
+    expect(tab.read(member).exams.test5).toEqual(["guided"]);
+    expect(await tab.update(member, { resume: "reach" })).toBe(true);
+    expect(readProgress(member)).toMatchObject({
+      completed: ["intro", "middle"], exams: { test5: ["guided"] }, resume: "reach",
+    });
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+    await other.update(member, null);
+    expect(tab.read(member)).toEqual(fresh());
+  });
+
+  it("discards even unsaved results when the other tab clears the history", async () => {
+    setup();
+    const tab = createProgressWriter();
+    vi.spyOn(window.localStorage, "setItem").mockImplementationOnce(() => { throw new Error("quota"); });
+    expect(await tab.update(undefined, { lesson: "intro", pass: null, misses: 0 })).toBe(false);
+    expect(tab.read().completed).toEqual(["intro"]);
+    tab.discard();
+    await tab.update(undefined, { guide: false });
+    expect(readProgress()).toEqual({ ...fresh(), guide: false });
   });
 
   it("restores unsubmitted passes in course order and never sends them merely by opening the page", () => {
