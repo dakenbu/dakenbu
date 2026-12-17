@@ -131,9 +131,12 @@ export function HomePage({ user }: HomePageProps) {
         {!isPlaying && (
           <>
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
-              試してみる
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">試してみる</h2>
+              <Link to="/training" className="inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
+                ホームポジションから練習する <PageLinkIcon />
+              </Link>
+            </div>
 
             <div className="mt-5 flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
               {packs.map((pack) => {

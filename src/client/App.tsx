@@ -17,6 +17,7 @@ import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 
+const TrainingPage = lazy(() => import("./training/TrainingPage"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 
 export function App() {
@@ -63,6 +64,8 @@ function Site({ path }: { path: string }) {
   useEffect(() => {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
+    } else if (path === "/training") {
+      document.title = "基礎練習 | 打鍵部";
     } else if (path === "/login") {
       document.title = "ログイン・新規登録 | 打鍵部";
     } else if (path === "/verify-email") {
@@ -102,6 +105,12 @@ function Site({ path }: { path: string }) {
   const renderPage = () => {
     if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
+    }
+
+    if (path === "/training") {
+      return <Suspense fallback={<p className="p-10 text-ink-muted">基礎練習を読み込み中…</p>}>
+        <TrainingPage />
+      </Suspense>;
     }
 
     if (path === "/terms") {

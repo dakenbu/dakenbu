@@ -1,0 +1,265 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
+import { Link } from "../lib/router";
+import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
+import { soundEngine } from "../lib/sound";
+import { begin, first, lessons, stages, result, type Lesson, type Run } from "./lessons";
+import type { Stage } from "./plan";
+import { achieved, bestPass, finish, lockedBy, nextStep, readProgress, saveProgress, type Progress } from "./progress";
+import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { Practice } from "./Practice";
+import "./training.css";
+
+type Session = { id: Lesson; run: Run; done: boolean; opened?: string[] };
+const primary = "btn-keycap px-5 py-2.5 text-sm font-bold";
+const secondary = "btn-keycap-light px-4 py-2 text-sm font-bold";
+const label = (stage: Stage) => stage.grade ? `${stage.grade}級` : stage.label ?? stage.title;
+
+function Rank({ exams }: { exams: Progress["exams"] }) {
+  const best = bestPass(exams);
+  if (!best) return null;
+  return <p className="border-y border-pine py-1.5 text-sm font-bold text-pine">
+    腕前　{label(best.stage)}（{exams[best.id]?.includes("solo") ? "ガイドなし" : "ガイドあり"}）
+  </p>;
+}
+
+type Navigation = { progress: Progress; start: (id: Lesson) => void };
+function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
+  const { grade, exam, lessons: items } = stage;
+  const marks = exam && progress.exams[exam.id];
+  const locked = !!lockedBy(progress, stage);
+  const prerequisite = stages.slice(0, stages.indexOf(stage)).filter(s => !s.branch).at(-1);
+  return (
+    <section id={`stage-${items[0].id}`} className="drill-grade scroll-mt-24" data-locked={locked || undefined}>
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="text-lg font-bold">
+          {grade && <span className="mr-3 text-pine">{label(stage)}</span>}{stage.title}
+        </h3>
+        {items.every(item => progress.completed.includes(item.id)) && <span className="text-xs text-pine">練習済み</span>}
+        {achieved(progress, stage) && <span className="inline-flex items-center gap-1 text-xs font-bold text-pine">
+          <Check size={15} />実績解除
+        </span>}
+        {locked && prerequisite && <p className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
+          <LockKeyhole size={14} />{label(prerequisite)}{prerequisite.exam ? "の力だめしに合格すると開きます" : "を終えると開きます"}
+        </p>}
+      </div>
+      {stage.branch && <p className="mt-2 text-sm text-ink-muted">{stage.note}</p>}
+      <div className="my-3 grid gap-x-6 sm:grid-cols-2">
+        {items.map(({ id, title }) => (
+          <button className="drill-item" key={id} disabled={locked} onClick={() => start(id)}>
+            {title}
+            {progress.completed.includes(id) ? <Check size={17} aria-label="練習済み" /> : !locked && <ChevronRight size={16} />}
+          </button>
+        ))}
+      </div>
+      {exam && <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-ink-muted">
+          <p>{exam.length}打・正確率 {exam.threshold}% 以上で合格</p>
+          <p className="mt-1 text-pine">{marks?.length
+            ? "合格　" + marks.map(m => m === "guided" ? "ガイドあり" : "ガイドなし").join(" ／ ")
+            : marks === null ? "未受験" : "受験済み"}</p>
+        </div>
+        <button disabled={locked} className={secondary} onClick={() => start(exam.id)}>{lessons[exam.id].title}</button>
+      </div>}
+    </section>
+  );
+}
+
+function Summary({ session: { id, run, opened }, start, exit, progress }: Navigation & {
+  session: Session; exit: () => void;
+}) {
+  const { accuracy, passed, speed } = result(id, run);
+  const { stage, exam, practice, finalExam } = lessons[id];
+  const next = nextStep(progress, id);
+  const alt = lessons[id].alternative;
+  const alternative = alt && !lockedBy(progress, lessons[alt].stage) ? alt : undefined;
+  const nextStage = next ? lessons[next].stage : null;
+  const advance = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Let the focused button handle Space natively, including after Tab navigation.
+  useEffect(() => {
+    (advance.current ?? heading.current)?.focus({ preventScroll: true });
+  }, []);
+  const missed = run.reviewKey;
+  const review = missed && stages.flatMap(s => s.lessons).find(item =>
+    !item.japanese && item.words.some(w => w.guide.includes(missed)));
+  const message = practice?.done ?? (exam ? passed ? `${label(stage)}に合格しました` : "力だめしの記録"
+    : "最後まで打てました");
+  return (
+    <section className="drill-sheet text-center">
+      <p className="text-sm font-bold text-pine">{lessons[id].title}</p>
+      <h2 id="training-result" ref={heading} tabIndex={-1} aria-live="polite" className="outline-none my-4 text-xl font-bold sm:text-2xl">{message}</h2>
+      {id !== first && <div className="my-6 flex flex-wrap justify-center gap-5 border-y border-rule py-4 text-sm">
+        <span>正確率 <strong className="font-mono">{accuracy.toFixed(1)}%</strong></span>
+        <span>ミス <strong className="font-mono">{run.misses}</strong> 回</span>
+        {exam && <span>速度 {speed === null ? "参考値なし" : speed.toFixed(2) + " 打/秒"}</span>}
+      </div>}
+      {exam && <p className="text-sm">{run.guided ? "ガイドあり" : "ガイドなし"}　・　合格ライン {exam.threshold}%</p>}
+      {exam && !passed && missed && review && (
+        <p className="mt-4 text-sm">
+          {keyHint(missed, progress.layout)}　{" "}
+          <button className="drill-link" onClick={() => start(review.id)}>このキーを復習する</button>
+        </p>
+      )}
+      {opened && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
+        <LockKeyholeOpen size={18} />実績解除　{opened.length ? opened.join("と") + "が開きました" : label(stage)}
+      </p>}
+      {next && next === finalExam && <p className="mt-4 text-sm">
+        {lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
+      </p>}
+      <div className="my-6 flex flex-wrap justify-center gap-4">
+        {next && nextStage && (
+          <button ref={advance} className={primary} aria-describedby="training-result" onClick={() => start(next)}>
+            <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
+            {next === id ? "もう一度挑戦する" : lessons[next].practice?.startLabel ?? (nextStage === stage ? lessons[next].title
+              : nextStage.branch ? nextStage.title : `${label(nextStage)}の練習へ`)}
+            <ArrowRight size={15} />
+          </button>
+        )}
+        {next && alternative && <button className={secondary} onClick={() => start(alternative)}>
+          {label(lessons[alternative].stage)}　{lessons[alternative].stage.title}
+        </button>}
+        {finalExam && next !== finalExam && <button className={secondary} onClick={() => start(finalExam)}>{lessons[finalExam].title}</button>}
+        {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
+        {next !== id && <button className={secondary} onClick={() => start(id)}>もう一度</button>}
+      </div>
+      <button className="drill-link" onClick={exit}>練習一覧へ</button>
+    </section>
+  );
+}
+
+function CourseList({ progress, start, store, startButton }: Navigation & {
+  store: (p: Progress) => void; startButton: React.Ref<HTMLButtonElement>;
+}) {
+  const { resume } = progress;
+  const item = lessons[resume ?? first];
+  const { id, stage, exam } = item;
+  const last = stage.lessons.at(-1)!.id;
+  const review = !lessons[last].next &&
+    id === stage.lessons[0].id && (progress.completed.includes(last) ||
+      !!(stage.exam && progress.exams[stage.exam.id]?.length));
+  const examples = item.practice?.add || item.practice?.words[0].guide || item.keys;
+  return <>
+    <section className="drill-sheet grid items-center gap-7 md:grid-cols-[4fr_5fr]">
+      <div>
+        <p className="text-sm font-bold text-pine">{resume ? `前回の続き　／　${label(stage)}`
+          : `${label(stage)}　／　最初の${item.practice!.words.map(w => w.guide).join("").length}文字`}</p>
+        <h2 className="mt-2 text-xl font-bold">{item.title}</h2>
+        <p className="my-4 text-sm leading-7">
+          {exam ? `${exam.length}打の力だめしです。正確率 ${exam.threshold}% 以上で合格。速度は合否に関係ありません。`
+            : stage.note}
+        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <button ref={startButton} className={primary} onClick={() => start(id)}>
+            <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
+            {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
+            <ArrowRight size={16} />
+          </button>
+          {resume && resume !== first && (
+            <button className={secondary} onClick={() => start(first)}>最初から練習する</button>
+          )}
+        </div>
+      </div>
+      <div>
+        <KeyboardDiagram active={examples} layout={progress.layout} />
+        <p className="mt-4 text-center text-xs text-ink-muted">左手の人差し指は F　／　右手の人差し指は J</p>
+      </div>
+    </section>
+    <p className="mt-4 text-sm text-ink-muted">時間制限はありません。パソコンか、外付けキーボードをつないだ端末で練習してください。</p>
+    <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-lg font-bold">練習一覧</h2>
+      <label className="flex items-center gap-2 text-sm">
+        <input className="size-4 accent-pine" type="checkbox" checked={progress.guide}
+          onChange={e => store({ ...progress, guide: e.target.checked })} />キーと指のガイド
+      </label>
+    </div>
+    <p className="my-3 text-sm text-ink-muted">
+      {label(stages[0])}を終えたら、各級の力だめしに合格して先に進みます。ガイドを使っても合格できます。
+    </p>
+    <nav aria-label="練習を選ぶ" className="flex flex-wrap gap-2 border-y border-ink py-3">
+      {stages.map(s => <button key={s.lessons[0].id} className="inline-flex items-center gap-1 px-2 py-1 text-sm font-bold text-pine hover:underline"
+        onClick={() => document.getElementById(`stage-${s.lessons[0].id}`)?.scrollIntoView()}>
+          {lockedBy(progress, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
+          {label(s)}
+      </button>)}
+    </nav>
+    {stages.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
+  </>;
+}
+
+export default function TrainingPage() {
+  const [progress, setProgress] = useState(() => readProgress());
+  const [warning, setWarning] = useState("");
+  const [session, setSession] = useState<Session | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    soundEngine.preload();
+  }, []);
+  useEffect(() => {
+    if (!session) startButton.current?.focus({ preventScroll: true });
+  }, [session]);
+
+  const active = session && !session.done;
+
+  function store(next: Progress) {
+    setProgress(next);
+    setWarning(saveProgress(next) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
+  }
+
+  function start(id: Lesson) {
+    if (lockedBy(progress, lessons[id].stage)) return;
+    void soundEngine.prepare();
+    store({ ...progress, resume: id });
+    setSession({ id, run: begin(id, progress.guide), done: false });
+    window.scrollTo(0, 0);
+  }
+  function exit() {
+    setSession(null);
+    window.scrollTo(0, 0);
+  }
+  function clearHistory() {
+    const message = "このブラウザの基礎練習の進捗と腕前を消しますか？";
+    if (!window.confirm(message)) return;
+    const removed = saveProgress(null);
+    if (removed) setProgress(readProgress());
+    setWarning(removed ? "" : "保存済みの記録を消去できませんでした。");
+  }
+
+  return (
+    <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
+        {!active && <Rank exams={progress.exams} />}
+      </header>
+      {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
+      {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit} /> :
+        <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
+          onGuide={guide => store({ ...progress, guide })}
+          onExit={exit}
+          onDone={run => {
+            const { passed } = result(session.id, run);
+            const next = finish(progress, session.id, passed ? run.guided ? "guided" : "solo" : null);
+            const stage = lessons[session.id].stage;
+            const opened = !achieved(progress, stage) && achieved(next, stage)
+              ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
+            store(next);
+            setSession({ ...session, run, done: true, opened });
+            window.scrollTo(0, 0);
+          }} />
+        : <CourseList progress={progress} store={store} start={start} startButton={startButton} />}
+      {!active && <>
+        <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">
+          <span>公開コースへ</span>
+          {CHALLENGE_IDS.map(id => <Link className="drill-link" key={id} to={CHALLENGES[id].path}>{CHALLENGES[id].label}</Link>)}
+        </nav>
+        {!session && <div className="border-t border-rule pt-4 text-xs leading-6 text-ink-muted">
+          練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。
+          共有端末ではほかの人にも見えます。{" "}
+          <button className="drill-link" onClick={clearHistory}>
+            基礎練習の記録を消す
+          </button>
+        </div>}
+      </>}
+    </div>
+  );
+}
