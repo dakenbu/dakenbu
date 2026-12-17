@@ -2,6 +2,7 @@ import { Keyboard, Timer, Volume2, VolumeX, X } from "lucide-react";
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { romanEdit } from "../lib/roman-input";
 import type { GameBoardProps } from "./TypingGame";
+import { TypingInput } from "./TypingInput";
 
 // Match the existing sound engine's keyup codes when a physical keyboard
 // is used with the focused text field.
@@ -109,28 +110,19 @@ export function ChallengeBoard({
         <div className="prompt-reading" id="challenge-reading">
           {imeWarning ? <span role="status" className="text-shu">半角英字に切り替えてください</span> : word?.reading}
         </div>
-        <div className="prompt-roman" data-miss={missFlash}>
+        <div className="typing-line prompt-roman" data-miss={missFlash}>
           <div className="prompt-guide" aria-hidden="true">
             <span className="prompt-done">{typed}</span>
             {playing && <span className="prompt-cursor">{remaining[0]}</span>}
             <span>{playing ? remaining.slice(1) : remaining}</span>
           </div>
-          <input
+          <TypingInput
             ref={field}
             aria-label="ローマ字入力"
             aria-describedby="challenge-reading"
-            type="text"
-            inputMode="text"
-            lang="en"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
             tabIndex={playing ? 0 : -1}
             onFocus={() => setFocused(true)}
             onBlur={() => { setFocused(false); clear(); }}
-            onPaste={e => e.preventDefault()}
-            onDrop={e => e.preventDefault()}
             onCompositionEnd={clear}
             onInput={input}
             onKeyDown={e => {

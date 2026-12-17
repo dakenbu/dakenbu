@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
 import type { Layout } from "../../shared/training-keyboard";
+import { TypingInput } from "../components/TypingInput";
 import { Hands } from "./Hands";
 import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
@@ -32,6 +33,7 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   const next = run.terms?.[index + 1]?.target ?? run.groups[index + 1];
   const keys = exam?.keys ?? initial.target;
   const chooseLayout = /[+=]/.test(keys);
+  const instruction = term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください";
 
   function interrupt(reason: "hidden" | "blur") {
     setNotice(null);
@@ -100,10 +102,25 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
         {term && <p className="text-lg font-bold">{term.target}
           {term.target !== term.reading && <span className="ml-3 text-sm font-normal text-ink-muted">{term.reading}</span>}
         </p>}
-        <div className="drill-spelling mt-3 font-mono text-5xl leading-tight sm:text-6xl" aria-hidden="true">
-          <span className="text-pine">{displayKeys(word.slice(0, at))}</span>
-          <span className={`drill-cursor ${notice && !guide ? "wrong" : ""}`}>{displayKeys(key)}</span>
-          <span className="text-ink-muted">{displayKeys(word.slice(at + 1))}</span>
+        <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl">
+          <div aria-hidden="true" className="pointer-events-none">
+            <span className="text-pine">{displayKeys(word.slice(0, at))}</span>
+            <span className={`drill-cursor ${notice && !guide ? "wrong" : ""}`}>{displayKeys(key)}</span>
+            <span className="text-ink-muted">{displayKeys(word.slice(at + 1))}</span>
+          </div>
+          <TypingInput
+            ref={field}
+            aria-label="練習用入力欄"
+            aria-describedby="drill-target drill-hint"
+            readOnly={pause === "hidden"}
+            onFocus={() => setPause(prev => prev === "hidden" ? prev : null)}
+            onBlur={() => interrupt("blur")}
+            onKeyDown={type}
+            onKeyUp={e => soundEngine.release(e.code || e.key)}
+            onCompositionStart={() => setNotice(imeNotice)}
+            onCompositionEnd={e => { e.currentTarget.value = ""; }}
+            onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) e.currentTarget.value = ""; }}
+          />
         </div>
         <p className="mt-3 text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
       </div>
@@ -116,22 +133,10 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
         {guide ? keyHint(key, layout) : key === " " ? "␣ は空白です" : "ガイドなし"}
       </p>
       <p className="sr-only" id="drill-target">お題 {word} の {at + 1} 文字目、{key === " " ? "空白" : key}</p>
-      <div className="mx-auto mt-3 max-w-md text-center">
-        <input ref={field} aria-label="練習用入力欄" readOnly={pause === "hidden"} aria-describedby="drill-target drill-hint"
-          className="w-full rounded-sm border border-rule-strong bg-paper px-3 py-2 text-center text-sm placeholder:text-ink-muted focus:outline-2 focus:outline-pine"
-          autoCapitalize="none" autoComplete="off" autoCorrect="off" spellCheck={false} lang="en"
-          placeholder={pause ? "一時停止中" : term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください"}
-          onFocus={() => setPause(prev => prev === "hidden" ? prev : null)}
-          onBlur={() => interrupt("blur")} onKeyDown={type}
-          onKeyUp={e => soundEngine.release(e.code || e.key)}
-          onPaste={e => e.preventDefault()} onDrop={e => e.preventDefault()}
-          onCompositionStart={() => setNotice(imeNotice)}
-          onCompositionEnd={e => { e.currentTarget.value = ""; }}
-          onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) e.currentTarget.value = ""; }}
-        />
+      <div className="mx-auto max-w-md text-center">
         <div role="status" className={`mt-2 min-h-6 text-sm font-medium ${pause || notice ? "text-shu" : "text-ink-muted"}`}>
-          {pause ? (pause === "hidden" ? "練習を一時停止しました。" : "練習欄に戻ると再開できます。")
-            : notice?.message || (guide && practice?.tip)}
+          {pause ? (pause === "hidden" ? "練習を一時停止しました。" : "お題をクリックするか、Tab キーでお題に戻ると再開します。")
+            : notice?.message || (guide && practice?.tip) || instruction}
         </div>
         {pause === "hidden" && <button className="btn-keycap px-6 py-2" onClick={() => {
           setPause(null);
