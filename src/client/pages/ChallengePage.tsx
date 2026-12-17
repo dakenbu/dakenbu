@@ -1,4 +1,4 @@
-import { Check, Copy, Timer } from "lucide-react";
+import { Timer } from "lucide-react";
 import { useVisit } from "../lib/useVisit";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
@@ -11,7 +11,7 @@ import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { Wordmark } from "../components/Wordmark";
 import { ApiError, api } from "../lib/api";
 import { canAnnounceNickname, CHALLENGES, CHALLENGE_IDS, challengeNumber, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
-import { copyToClipboard } from "../lib/clipboard";
+import { CopyResult } from "../components/CopyResult";
 import { CHALLENGE_WORDS } from "../lib/physics-words";
 import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
@@ -36,45 +36,6 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // Ignore storage quota or private-mode restrictions
   }
-}
-
-function CopyResult({ text, online }: { text: string; online: boolean }) {
-  const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
-  const copied = status === "copied";
-  return (
-    <>
-      {online && (
-        <a
-          href={`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
-        >
-          Xで共有
-        </a>
-      )}
-      <button
-        type="button"
-        className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
-        onClick={async () => setStatus((await copyToClipboard(text)) ? "copied" : "manual")}
-      >
-        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-        <span aria-live="polite">{copied ? "コピーしました" : "結果をコピー"}</span>
-      </button>
-      {status === "manual" && (
-        <label className="w-full text-xs text-ink-muted">
-          下の文章を選んでコピーしてください
-          <textarea
-            className="mt-2 block w-full rounded border border-rule bg-paper-white p-3 text-base"
-            readOnly
-            rows={4}
-            value={text}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-        </label>
-      )}
-    </>
-  );
 }
 
 interface ChallengeProps {

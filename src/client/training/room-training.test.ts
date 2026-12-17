@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { TrainingShare } from "./TrainingShare";
 import TrainingPage from "./TrainingPage";
 
 function setup() {
@@ -48,5 +49,27 @@ describe("room and private training", () => {
     }
     expect(shiftLegend("2", "jis")).toBe('"');
     expect(shiftLegend("2", "us")).toBe("@");
+  });
+
+  it("opens a manual X draft with a public training URL, independent of room and official X settings", () => {
+    vi.stubEnv("VITE_X_ACCOUNT", "");
+    vi.stubEnv("APP_URL", "https://public.example");
+    vi.stubGlobal("location", new URL("https://private.example/r/lab/training?packId=secret"));
+    const share = (examId: string, guided: boolean) =>
+      renderToStaticMarkup(createElement(TrainingShare, { examId, guided }));
+    expect(share("intro", true)).toBe("");
+    expect(share("middle", true)).toBe("");
+    for (const guided of [true, false]) {
+      const html = share("test5", guided);
+      expect(html).toContain('rel="noopener noreferrer"');
+      const intent = new URL(html.match(/href="([^"]+)"/)![1]);
+      expect(intent.origin + intent.pathname).toBe("https://x.com/intent/tweet");
+      const text = intent.searchParams.get("text")!;
+      expect(text).toContain("5級");
+      expect(text).toContain(guided ? "ガイドあり" : "ガイドなし");
+      expect(text).toContain("#打鍵部");
+      expect(text).toContain("https://public.example/training");
+      expect(text).not.toMatch(/private|secret|\/r\/|packId/);
+    }
   });
 });

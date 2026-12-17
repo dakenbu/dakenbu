@@ -8,6 +8,14 @@ export interface OgpMeta {
   imageAlt: string;
 }
 
+export const TRAINING_OGP: OgpMeta = {
+  title: "基礎練習｜打鍵部",
+  description: "F と J に指を置くところから始めるタイピング練習。指の動きを見ながら、時間制限なしで自分のペースで進めます。",
+  path: "/training",
+  imagePath: "/og-image.png?v=3",
+  imageAlt: "打鍵部",
+};
+
 export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({
   title: `${course.title}（${course.og?.countPrefix ?? "全"}${course.wordCount}問・公開番付）| 打鍵部`,
   description: course.og?.description ?? course.intro,

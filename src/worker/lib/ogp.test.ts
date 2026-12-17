@@ -8,6 +8,16 @@ import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./ogp";
 const baseHtml = readFileSync("index.html", "utf8");
 
 describe("Open challenge OGP / X share cards", () => {
+  it("previews the public training link independently of room paths and query strings", async () => {
+    const env = { APP_URL: "https://typing.example.org", ASSETS: {
+      fetch: async () => new Response(baseHtml, { headers: { "content-type": "text/html" } }),
+    } } as unknown as AppBindings;
+    const res = await worker.fetch(new Request("https://preview.example.org/training?packId=secret"), env);
+    const html = await res.text();
+    expect(html).toContain('property="og:url" content="https://typing.example.org/training"');
+    expect(html).toContain('name="twitter:title" content="基礎練習｜打鍵部"');
+    expect(html).not.toMatch(/packId|secret/);
+  });
   it("rewrites index.html title, Open Graph, and Twitter/X card tags for /open/quantum and /open/often", () => {
     const quantumHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.quantum, "https://typing.example.org/");
     expect(quantumHtml).toContain("<title>量子力学タイピング（全200問・公開番付）| 打鍵部</title>");

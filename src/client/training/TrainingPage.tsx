@@ -8,6 +8,7 @@ import type { Stage } from "./plan";
 import { achieved, bestPass, finish, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
 import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
 import { Practice } from "./Practice";
+import { TrainingShare } from "./TrainingShare";
 import "./training.css";
 
 type Session = { id: Lesson; run: Run; done: boolean; opened?: string[] };
@@ -123,6 +124,7 @@ function Summary({ session: { id, run, opened }, start, exit, progress }: Naviga
         {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
         {next !== id && <button className={secondary} onClick={() => start(id)}>もう一度</button>}
       </div>
+      {passed && <TrainingShare examId={id} guided={run.guided} />}
       <button className="drill-link" onClick={exit}>練習一覧へ</button>
     </section>
   );

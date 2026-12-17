@@ -6,7 +6,7 @@ import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
-import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./lib/ogp";
+import { OPEN_CHALLENGE_OGP, TRAINING_OGP, rewriteHtmlOgp } from "./lib/ogp";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
@@ -104,8 +104,8 @@ app.route("/api", playRoutes);
 
 app.all("/api/*", (c) => c.json({ error: "APIエンドポイントが見つかりません" }, 404));
 
-// Server-side redirects & route-specific OGP / X Card tags for /open/* challenges.
-async function handleOpenChallengePage(c: Context<{ Bindings: AppBindings }>) {
+// Serve public links with route-specific OGP / X cards.
+async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
   const path = new URL(c.req.url).pathname;
   const redirectTarget = legacyChallengeRedirect(path);
   if (redirectTarget) {
@@ -117,7 +117,8 @@ async function handleOpenChallengePage(c: Context<{ Bindings: AppBindings }>) {
   }
 
   const topic = challengeForPath(path);
-  if (topic) {
+  const meta = path === "/training" ? TRAINING_OGP : topic ? OPEN_CHALLENGE_OGP[topic] : null;
+  if (meta) {
     const indexUrl = new URL("/", c.req.url);
     const assetRes = await c.env.ASSETS.fetch(
       new Request(indexUrl.toString(), {
@@ -126,7 +127,7 @@ async function handleOpenChallengePage(c: Context<{ Bindings: AppBindings }>) {
       }),
     );
     const html = await assetRes.text();
-    const rewritten = rewriteHtmlOgp(html, OPEN_CHALLENGE_OGP[topic], getAppUrl(c.env, c.req.url));
+    const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
     const headers = new Headers(assetRes.headers);
     headers.set("Content-Type", "text/html; charset=UTF-8");
     headers.delete("Content-Length");
@@ -138,6 +139,7 @@ async function handleOpenChallengePage(c: Context<{ Bindings: AppBindings }>) {
 }
 
 for (const route of [
+  "/training",
   "/quantum",
   "/quantum/",
   "/physics",
@@ -148,7 +150,7 @@ for (const route of [
   "/open/",
   "/open/*",
 ]) {
-  app.get(route, handleOpenChallengePage);
+  app.get(route, handlePublicPage);
 }
 
 export default {

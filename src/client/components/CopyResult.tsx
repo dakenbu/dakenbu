@@ -1,0 +1,42 @@
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
+import { copyToClipboard } from "../lib/clipboard";
+
+export function CopyResult({ text, online }: { text: string; online: boolean }) {
+  const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
+  const copied = status === "copied";
+  return (
+    <>
+      {online && (
+        <a
+          href={`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+        >
+          Xで共有
+        </a>
+      )}
+      <button
+        type="button"
+        className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+        onClick={async () => setStatus((await copyToClipboard(text)) ? "copied" : "manual")}
+      >
+        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+        <span aria-live="polite">{copied ? "コピーしました" : "結果をコピー"}</span>
+      </button>
+      {status === "manual" && (
+        <label className="w-full text-xs text-ink-muted">
+          下の文章を選んでコピーしてください
+          <textarea
+            className="mt-2 block w-full rounded border border-rule bg-paper-white p-3 text-base"
+            readOnly
+            rows={4}
+            value={text}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </label>
+      )}
+    </>
+  );
+}
