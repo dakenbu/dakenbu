@@ -1,7 +1,8 @@
 # 基礎練習の運指ガイド
 
 手の3Dモデルから200通りの姿勢を描き、キーの位置ごとに5枚のWebPにまとめています。
-ブラウザはガイドを表示するときに、その練習で使う画像だけを読み込みます。
+ブラウザはガイドを表示するときに、待機姿勢とその練習で使う段の画像を読み込みます。
+左右で展開済みの画像を共有し、打鍵中は左右の Canvas に必要なコマだけを描きます。別の段の画像が届くまでは、直前のコマを残します。
 右手は左右反転して表示します。ホーム段以外はキーの列が左右対称でないので、左右それぞれのキーに指先の位置を合わせています。
 通常の開発やビルドには生成済みの画像を使えます。
 
@@ -20,7 +21,7 @@ Node.js と [cwebp](https://developers.google.com/speed/webp/docs/cwebp) を使�
 
 ```sh
 node scripts/training-hands/generate.mjs
-npm test -- src/client/training/hand-frames.test.ts
+npm test -- src/client/training/hand-frames.test.ts src/client/training/hand-canvas.test.ts
 ```
 
 1枚だけ作り直す場合は `node scripts/training-hands/generate.mjs hands-lower` のように拡張子を除いた名前を指定します。

@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { keyRows, physicalKey, reachKeys } from "../../shared/training-keyboard";
-import { handFrame, keyMotion, tilePosition } from "./hand-frames";
+import { handFrame, handSheets, keyMotion, tilePosition } from "./hand-frames";
 import { lessons } from "./lessons";
 
 describe("基礎練習の運指ガイド", () => {
+  it("待機姿勢とその練習で使う段だけを、配列と Shift に合わせて準備する", () => {
+    expect(handSheets("fjjf", "jis")).toEqual(new Set([0]));
+    expect(handSheets("erui", "us")).toEqual(new Set([0, 1]));
+    expect(handSheets("c 1E", "jis")).toEqual(new Set([0, 1, 2, 3, 4]));
+    expect(handSheets("+", "jis")).toEqual(new Set([0, 4]));
+    expect(handSheets("+", "us")).toEqual(new Set([0, 3, 4]));
+  });
+
   it("すべての教材を両配列で案内し、ホームポジションの同じ指を左右で対応させる", () => {
     const keys = new Set(Object.values(lessons).flatMap(lesson => [...lesson.keys]));
     for (const key of keys) for (const layout of ["jis", "us"] as const) {

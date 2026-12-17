@@ -1,4 +1,4 @@
-import { keyRows, reachKeys } from "../../shared/training-keyboard";
+import { keyRows, physicalKey, reachKeys, type Layout } from "../../shared/training-keyboard";
 
 // The original sheet mirrors the symmetrical home row. Other rows are staggered,
 // so each physical key has its own two travel frames and three press frames.
@@ -46,8 +46,19 @@ export function tilePosition(tile: number) {
   const x = frame % cols;
   const y = Math.floor(frame / cols);
   return {
-    sheet, width, height, top,
+    sheet, cols, rows, x, y, width, height, top,
     backgroundPosition: `${100 * x / (cols - 1)}% ${100 * y / (rows - 1)}%`,
     backgroundSize: `${100 * cols}% ${100 * rows}%`,
   };
+}
+
+export function handSheets(keys: string, layout: Layout) {
+  // Even an exercise entirely on another row has a resting hand.
+  const needed = new Set([0]);
+  for (const value of new Set(keys)) {
+    const key = physicalKey(value, layout);
+    needed.add(tilePosition(handFrame(key.key)).sheet);
+    if (key.shift) needed.add(tilePosition(handFrame("ShiftLeft")).sheet);
+  }
+  return needed;
 }
