@@ -11,6 +11,8 @@ import type {
   ScoreResultData,
   ScoreSubmissionPayload,
   TeamsLinkCodeResponse,
+  TrainingPass,
+  TrainingReceipt,
   WordItem,
   WordPackDetail,
 } from "../../shared/types";
@@ -158,6 +160,10 @@ export const api = {
     request<{ pack: { id: string; title: string; description: string }; words: WordItem[] }>(
       `/api/r/${slug}/packs/${packId}/words`,
     ),
+  saveTrainingPass: (slug: string, payload: TrainingPass & { anonymousToken: string }) =>
+    request<{ status: TrainingReceipt }>(`/api/r/${slug}/training/passes`, {
+      method: "POST", keepalive: true, body: JSON.stringify(payload),
+    }),
   startSession: (slug: string, payload: { anonymousToken: string; packId: string }) =>
     request<{ sessionId: string; startedAt: number }>(`/api/r/${slug}/sessions`, {
       method: "POST",

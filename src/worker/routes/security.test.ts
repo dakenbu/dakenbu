@@ -1,4 +1,6 @@
 import { parseWordListText } from "../../shared/csv-import";
+import course from "../../../data/training.json";
+import { DEFAULT_NOTIFY_CONFIG, type RoomMemberInfo } from "../../shared/types";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { readFileSync } from "node:fs";
 import { pbkdf2Sync } from "node:crypto";
@@ -34,6 +36,7 @@ function createTestD1() {
     "0006_rate_limits",
     "0007_session_expiry_index",
     "0008_visit_page",
+    "0011_room_training",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
@@ -1182,4 +1185,149 @@ it.each(["quantum", "physics"] as const)("saves the %s CSV as an independent roo
   const { packId } = await response.json() as { packId: string };
   const saved = db.sqlite.prepare("SELECT display, reading, hint FROM words WHERE pack_id = ? ORDER BY sort_order").all(packId);
   expect(saved).toEqual(CHALLENGE_WORDS[id].map(({ display, reading, hint }) => ({ display, reading, hint })));
+});
+
+describe("room training milestones", () => {
+  const slack = "https://hooks.slack.com/services/T1234/B1234/example000";
+  const exams = course.flatMap(s => s.exam && s.grade ? [{ ...s.exam, grade: s.grade }] : []);
+  const [first, second] = exams;
+  const allowedMisses = (exam: typeof first) => Math.floor(100 * exam.length / exam.threshold) - exam.length;
+
+  async function trainingRoom(url = slack) {
+    const send = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 202 }));
+    vi.stubGlobal("fetch", send);
+    const { userId, roomId, slug } = await seedRoomAndPack();
+    const token = await signSessionToken({ uid: userId, exp: BASE_TIME + 3600_000 }, SESSION_SECRET);
+    const headers = { Cookie: `dakenbu_session=${token}` };
+    const admin = "/api/rooms/" + roomId;
+    async function install(url: string) {
+      const res = await apiFetch(admin + "/webhook", { method: "PUT", headers, body: JSON.stringify({ url }) });
+      expect(res.status).toBe(200);
+    }
+    if (url) await install(url);
+    const join = async (anonymousToken?: string, nickname = "部員<!channel>") => {
+      const res = await apiFetch(`/api/r/${slug}/join`, { method: "POST", body: JSON.stringify({ nickname, anonymousToken }) });
+      expect(res.ok).toBe(true);
+      const data = await res.json() as { member: RoomMemberInfo; anonymousToken: string };
+      if (url) expect(JSON.stringify(data)).not.toContain(url);
+      return data;
+    };
+    const { member, anonymousToken } = await join();
+    const path = `/api/r/${slug}/training/passes`;
+    const payload = (exam = first) => ({
+      anonymousToken, examId: exam.id, correctKeys: exam.length, missKeys: allowedMisses(exam), guided: true,
+      notifyTarget: member.training.notification?.target,
+    });
+    const pass = (changes: Record<string, unknown> = {}, endpoint = path) =>
+      apiFetch(endpoint, { method: "POST", body: JSON.stringify({ ...payload(), ...changes }) });
+    const records = () => db.sqlite.prepare("SELECT * FROM room_training_passes").all();
+    return { send, path, headers, admin, member, anonymousToken, join, pass, payload, install, records };
+  }
+
+  it("binds each first pass to the membership and atomically claims one delivery across tabs", async () => {
+    const { send, member, anonymousToken, pass, payload, join, records, admin, headers } = await trainingRoom();
+    expect(member.training).toMatchObject({ bestGrade: null, passes: [], notification: { provider: "slack" } });
+    const statuses = await Promise.all([pass(), pass()].map(async req => (await req).json()));
+    expect(statuses).toEqual(expect.arrayContaining([{ status: "sent" }, { status: "known" }]));
+    expect(await (await pass({ guided: false })).json()).toEqual({ status: "known" });
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toBe(slack);
+    const body = String(init.body);
+    expect(body).toContain("部員&lt;!channel&gt;");
+    expect(body).toContain(first.grade + "級に合格");
+    expect(body).toContain(origin + "/r/testroom01/training");
+    expect(body).not.toMatch(/<!channel>|ミス|ガイド|正確率|速度|打\/秒|packId|notifyTarget/);
+    expect(body).not.toContain(anonymousToken);
+    expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 1 }]);
+    expect(db.sqlite.prepare("SELECT * FROM scores").all()).toEqual([]);
+    expect(db.sqlite.prepare("SELECT event_type, member_id, pack_id FROM notification_logs").all())
+      .toEqual([{ event_type: "training_pass", member_id: member.id, pack_id: null }]);
+    expect(await (await pass({ ...payload(second), guided: false })).json()).toEqual({ status: "sent" });
+    const rejoined = await join(anonymousToken);
+    expect(rejoined.member.training.bestGrade).toBe(second.grade);
+    expect(rejoined.member.training.passes).toContainEqual({ examId: second.id, guided: false });
+    expect((await join()).member.training.passes).toEqual([]);
+    expect((await apiFetch(admin, { method: "DELETE", headers })).ok).toBe(true);
+    expect(records()).toEqual([]);
+  });
+
+  it("rejects foreign members, unknown tests, forged fields, skips, and failing scores", async () => {
+    const { pass, payload, records, send } = await trainingRoom();
+    db.sqlite.prepare("INSERT INTO rooms VALUES ('other','user-1','other','別室',NULL,'{}',0)").run();
+    expect((await pass({}, "/api/r/other/training/passes")).status).toBe(401);
+    expect((await pass({ anonymousToken: "not-this-member" })).status).toBe(401);
+    expect((await pass(payload(second))).status).toBe(409);
+    for (const input of [
+      { examId: "intro" }, { examId: "invalid" }, { correctKeys: first.length + 1 },
+      { missKeys: -1 }, { missKeys: allowedMisses(first) + 1 }, { guided: "false" },
+      { nickname: "別人" }, { grade: 1 }, { roomId: "other" }, { notifyTarget: slack },
+    ]) expect((await pass(input)).status).toBe(400);
+    expect(records()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("saves without a webhook or opt-in and never backfills an earlier achievement", async () => {
+    const { pass, payload, install, join, anonymousToken, member, send } = await trainingRoom("");
+    expect(member.training.notification).toBeNull();
+    expect(await (await pass()).json()).toEqual({ status: "saved" });
+    await install(slack);
+    const target = (await join(anonymousToken)).member.training.notification!.target;
+    expect(await (await pass({ notifyTarget: target })).json()).toEqual({ status: "known" });
+    expect(await (await pass(payload(second))).json()).toEqual({ status: "saved" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["disabled", "paused", "replaced", "renamed"])("does not send after the destination or name is %s", async change => {
+    const { headers, admin, install, pass, join, anonymousToken, send, records } = await trainingRoom();
+    if (change === "disabled") {
+      const update = (notifyConfig: object, authenticated = true) => apiFetch(admin, {
+        method: "PATCH", headers: authenticated ? headers : {}, body: JSON.stringify({ notifyConfig }),
+      });
+      const settings = { ...DEFAULT_NOTIFY_CONFIG, onEveryPlay: true, onTrainingPass: false };
+      expect((await update(settings, false)).status).toBe(401);
+      expect((await update(settings)).status).toBe(200);
+      // An older settings page does not know about the training toggle.
+      expect((await update({ ...settings, onTrainingPass: undefined })).status).toBe(200);
+      expect((await join(anonymousToken)).member.training.notification).toBeNull();
+    } else if (change === "paused") {
+      db.sqlite.prepare("UPDATE room_webhooks SET enabled = 0").run();
+    } else if (change === "replaced") {
+      await install(slack + "new");
+    } else {
+      await join(anonymousToken, "新しい部員名");
+    }
+    expect(await (await pass()).json()).toEqual({ status: "skipped" });
+    expect(send).not.toHaveBeenCalled();
+    expect(records()).toHaveLength(1);
+  });
+
+  it("keeps the pass and reports delivery failure without resending on retry", async () => {
+    const { send, pass, records } = await trainingRoom();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    send.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    expect(await (await pass()).json()).toEqual({ status: "failed" });
+    expect(await (await pass()).json()).toEqual({ status: "known" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(records()).toHaveLength(1);
+  });
+
+  it.each([
+    ["discord", "https://discord.com/api/webhooks/123456789012345678/abcdefghijk"],
+    ["google_chat", "https://chat.googleapis.com/v1/spaces/demo/messages?key=example&token=example"],
+    ["teams", "https://demo.ab.environment.api.powerplatform.com/powerautomate/automations/direct/workflows/" +
+      "a".repeat(32) + "/triggers/manual/paths/invoke?api-version=1&sp=%2Frun&sv=1.0&sig=example"],
+  ])("delivers a training link to the configured %s destination", async (provider, url) => {
+    const { member, pass, send } = await trainingRoom(url);
+    expect(member.training.notification?.provider).toBe(provider);
+    expect(await (await pass()).json()).toEqual({ status: "sent" });
+    const [destination, request] = send.mock.calls[0];
+    expect(destination).toBe(url);
+    const text = String(request.body);
+    expect(text).toContain(first.grade + "級に合格");
+    expect(text).toContain("基礎練習を開く");
+    expect(text).toContain(origin + "/r/testroom01/training");
+    expect(text).not.toContain("<!channel>");
+    if (provider === "discord") expect(JSON.parse(text).allowed_mentions).toEqual({ parse: [] });
+  });
 });

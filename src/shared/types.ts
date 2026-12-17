@@ -124,7 +124,24 @@ export interface RoomMemberInfo {
   id: string;
   nickname: string;
   linkedUserId: string | null;
+  training: RoomTraining;
 }
+
+export interface RoomTraining {
+  bestGrade: number | null;
+  passes: { examId: string; guided: boolean }[];
+  notification: { provider: WebhookProvider; target: string } | null;
+}
+
+export interface TrainingPass {
+  examId: string;
+  correctKeys: number;
+  missKeys: number;
+  guided: boolean;
+  notifyTarget?: string;
+}
+
+export type TrainingReceipt = "saved" | "known" | "sent" | "skipped" | "failed";
 
 export interface WordPlayLog {
   wordId: string;

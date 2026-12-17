@@ -13,6 +13,7 @@ import { integrationRoutes } from "./routes/integrations";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes, pruneRoomSessions } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
+import { trainingRoutes } from "./routes/training";
 import { pruneVisits, trafficRoutes } from "./routes/traffic";
 
 export const app = new Hono<{ Bindings: AppBindings }>();
@@ -24,7 +25,7 @@ function maxApiBodyBytes(path: string): number | null {
   // /api/visits enforces its own stricter 256-byte limit with empty 413 response.
   if (path === "/api/visits" || path === "/api/visits/") return null;
   if (path.startsWith("/api/auth/")) return 16 * 1024;
-  if (/^\/api\/r\/[^/]+\/(?:join|sessions)$/.test(path)) return 16 * 1024;
+  if (/^\/api\/r\/[^/]+\/(?:join|sessions|training\/passes)$/.test(path)) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/scores$/.test(path)) return 256 * 1024;
   if (path.startsWith("/api/open/")) return 256 * 1024;
   if (/^\/api\/rooms\/[^/]+\/packs(?:\/[^/]+)?$/.test(path)) return 256 * 1024;
@@ -101,6 +102,7 @@ app.route("/api/rooms", roomRoutes);
 app.route("/api/visits", trafficRoutes);
 app.route("/api/open", openRoutes);
 app.route("/api", playRoutes);
+app.route("/api", trainingRoutes);
 
 app.all("/api/*", (c) => c.json({ error: "APIエンドポイントが見つかりません" }, 404));
 

@@ -1,5 +1,5 @@
 import { VISIT_PAGES } from "../../shared/traffic";
-import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const visitCampaigns = sqliteTable("visit_campaigns", {
   code: text("code").primaryKey(),
@@ -116,6 +116,12 @@ export const roomMembers = sqliteTable("room_members", {
   nickname: text("nickname").notNull(),
   createdAt: integer("created_at").notNull(),
 });
+
+export const roomTrainingPasses = sqliteTable("room_training_passes", {
+  memberId: text("member_id").notNull().references(() => roomMembers.id, { onDelete: "cascade" }),
+  examId: text("exam_id").notNull(),
+  guided: integer("guided", { mode: "boolean" }).notNull(),
+}, table => [primaryKey({ columns: [table.memberId, table.examId] })]);
 
 export const playSessions = sqliteTable("play_sessions", {
   id: text("id").primaryKey(),

@@ -33,6 +33,7 @@ import {
   recordSharedRateLimitHit,
 } from "../lib/rate-limit";
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
+import { memberTraining } from "./training";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -343,6 +344,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
         id: existing.id,
         nickname: parsed.data.nickname,
         linkedUserId: existing.userId ?? authUser?.id ?? null,
+        training: await memberTraining(db, room, existing.id, parsed.data.nickname),
       },
       anonymousToken: existing.anonymousToken,
     });
@@ -367,6 +369,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
         id: memberId,
         nickname: parsed.data.nickname,
         linkedUserId: authUser?.id ?? null,
+        training: await memberTraining(db, room, memberId, parsed.data.nickname),
       },
       anonymousToken,
     },
