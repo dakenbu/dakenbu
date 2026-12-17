@@ -10,6 +10,10 @@ import type { Cheer, createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
 
+function isMissCheer(cue: Cheer) {
+  return cue.kind === "easy" || cue.kind === "close";
+}
+
 interface Props {
   id: Lesson;
   initial: Run;
@@ -90,6 +94,7 @@ export function Practice({
     e.preventDefault();
     const nextRun = strike(run, e.key, performance.now());
     const hit = nextRun.correct !== run.correct;
+    player.onStrike(hit);
     const cleared = at + 1 === nextRun.groups[index].length;
     soundEngine.press(e.code || e.key, e.key, !hit ? "miss" : cleared ? "clear" : "hit");
     if (nextRun.correct === nextRun.target.length) {
@@ -101,10 +106,9 @@ export function Practice({
       const message = cheers.strike(hit, nextRun.target.length - nextRun.correct, nextRun.end);
       if (message) {
         setCue(message);
-        player.play(voice?.clips.get(message.id));
-      } else if (!hit && cue && cue.kind !== "easy" && cue.kind !== "close") {
+        player.play(voice?.clips.get(message.id), { kind: isMissCheer(message) ? "miss" : "praise" });
+      } else if (!hit && cue && !isMissCheer(cue)) {
         setCue(undefined);
-        player.stop();
       }
     }
     setRun(nextRun);
@@ -219,7 +223,9 @@ export function Practice({
             ))}
             {voice && <button {...toggleProps} onClick={() => {
               setPreviewFailed(false);
-              player.play(voice.clips.get("good-0") ?? voice.clips.values().next().value, () => setPreviewFailed(true));
+              player.play(voice.clips.get("good-0") ?? voice.clips.values().next().value, {
+                kind: "preview", onError: () => setPreviewFailed(true),
+              });
             }}>試聴</button>}
             {previewFailed && <span role="status" className="text-shu">試聴できませんでした。</span>}
           </div>
