@@ -2,6 +2,7 @@ import { type FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useStat
 import type {
   RoomMemberInfo,
   RoomPublicInfo,
+  RoomTraining,
   ScoreResultData,
   WordItem,
 } from "../../shared/types";
@@ -10,7 +11,7 @@ import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { ApiError, api } from "../lib/api";
 import { initialPackId, packLinks } from "../../shared/pack-links";
-import { Link, useLocation } from "../lib/router";
+import { Link, navigate, useLocation } from "../lib/router";
 
 const TrainingPage = lazy(() => import("../training/TrainingPage"));
 
@@ -28,6 +29,27 @@ interface StoredMember {
   nickname: string;
 }
 
+function readStoredMember(slug: string): StoredMember | undefined {
+  try {
+    const raw = window.localStorage.getItem(getMemberStorageKey(slug));
+    const saved = raw && JSON.parse(raw);
+    if (typeof saved?.anonymousToken === "string" && typeof saved?.nickname === "string") {
+      return { anonymousToken: saved.anonymousToken, nickname: saved.nickname };
+    }
+  } catch { /* The room can still be used without persistent storage. */ }
+}
+
+// A save can finish after switching views. Merge just its grade into the current membership.
+export function withSavedPass(training: RoomTraining, grade: number, pass: RoomTraining["passes"][number]): RoomTraining {
+  const previous = training.passes.find(p => p.examId === pass.examId);
+  if (previous && (!previous.guided || pass.guided)) return training;
+  return {
+    ...training,
+    bestGrade: Math.min(training.bestGrade ?? grade, grade),
+    passes: [...training.passes.filter(p => p.examId !== pass.examId), pass],
+  };
+}
+
 export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const { search } = useLocation();
   const [room, setRoom] = useState<RoomPublicInfo | null>(null);
@@ -36,11 +58,201 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
   const [member, setMember] = useState<RoomMemberInfo | null>(null);
   const [anonymousToken, setAnonymousToken] = useState<string>("");
-  const [nicknameInput, setNicknameInput] = useState("");
-  const [passcodeInput, setPasscodeInput] = useState("");
-  const [joining, setJoining] = useState(false);
+  const [nickname, setNickname] = useState("");
+  const [joining, setJoining] = useState<Destination | null>(null);
 
-  const [selectedPackId, setSelectedPackId] = useState<string>("");
+  useEffect(() => {
+    let cancelled = false;
+    const init = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await api.getRoomPublic(slug);
+        if (cancelled) return;
+        setRoom(res.room);
+
+        const saved = readStoredMember(slug);
+        if (saved) {
+          setNickname(saved.nickname);
+          try {
+            const joined = await api.joinRoom(slug, saved);
+            if (!cancelled) {
+              setMember(joined.member);
+              setAnonymousToken(joined.anonymousToken);
+            }
+          } catch {
+            // Fall back to the same entry form on either route.
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  const handleJoin = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (joining) return;
+    setError(null);
+    const entryUrl = window.location.href;
+    const fields = new FormData(e.currentTarget);
+    const submitter = (e.nativeEvent as SubmitEvent).submitter;
+    const destination = submitter?.getAttribute("value") === "training" ? "training" : "play";
+    setJoining(destination);
+    try {
+      const res = await api.joinRoom(slug, {
+        nickname: String(fields.get("nickname") ?? "").trim(),
+        anonymousToken: anonymousToken || readStoredMember(slug)?.anonymousToken,
+        passcode: String(fields.get("passcode") ?? "").trim() || undefined,
+      });
+
+      // A late response must not take someone back from a different page.
+      if (window.location.href !== entryUrl) return;
+      setNickname(res.member.nickname);
+      setMember(res.member);
+      setAnonymousToken(res.anonymousToken);
+      try {
+        window.localStorage.setItem(getMemberStorageKey(slug), JSON.stringify({
+          anonymousToken: res.anonymousToken,
+          nickname: res.member.nickname,
+        }));
+      } catch { /* Keep the membership for this visit. */ }
+      // Change views only once the shared admission has succeeded.
+      if ((destination === "training") !== training) {
+        navigate(`/r/${slug}${destination === "training" ? "/training" : ""}${search}`, { replace: true });
+      }
+      // Refresh room header stats (e.g. memberCount) right after joining
+      void api
+        .getRoomPublic(slug)
+        .then((updated) => setRoom(updated.room))
+        .catch(() => undefined);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "参加に失敗しました");
+    } finally {
+      setJoining(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
+        読み込み中…
+      </div>
+    );
+  }
+
+  if (!room) {
+    return (
+      <div className="mx-auto max-w-md px-5 py-16 text-center">
+        <h1 className="text-xl font-bold text-[#202622]">ルームが見つかりません</h1>
+        <p className="mt-2 text-sm text-[#58605A]">{error || "招待URLをご確認ください。"}</p>
+      </div>
+    );
+  }
+
+  const packId = initialPackId(room.packs, search);
+  const links = packLinks(`/r/${slug}`, packId);
+  if (!member) {
+    return <RoomEntry room={room} links={links} nickname={nickname} error={error} joining={joining} onSubmit={handleJoin} />;
+  }
+
+  if (training) {
+    return <Suspense fallback={<p className="p-10 text-center text-sm text-ink-muted">基礎練習を読み込み中…</p>}>
+      <TrainingPage key={member.id} room={{
+        slug, name: room.name, member, anonymousToken, returnTo: links.play,
+        onPassSaved: (grade, pass) => setMember(current => current?.id === member.id ? {
+          ...current, training: withSavedPass(current.training, grade, pass),
+        } : current),
+      }} />
+    </Suspense>;
+  }
+
+  return <RoomPlayer key={packId} room={room} member={member} anonymousToken={anonymousToken}
+    initialPack={packId} setRoom={setRoom} changeName={() => setMember(null)} />;
+}
+
+type Destination = "play" | "training";
+
+export function RoomEntry({ room, links, nickname, joining, error, onSubmit }: {
+  room: Pick<RoomPublicInfo, "name" | "hasPasscode">;
+  links: ReturnType<typeof packLinks>;
+  nickname: string;
+  joining: Destination | null;
+  error: string | null;
+  onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+}) {
+  return (
+    <div className="mx-auto max-w-md px-5 py-10 sm:py-14">
+      <div className="border-y-2 border-ink bg-paper-white px-6 py-8 sm:px-8">
+        <div className="text-xs font-bold text-pine">参加受付</div>
+        <h1 className="mt-1 break-words text-2xl font-bold text-ink">{room.name}</h1>
+        <p className="mt-1.5 text-xs leading-5 text-ink-muted">
+          アカウント登録は不要です。<br />
+          プレイと基礎練習で同じ名前を使います。
+        </p>
+        {error && <p role="alert" className="mt-4 border-l-2 border-shu bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-shu">
+          {error}
+        </p>}
+
+        <form method="post" onSubmit={onSubmit} className="mt-5">
+          <label className="block text-xs font-bold text-ink">
+            名前（ニックネーム）
+            <input type="text" name="nickname" required maxLength={24} defaultValue={nickname}
+              placeholder="例：田中（B4）"
+              className="mt-1 block w-full border border-rule-strong bg-paper px-3 py-2 text-sm font-normal text-ink" />
+          </label>
+          {room.hasPasscode && <label className="mt-4 block text-xs font-bold text-ink">
+            合言葉
+            <input type="password" name="passcode" required placeholder="管理者から共有された合言葉"
+              className="mt-1 block w-full border border-rule-strong bg-paper px-3 py-2 text-sm font-normal text-ink" />
+          </label>}
+
+          <button type="submit" value="play" disabled={!!joining} className="btn-keycap mt-4 w-full py-2.5 text-sm font-bold">
+            {joining === "play" ? "入室中…" : "入室する"}
+          </button>
+          <button type="submit" value="training" disabled={!!joining} aria-describedby="room-training-hint"
+            className="btn-keycap-light mt-6 w-full py-2.5 text-sm font-bold">
+            {joining === "training" ? "入室中…" : "基礎練習をする"}
+          </button>
+          <p id="room-training-hint" className="mt-3 text-center text-xs text-ink-muted">
+            合格した級をこのルームに記録します。
+          </p>
+        </form>
+
+        <div className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-3 border-t border-rule pt-4 text-center">
+          <Link to={links.ranking} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
+            今週の番付を見る <PageLinkIcon />
+          </Link>
+          <Link to="/training" navigationState={{ trainingFrom: links.play }}
+            className="inline-flex items-center gap-1 text-xs text-ink-muted hover:underline">
+            個人練習（通知なし）<PageLinkIcon />
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Keep gameplay local to this view. Switching to practice ends play, but not membership.
+function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, changeName }: {
+  room: RoomPublicInfo;
+  member: RoomMemberInfo;
+  anonymousToken: string;
+  initialPack: string;
+  setRoom: (room: RoomPublicInfo) => void;
+  changeName: () => void;
+}) {
+  const { slug } = room;
+  const [error, setError] = useState<string | null>(null);
+  const [selectedPackId, setSelectedPackId] = useState(initialPack);
   const [packWords, setPackWords] = useState<WordItem[]>([]);
   const [loadingWords, setLoadingWords] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -56,51 +268,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const activeSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await api.getRoomPublic(slug);
-        if (cancelled) return;
-        setRoom(res.room);
-        setSelectedPackId(initialPackId(res.room.packs, search));
-
-        const raw = window.localStorage.getItem(getMemberStorageKey(slug));
-        if (raw) {
-          const saved = JSON.parse(raw) as StoredMember;
-          if (saved.anonymousToken && saved.nickname) {
-            setNicknameInput(saved.nickname);
-            try {
-              const joined = await api.joinRoom(slug, {
-                nickname: saved.nickname,
-                anonymousToken: saved.anonymousToken,
-              });
-              if (!cancelled) {
-                setMember(joined.member);
-                setAnonymousToken(joined.anonymousToken);
-              }
-            } catch {
-              // Fall back to join form
-            }
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void init();
-    return () => {
-      cancelled = true;
-    };
-  }, [slug, search]);
-
-  useEffect(() => {
-    if (training || !selectedPackId || !room) return;
+    if (!selectedPackId) return;
     let cancelled = false;
     setLoadingWords(true);
     void api
@@ -115,44 +283,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [room, selectedPackId, slug, training]);
-
-  const handleJoin = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setJoining(true);
-    try {
-      const existingRaw = window.localStorage.getItem(getMemberStorageKey(slug));
-      const existingToken = existingRaw
-        ? (JSON.parse(existingRaw) as Partial<StoredMember>).anonymousToken
-        : undefined;
-
-      const res = await api.joinRoom(slug, {
-        nickname: nicknameInput.trim(),
-        anonymousToken: existingToken,
-        passcode: passcodeInput.trim() || undefined,
-      });
-
-      setMember(res.member);
-      setAnonymousToken(res.anonymousToken);
-      window.localStorage.setItem(
-        getMemberStorageKey(slug),
-        JSON.stringify({
-          anonymousToken: res.anonymousToken,
-          nickname: res.member.nickname,
-        }),
-      );
-      // Refresh room header stats (e.g. memberCount) right after joining
-      void api
-        .getRoomPublic(slug)
-        .then((updated) => setRoom(updated.room))
-        .catch(() => undefined);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "参加に失敗しました");
-    } finally {
-      setJoining(false);
-    }
-  };
+  }, [selectedPackId, slug]);
 
   const handleStartSession = useCallback(async () => {
     if (!anonymousToken || !selectedPackId) return;
@@ -199,110 +330,10 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
         setSubmittingScore(false);
       }
     },
-    [anonymousToken, slug],
+    [anonymousToken, slug, setRoom],
   );
 
-  if (loading) {
-    return (
-      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
-        読み込み中…
-      </div>
-    );
-  }
-
-  if (!room) {
-    return (
-      <div className="mx-auto max-w-md px-5 py-16 text-center">
-        <h1 className="text-xl font-bold text-[#202622]">ルームが見つかりません</h1>
-        <p className="mt-2 text-sm text-[#58605A]">{error || "招待URLをご確認ください。"}</p>
-      </div>
-    );
-  }
-
-  const roomPath = packLinks(`/r/${slug}`, selectedPackId).play;
   const trainingPath = packLinks(`/r/${slug}/training`, selectedPackId).play;
-
-  if (!member) {
-    return (
-      <div className="mx-auto max-w-md px-5 py-14">
-        <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
-          <div className="text-xs font-bold text-[#176448]">参加受付</div>
-          <h1 className="mt-1 text-2xl font-bold text-[#202622]">{room.name}</h1>
-          <p className="mt-1.5 text-xs text-[#58605A]">
-            {training ? "このルームで基礎練習を始めます。合格した級を記録する名前を入力してください。"
-              : "アカウント登録は不要です。番付に表示される名前を入力してください。"}
-          </p>
-          {!training && <Link to={trainingPath} className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
-            このルームで基礎練習をする <PageLinkIcon />
-          </Link>}
-
-          {error && (
-            <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={(e) => void handleJoin(e)} className="mt-5 space-y-4">
-            <div>
-              <label className="mb-1 block text-xs font-bold text-[#202622]">名前（ニックネーム）</label>
-              <input
-                type="text"
-                required
-                maxLength={24}
-                value={nicknameInput}
-                onChange={(e) => setNicknameInput(e.target.value)}
-                placeholder="例：田中（B4）"
-                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
-              />
-            </div>
-
-            {room.hasPasscode && (
-              <div>
-                <label className="mb-1 block text-xs font-bold text-[#202622]">合言葉</label>
-                <input
-                  type="password"
-                  required
-                  value={passcodeInput}
-                  onChange={(e) => setPasscodeInput(e.target.value)}
-                  placeholder="管理者から共有された合言葉"
-                  className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
-                />
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={joining}
-              className="btn-keycap w-full py-2.5 text-sm font-bold"
-            >
-              {joining ? "入室中…" : training ? "入室して基礎練習を始める" : "入室する"}
-            </button>
-          </form>
-
-          <div className="mt-5 flex flex-wrap justify-center gap-4 border-t border-[#D6D3C7] pt-4 text-center">
-            <Link to="/training" navigationState={{ trainingFrom: roomPath }}
-              className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
-              入室せずに基礎練習を試す <PageLinkIcon />
-            </Link>
-            <Link
-              to={packLinks(`/r/${slug}`, selectedPackId).ranking}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#176448] hover:underline"
-            >
-              今週の番付を見る
-              <PageLinkIcon />
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (training) {
-    return <Suspense fallback={<p className="p-10 text-center text-sm text-ink-muted">基礎練習を読み込み中…</p>}>
-      <TrainingPage key={member.id} room={{ slug, name: room.name, member, anonymousToken, returnTo: roomPath }} />
-    </Suspense>;
-  }
-
   const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
 
   return (
@@ -317,7 +348,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
                 <strong className="text-[#202622]">{member.nickname}</strong>{" "}
                 <button
                   type="button"
-                  onClick={() => setMember(null)}
+                  onClick={changeName}
                   className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
                 >
                   名前変更

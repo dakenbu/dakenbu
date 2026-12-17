@@ -160,7 +160,7 @@ function Site({ path }: { path: string }) {
 
     const playMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)(\/training)?$/);
     if (playMatch) {
-      return <RoomPlayPage key={path} slug={playMatch[1]} training={!!playMatch[2]} />;
+      return <RoomPlayPage key={playMatch[1]} slug={playMatch[1]} training={!!playMatch[2]} />;
     }
 
     return (

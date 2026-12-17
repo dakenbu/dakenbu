@@ -1,0 +1,52 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { packLinks } from "../../shared/pack-links";
+import { RoomEntry, withSavedPass } from "./RoomPlayPage";
+
+const entry = (hasPasscode: boolean, joining: "training" | "play" | null = null) =>
+  renderToStaticMarkup(createElement(RoomEntry, {
+    room: { name: "テスト部", hasPasscode },
+    links: packLinks("/r/lab", "pack-A"),
+    nickname: "部員A",
+    joining,
+    error: null,
+    onSubmit() {},
+  }));
+
+describe("shared room entry", () => {
+  it.each([false, true])("uses one nickname and the same required fields for both destinations (passcode %s)", protectedRoom => {
+    const html = entry(protectedRoom);
+    const forms = html.match(/<form\b.*?<\/form>/gs) ?? [];
+    expect(forms).toHaveLength(1);
+    const [form = ""] = forms;
+    expect(form.match(/name="nickname"/g)).toHaveLength(1);
+    expect(form).toMatch(/<input[^>]*required[^>]*value="部員A"/);
+    expect(form.includes('name="passcode"')).toBe(protectedRoom);
+    if (protectedRoom) expect(form).toMatch(/<input[^>]*type="password"[^>]*required/);
+    const buttons = Array.from(form.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g));
+    expect(buttons.map(m => m[2])).toEqual(["入室する", "基礎練習をする"]);
+    expect(buttons.map(m => m[1].includes('type="submit"'))).toEqual([true, true]);
+    expect(buttons[0][1]).toContain('value="play"');
+    expect(buttons[1][1]).toContain('value="training"');
+    expect(html).not.toContain("/r/lab/training");
+    expect(html).toContain('href="/r/lab/ranking?packId=pack-A"');
+    expect(html).toMatch(/<a[^>]*href="\/training"[^>]*>個人練習（通知なし）/);
+  });
+
+  it.each(["play", "training"] as const)("disables both actions during a %s admission", destination => {
+    const html = entry(true, destination);
+    expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2);
+    expect(html.match(/入室中…/g)).toHaveLength(1);
+  });
+
+  it("keeps the best grade and guide setting when saves finish after switching views", () => {
+    const first = withSavedPass({ bestGrade: null, passes: [], notification: null }, 5, { examId: "test5", guided: true });
+    const higher = withSavedPass(first, 4, { examId: "test4", guided: true });
+    const solo = withSavedPass(higher, 5, { examId: "test5", guided: false });
+    expect(solo.bestGrade).toBe(4);
+    expect(solo.passes).toHaveLength(2);
+    expect(solo.passes).toContainEqual({ examId: "test5", guided: false });
+    expect(withSavedPass(solo, 5, { examId: "test5", guided: true })).toBe(solo);
+  });
+});

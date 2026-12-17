@@ -12,6 +12,7 @@ export interface TrainingRoom {
   member: RoomMemberInfo;
   anonymousToken: string;
   returnTo: string;
+  onPassSaved?: (grade: number, pass: Pick<TrainingPass, "examId" | "guided">) => void;
 }
 
 type NoticeProps = {
@@ -136,7 +137,11 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       });
       if (requests !== pending.current) return;
       const superseded = requests.get(examId) !== pass;
-      if (!coversPass(known.current.get(examId), pass.guided)) known.current.set(examId, pass.guided);
+      if (!coversPass(known.current.get(examId), pass.guided)) {
+        known.current.set(examId, pass.guided);
+        const grade = lessons[examId].stage.grade;
+        if (grade) room.onPassSaved?.(grade, { examId, guided: pass.guided });
+      }
       if (!superseded) forgetRetry(room.member.id, examId);
       update({ status }, superseded);
     } catch (err) {
