@@ -8,10 +8,10 @@ import { HomePage } from "./HomePage";
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
 
 describe("home practice navigation", () => {
-  it("places the beginner guide after the physics courses and before room setup", () => {
+  it("places the beginner guide between the timed demo and the physics courses", () => {
     const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
     const headings = Array.from(html.matchAll(/<h2\b[^>]*>([^<]+)<\/h2>/g), match => match[1]);
-    expect(headings).toEqual([`${GAME_DURATION_SEC}秒の腕試し`, "物理の特別問題", "打鍵部へ入部", "ルームの使い方"]);
+    expect(headings).toEqual([`${GAME_DURATION_SEC}秒の腕試し`, "打鍵部へ入部", "物理の特別問題", "ルームの使い方"]);
     expect(html).toContain('href="#training-guide"');
     expect(html).toContain('href="#room-guide"');
   });

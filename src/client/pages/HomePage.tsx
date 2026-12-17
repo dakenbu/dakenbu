@@ -52,7 +52,7 @@ function PracticeHeading({ id, title, conditions }: { id: string; title: string;
 
 function TrainingEntry() {
   return (
-    <section className="mt-12 pt-2" aria-labelledby="training">
+    <section className="mt-10 pt-2" aria-labelledby="training">
       <div aria-hidden="true" className="wavy-divider mb-10" />
       <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 時間制限なし · 番付なし" />
       <Link
@@ -198,7 +198,8 @@ export function HomePage({ user }: HomePageProps) {
 
       {!isPlaying && (
         <>
-          <section className="mt-10 pt-2" aria-labelledby="special-typing">
+          <TrainingEntry />
+          <section className="mt-12 pt-2" aria-labelledby="special-typing">
             <div aria-hidden="true" className="wavy-divider mb-10" />
             <PracticeHeading id="special-typing" title="物理の特別問題" conditions="ログイン不要 · 公開番付あり · スマホ対応" />
 
@@ -248,7 +249,6 @@ export function HomePage({ user }: HomePageProps) {
               })}
             </div>
           </section>
-          <TrainingEntry />
           <section className="mt-12 pt-2">
             <div aria-hidden="true" className="wavy-divider mb-10" />
             <h2 id="room-guide" className="scroll-mt-24 border-l-4 border-pine pl-3 text-base font-bold text-pine">
