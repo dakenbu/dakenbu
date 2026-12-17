@@ -1229,7 +1229,7 @@ describe("room training milestones", () => {
     expect(member.training).toMatchObject({ bestGrade: null, passes: [], notification: { provider: "slack" } });
     const statuses = await Promise.all([pass(), pass()].map(async req => (await req).json()));
     expect(statuses).toEqual(expect.arrayContaining([{ status: "sent" }, { status: "known" }]));
-    expect(await (await pass({ guided: false })).json()).toEqual({ status: "known" });
+    expect(await (await pass()).json()).toEqual({ status: "known" });
     expect(send).toHaveBeenCalledTimes(1);
     const [url, init] = send.mock.calls[0];
     expect(url).toBe(slack);
@@ -1250,6 +1250,26 @@ describe("room training milestones", () => {
     expect((await join()).member.training.passes).toEqual([]);
     expect((await apiFetch(admin, { method: "DELETE", headers })).ok).toBe(true);
     expect(records()).toEqual([]);
+  });
+
+  it("upgrades the same room pass without another notification or a later downgrade", async () => {
+    const { pass, records, send, join, anonymousToken, member } = await trainingRoom();
+    expect(await (await pass()).json()).toEqual({ status: "sent" });
+    expect((await pass({ guided: false, missKeys: allowedMisses(first) + 1 })).status).toBe(400);
+    expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 1 }]);
+    expect(await (await pass({ guided: false })).json()).toEqual({ status: "upgraded" });
+    for (const guided of [true, false]) expect(await (await pass({ guided })).json()).toEqual({ status: "known" });
+    expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 0 }]);
+    expect((await join(anonymousToken)).member.training.passes).toEqual([{ examId: first.id, guided: false }]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the unassisted pass when two tabs complete the same grade at once", async () => {
+    const { pass, records, send, member } = await trainingRoom();
+    const results = await Promise.all([true, false].map(async guided => (await pass({ guided })).json()));
+    expect(results).toContainEqual({ status: "sent" });
+    expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 0 }]);
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("rejects foreign members, unknown tests, forged fields, skips, and failing scores", async () => {

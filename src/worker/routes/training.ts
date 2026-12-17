@@ -70,16 +70,26 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
   const { passes, notification } = await memberTraining(db, room, member.id, member.nickname);
   const receipt = (status: TrainingReceipt) => c.json({ status });
   const passed = new Set(passes.map(p => p.examId));
-  if (passed.has(examId)) return receipt("known");
+  const known = passed.has(examId);
   const previous = exams.slice(0, index).filter(e => !e.branch).at(-1);
-  if (previous && !passed.has(previous.id)) {
+  if (!known && previous && !passed.has(previous.id)) {
     return c.json({ error: `先に${previous.grade}級の合格をルームに記録してください。` }, 409);
   }
 
-  // A duplicate request, retry or second tab must not deliver another announcement.
-  const saved = await db.insert(schema.roomTrainingPasses).values({ memberId: member.id, examId, guided })
-    .onConflictDoNothing().run();
-  if (saved.meta.changes !== 1) return receipt("known");
+  // Only a new row can trigger a notification. The losing tab can still
+  // improve a guided pass, even if both tabs saw an empty record.
+  const table = schema.roomTrainingPasses;
+  const inserted = !known && (await db.insert(table).values({ memberId: member.id, examId, guided })
+    .onConflictDoNothing().run()).meta.changes === 1;
+  if (!inserted) {
+    if (!guided) {
+      const updated = await db.update(table).set({ guided: false }).where(and(
+        eq(table.memberId, member.id), eq(table.examId, examId), eq(table.guided, true),
+      )).run();
+      if (updated.meta.changes === 1) return receipt("upgraded");
+    }
+    return receipt("known");
+  }
   if (!notifyTarget) return receipt("saved");
   if (notification?.target !== notifyTarget) return receipt("skipped");
 

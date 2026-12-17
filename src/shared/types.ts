@@ -141,7 +141,7 @@ export interface TrainingPass {
   notifyTarget?: string;
 }
 
-export type TrainingReceipt = "saved" | "known" | "sent" | "skipped" | "failed";
+export type TrainingReceipt = "saved" | "upgraded" | "known" | "sent" | "skipped" | "failed";
 
 export interface WordPlayLog {
   wordId: string;

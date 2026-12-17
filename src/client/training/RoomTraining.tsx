@@ -3,6 +3,7 @@ import { providerDisplayName, type RoomMemberInfo, type TrainingPass, type Train
 import { api, ApiError } from "../lib/api";
 import { Link } from "../lib/router";
 import { lessons, type Run } from "./lessons";
+import { coversPass } from "./room-pass-retry";
 
 export interface TrainingRoom {
   slug: string;
@@ -41,7 +42,7 @@ export function RoomNotice({ room, target, change }: NoticeProps) {
   const notification = member.training.notification;
   return <section className="mb-4 border-t border-rule pt-3 text-sm">
     <p><Link to={room.returnTo} className="font-bold text-pine hover:underline">← {name}</Link>
-      <strong>　{member.nickname} さん</strong>　各級の初合格とガイドの有無をこのルームに記録します。</p>
+      <strong>　{member.nickname} さん</strong>　合格した級とガイドの有無をこのルームに記録します。ガイドなしで合格すると記録を更新します。</p>
     {notification ? <div className="mt-2">
       <TrainingOptIn room={room} target={target} change={change} />
       <p className="ml-6 mt-1 text-xs text-ink-muted">
@@ -54,6 +55,7 @@ export function RoomNotice({ room, target, change }: NoticeProps) {
 const messages = {
   saving: "合格をルームに記録しています…",
   saved: "合格をルームに記録しました。",
+  upgraded: "ルームの合格記録をガイドなしに更新しました。通知はありません。",
   known: "ルームに記録済みの級です。通知はありません。",
   sent: "合格をルームに記録し、連携先に通知しました。",
   skipped: "合格を記録しました。通知設定が変わったため送信していません。再入室して設定をご確認ください。",
@@ -64,31 +66,38 @@ type RecordState = { status: TrainingReceipt | "saving" } | { status: "error"; e
 export function useRoomPasses(room: TrainingRoom | undefined, target?: string) {
   const known = useRef(new Map(room?.member.training.passes.map(p => [p.examId, p.guided])));
   const [records, setRecords] = useState<Record<string, RecordState>>({});
-  const pending = useRef(new Set<string>());
+  const pending = useRef(new Map<string, TrainingPass>());
+
+  function willNotify(pass: TrainingPass) {
+    return !known.current.has(pass.examId) && !!target && target === pass.notifyTarget;
+  }
 
   async function submit(pass: TrainingPass) {
-    if (!room || pending.current.has(pass.examId)) return;
+    if (!room) return;
     const { examId } = pass;
+    if (coversPass(pending.current.get(examId)?.guided, pass.guided)) return;
     const update = (record: RecordState) => setRecords(prev => ({ ...prev, [examId]: record }));
-    if (known.current.has(examId)) {
+    if (coversPass(known.current.get(examId), pass.guided)) {
       update({ status: "known" });
       return;
     }
-    pending.current.add(examId);
+    pending.current.set(examId, pass);
     update({ status: "saving" });
     try {
       const { status } = await api.saveTrainingPass(room.slug, {
         ...pass, anonymousToken: room.anonymousToken,
         // A retry must never add a notification that was not originally requested.
-        notifyTarget: target === pass.notifyTarget ? target : undefined,
+        notifyTarget: willNotify(pass) ? target : undefined,
       });
+      if (pending.current.get(examId) !== pass) return;
       known.current.set(examId, pass.guided);
       update({ status });
     } catch (err) {
+      if (pending.current.get(examId) !== pass) return;
       update({ status: "error", retry: pass,
         error: err instanceof ApiError ? err.message : "通信を確認してください。" });
     } finally {
-      pending.current.delete(examId);
+      if (pending.current.get(examId) === pass) pending.current.delete(examId);
     }
   }
 
