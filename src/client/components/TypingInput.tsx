@@ -1,7 +1,7 @@
 import type { ComponentPropsWithRef } from "react";
 
-// The visible prompt paints the typed text and cursor. Keep the native input
-// over it for focus, IME events and assistive technology.
+// Hide the entire native control, including the IME composition highlight.
+// It still receives taps and input. The prompt draws the cursor and focus ring.
 export function TypingInput(props: ComponentPropsWithRef<"input">) {
   return (
     <input
@@ -13,7 +13,7 @@ export function TypingInput(props: ComponentPropsWithRef<"input">) {
       autoCapitalize="none"
       autoCorrect="off"
       spellCheck={false}
-      className="absolute inset-0 size-full touch-manipulation border-0 bg-transparent p-0 text-base text-transparent caret-transparent outline-none"
+      className="absolute inset-0 size-full touch-manipulation border-0 p-0 text-base opacity-0"
       onPaste={e => e.preventDefault()}
       onDrop={e => e.preventDefault()}
     />
