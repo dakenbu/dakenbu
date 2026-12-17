@@ -273,7 +273,8 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {!session && room && <>
-        <RoomNotice room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />
+        <RoomNotice room={room} storageRestored={passes.storageRestored} target={progress.notifyTarget}
+          change={notifyTarget => store({ ...progress, notifyTarget })} />
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}

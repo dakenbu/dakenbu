@@ -7,6 +7,7 @@ import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
 import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
 import { TrainingShare } from "./TrainingShare";
+import { RoomNotice } from "./RoomTraining";
 import TrainingPage from "./TrainingPage";
 
 const member: RoomMemberInfo = {
@@ -39,6 +40,18 @@ afterEach(() => {
 });
 
 describe("room and private training", () => {
+  it("offers local recovery instead of promising room storage when training is not yet available", () => {
+    const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", returnTo: "/r/lab",
+      member: { ...member, training: { ...member.training, notification: null, unavailable: true as const } } };
+    const html = renderToStaticMarkup(createElement(RoomNotice, { room, change() {} }));
+    expect(html).toContain("同じタブから保存し直せます");
+    expect(html).not.toContain("このルームに記録します");
+    expect(html).not.toContain('type="checkbox"');
+    const recovered = renderToStaticMarkup(createElement(RoomNotice, { room, change() {}, storageRestored: true }));
+    expect(recovered).not.toContain("一時休止");
+    expect(recovered).toContain("このルームに記録します");
+  });
+
   it("separates room progress, restores passes and shares only the keyboard preference", () => {
     const data = setup();
     const personal = { ...fresh(), guide: false, completed: ["intro", "middle"] };

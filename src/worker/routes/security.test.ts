@@ -1224,6 +1224,28 @@ describe("room training milestones", () => {
     return { send, path, headers, admin, member, anonymousToken, join, pass, payload, install, records };
   }
 
+  it("keeps room entry available before 0011 without accepting or announcing unsaved passes", async () => {
+    db.sqlite.exec("DROP TABLE room_training_passes");
+    const { member, anonymousToken, join, pass, records, send } = await trainingRoom();
+    expect(member.training).toEqual({ unavailable: true, bestGrade: null, notification: null, passes: [] });
+    expect((await join(anonymousToken)).member.id).toBe(member.id);
+    expect((await pass()).status).toBe(503);
+    expect(send).not.toHaveBeenCalled();
+
+    db.sqlite.exec(readFileSync("drizzle/0011_room_training.sql", "utf8"));
+    expect((await join(anonymousToken)).member.training.notification?.provider).toBe("slack");
+    expect(await (await pass()).json()).toEqual({ status: "saved" });
+    expect(records()).toHaveLength(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not hide unexpected failures after the room pass table is installed", async () => {
+    const { pass, send } = await trainingRoom();
+    db.sqlite.exec("ALTER TABLE room_training_passes RENAME COLUMN guided TO broken_column");
+    expect((await pass()).status).toBe(500);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("binds each first pass to the membership and atomically claims one delivery across tabs", async () => {
     const { send, member, anonymousToken, pass, payload, join, records, admin, headers } = await trainingRoom();
     expect(member.training).toMatchObject({ bestGrade: null, passes: [], notification: { provider: "slack" } });

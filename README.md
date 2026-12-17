@@ -179,6 +179,7 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 D1 のマイグレーションと型生成には Wrangler を使います。DB の ID を反映するには、下記の `npm run db:migrate:*` を使ってください。
 開発サーバーと Wrangler はローカル D1 の保存先 `.wrangler/state` を共有します。
 ルームへの入室時に合格記録を読み込むため、基礎練習に対応した Worker を公開する前に [0011_room_training.sql](drizzle/0011_room_training.sql) が対象の D1 に適用済みか確認してください。
+未適用の間もルームに入室できますが、合格の保存と昇級通知は利用できません。適用後は同じタブの練習一覧から「もう一度保存する」を選べます。停止中の合格は後から通知しません。
 
 `npm run deploy:dry-run` はビルド後に `.cloudflare/output` の内容を検証します。
 `npm run deploy` はビルド後に `cf deploy --prebuilt` で公開します。

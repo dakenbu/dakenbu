@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -16,7 +16,14 @@ type Room = typeof schema.rooms.$inferSelect;
 export async function memberTraining(db: DB, room: Room, memberId: string, nickname: string): Promise<RoomTraining> {
   const [passes, hook] = await Promise.all([
     db.select({ examId: schema.roomTrainingPasses.examId, guided: schema.roomTrainingPasses.guided })
-      .from(schema.roomTrainingPasses).where(eq(schema.roomTrainingPasses.memberId, memberId)),
+      .from(schema.roomTrainingPasses).where(eq(schema.roomTrainingPasses.memberId, memberId))
+      .catch(async (error: unknown) => {
+        // Only a missing 0011 may degrade to local practice. Check the schema
+        // on failure so a normal room join never needs another query.
+        const table = await db.get(sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_training_passes'`);
+        if (table) throw error;
+        return null;
+      }),
     parseNotifyConfig(room.notifyConfigJson).onTrainingPass === true
       ? db.query.roomWebhooks.findFirst({
           columns: { enabled: true, provider: true, encryptedUrl: true },
@@ -24,6 +31,7 @@ export async function memberTraining(db: DB, room: Room, memberId: string, nickn
         })
       : undefined,
   ]);
+  if (!passes) return { unavailable: true, passes: [], bestGrade: null, notification: null };
   const grades = exams.filter(exam => passes.some(p => p.examId === exam.id)).map(exam => exam.grade);
   return { passes, bestGrade: grades.length ? Math.min(...grades) : null,
     notification: await trainingNotification(hook, memberId, nickname) };
@@ -67,7 +75,8 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
     where: and(eq(schema.roomMembers.roomId, room.id), eq(schema.roomMembers.anonymousToken, anonymousToken)),
   });
   if (!member) return c.json({ error: "もう一度ルームに入室してください。" }, 401);
-  const { passes, notification } = await memberTraining(db, room, member.id, member.nickname);
+  const { passes, notification, unavailable } = await memberTraining(db, room, member.id, member.nickname);
+  if (unavailable) return c.json({ error: "ルームへの保存を一時休止しています。しばらくしてからもう一度保存してください。" }, 503);
   const receipt = (status: TrainingReceipt) => c.json({ status });
   const passed = new Set(passes.map(p => p.examId));
   const known = passed.has(examId);
