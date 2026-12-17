@@ -1,11 +1,15 @@
 import type { Layout } from "../../shared/training-keyboard";
 import type { RoomMemberInfo } from "../../shared/types";
+import { voices } from "./cheer-voices";
 import { lessons, ranked, stages, type Lesson } from "./lessons";
 import type { Stage } from "./plan";
 
 export type Pass = "guided" | "solo";
 export interface Progress {
   guide: boolean;
+  cheer: boolean;
+  cheerVoice: string | null;
+  lastMisses: Partial<Record<Lesson, number>>;
   layout: Layout;
   notifyTarget?: string;
   resume: Lesson | null;
@@ -13,7 +17,7 @@ export interface Progress {
   exams: Record<Lesson, Pass[] | null>;
 }
 export function fresh(): Progress {
-  return { guide: true, layout: "jis", resume: null, completed: [],
+  return { guide: true, cheer: false, cheerVoice: null, lastMisses: {}, layout: "jis", resume: null, completed: [],
     exams: Object.fromEntries(ranked.map(({ id }) => [id, null])) };
 }
 
@@ -82,6 +86,12 @@ function readLocalProgress(memberId?: string): Progress {
           !Array.isArray(p.completed) || !p.exams || typeof p.exams !== "object" || Array.isArray(p.exams)) return fresh();
       const progress = fresh();
       progress.guide = p.guide;
+      progress.cheer = p.cheer === true;
+      progress.cheerVoice = voices.find(voice => voice.id === p.cheerVoice)?.id ?? null;
+      for (const id of Object.keys(lessons)) {
+        const count = p.lastMisses?.[id];
+        if (Number.isSafeInteger(count) && count >= 0) progress.lastMisses[id] = count;
+      }
       progress.resume = p.resume;
       progress.layout = p.layout === "us" ? "us" : "jis";
       if (memberId && typeof p.notifyTarget === "string") progress.notifyTarget = p.notifyTarget;

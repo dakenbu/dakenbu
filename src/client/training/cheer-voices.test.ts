@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { collectVoices } from "../../shared/cheer-voices";
+import { lines } from "./cheers";
+import { createCheerPlayer } from "./cheer-voices";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function audioDevice() {
+  vi.useFakeTimers();
+  const clips: Clip[] = [];
+  class Clip {
+    resolve!: () => void;
+    reject!: (reason: Error) => void;
+    play = vi.fn(() => new Promise<void>((resolve, reject) => {
+      this.resolve = resolve;
+      this.reject = reject;
+    }));
+    pause = vi.fn();
+    removeAttribute = vi.fn();
+    load = vi.fn();
+    constructor(readonly src: string) { clips.push(this); }
+  }
+  vi.stubGlobal("Audio", Clip);
+  return { player: createCheerPlayer(), clips };
+}
+
+describe("応援の話者と音声", () => {
+  it("フォルダ名によらず男性、女性、その他の順に表示名で並べ、音声との対応を保つ", () => {
+    const labels = ["女性C", "あおい", "男性B", "女性A", "男性A", "女性B"];
+    const voices = collectVoices(lines,
+      Object.fromEntries(labels.map((name, i) => [`${i}/name.txt`, name])),
+      Object.fromEntries(labels.map((_, i) => [`${i}/good-0.mp3`, `${i}.mp3`])),
+    );
+    expect(voices.map(v => v.name)).toEqual(["男性A", "男性B", "女性A", "女性B", "女性C", "あおい"]);
+    expect(voices.find(v => v.id === "2")?.clips.get("good-0")).toBe("2.mp3");
+  });
+
+  it("台詞のIDを話者ごとに引き、別の話者の収録で穴埋めしない", () => {
+    const voices = collectVoices(lines, {
+      "voices/b/name.txt": "みどり\n",
+      "voices/a/name.txt": "あおい",
+      "voices/empty/name.txt": "未収録",
+      "voices/blank/name.txt": "  ",
+    }, {
+      "voices/b/good-0.wav": "b1",
+      "voices/a/good-0.mp3": "a1",
+      "voices/a/perfect-0.mp3": "a2",
+      "voices/empty/unknown-0.mp3": "unknown",
+      "voices/blank/good-0.mp3": "blank",
+      "voices/other/good-0.wav": "other",
+    });
+    expect(voices.map(v => [v.id, v.name])).toEqual([["a", "あおい"], ["b", "みどり"]]);
+    expect(voices[0].clips).toEqual(new Map([["good-0", "a1"], ["perfect-0", "a2"]]));
+    expect(voices[1].clips.get("good-0")).toBe("b1");
+    expect(voices[1].clips.get("perfect-0")).toBeUndefined();
+    expect(collectVoices(lines, {}, {})).toEqual([]);
+  });
+
+  it("選択時だけ読み込み、話者の切り替えや未収録の台詞で直前の再生を止める", async () => {
+    const { player, clips } = audioDevice();
+    player.play(undefined);
+    expect(clips).toHaveLength(0);
+    const failed = vi.fn();
+    player.play("a.mp3", failed);
+    player.play("b.wav");
+    expect(clips.map(c => c.src)).toEqual(["a.mp3", "b.wav"]);
+    expect(clips[0].pause).toHaveBeenCalledOnce();
+    expect(clips[0].removeAttribute).toHaveBeenCalledWith("src");
+    expect(clips[0].load).toHaveBeenCalledOnce();
+    clips[0].reject(new Error("replaced"));
+    clips[1].resolve();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(failed).not.toHaveBeenCalled();
+    expect(clips[1].pause).not.toHaveBeenCalled();
+    player.play(undefined);
+    player.stop();
+    expect(clips[1].pause).toHaveBeenCalledOnce();
+  });
+
+  it("古い読み込みの完了が新しい再生待ちの期限を解除しない", async () => {
+    const { player, clips } = audioDevice();
+    const failed = vi.fn();
+    player.play("old.wav");
+    player.play("late.mp3", failed);
+    clips[0].resolve();
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(clips[1].pause).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(clips[1].pause).toHaveBeenCalledOnce();
+    clips[1].reject(new Error("aborted"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(failed).toHaveBeenCalledOnce();
+  });
+
+  it("再生拒否や音声機能が使えない環境でも練習を止めない", async () => {
+    const { player, clips } = audioDevice();
+    const failed = vi.fn();
+    player.play("blocked.mp3", failed);
+    clips[0].reject(new Error("blocked"));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(failed).toHaveBeenCalledOnce();
+    vi.stubGlobal("Audio", undefined);
+    player.play("absent.wav", failed);
+    expect(failed).toHaveBeenCalledTimes(2);
+  });
+});

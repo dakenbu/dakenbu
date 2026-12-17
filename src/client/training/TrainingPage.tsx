@@ -7,12 +7,14 @@ import { begin, first, layoutFromShortcut, lessons, stages, result, type Lesson,
 import type { Stage } from "./plan";
 import { achieved, bestPass, finish, listenForOptOut, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
 import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
+import { createCheers, type Cheer } from "./cheers";
+import { createCheerPlayer, voices } from "./cheer-voices";
 import { Practice } from "./Practice";
 import { TrainingShare } from "./TrainingShare";
 import { RoomNotice, TrainingOptIn, useRoomPasses, type TrainingRoom } from "./RoomTraining";
 import "./training.css";
 
-type Session = { id: Lesson; run: Run; done: boolean; opened?: string[] };
+type Session = { id: Lesson; run: Run; done: boolean; cheer?: Cheer; opened?: string[] };
 const primary = "btn-keycap px-5 py-2.5 text-sm font-bold";
 const secondary = "btn-keycap-light px-4 py-2 text-sm font-bold";
 const label = (stage: Stage) => stage.grade ? `${stage.grade}級` : stage.label ?? stage.title;
@@ -67,7 +69,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
   );
 }
 
-function Summary({ session: { id, run, opened }, start, exit, progress, receipt }: Navigation & {
+function Summary({ session: { id, run, opened, cheer }, start, exit, progress, receipt }: Navigation & {
   session: Session; exit: () => void; receipt?: React.ReactNode;
 }) {
   const { accuracy, passed, speed } = result(id, run);
@@ -91,6 +93,7 @@ function Summary({ session: { id, run, opened }, start, exit, progress, receipt 
     <section className="drill-sheet text-center">
       <p className="text-sm font-bold text-pine">{lessons[id].title}</p>
       <h2 id="training-result" ref={heading} tabIndex={-1} aria-live="polite" className="outline-none my-4 text-xl font-bold sm:text-2xl">{message}</h2>
+      {cheer && <p className="font-bold text-pine">{cheer.text}</p>}
       {id !== first && <div className="my-6 flex flex-wrap justify-center gap-5 border-y border-rule py-4 text-sm">
         <span>正確率 <strong className="font-mono">{accuracy.toFixed(1)}%</strong></span>
         <span>ミス <strong className="font-mono">{run.misses}</strong> 回</span>
@@ -214,13 +217,24 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
 
 export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   const [progress, setProgress] = useState(() => readProgress(room?.member));
+  const [cheers] = useState(() => createCheers());
+  const [player] = useState(createCheerPlayer);
+  const voice = voices.find(item => item.id === progress.cheerVoice);
   const passes = useRoomPasses(room, progress, start);
   const [warning, setWarning] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     soundEngine.preload();
-  }, []);
+    const silence = () => {
+      if (document.hidden) player.stop();
+    };
+    document.addEventListener("visibilitychange", silence);
+    return () => {
+      document.removeEventListener("visibilitychange", silence);
+      player.stop();
+    };
+  }, [player]);
   useEffect(() => {
     if (!room || !progress.notifyTarget) return;
     return listenForOptOut(room.member.id, progress.notifyTarget,
@@ -244,10 +258,13 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     if (lockedBy(progress, lessons[id].stage)) return;
     void soundEngine.prepare();
     store({ ...progress, guide, resume: id });
+    player.stop();
+    cheers.resetRun();
     setSession({ id, run: begin(id, guide), done: false });
     window.scrollTo(0, 0);
   }
   function exit() {
+    player.stop();
     setSession(null);
     window.scrollTo(0, 0);
   }
@@ -286,6 +303,8 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />}
+          cheers={cheers} cheer={progress.cheer} voice={voice} player={player}
+          onCheer={(cheer, cheerVoice) => store({ ...progress, cheer, cheerVoice })}
           onGuide={guide => store({ ...progress, guide })}
           onLayout={layout => store({ ...progress, layout })}
           onExit={exit}
@@ -296,8 +315,10 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             const stage = lessons[session.id].stage;
             const opened = !achieved(progress, stage) && achieved(next, stage)
               ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
-            store(next);
-            setSession({ ...session, run, done: true, opened });
+            const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id]) : undefined;
+            player.play(cheer && voice?.clips.get(cheer.id));
+            store({ ...next, lastMisses: { ...progress.lastMisses, [session.id]: run.misses } });
+            setSession({ ...session, run, done: true, opened, cheer });
             window.scrollTo(0, 0);
           }} />
         : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room} />}

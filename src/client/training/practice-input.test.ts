@@ -1,13 +1,24 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { begin, strike } from "./lessons";
+import { createCheerPlayer, voices } from "./cheer-voices";
+import { createCheers } from "./cheers";
 import { Practice } from "./Practice";
 
-function practice(id: string, guide: boolean, typed = "") {
+vi.mock("./cheer-voices", async importOriginal => ({
+  ...await importOriginal<typeof import("./cheer-voices")>(),
+  voices: [
+    { id: "a", name: "あおい", clips: new Map([["good-0", "a.mp3"]]) },
+    { id: "b", name: "みどり", clips: new Map([["good-0", "b.wav"]]) },
+  ],
+}));
+
+function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId?: string) {
   const initial = [...typed].reduce((run, key, i) => strike(run, key, i), begin(id, guide));
   return renderToStaticMarkup(createElement(Practice, {
-    id, initial, guide, layout: "jis",
+    id, initial, guide, cheer, voice: voices.find(item => item.id === voiceId), cheers: createCheers(),
+    player: createCheerPlayer(), onCheer() {}, layout: "jis",
     onLayout() {}, onGuide() {}, onDone() {}, onExit() {},
   }));
 }
@@ -16,6 +27,7 @@ describe("基礎練習のお題と入力欄", () => {
   it.each([true, false])("ガイドの有無にかかわらず、お題の位置で入力できる（ガイド %s）", guide => {
     const html = practice("intro", guide, "f");
     const fields = html.match(/<input [^>]*type="text"[^>]*>/g) ?? [];
+    expect(html).toContain('aria-pressed="false">応援 OFF');
     expect(fields).toHaveLength(1);
     const [field = ""] = fields;
     expect(field).toContain('aria-label="練習用入力欄"');
@@ -25,6 +37,17 @@ describe("基礎練習のお題と入力欄", () => {
     expect(html.indexOf(field)).toBeLessThan(html.indexOf("次　"));
     expect(html).toContain("お題 fj の 2 文字目、j");
     expect(html).toContain("半角英数でお題を打ってください");
+  });
+
+  it("応援がオンのときだけ話者を選べて、文字のみでは試聴を出さない", () => {
+    expect(practice("intro", true, "", false, "a")).not.toContain("応援の声");
+    const silent = practice("intro", true, "", true);
+    expect(silent).toContain('aria-pressed="true">文字のみ');
+    expect(silent).not.toContain("試聴");
+    const voiced = practice("intro", false, "", true, "b");
+    expect(voiced).toContain('aria-pressed="false">あおい');
+    expect(voiced).toContain('aria-pressed="true">みどり');
+    expect(voiced).toContain("試聴");
   });
 
   it("空白の表示と読み方、課題別の案内を残す", () => {

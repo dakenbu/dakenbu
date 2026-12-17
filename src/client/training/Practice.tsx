@@ -5,6 +5,8 @@ import { Hands } from "./Hands";
 import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
 import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
+import { voices, type CheerVoice, type createCheerPlayer } from "./cheer-voices";
+import type { Cheer, createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
 
@@ -12,6 +14,11 @@ interface Props {
   id: Lesson;
   initial: Run;
   guide: boolean;
+  cheer: boolean;
+  cheers: ReturnType<typeof createCheers>;
+  voice?: CheerVoice;
+  player: ReturnType<typeof createCheerPlayer>;
+  onCheer: (enabled: boolean, voiceId: string | null) => void;
   layout: Layout;
   examNotice?: React.ReactNode;
   onLayout: (layout: Layout) => void;
@@ -20,12 +27,21 @@ interface Props {
   onExit: () => void;
 }
 
-export function Practice({ id, initial, guide, layout, examNotice, onLayout, onGuide, onDone, onExit }: Props) {
+export function Practice({
+  id, initial, guide, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit,
+}: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
   const [pause, setPause] = useState<"hidden" | "blur" | null>(null);
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [sound, setSound] = useState(() => soundEngine.isEnabled());
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [cue, setCue] = useState<Cheer>();
+  useEffect(() => {
+    if (!cue) return;
+    const timer = window.setTimeout(() => setCue(undefined), 1500);
+    return () => window.clearTimeout(timer);
+  }, [cue]);
   const key = run.target[run.correct];
   const { stage, title, exam, practice } = lessons[id];
   const { index, at, word } = position(run);
@@ -35,8 +51,18 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   const chooseLayout = /[+=]/.test(keys);
   const instruction = term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください";
 
+  function changeCheer(enabled: boolean, nextVoice: CheerVoice | undefined) {
+    player.stop();
+    setPreviewFailed(false);
+    setCue(undefined);
+    if (enabled !== cheer) cheers.resetRun();
+    onCheer(enabled, nextVoice?.id ?? null);
+  }
+
   function interrupt(reason: "hidden" | "blur") {
     setNotice(null);
+    setCue(undefined);
+    player.stop();
     setPause(prev => prev === "hidden" ? prev : reason);
     setRun(prev => prev.start === null ? prev : { ...prev, interrupted: true });
     soundEngine.cancelPending();
@@ -70,6 +96,16 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
       soundEngine.playFinish();
       onDone(nextRun);
       return;
+    }
+    if (cheer) {
+      const message = cheers.strike(hit, nextRun.target.length - nextRun.correct, nextRun.end);
+      if (message) {
+        setCue(message);
+        player.play(voice?.clips.get(message.id));
+      } else if (!hit && cue && cue.kind !== "easy" && cue.kind !== "close") {
+        setCue(undefined);
+        player.stop();
+      }
     }
     setRun(nextRun);
     setNotice(hit ? null : missFeedback(key, layout, guide ? keys : null, e.nativeEvent));
@@ -122,7 +158,12 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
             onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) e.currentTarget.value = ""; }}
           />
         </div>
-        <p className="mt-3 text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
+        <div className="relative mt-3">
+          <p className="text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
+          {cheer && <div className="drill-cheer" role="status">
+            {cue && <span key={cue.id}>{cue.text}</span>}
+          </div>}
+        </div>
       </div>
       {guide && (
         <KeyboardDiagram active={key} layout={layout} keys={keys} missed={notice?.missed}>
@@ -153,15 +194,36 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
           soundEngine.setEnabled(!sound);
           setSound(!sound);
         }}>打鍵音 {sound ? "ON" : "OFF"}</button>
+        <button {...toggleProps} aria-pressed={cheer} onClick={() => changeCheer(!cheer, voice)}>
+          応援 {cheer ? "ON" : "OFF"}
+        </button>
         <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(null); }} />
         {chooseLayout && <button {...toggleProps} onClick={() => {
           soundEngine.cancelPending();
+          player.stop();
+          setCue(undefined);
+          cheers.resetRun();
           setRun(begin(id, guide));
           setPause(null);
           setNotice(null);
           field.current?.focus({ preventScroll: true });
         }}>やり直す</button>}
         <button className="sm:ml-auto" onClick={onExit}>中断して一覧へ</button>
+        {cheer && voices.length > 0 && (
+          <div className="drill-voices flex w-full flex-wrap items-center gap-1.5" role="group" aria-label="応援の声">
+            <span className="font-bold max-[360px]:sr-only">応援の声</span>
+            <button {...toggleProps} aria-pressed={!voice} onClick={() => changeCheer(true, undefined)}>文字のみ</button>
+            {voices.map(item => (
+              <button key={item.id} {...toggleProps} aria-pressed={voice?.id === item.id}
+                onClick={() => changeCheer(true, item)}>{item.name}</button>
+            ))}
+            {voice && <button {...toggleProps} onClick={() => {
+              setPreviewFailed(false);
+              player.play(voice.clips.get("good-0") ?? voice.clips.values().next().value, () => setPreviewFailed(true));
+            }}>試聴</button>}
+            {previewFailed && <span role="status" className="text-shu">試聴できませんでした。</span>}
+          </div>
+        )}
       </div>
     </section>
   );

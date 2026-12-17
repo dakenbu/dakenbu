@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomMemberInfo } from "../../shared/types";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
+import * as cheerAudio from "./cheer-voices";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
 import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
@@ -35,11 +36,37 @@ function setup() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
 describe("room and private training", () => {
+  it("keeps cheers off for old saves and separates settings and previous misses by member", () => {
+    const data = setup();
+    expect(fresh().cheer).toBe(false);
+    data.set("dakenbu_training_v1", JSON.stringify({ ...fresh(), cheer: undefined, lastMisses: undefined }));
+    expect(readProgress()).toEqual(fresh());
+    saveProgress({ ...fresh(), cheer: true, lastMisses: { intro: 2, middle: -1 } }, member.id);
+    expect(readProgress(member)).toMatchObject({ cheer: true, lastMisses: { intro: 2 } });
+    expect(readProgress(member).lastMisses.middle).toBeUndefined();
+    expect(readProgress()).toEqual(fresh());
+    saveProgress(null, member.id);
+    expect(readProgress(member)).toEqual(fresh());
+  });
+
+  it("restores only a known speaker for the current member and falls back to text after removal", () => {
+    setup();
+    const selected = { id: "test-voice", name: "みどり", clips: new Map([["good-0", "m.wav"]]) };
+    const available = vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([selected]);
+    saveProgress({ ...fresh(), cheer: true, cheerVoice: selected.id }, member.id);
+    expect(readProgress(member).cheerVoice).toBe(selected.id);
+    expect(readProgress().cheerVoice).toBeNull();
+    expect(readProgress({ ...member, id: "member-b" }).cheerVoice).toBeNull();
+    available.mockReturnValue([]);
+    expect(readProgress(member)).toMatchObject({ cheer: true, cheerVoice: null });
+  });
+
   it("offers local recovery instead of promising room storage when training is not yet available", () => {
     const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", returnTo: "/r/lab",
       member: { ...member, training: { ...member.training, notification: null, unavailable: true as const } } };

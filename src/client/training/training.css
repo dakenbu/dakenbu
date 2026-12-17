@@ -28,6 +28,7 @@
 .drill-controls button {
   @apply border border-rule-strong rounded-sm px-3 py-2 font-medium hover:bg-paper-sub;
 }
+.drill-controls .drill-voices button { @apply max-sm:px-2; }
 .drill-controls [aria-pressed=true] {
   @apply border-pine bg-pine-tint text-pine;
 }
@@ -182,4 +183,25 @@
   .drill-practice .drill-keys { --reserved: 465px; }
   .drill-practice .drill-prompt > div { font-size: 3rem; }
   .drill:has(.drill-practice) { padding-top: .5rem; }
+}
+
+.drill-cheer {
+  @apply pointer-events-none flex h-8 items-center justify-center text-sm font-bold text-pine;
+}
+@media (min-width: 768px) {
+  .drill-cheer { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+}
+.drill-cheer span {
+  @apply relative rounded-lg border border-pine bg-pine-tint px-3 py-1;
+}
+.drill-cheer span::after {
+  content: "";
+  @apply absolute bottom-[-4px] left-5 size-[7px] rotate-45 border-b border-r border-pine bg-pine-tint;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drill-cheer span { animation: drill-cheer 1.5s ease both; }
+  @keyframes drill-cheer {
+    0%, 100% { opacity: 0; transform: translateY(3px); }
+    10%, 85% { opacity: 1; transform: translateY(0); }
+  }
 }
