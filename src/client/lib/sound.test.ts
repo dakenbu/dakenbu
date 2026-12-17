@@ -17,10 +17,13 @@ async function setup(enabled = true) {
   });
   const node = () => ({ connect: (target: unknown) => target });
 
+  const contexts: TestContext[] = [];
   class TestContext {
+    constructor() { contexts.push(this); }
     currentTime = 1;
     sampleRate = 48000;
     state = "running";
+    resume = vi.fn(async () => { this.state = "running"; });
     destination = node();
     createGain = () => ({ ...node(), gain: param() });
     createBiquadFilter = () => ({ ...node(), frequency: param(), Q: param(), gain: param() });
@@ -50,7 +53,7 @@ async function setup(enabled = true) {
   });
   vi.stubGlobal("fetch", fetchFile);
   const { soundEngine: sound } = await import("./sound");
-  return { sound, stored, taps, tone, stopTone, pitch, fade, attack, fetchFile };
+  return { sound, stored, taps, tone, stopTone, pitch, fade, attack, fetchFile, contexts };
 }
 
 afterEach(() => {
@@ -158,6 +161,7 @@ describe("close mechanical key sounds", () => {
     const { sound, stored, taps, tone, fetchFile } = await setup(false);
     sound.preload();
     await sound.prepare();
+    sound.press("KeyF", "f", "hit");
     sound.playStart();
     expect(fetchFile).not.toHaveBeenCalled();
     sound.setEnabled(true);
@@ -189,18 +193,92 @@ describe("close mechanical key sounds", () => {
     const { sound, fetchFile, tone } = await setup();
     Reflect.deleteProperty(window, "AudioContext");
     await sound.prepare();
+    expect(() => sound.press("KeyF", "f", "hit")).not.toThrow();
     expect(() => sound.playStart()).not.toThrow();
     expect(fetchFile).not.toHaveBeenCalled();
     expect(tone).not.toHaveBeenCalled();
   });
 
-  it("plays the synthesized start cue even if the recordings cannot load", async () => {
+  it("clicks on the very first press while loading and never replays the tap late", async () => {
+    const { sound, taps, tone, stopTone } = await setup();
+    sound.press("KeyF", "f", "hit");
+    sound.release("KeyF");
+    expect(tone).toHaveBeenCalledTimes(1);
+    expect(stopTone).toHaveBeenCalledWith(1.034);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(taps).toHaveLength(0);
+    sound.press("KeyJ", "j", "hit");
+    expect(taps).toHaveLength(1);
+    expect(tone).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes an interrupted device and rebuilds a closed output on the next press", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    for (const state of ["suspended", "interrupted"]) {
+      contexts[0].state = state;
+      sound.press("KeyF", "f", "hit");
+      sound.release("KeyF");
+      expect(contexts[0].state).toBe("running");
+    }
+    expect(contexts[0].resume).toHaveBeenCalledTimes(2);
+    sound.press("KeyF", "f", "hit");
+    contexts[0].state = "closed";
+    sound.press("KeyJ", "j", "hit");
+    sound.release("KeyJ");
+    vi.advanceTimersByTime(300);
+    expect(contexts).toHaveLength(2);
+    expect(taps).toHaveLength(7);
+  });
+
+  it("recovers the recording during the same exercise after a network failure", async () => {
     const { sound, fetchFile, taps, tone } = await setup();
+    fetchFile.mockRejectedValueOnce(new Error("offline"));
+    await sound.prepare();
+    sound.press("KeyF", "f", "hit");
+    expect(tone).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchFile).toHaveBeenCalledTimes(3);
+    expect(fetchFile.mock.calls[2][0].pathname).toMatch(/mechanical-keys/);
+    sound.press("KeyJ", "j", "hit");
+    expect(taps).toHaveLength(1);
+    expect(tone).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries on the new device clock if the output changes while offline", async () => {
+    const { sound, fetchFile, taps, contexts } = await setup();
+    fetchFile.mockRejectedValue(new Error("offline"));
+    await sound.prepare();
+    contexts[0].currentTime = 120;
+    sound.press("KeyF", "f", "hit");
+    await vi.advanceTimersByTimeAsync(1);
+    contexts[0].state = "closed";
+    sound.press("KeyJ", "j", "hit");
+    await vi.advanceTimersByTimeAsync(1);
+    fetchFile.mockResolvedValueOnce(new Response(new Uint8Array(8)));
+    contexts[1].currentTime += 2;
+    sound.press("KeyF", "f", "hit");
+    await vi.advanceTimersByTimeAsync(1);
+    sound.press("KeyJ", "j", "hit");
+    expect(taps).toHaveLength(1);
+  });
+
+  it("keeps clicks and the start cue audible while limiting failed retries", async () => {
+    const { sound, fetchFile, taps, tone, contexts } = await setup();
     fetchFile.mockResolvedValue(new Response(null, { status: 404 }));
     await sound.prepare();
     sound.press("KeyD", "d", "hit");
     expect(taps).toHaveLength(0);
+    expect(tone).toHaveBeenCalledTimes(1);
     sound.playStart();
-    expect(tone).toHaveBeenCalledTimes(2);
+    expect(tone).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    contexts[0].currentTime += 1;
+    sound.press("KeyJ", "j", "miss");
+    expect(fetchFile).toHaveBeenCalledTimes(3);
+    contexts[0].currentTime += 1;
+    sound.press("KeyF", "f", "clear");
+    expect(fetchFile).toHaveBeenCalledTimes(4);
+    expect(tone).toHaveBeenCalledTimes(5);
   });
 });

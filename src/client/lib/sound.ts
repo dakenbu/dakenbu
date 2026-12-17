@@ -13,7 +13,7 @@ const START_NOTES = [
 type KeySound = "hit" | "miss" | "clear";
 type HeldKey = { timer: number; release: () => void };
 
-// Share one fetch across preview mounts. Retry a failed asset on the next start.
+// Share one fetch across preview mounts. Let the next load retry a failed asset.
 function audioFile(url: URL) {
   let request: Promise<ArrayBuffer | null> | undefined;
   let started = false;
@@ -91,7 +91,8 @@ class SoundEngine {
   private bank: AudioBuffer | null = null;
   private startCue: GainNode | null = null;
   private readonly samples = audioFile(KEY_BANK);
-  private readonly reflections = audioFile(REFLECTIONS);
+  private reflections = audioFile(REFLECTIONS);
+  private retryKeysAt = 0;
   private readonly held = new Map<string, HeldKey>();
   private enabled = true;
 
@@ -139,6 +140,13 @@ class SoundEngine {
   public async prepare() {
     if (!this.enabled || typeof window === "undefined") return;
     try {
+      if (this.output?.ctx.state === "closed") {
+        this.cancelPending();
+        this.output = null;
+        this.retryKeysAt = 0; // The replacement context starts its clock at zero.
+        // Reconnect the convolver at the new output device's sample rate.
+        this.reflections = audioFile(REFLECTIONS);
+      }
       if (!this.output) {
         const AudioCtx = window.AudioContext ||
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -147,7 +155,7 @@ class SoundEngine {
       }
       const output = this.output;
       const { ctx } = output;
-      if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+      if (ctx.state !== "running") void ctx.resume().catch(() => {});
       await Promise.all([
         this.loadKeys(ctx),
         this.reflections.load(async bytes => addReflections(output, await ctx.decodeAudioData(bytes))),
@@ -195,11 +203,35 @@ class SoundEngine {
 
   public press(code: string, key: string, kind: KeySound) {
     this.fadeStart();
-    if (!this.enabled || !this.output || !this.bank) return;
+    if (!this.enabled) return;
+    // A real keydown is also a user gesture. The context may have been lost
+    // since the start button, e.g. when switching audio devices or tabs.
+    if (!this.output || this.output.ctx.state === "closed") void this.prepare();
+    if (!this.output) return;
     const { ctx, keys, miss } = this.output;
-    if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+    if (ctx.state !== "running") void ctx.resume().catch(() => {});
     this.release(code);
     const bank = this.bank;
+    if (!bank) {
+      // Click immediately while the recording is unavailable. Don't queue
+      // late taps, or start a new network request for every failed keystroke.
+      const now = ctx.currentTime;
+      const click = ctx.createOscillator();
+      const gain = ctx.createGain();
+      click.type = "triangle";
+      click.frequency.setValueAtTime(kind === "miss" ? 680 : kind === "clear" ? 1200 : 1560, now);
+      click.frequency.exponentialRampToValueAtTime(220, now + 0.018);
+      gain.gain.setValueAtTime(0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      click.connect(gain).connect(kind === "miss" ? miss : keys);
+      click.start(now);
+      click.stop(now + 0.034);
+      if (now >= this.retryKeysAt) {
+        this.retryKeysAt = now + 2;
+        void this.loadKeys(ctx);
+      }
+      return;
+    }
     const letter = key.toLowerCase();
     const charCode = letter.charCodeAt(0);
     const group = KEY_GROUPS.findIndex(letters => letters.includes(letter));
