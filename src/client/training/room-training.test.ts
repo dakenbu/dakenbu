@@ -7,7 +7,7 @@ import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
 import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
 import { TrainingShare } from "./TrainingShare";
-import { RoomNotice } from "./RoomTraining";
+import { mergePassUpdate, passMessage, RoomNotice } from "./RoomTraining";
 import TrainingPage from "./TrainingPage";
 
 const member: RoomMemberInfo = {
@@ -50,6 +50,31 @@ describe("room and private training", () => {
     const recovered = renderToStaticMarkup(createElement(RoomNotice, { room, change() {}, storageRestored: true }));
     expect(recovered).not.toContain("一時休止");
     expect(recovered).toContain("このルームに記録します");
+  });
+
+  it.each([
+    ["sent", "初合格は連携先に通知済みです。"],
+    ["failed", "初合格の通知が届いたか確認できませんでした。"],
+    ["skipped", "初合格は通知していません。"],
+  ] as const)("preserves %s and the unassisted upgrade in both response orders", (status, expected) => {
+    const saving = mergePassUpdate(undefined, { status: "saving" });
+    const upgraded = mergePassUpdate(saving, { status: "upgraded" })!;
+    expect(passMessage(upgraded)).not.toContain("通知はありません");
+    const late = mergePassUpdate(upgraded, { status }, true)!;
+    const early = mergePassUpdate(mergePassUpdate(saving, { status }, true), { status: "upgraded" })!;
+    expect(early).toEqual(late);
+    expect(passMessage(late)).toContain("ガイドなしに更新");
+    expect(passMessage(late)).toContain(expected);
+    expect(passMessage(mergePassUpdate(late, { status: "known" })!)).toContain(expected);
+    expect(mergePassUpdate(undefined, { status }, true)).toBeUndefined();
+  });
+
+  it("keeps the stronger retry when the first pass is announced after the upgrade fails", () => {
+    const retry = { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 };
+    const failed = mergePassUpdate(undefined, { status: "error", retry });
+    const merged = mergePassUpdate(failed, { status: "sent" }, true)!;
+    expect(merged).toMatchObject({ status: "error", retry });
+    expect(passMessage(merged)).toContain("通知済み");
   });
 
   it("separates room progress, restores passes and shares only the keyboard preference", () => {

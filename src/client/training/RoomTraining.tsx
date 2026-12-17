@@ -62,13 +62,34 @@ export function RoomNotice({ room, target, change, storageRestored }: NoticeProp
 const messages = {
   saving: "合格をルームに記録しています…",
   saved: "合格をルームに記録しました。",
-  upgraded: "ルームの合格記録をガイドなしに更新しました。通知はありません。",
-  known: "ルームに記録済みの級です。通知はありません。",
+  upgraded: "ルームの合格記録をガイドなしに更新しました。",
+  known: "ルームに記録済みの級です。",
   sent: "合格をルームに記録し、連携先に通知しました。",
   skipped: "合格を記録しました。通知設定が変わったため送信していません。再入室して設定をご確認ください。",
   failed: "合格を記録しました。連携先への通知は確認できませんでした。",
 };
-type RecordState = { status: TrainingReceipt | "saving" } | UnsavedPass;
+const firstNotice = {
+  sent: "初合格は連携先に通知済みです。",
+  skipped: "通知設定が変わったため、初合格は通知していません。再入室して設定をご確認ください。",
+  failed: "初合格の通知が届いたか確認できませんでした。",
+};
+type PassUpdate = { status: TrainingReceipt | "saving" } | UnsavedPass;
+type RecordState = PassUpdate & { notice?: keyof typeof firstNotice };
+
+// The first pass owns the notification, while the best pass owns the record.
+// Their responses may arrive in either order.
+export function mergePassUpdate(previous: RecordState | undefined, next: PassUpdate, superseded = false): RecordState | undefined {
+  const record = superseded ? previous : next;
+  if (!record) return;
+  const { status } = next;
+  const notice = status === "sent" || status === "skipped" || status === "failed" ? status : previous?.notice;
+  return { ...record, notice };
+}
+
+export function passMessage(record: RecordState) {
+  const message = record.status === "error" ? "" : messages[record.status];
+  return record.notice && record.status !== record.notice ? message + firstNotice[record.notice] : message;
+}
 
 export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress, start: (examId: string, guide?: boolean) => void) {
   const target = progress.notifyTarget;
@@ -91,7 +112,10 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     if (!room) return;
     const { examId } = pass;
     if (coversPass(pending.current.get(examId)?.guided, pass.guided)) return;
-    const update = (record: RecordState) => setRecords(prev => ({ ...prev, [examId]: record }));
+    const update = (record: PassUpdate, superseded = false) => setRecords(prev => {
+      const merged = mergePassUpdate(prev[examId], record, superseded);
+      return merged ? { ...prev, [examId]: merged } : prev;
+    });
     if (coversPass(known.current.get(examId), pass.guided)) {
       update({ status: "known" });
       return;
@@ -101,7 +125,8 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       update({ status: "error", retry: pass });
       return;
     }
-    pending.current.set(examId, pass);
+    const requests = pending.current;
+    requests.set(examId, pass);
     update({ status: "saving" });
     try {
       const { status } = await api.saveTrainingPass(room.slug, {
@@ -109,10 +134,11 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         // A retry must never add a notification that was not originally requested.
         notifyTarget: willNotify(pass) ? target : undefined,
       });
-      if (pending.current.get(examId) !== pass) return;
-      known.current.set(examId, pass.guided);
-      forgetRetry(room.member.id, examId);
-      update({ status });
+      if (requests !== pending.current) return;
+      const superseded = requests.get(examId) !== pass;
+      if (!coversPass(known.current.get(examId), pass.guided)) known.current.set(examId, pass.guided);
+      if (!superseded) forgetRetry(room.member.id, examId);
+      update({ status }, superseded);
     } catch (err) {
       if (pending.current.get(examId) !== pass) return;
       update({ status: "error", retry: pass,
@@ -137,7 +163,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     const record = shown && records[shown];
     return <div className="text-sm text-pine" role="status">
       {record && record.status !== "error" && <p className="my-3">
-        {retried && retried !== id && `${lessons[retried].stage.grade}級　`}{messages[record.status]}
+        {retried && retried !== id && `${lessons[retried].stage.grade}級　`}{passMessage(record)}
       </p>}
       {examIds.map(examId => {
         const r = records[examId];
@@ -147,7 +173,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         const grade = lessons[examId].stage.grade;
         const solo = progress.exams[examId]?.includes("solo");
         return <p key={examId} className="my-3 text-shu">
-          {grade}級{solo && "（ガイドなし）"}の合格をまだルームに保存できていません。{r.error}
+          {grade}級{solo && "（ガイドなし）"}の合格をまだルームに保存できていません。{r.error}{passMessage(r)}
           {required ? `先に${lessons[required].stage.grade}級の合格を保存してください。` : retry ? <>
             {willNotify(retry) && "保存時に初合格を連携先に知らせます。"}{" "}
             <button className="drill-link" onClick={() => {
@@ -168,7 +194,8 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   }
   function clearRetries() {
     if (!room) return;
-    pending.current.clear();
+    // Ignore responses belonging to the cleared history, including late notifications.
+    pending.current = new Map();
     for (const id of examIds) forgetRetry(room.member.id, id);
     setRetried(undefined);
     setRecords({});
