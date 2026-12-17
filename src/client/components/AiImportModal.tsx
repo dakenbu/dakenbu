@@ -1,16 +1,11 @@
 import { useMemo, useState } from "react";
-import { generateAiWordListPrompt, parseWordListText } from "../../shared/csv-import";
+import { generateAiWordListPrompt, parseWordListText, type WordDraft } from "../../shared/csv-import";
 import { copyToClipboard } from "../lib/clipboard";
 
-export interface ImportedWord {
-  display: string;
-  reading: string;
-  hint: string;
-}
-
 interface AiImportModalProps {
+  remaining: number;
   onClose: () => void;
-  onImport: (words: ImportedWord[]) => void;
+  onImport: (words: WordDraft[]) => void;
 }
 
 const SAMPLE_PASTE = `勾配降下法,こうばいこうかほう,損失関数を最小化する最適化手法
@@ -18,11 +13,31 @@ const SAMPLE_PASTE = `勾配降下法,こうばいこうかほう,損失関数�
 API連携,apiれんけい,外部サービスとデータ通信する仕組み
 アブレーション研究,あぶれーしょんけんきゅう,要素を除いて寄与度を測る実験`;
 
-export function AiImportModal({ onClose, onImport }: AiImportModalProps) {
+export function AiImportModal({ onClose, onImport, remaining }: AiImportModalProps) {
   const [topic, setTopic] = useState("機械学習・データサイエンス研究室の基本用語");
   const [count, setCount] = useState(30);
   const [copied, setCopied] = useState(false);
   const [rawText, setRawText] = useState("");
+
+  const [loading, setLoading] = useState(false);
+  const [fileError, setFileError] = useState("");
+
+  async function loadCsv(file: File) {
+    setLoading(true);
+    setFileError("");
+    setRawText("");
+    try {
+      if (file.size > 256 * 1024) {
+        setFileError("256 KB 以下の CSV を選んでください。");
+        return;
+      }
+      setRawText(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
+    } catch {
+      setFileError("読み込めませんでした。UTF-8 で保存した CSV を選んでください。");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const prompt = useMemo(() => generateAiWordListPrompt(topic, count), [topic, count]);
   const parsed = useMemo(() => parseWordListText(rawText), [rawText]);
@@ -36,7 +51,7 @@ export function AiImportModal({ onClose, onImport }: AiImportModalProps) {
   };
 
   const handleConfirm = () => {
-    const validWords: ImportedWord[] = parsed.items
+    const validWords: WordDraft[] = parsed.items
       .filter((it) => !it.error)
       .map((it) => ({
         display: it.display,
@@ -108,25 +123,46 @@ export function AiImportModal({ onClose, onImport }: AiImportModalProps) {
           <div>
             <div className="mb-2 flex items-center justify-between">
               <label className="text-xs font-bold text-[#202622]">
-                手順 2. CSV・TSV・Markdown表を貼り付け
+                手順 2. ファイルを選択、または貼り付け
               </label>
               <button
                 type="button"
-                onClick={() => setRawText(SAMPLE_PASTE)}
+                disabled={loading}
+                onClick={() => { setFileError(""); setRawText(SAMPLE_PASTE); }}
                 className="text-xs font-medium text-[#176448] underline-offset-2 hover:underline cursor-pointer"
               >
                 サンプルを挿入
               </button>
             </div>
+            <label className="mb-2 block text-xs text-[#58605A]">
+              CSV（UTF-8）
+              <input
+                type="file"
+                accept=".csv,text/csv"
+                disabled={loading}
+                className="my-2 block w-full file:mr-2 file:cursor-pointer file:border file:border-[#B8B4A4] file:px-3 file:py-1 file:text-[#176448]"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void loadCsv(file);
+                }}
+              />
+            </label>
+            {fileError && <p role="alert" className="mb-2 text-xs text-red-800">{fileError}</p>}
             <textarea
+              disabled={loading}
+              aria-label="CSV・TSV・Markdown 表を貼り付け"
               rows={6}
               value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
+              onChange={(e) => { setFileError(""); setRawText(e.target.value); }}
               placeholder={"表示テキスト,よみがな,解説(任意)\n勾配降下法,こうばいこうかほう,最適化手法"}
               className="w-full border border-[#B8B4A4] bg-[#FCFBF7] p-3 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
             />
           </div>
 
+          {parsed.validCount > remaining && (
+            <p role="alert" className="text-sm text-red-800">追加できるのはあと {remaining} 問です。</p>
+          )}
           {/* Step 3 */}
           {parsed.items.length > 0 && (
             <div>
@@ -181,7 +217,7 @@ export function AiImportModal({ onClose, onImport }: AiImportModalProps) {
           </button>
           <button
             type="button"
-            disabled={parsed.validCount === 0}
+            disabled={loading || !parsed.validCount || parsed.validCount > remaining}
             onClick={handleConfirm}
             className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-40 cursor-pointer"
           >

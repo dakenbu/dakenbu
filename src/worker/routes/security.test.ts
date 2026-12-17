@@ -1,3 +1,5 @@
+import { parseWordListText } from "../../shared/csv-import";
+import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { readFileSync } from "node:fs";
 import { pbkdf2Sync } from "node:crypto";
 import { createRequire } from "node:module";
@@ -1163,4 +1165,21 @@ describe("Room webhook setup and test delivery", () => {
     expect(await result.text()).toContain("投稿を確認できませんでした");
     expect(logs()).toEqual([]);
   });
+});
+
+it.each(["quantum", "physics"] as const)("saves the %s CSV as an independent room pack in order", async id => {
+  const { userId, roomId } = await seedRoomAndPack();
+  const token = await signSessionToken({ uid: userId, exp: BASE_TIME + 3600_000 }, SESSION_SECRET);
+  const parsed = parseWordListText(readFileSync(`data/challenges/${id}.csv`, "utf8"));
+  expect(parsed.errorCount).toBe(0);
+  const words = parsed.items.map(({ display, reading, hint }) => ({ display, reading, hint }));
+  const response = await apiFetch(`/api/rooms/${roomId}/packs`, {
+    method: "POST",
+    headers: { Cookie: `dakenbu_session=${token}` },
+    body: JSON.stringify({ title: id, notifyOnCreate: false, words }),
+  });
+  expect(response.status).toBe(201);
+  const { packId } = await response.json() as { packId: string };
+  const saved = db.sqlite.prepare("SELECT display, reading, hint FROM words WHERE pack_id = ? ORDER BY sort_order").all(packId);
+  expect(saved).toEqual(CHALLENGE_WORDS[id].map(({ display, reading, hint }) => ({ display, reading, hint })));
 });

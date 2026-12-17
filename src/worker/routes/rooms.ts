@@ -2,6 +2,7 @@ import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
+import { WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { normalizeReading } from "../../shared/typing-engine";
 import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary, type WordPackDetail } from "../../shared/types";
 import * as schema from "../db/schema";
@@ -44,9 +45,9 @@ const webhookSchema = z.object({
 });
 
 const wordInputSchema = z.object({
-  display: z.string().trim().min(1).max(60),
-  reading: z.string().trim().min(1).max(80),
-  hint: z.string().trim().max(80).optional().nullable(),
+  display: z.string().trim().min(1).max(WORD_LIMITS.display),
+  reading: z.string().trim().min(1).max(WORD_LIMITS.reading),
+  hint: z.string().trim().max(WORD_LIMITS.hint).optional().nullable(),
 });
 
 const packInputSchema = z.object({
@@ -56,8 +57,8 @@ const packInputSchema = z.object({
   notifyOnCreate: z.boolean().optional().default(true),
   words: z
     .array(wordInputSchema)
-    .min(3, "お題は最低3問以上登録してください")
-    .max(200, "1パックあたり最大200問まで登録できます"),
+    .min(ROOM_PACK_LIMITS.min, `お題は${ROOM_PACK_LIMITS.min}問以上登録してください`)
+    .max(ROOM_PACK_LIMITS.max, `1パックあたり最大${ROOM_PACK_LIMITS.max}問まで登録できます`),
 });
 
 roomRoutes.get("/", async (c) => {

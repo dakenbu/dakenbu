@@ -7,7 +7,8 @@ import {
   type RoomSummary,
   type WordPackDetail,
 } from "../../shared/types";
-import { AiImportModal, type ImportedWord } from "../components/AiImportModal";
+import { ROOM_PACK_LIMITS, type WordDraft } from "../../shared/csv-import";
+import { AiImportModal } from "../components/AiImportModal";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
 import { TeamsSetupModal } from "../components/TeamsSetup";
 import { ApiError, api } from "../lib/api";
@@ -17,12 +18,6 @@ import { siteOrigin } from "../lib/site";
 
 interface RoomAdminPageProps {
   roomId: string;
-}
-
-interface WordDraft {
-  display: string;
-  reading: string;
-  hint: string;
 }
 
 export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
@@ -277,7 +272,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     );
   };
 
-  const handleAiImported = (imported: ImportedWord[]) => {
+  const handleAiImported = (imported: WordDraft[]) => {
     setWordDrafts((prev) => {
       const nonEmpty = prev.filter((w) => w.display.trim() || w.reading.trim());
       return [...nonEmpty, ...imported];
@@ -296,8 +291,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       }))
       .filter((w) => w.display && w.reading);
 
-    if (cleanedWords.length < 3) {
-      showMessage("err", "お題は最低3問以上入力してください");
+    if (cleanedWords.length < ROOM_PACK_LIMITS.min || cleanedWords.length > ROOM_PACK_LIMITS.max) {
+      showMessage("err", `お題は${ROOM_PACK_LIMITS.min}〜${ROOM_PACK_LIMITS.max}問で入力してください`);
       return;
     }
 
@@ -517,7 +512,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold text-[#202622]">
-                    収録ワード（現在 {wordDrafts.filter((w) => w.display && w.reading).length} 問 / 最低3問）
+                    収録ワード（現在 {wordDrafts.filter((w) => w.display && w.reading).length} 問 / {ROOM_PACK_LIMITS.min}〜{ROOM_PACK_LIMITS.max}問）
                   </span>
                   <button
                     type="button"
@@ -1035,7 +1030,11 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       )}
 
       {showAiModal && (
-        <AiImportModal onClose={() => setShowAiModal(false)} onImport={handleAiImported} />
+        <AiImportModal
+          remaining={Math.max(0, ROOM_PACK_LIMITS.max - wordDrafts.filter(w => w.display.trim() || w.reading.trim()).length)}
+          onClose={() => setShowAiModal(false)}
+          onImport={handleAiImported}
+        />
       )}
 
       {showTeamsModal && (
