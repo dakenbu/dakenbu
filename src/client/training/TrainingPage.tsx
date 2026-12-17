@@ -175,7 +175,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
-          <button ref={startButton} className={primary} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : undefined}>
+          <button ref={startButton} className={primary} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
             <ArrowRight size={16} />
@@ -272,6 +272,10 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         {!active && <Rank exams={progress.exams} />}
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
+      {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
+        <strong className="text-pine">個人練習</strong>　記録はこのブラウザだけに残り、チームには通知されません。
+        {returnTo && <> <Link className="drill-link" to={returnTo}>ルームに入室する</Link></>}
+      </p>}
       {!session && room && <>
         <RoomNotice room={room} storageRestored={passes.storageRestored} target={progress.notifyTarget}
           change={notifyTarget => store({ ...progress, notifyTarget })} />
