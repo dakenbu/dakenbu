@@ -169,7 +169,7 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 科目 ID は半角英小文字で始め、英小文字・数字・ハイフンの48文字以内で指定します。ファイル名と ID をそろえ、公開後は番付や訪問記録に使う ID を変更しないでください。問題 ID は並び順で決まるので、新しい問題は末尾に追加します。
 個別の `og` を指定しなければ共有画像には打鍵部の標準画像を使います。
 
-初回は `npm run db:migrate:local` で `0010_course_pages.sql` まで適用します。以降、科目ごとの DB 変更は不要です。
+初回は `npm run db:migrate:local` で未適用のマイグレーションをすべて適用します。以降、科目ごとの DB 変更は不要です。
 `npm run typecheck`、`npm test`、`npm run build`、`node scripts/pack-physics.mjs` を実行し、公開ページとオフライン版で出題と科目切り替えを確認します。
 
 ## Cloudflare へのデプロイ
@@ -178,6 +178,7 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 バインディングを追加する場合は両方の設定を更新してください。
 D1 のマイグレーションと型生成には Wrangler を使います。DB の ID を反映するには、下記の `npm run db:migrate:*` を使ってください。
 開発サーバーと Wrangler はローカル D1 の保存先 `.wrangler/state` を共有します。
+ルームへの入室時に合格記録を読み込むため、基礎練習に対応した Worker を公開する前に [0011_room_training.sql](drizzle/0011_room_training.sql) が対象の D1 に適用済みか確認してください。
 
 `npm run deploy:dry-run` はビルド後に `.cloudflare/output` の内容を検証します。
 `npm run deploy` はビルド後に `cf deploy --prebuilt` で公開します。
