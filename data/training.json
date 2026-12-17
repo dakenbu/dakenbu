@@ -1,0 +1,88 @@
+[
+  {
+    "title": "仮入部",
+    "note": "F と J の突起に左右の人差し指を置きます。残りの指は左手が A・S・D、右手が K・L・; です。",
+    "lessons": [
+      { "id": "intro", "title": "F と J から始める", "add": "fj", "done": "左右の人差し指で8文字打てました" }
+    ]
+  },
+  {
+    "grade": 5,
+    "title": "ホームポジション",
+    "note": "F と J に人差し指を置き、隣の指を一本ずつ使ってみましょう。",
+    "lessons": [
+      { "id": "middle", "title": "中指で D と K", "add": "dk", "startLabel": "次は D と K" },
+      { "id": "ring", "title": "薬指で S と L", "add": "sl" },
+      { "id": "little", "title": "左手の小指で A", "add": "a" },
+      { "id": "home", "title": "ホームポジションの復習" }
+    ],
+    "exam": { "id": "test5", "length": 40, "threshold": 90 }
+  },
+  {
+    "grade": 4,
+    "title": "人差し指を伸ばして戻す",
+    "note": "G は左手、H は右手の人差し指で。打ったら F と J の突起に指を戻しましょう。",
+    "lessons": [
+      { "id": "reach", "title": "人差し指で G と H", "add": "gh" },
+      { "id": "mix", "title": "指を伸ばす単語の練習" }
+    ],
+    "exam": { "id": "test4", "length": 40, "threshold": 93 }
+  },
+  {
+    "grade": 3,
+    "title": "上の段と下の段に指を動かす",
+    "note": "中指と人差し指を上の段へ。母音がそろったら、下の段に指を曲げて短い単語を打ちます。",
+    "lessons": [
+      { "id": "ei", "title": "中指で E と I", "add": "ei" },
+      { "id": "ru", "title": "人差し指で R と U", "add": "ru" },
+      { "id": "o", "title": "右手の薬指で O", "add": "o" },
+      { "id": "c", "title": "左手の中指で C", "add": "c" },
+      { "id": "mn", "title": "右手の人差し指で M と N", "add": "mn" },
+      { "id": "vowels", "title": "母音を使って単語を打つ" }
+    ],
+    "exam": { "id": "test3", "length": 40, "threshold": 93 }
+  },
+  {
+    "grade": 2,
+    "title": "英字26文字を使う",
+    "note": "端のキーと中央のキーを分けて練習します。下の段は指を曲げて、打ったら元の位置へ。",
+    "lessons": [
+      { "id": "qw", "title": "左手で Q と W", "add": "qw" },
+      { "id": "ty", "title": "人差し指で T と Y", "add": "ty" },
+      { "id": "p", "title": "右手の小指で P", "add": "p" },
+      { "id": "zx", "title": "小指と薬指で Z と X", "add": "zx" },
+      { "id": "vb", "title": "左手の人差し指で V と B", "add": "vb" },
+      { "id": "alphabet", "title": "英字26文字の復習" }
+    ],
+    "exam": { "id": "test2", "length": 40, "threshold": 95 }
+  },
+  {
+    "title": "日本語の単語を打つ",
+    "label": "日本語練習",
+    "branch": true,
+    "note": "半角英数のままローマ字で打ちます。1級に進む前でも、公開コースに出る言葉を練習できます。",
+    "lessons": [
+      { "id": "kana", "title": "ひらがなとローマ字", "japanese": true },
+      { "id": "long", "title": "長音「ー」は右手の小指で", "add": "-", "japanese": true, "tip": "「ー」は数字の 0 の右にある - で打ちます。" },
+      { "id": "sounds", "title": "し・っ・きょ・ん の打ち方", "japanese": true, "tip": "「し」は shi でも si でも打てます。語末の「ん」は nn と打ちます。" },
+      { "id": "terms", "title": "講義で使う言葉", "japanese": true, "done": "講義の言葉を最後まで打てました" }
+    ]
+  },
+  {
+    "grade": 1,
+    "title": "数字と記号を打つ",
+    "note": "セミコロンから始め、数字と記号を練習します。大文字は、文字を打つ手と反対の手で Shift を押しながら打ちます。",
+    "lessons": [
+      { "id": "semicolon", "title": "右手の小指でセミコロン", "add": ";" },
+      { "id": "digitsLeft", "title": "左手で 1 から 5", "add": "12345" },
+      { "id": "digitsRight", "title": "右手で 6 から 0", "add": "67890" },
+      { "id": "space", "title": "親指で空白を入れる", "add": " ", "tip": "␣ の位置で空白を1つ入れます。" },
+      { "id": "punctuation", "title": "コンマ・ピリオド・スラッシュ", "add": ",./" },
+      { "id": "capital", "title": "Shift で大文字を打つ", "add": "ABCDEFGHIJKLMNOPQRSTUVWXYZ" },
+      { "id": "marks", "title": "感嘆符・疑問符・パーセント", "add": "!?%" },
+      { "id": "math", "title": "プラス・マイナス・イコール", "add": "-+=", "tip": "記号の位置が違うときは、下の配列を切り替えてください。" },
+      { "id": "formulas", "title": "数式や単位を打つ" }
+    ],
+    "exam": { "id": "test1", "length": 40, "threshold": 95, "keys": "1234567890; ,./-+=!?%ABDJKNfx" }
+  }
+]
