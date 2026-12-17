@@ -127,6 +127,12 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 ローカルの SQLite ファイルの選択にも同じ ID が使われます。開発用と本番用を分けたい場合は `.env.development.local` と `.env.production.local` にそれぞれ設定します。
 `.env*.local` は Git 管理外です。
 
+## 基礎練習の教材を追加する
+
+[`data/training.json`](data/training.json) に級の順序・練習内容・力だめしの合格条件を、[`data/training.csv`](data/training.csv) にお題を書きます。
+練習一覧、実績の解除条件、次の練習へのリンクはこの2ファイルから組み立てます。
+詳しくは[級とお題を追加する手順](docs/training-course.md)をご覧ください。
+
 ## 公開コースを追加する
 
 例として、統計力学を `/open/statmech` で公開する場合は、次の2か所を編集します。
