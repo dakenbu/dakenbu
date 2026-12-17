@@ -8,7 +8,11 @@ export function createSheetLoader(urls: readonly string[]) {
     if (cached) return cached;
     const image = new Image();
     image.src = urls[sheet];
-    const ready = image.decode().then(() => image, () => null);
+    const ready = image.decode().then(() => image, () => {
+      // Share failures across adjacent animation frames, then retry on demand.
+      setTimeout(() => requests.delete(sheet), 500);
+      return null;
+    });
     requests.set(sheet, ready);
     return ready;
   };
