@@ -16,7 +16,8 @@
     "db:migrate:remote": "node scripts/migrate-d1.mjs --remote",
     "deploy": "npm run build && cf deploy --prebuilt",
     "deploy:dry-run": "npm run build && cf deploy --prebuilt --dry-run",
-    "teams:pack": "node scripts/pack-teams-app.mjs"
+    "teams:pack": "node scripts/pack-teams-app.mjs",
+    "cheers:generate": "node scripts/generate-cheers.mjs"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.1",
