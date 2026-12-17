@@ -1,0 +1,57 @@
+import lines from "virtual:training-cheers";
+import type { Cheer } from "../../shared/training-cheers";
+
+export { lines, type Cheer };
+
+export function createCheers(random = Math.random) {
+  const recent: string[] = [];
+  let lastAt = -Infinity;
+  let hits = 0;
+  let misses = 0;
+  let recovering = false;
+
+  function pick(kind: Cheer["kind"]): Cheer | undefined {
+    const options = lines.filter(line => line.kind === kind && !recent.includes(line.id));
+    if (!options.length) return;
+    const cue = options[Math.floor(random() * options.length)];
+    recent.push(cue.id);
+    if (recent.length > 20) recent.shift();
+    return cue;
+  }
+
+  function resetRun() {
+    hits = misses = 0;
+    recovering = false;
+  }
+
+  function strike(hit: boolean, remaining: number, now: number) {
+    hits = hit ? hits + 1 : 0;
+    misses = hit ? 0 : misses + 1;
+    if (!hit) recovering = true;
+    if (now - lastAt < 3000) return;
+
+    let cue: Cheer | undefined;
+    if (!hit) {
+      if (misses === 2 || (misses > 2 && misses % 5 === 0)) cue = pick("easy");
+      else if (misses === 1 && random() < 0.2) cue = pick("close");
+    } else if (recovering && hits >= 3) {
+      recovering = false;
+      cue = pick("recovery") ?? pick("good");
+    } else if (remaining === 3 && hits >= 3 && hits % 5 !== 0) {
+      cue = pick("last");
+    } else if (hits % 5 === 0) {
+      if (hits >= 10 && random() < 0.04) cue = pick("rare");
+      cue ??= pick(hits >= 20 ? "amazing" : hits >= 10 ? "great" : "good") ?? pick("good");
+    }
+    if (cue) lastAt = now;
+    return cue;
+  }
+
+  // The result replaces the practice screen, so it has its own persistent line.
+  function finish(errors: number, previous: number | undefined) {
+    if (!errors) return pick("perfect") ?? pick("done") ?? pick("good");
+    if (previous !== undefined && errors < previous) return pick("improved") ?? pick("done");
+    return pick("done") ?? pick("good");
+  }
+  return { resetRun, strike, finish };
+}
