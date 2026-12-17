@@ -1,3 +1,4 @@
+import { challengeWords } from "./challenge-words.ts";
 // Build one offline entry point per course.
 import { CHALLENGES } from "../src/shared/challenges.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -10,7 +11,7 @@ const { output } = await build({
   configFile: false,
   publicDir: false,
   define: { "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig().appUrl?.origin ?? "") },
-  plugins: [react(), tailwindcss()],
+  plugins: [challengeWords(), react(), tailwindcss()],
   build: {
     write: false,
     assetsInlineLimit: 1_000_000,

@@ -1,3 +1,4 @@
+import { challengeWords } from "./scripts/challenge-words.ts";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -8,5 +9,5 @@ export default defineConfig(({ mode }) => ({
   define: {
     "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig(mode).appUrl?.origin ?? ""),
   },
-  plugins: [react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],
+  plugins: [challengeWords(), react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],
 }));
