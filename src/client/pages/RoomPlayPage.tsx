@@ -98,14 +98,12 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     };
   }, [slug]);
 
-  const handleJoin = async (e: FormEvent<HTMLFormElement>) => {
+  const handleJoin = async (e: FormEvent<HTMLFormElement>, destination: Destination) => {
     e.preventDefault();
     if (joining) return;
     setError(null);
     const entryUrl = window.location.href;
     const fields = new FormData(e.currentTarget);
-    const submitter = (e.nativeEvent as SubmitEvent).submitter;
-    const destination = submitter?.getAttribute("value") === "training" ? "training" : "play";
     setJoining(destination);
     try {
       const res = await api.joinRoom(slug, {
@@ -161,7 +159,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const packId = initialPackId(room.packs, search);
   const links = packLinks(`/r/${slug}`, packId);
   if (!member) {
-    return <RoomEntry room={room} links={links} nickname={nickname} error={error} joining={joining} onSubmit={handleJoin} />;
+    return <RoomEntry training={training} room={room} links={links} nickname={nickname} error={error} joining={joining} onSubmit={handleJoin} />;
   }
 
   if (training) {
@@ -181,14 +179,22 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
 type Destination = "play" | "training";
 
-export function RoomEntry({ room, links, nickname, joining, error, onSubmit }: {
+export function RoomEntry({ training, room, links, nickname, joining, error, onSubmit }: {
+  training: boolean;
   room: Pick<RoomPublicInfo, "name" | "hasPasscode">;
   links: ReturnType<typeof packLinks>;
   nickname: string;
   joining: Destination | null;
   error: string | null;
-  onSubmit: (e: FormEvent<HTMLFormElement>) => void;
+  onSubmit: (e: FormEvent<HTMLFormElement>, destination: Destination) => void;
 }) {
+  // Enter activates the first submit button. Keep its DOM order and fallback in sync.
+  const destinations: Destination[] = training ? ["training", "play"] : ["play", "training"];
+  function submit(e: FormEvent<HTMLFormElement>) {
+    const value = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+    onSubmit(e, value === "play" || value === "training" ? value : destinations[0]);
+  }
+
   return (
     <div className="mx-auto max-w-md px-5 py-10 sm:py-14">
       <div className="border-y-2 border-ink bg-paper-white px-6 py-8 sm:px-8">
@@ -202,7 +208,7 @@ export function RoomEntry({ room, links, nickname, joining, error, onSubmit }: {
           {error}
         </p>}
 
-        <form method="post" onSubmit={onSubmit} className="mt-5">
+        <form method="post" onSubmit={submit} className="mt-5">
           <label className="block text-xs font-bold text-ink">
             名前（ニックネーム）
             <input type="text" name="nickname" required maxLength={24} defaultValue={nickname}
@@ -215,16 +221,20 @@ export function RoomEntry({ room, links, nickname, joining, error, onSubmit }: {
               className="mt-1 block w-full border border-rule-strong bg-paper px-3 py-2 text-sm font-normal text-ink" />
           </label>}
 
-          <button type="submit" value="play" disabled={!!joining} className="btn-keycap mt-4 w-full py-2.5 text-sm font-bold">
-            {joining === "play" ? "入室中…" : "入室する"}
-          </button>
-          <button type="submit" value="training" disabled={!!joining} aria-describedby="room-training-hint"
-            className="btn-keycap-light mt-6 w-full py-2.5 text-sm font-bold">
-            {joining === "training" ? "入室中…" : "基礎練習をする"}
-          </button>
-          <p id="room-training-hint" className="mt-3 text-center text-xs text-ink-muted">
-            合格した級をこのルームに記録します。
-          </p>
+          {destinations.map((destination, index) => (
+            <div key={destination} className={index === 0 ? "mt-4" : "mt-6"}>
+              <button type="submit" value={destination} disabled={!!joining}
+                aria-describedby={destination === "training" ? "room-training-hint" : undefined}
+                className={`${index === 0 ? "btn-keycap" : "btn-keycap-light"} w-full py-2.5 text-sm font-bold`}>
+                {joining === destination ? "入室中…" : destination === "training" ? "基礎練習をする" : "入室する"}
+              </button>
+              {destination === "training" && (
+                <p id="room-training-hint" className="mt-3 text-center text-xs text-ink-muted">
+                  合格した級をこのルームに記録します。
+                </p>
+              )}
+            </div>
+          ))}
         </form>
 
         <div className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-3 border-t border-rule pt-4 text-center">
