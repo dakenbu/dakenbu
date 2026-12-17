@@ -1,7 +1,7 @@
 import { Keyboard, Timer, Volume2, VolumeX, X } from "lucide-react";
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { romanEdit } from "../lib/roman-input";
-import type { GameBoardProps } from "./TypingGame";
+import { soundButtonProps, type GameBoardProps } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
 
 // Match the existing sound engine's keyup codes when a physical keyboard
@@ -80,12 +80,7 @@ export function ChallengeBoard({
       <div className="exercise-controls">
         <span className="exercise-number"><span aria-hidden="true">Q.</span>{number}</span>
         <div className="exercise-buttons">
-          <button
-            type="button"
-            aria-pressed={soundOn}
-            onClick={onToggleSound}
-            onMouseDown={e => { if (playing && focused) e.preventDefault(); }}
-          >
+          <button {...soundButtonProps(phase, soundOn, onToggleSound)}>
             {soundOn ? <Volume2 size={17} aria-hidden /> : <VolumeX size={17} aria-hidden />}
             打鍵音 {soundOn ? "ON" : "OFF"}
           </button>

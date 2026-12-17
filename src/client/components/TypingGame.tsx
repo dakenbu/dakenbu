@@ -37,6 +37,19 @@ export interface GameBoardProps {
   onIme: () => void;
 }
 
+export function soundButtonProps(phase: GameBoardProps["phase"], soundOn: boolean, onToggle: () => void) {
+  return {
+    type: "button" as const,
+    "aria-pressed": soundOn,
+    onClick: onToggle,
+    // Space can start play with focus on the page. Keep that focus (or the
+    // text input's) on a click, while Tab and keyboard activation stay native.
+    onMouseDown: (e: Pick<MouseEvent, "button" | "preventDefault">) => {
+      if (phase === "playing" && e.button === 0) e.preventDefault();
+    },
+  };
+}
+
 interface TypingGameProps {
   board?: ComponentType<GameBoardProps>;
   packTitle: string;
@@ -449,8 +462,7 @@ export function TypingGame({
             <span>制限時間 {durationSec}秒 · 全{words.length}問</span>
             <span>·</span>
             <button
-              type="button"
-              onClick={toggleSound}
+              {...soundButtonProps(phase, soundOn, toggleSound)}
               className="underline-offset-2 hover:text-[#202622] hover:underline cursor-pointer"
             >
               打鍵音 {soundOn ? "ON" : "OFF"}
@@ -476,8 +488,7 @@ export function TypingGame({
         <span className="font-mono">{durationSec}s</span>
         <div className="flex items-center gap-4">
           <button
-            type="button"
-            onClick={toggleSound}
+            {...soundButtonProps(phase, soundOn, toggleSound)}
             className="hover:text-[#202622] cursor-pointer"
           >
             音 {soundOn ? "ON" : "OFF"}
