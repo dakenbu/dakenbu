@@ -5,12 +5,12 @@ import { packLinks } from "../../shared/pack-links";
 import { RoomLinks } from "../components/RoomLinks";
 import { RoomEntry, withSavedPass } from "./RoomPlayPage";
 
-const entry = (hasPasscode: boolean, joining: "training" | "play" | null = null) =>
+const entry = (hasPasscode: boolean, joining: "training" | "play" | null = null, training = false) =>
   renderToStaticMarkup(createElement(RoomEntry, {
     room: { name: "テスト部", hasPasscode },
     links: packLinks("/r/lab", "pack-A"),
     nickname: "部員A",
-    joining,
+    training, joining,
     error: null,
     onSubmit() {},
   }));
@@ -33,6 +33,18 @@ describe("shared room entry", () => {
     expect(html).not.toContain("/r/lab/training");
     expect(html).toContain('href="/r/lab/ranking?packId=pack-A"');
     expect(html).toMatch(/<a[^>]*href="\/training"[^>]*>個人練習（通知なし）/);
+  });
+
+  it.each([false, true])("defaults Enter to training on a training link (passcode %s)", protectedRoom => {
+    const html = entry(protectedRoom, null, true);
+    const buttons = Array.from(html.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g));
+    expect(buttons.map(m => m[2])).toEqual(["基礎練習をする", "入室する"]);
+    expect(buttons[0][1]).toContain('type="submit" value="training"');
+    expect(buttons[0][1]).toContain('class="btn-keycap ');
+    expect(buttons[0][1]).toContain('aria-describedby="room-training-hint"');
+    expect(buttons[1][1]).toContain('type="submit" value="play"');
+    expect(buttons[1][1]).not.toContain("aria-describedby");
+    expect(html.indexOf("合格した級")).toBeLessThan(html.indexOf("入室する"));
   });
 
   it.each(["play", "training"] as const)("disables both actions during a %s admission", destination => {
