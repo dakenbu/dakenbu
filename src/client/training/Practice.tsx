@@ -3,7 +3,7 @@ import { physicalKey, type Layout } from "../../shared/training-keyboard";
 import { Hands } from "./Hands";
 import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
-import { classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
+import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
 
 interface Props {
   id: Lesson;
@@ -28,7 +28,8 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   const { index, at, word } = position(run);
   const term = run.terms?.[index];
   const next = run.terms?.[index + 1]?.target ?? run.groups[index + 1];
-  const chooseLayout = /[+=]/.test(initial.target);
+  const keys = exam?.keys ?? initial.target;
+  const chooseLayout = /[+=]/.test(keys);
 
   function interrupt(reason: "hidden" | "blur") {
     setPause(prev => prev === "hidden" ? prev : reason);
@@ -108,8 +109,8 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
         <p className="mt-3 text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
       </div>
       {guide && (
-        <KeyboardDiagram active={key} layout={layout} keys={initial.target}>
-          <Hands active={key} keys={initial.target} correct={run.correct} paused={!!pause} layout={layout} />
+        <KeyboardDiagram active={key} layout={layout} keys={keys}>
+          <Hands active={key} keys={keys} correct={run.correct} paused={!!pause} layout={layout} />
         </KeyboardDiagram>
       )}
       <p className="mt-4 text-center font-bold text-pine" id="drill-hint">
@@ -149,10 +150,11 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
         }}>打鍵音 {sound ? "ON" : "OFF"}</button>
         <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(""); }} />
         {chooseLayout && <button {...toggleProps} onClick={() => {
-            soundEngine.cancelPending();
-            setRun({ ...initial, guided: guide });
-            setNotice("");
-            field.current?.focus({ preventScroll: true });
+          soundEngine.cancelPending();
+          setRun(begin(id, guide));
+          setPause(null);
+          setNotice("");
+          field.current?.focus({ preventScroll: true });
         }}>やり直す</button>}
         <button className="sm:ml-auto" onClick={onExit}>中断して一覧へ</button>
       </div>
