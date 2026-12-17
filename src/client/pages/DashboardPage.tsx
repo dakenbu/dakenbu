@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { providerShortName, type AuthUser, type RoomSummary } from "../../shared/types";
+import { RoomLinks } from "../components/RoomLinks";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
@@ -229,24 +230,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   >
                     {copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}
                   </button>
-                  <Link
-                    to={`/r/${room.slug}`}
-                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
-                  >
-                    プレイ
-                  </Link>
-                  <Link
-                    to={`/r/${room.slug}/training`}
-                    className="rounded-sm border border-rule-strong bg-paper-white px-3 py-1.5 font-bold text-ink hover:bg-paper-sub"
-                  >
-                    基礎練習
-                  </Link>
-                  <Link
-                    to={`/r/${room.slug}/ranking`}
-                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
-                  >
-                    番付
-                  </Link>
+                  <RoomLinks slug={room.slug} rankingLabel="番付" />
                   <Link
                     to={`/dashboard/rooms/${room.id}`}
                     className="rounded-sm bg-[#176448] px-3.5 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37]"

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { packLinks } from "../../shared/pack-links";
+import { RoomLinks } from "../components/RoomLinks";
 import { RoomEntry, withSavedPass } from "./RoomPlayPage";
 
 const entry = (hasPasscode: boolean, joining: "training" | "play" | null = null) =>
@@ -38,6 +39,13 @@ describe("shared room entry", () => {
     const html = entry(true, destination);
     expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2);
     expect(html.match(/入室中…/g)).toHaveLength(1);
+  });
+
+  it.each(["番付", "今週の番付"])("opens one room from management alongside %s", rankingLabel => {
+    const html = renderToStaticMarkup(createElement(RoomLinks, { slug: "lab", rankingLabel }));
+    expect(html.match(/href="[^"]+"/g)).toEqual(['href="/r/lab"', 'href="/r/lab/ranking"']);
+    expect(html).toContain("ルームを開く");
+    expect(html).toContain(rankingLabel);
   });
 
   it("keeps the best grade and guide setting when saves finish after switching views", () => {

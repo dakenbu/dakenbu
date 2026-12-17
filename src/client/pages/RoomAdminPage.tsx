@@ -10,6 +10,7 @@ import {
 import { ROOM_PACK_LIMITS, type WordDraft } from "../../shared/csv-import";
 import { AiImportModal } from "../components/AiImportModal";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
+import { RoomLinks } from "../components/RoomLinks";
 import { TeamsSetupModal } from "../components/TeamsSetup";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
@@ -378,22 +379,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            to={`/r/${room.slug}`}
-            className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
-          >
-            プレイ画面
-          </Link>
-          <Link to={`/r/${room.slug}/training`}
-            className="rounded-sm border border-rule-strong bg-paper-white px-3 py-1.5 font-bold text-ink hover:bg-paper-sub">
-            基礎練習
-          </Link>
-          <Link
-            to={`/r/${room.slug}/ranking`}
-            className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
-          >
-            今週の番付
-          </Link>
+          <RoomLinks slug={room.slug} rankingLabel="今週の番付" />
         </div>
       </div>
 
