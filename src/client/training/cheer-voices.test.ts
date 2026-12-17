@@ -12,6 +12,7 @@ function audioDevice() {
   vi.useFakeTimers();
   const clips: Clip[] = [];
   class Clip {
+    onended: (() => void) | null = null;
     resolve!: () => void;
     reject!: (reason: Error) => void;
     play = vi.fn(() => new Promise<void>((resolve, reject) => {
@@ -64,7 +65,7 @@ describe("応援の話者と音声", () => {
     player.play(undefined);
     expect(clips).toHaveLength(0);
     const failed = vi.fn();
-    player.play("a.mp3", failed);
+    player.play("a.mp3", { onError: failed });
     player.play("b.wav");
     expect(clips.map(c => c.src)).toEqual(["a.mp3", "b.wav"]);
     expect(clips[0].pause).toHaveBeenCalledOnce();
@@ -80,11 +81,48 @@ describe("応援の話者と音声", () => {
     expect(clips[1].pause).toHaveBeenCalledOnce();
   });
 
+  it("文字が消えた後でもミスなら称賛を止め、正解やミスへの励ましでは止めない", async () => {
+    const { player, clips } = audioDevice();
+    player.play("good.mp3");
+    clips[0].resolve();
+    await vi.advanceTimersByTimeAsync(1600);
+    player.onStrike(true);
+    expect(clips[0].pause).not.toHaveBeenCalled();
+    player.onStrike(false);
+    expect(clips[0].pause).toHaveBeenCalledOnce();
+    player.play("easy.mp3", { kind: "miss" });
+    player.onStrike(false);
+    expect(clips[1].pause).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("試聴中の最初の打鍵で読み込みも止める（正解 %s）", async hit => {
+    const { player, clips } = audioDevice();
+    const onError = vi.fn();
+    player.play("preview.mp3", { kind: "preview", onError });
+    player.onStrike(hit);
+    clips[0].reject(new Error("cancelled"));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(clips[0].pause).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("終了済みの音声を解放し、古い終了イベントで新しい音声を解放しない", () => {
+    const { player, clips } = audioDevice();
+    player.play("first.mp3");
+    const ended = clips[0].onended!;
+    ended();
+    player.play("second.mp3");
+    expect(clips[0].pause).not.toHaveBeenCalled();
+    ended();
+    player.onStrike(false);
+    expect(clips[1].pause).toHaveBeenCalledOnce();
+  });
+
   it("古い読み込みの完了が新しい再生待ちの期限を解除しない", async () => {
     const { player, clips } = audioDevice();
     const failed = vi.fn();
     player.play("old.wav");
-    player.play("late.mp3", failed);
+    player.play("late.mp3", { onError: failed });
     clips[0].resolve();
     await vi.advanceTimersByTimeAsync(1499);
     expect(clips[1].pause).not.toHaveBeenCalled();
@@ -98,12 +136,12 @@ describe("応援の話者と音声", () => {
   it("再生拒否や音声機能が使えない環境でも練習を止めない", async () => {
     const { player, clips } = audioDevice();
     const failed = vi.fn();
-    player.play("blocked.mp3", failed);
+    player.play("blocked.mp3", { onError: failed });
     clips[0].reject(new Error("blocked"));
     await vi.advanceTimersByTimeAsync(2000);
     expect(failed).toHaveBeenCalledOnce();
     vi.stubGlobal("Audio", undefined);
-    player.play("absent.wav", failed);
+    player.play("absent.wav", { onError: failed });
     expect(failed).toHaveBeenCalledTimes(2);
   });
 });

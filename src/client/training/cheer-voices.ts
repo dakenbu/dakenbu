@@ -10,35 +10,43 @@ export const voices = collectVoices(
   import.meta.glob<string>("../audio/cheers/*/*-*.{mp3,wav}", { eager: true, query: "?url&no-inline", import: "default" }),
 );
 
+type Playback = "praise" | "miss" | "preview";
+
 export function createCheerPlayer() {
-  let current: HTMLAudioElement | undefined;
+  let current: { clip: HTMLAudioElement; kind: Playback } | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
   function stop() {
     clearTimeout(deadline);
     if (!current) return;
-    const clip = current;
+    const { clip } = current;
     current = undefined;
+    clip.onended = null;
     clip.pause();
     clip.removeAttribute("src");
     clip.load();
   }
 
-  function play(src?: string, onError?: () => void) {
+  function play(src?: string, { kind = "praise", onError }: { kind?: Playback; onError?: () => void } = {}) {
     stop();
     if (!src) return;
     try {
       const clip = new Audio(src);
-      current = clip;
+      current = { clip, kind };
+      clip.onended = () => {
+        if (current?.clip !== clip) return;
+        clearTimeout(deadline);
+        current = undefined;
+      };
       const failed = () => {
-        if (current !== clip) return;
+        if (current?.clip !== clip) return;
         stop();
         onError?.();
       };
       // A late start would describe a different part of the exercise.
       deadline = setTimeout(failed, 1500);
       void clip.play().then(() => {
-        if (current === clip) clearTimeout(deadline);
+        if (current?.clip === clip) clearTimeout(deadline);
       }, failed);
     } catch {
       stop();
@@ -46,5 +54,10 @@ export function createCheerPlayer() {
     }
   }
 
-  return { play, stop };
+  // The text can expire before the recording ends or even starts.
+  function onStrike(hit: boolean) {
+    if (current?.kind === "preview" || (!hit && current?.kind === "praise")) stop();
+  }
+
+  return { play, stop, onStrike };
 }
