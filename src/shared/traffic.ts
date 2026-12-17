@@ -1,4 +1,6 @@
-export const VISIT_PAGES = ["home", "quantum", "physics"] as const;
+import { CHALLENGE_IDS } from "./challenges";
+
+export const VISIT_PAGES = ["home", ...CHALLENGE_IDS] as const;
 export type VisitPage = typeof VISIT_PAGES[number];
 export const VISIT_SOURCES = ["direct", "x", "search", "chat", "internal", "other"] as const;
 export const VISIT_DEVICES = ["desktop", "mobile"] as const;

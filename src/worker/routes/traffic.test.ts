@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
 import type { AppBindings } from "../lib/env";
 import { pruneVisits } from "./traffic";
@@ -12,7 +13,7 @@ const midnight = Date.parse("2026-12-14T00:00:00+09:00");
 
 function database() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page", "0009_visit_campaigns"]) {
+  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page", "0009_visit_campaigns", "0010_course_pages"]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
   const prepare = (sql: string) => {
@@ -65,7 +66,40 @@ function summary() {
   return db.sqlite.prepare("SELECT device,source,stage FROM home_visits").all();
 }
 
+it("preserves visits and campaign attribution when adding support for more courses", () => {
+  const sql = new DatabaseSync(":memory:");
+  try {
+    for (const file of ["0000_init", "0003_home_visits", "0008_visit_page", "0009_visit_campaigns"]) {
+      sql.exec(readFileSync(`drizzle/${file}.sql`, "utf8"));
+    }
+    sql.exec(`
+      INSERT INTO visit_campaigns VALUES ('abcdefghijklmnop','physics',0,100);
+      INSERT INTO home_visits VALUES ('v',1,'mobile','x',2,'physics','abcdefghijklmnop');
+    `);
+    sql.exec(readFileSync("drizzle/0010_course_pages.sql", "utf8"));
+    expect(sql.prepare("SELECT * FROM home_visits").get()).toEqual({
+      id: "v", created_at: 1, device: "mobile", source: "x", stage: 2, page: "physics", campaign: "abcdefghijklmnop",
+    });
+    expect(sql.prepare("SELECT * FROM visit_campaigns").get()).toMatchObject({ page: "physics", expires_at: 100 });
+    sql.exec("INSERT INTO visit_campaigns VALUES ('abcdefghijklmnox','new-course',0,100)");
+    sql.exec("INSERT INTO home_visits VALUES ('v2',2,'desktop','x',0,'new-course',NULL)");
+    expect(() => sql.exec("UPDATE home_visits SET page='../bad'")).toThrow();
+  } finally {
+    sql.close();
+  }
+});
+
 describe("anonymous demo measurement", () => {
+  it.each(CHALLENGE_IDS)("records campaigns and completions for %s", async page => {
+    const campaign = "abcdefghijklmnop";
+    db.sqlite.prepare("INSERT INTO visit_campaigns VALUES (?, ?, ?, ?)").run(campaign, page, midnight, midnight + DAY);
+    const res = await send({ ...view, page, campaign });
+    expect(res.status).toBe(201);
+    const { id } = await res.json() as { id: string };
+    await send({ event: "finish", id });
+    expect(db.sqlite.prepare("SELECT page, campaign, stage FROM home_visits").get()).toEqual({ page, campaign, stage: 2 });
+  });
+
   it("attributes only matching, active links, without leaking the registry or bypassing opt-outs", async () => {
     const campaign = "abcdefghijklmnop";
     db.sqlite.prepare("INSERT INTO visit_campaigns VALUES (?, 'quantum', ?, ?)").run(campaign, midnight, midnight + DAY);
