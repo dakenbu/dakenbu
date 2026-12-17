@@ -79,10 +79,11 @@ export function result(id: Lesson, run: Run) {
   return { accuracy, passed, speed };
 }
 
-export function classifyKey(e: KeyboardEvent) {
-  if (e.isComposing || e.key === "Process" || e.keyCode === 229) return "ime";
+export function classifyKey(e: KeyboardEvent, paused = false) {
+  if (e.isComposing || e.key === "Process" || e.keyCode === 229) return paused ? "ignore" : "ime";
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return "ignore";
   if (e.key === "Escape") return "exit";
+  if (paused) return "ignore";
   return /^[ -~]$/.test(e.key) ? "type" : "ignore";
 }
 
