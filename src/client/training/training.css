@@ -9,6 +9,12 @@
 .drill button { cursor: pointer; }
 .drill button:disabled { cursor: not-allowed; color: var(--color-ink-muted); box-shadow: none; background: transparent; }
 .drill-grade[data-locked] h3, .drill-grade[data-locked] h3 span { color: var(--color-ink-muted); }
+/* Keep the lock and its explanation readable. The exam button already fades when disabled. */
+.drill-grade[data-locked] :is(h3, .drill-item) { opacity: .6; }
+.drill-grade[data-locked] .drill-grade-info { opacity: .75; }
+@media (forced-colors: active), (prefers-contrast: more) {
+  .drill-grade[data-locked] :is(h3, .drill-item, .drill-grade-info) { opacity: 1; }
+}
 .drill-item {
   @apply flex items-center justify-between gap-2 border-b border-rule py-3 text-left text-sm font-medium hover:text-pine hover:bg-pine-tint;
 }

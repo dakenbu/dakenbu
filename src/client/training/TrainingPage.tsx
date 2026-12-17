@@ -45,7 +45,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
           <LockKeyhole size={14} />{label(prerequisite)}{prerequisite.exam ? "の力だめしに合格すると開きます" : "を終えると開きます"}
         </p>}
       </div>
-      {stage.branch && <p className="mt-2 text-sm text-ink-muted">{stage.note}</p>}
+      {stage.branch && <p className="drill-grade-info mt-2 text-sm text-ink-muted">{stage.note}</p>}
       <div className="my-3 grid gap-x-6 sm:grid-cols-2">
         {items.map(({ id, title }) => (
           <button className="drill-item" key={id} disabled={locked} onClick={() => start(id)}>
@@ -55,9 +55,9 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
         ))}
       </div>
       {exam && <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-ink-muted">
+        <div className="drill-grade-info text-xs text-ink-muted">
           <p>{exam.length}打・正確率 {exam.threshold}% 以上で合格</p>
-          <p className="mt-1 text-pine">{marks?.length
+          <p className={locked ? "mt-1" : "mt-1 text-pine"}>{marks?.length
             ? "合格　" + marks.map(m => m === "guided" ? "ガイドあり" : "ガイドなし").join(" ／ ")
             : marks === null ? "未受験" : "受験済み"}</p>
         </div>
