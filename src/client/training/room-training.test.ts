@@ -1,10 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RoomMemberInfo } from "../../shared/types";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
 import { TrainingShare } from "./TrainingShare";
 import TrainingPage from "./TrainingPage";
+
+const member: RoomMemberInfo = {
+  id: "member-a", nickname: "部員A", linkedUserId: null,
+  training: { passes: [], bestGrade: null, notification: { provider: "slack", target: "target-a" } },
+};
 
 function setup() {
   const data = new Map<string, string>();
@@ -25,7 +32,33 @@ afterEach(() => {
 });
 
 describe("room and private training", () => {
-  it("shows the layout before the first Space", () => {
+  it("separates room progress, restores passes and shares only the keyboard preference", () => {
+    const data = setup();
+    const personal = { ...fresh(), guide: false, completed: ["intro", "middle"] };
+    saveProgress(personal);
+    const linked = { ...fresh(), notifyTarget: "target-a", completed: ["intro"], resume: "middle" };
+    saveProgress(linked, member.id);
+    saveLayout("us");
+    expect(readProgress()).toEqual({ ...personal, layout: "us" });
+    expect(readProgress(member)).toEqual({ ...linked, layout: "us" });
+    expect(readProgress({ ...member, id: "member-b" })).toEqual({ ...fresh(), layout: "us" });
+    for (const notification of [null, { provider: "slack" as const, target: "another-installation" }]) {
+      expect(readProgress({ ...member, training: { ...member.training, notification } }).notifyTarget).toBeUndefined();
+    }
+    const earned = { ...member, training: {
+      ...member.training, bestGrade: 4, passes: [
+        { examId: "test4", guided: true }, { examId: "test5", guided: false }, { examId: "removed", guided: false },
+      ],
+    } };
+    expect(readProgress(earned)).toMatchObject({ resume: "ei", exams: { test4: ["guided"], test5: ["solo"] } });
+    saveProgress(null, member.id);
+    expect(readProgress(earned)).toMatchObject({ resume: "ei", completed: [], layout: "us" });
+    expect(readProgress(earned).notifyTarget).toBeUndefined();
+    expect(readProgress().completed).toEqual(personal.completed);
+    expect(JSON.stringify([...data])).not.toMatch(/部員A|target-a/);
+  });
+
+  it("shows the layout before the first Space and offers an unchecked, member-only notification choice", () => {
     setup();
     const solo = renderToStaticMarkup(createElement(TrainingPage, {}));
     expect(solo).toContain('type="range"');
@@ -34,6 +67,37 @@ describe("room and private training", () => {
     expect(solo).toContain("Shift + 2");
     expect(solo.indexOf("英語 US")).toBeLessThan(solo.indexOf("仮入部を始める"));
     expect(solo).not.toContain("初合格を");
+    const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", member, returnTo: "/r/lab?packId=A" };
+    saveLayout("us");
+    const linked = renderToStaticMarkup(createElement(TrainingPage, { room }));
+    expect(linked).toContain('aria-valuetext="英語 US"');
+    expect(linked).toContain("研究室");
+    expect(linked).toContain("部員A");
+    expect(linked).toContain("初合格を");
+    expect(linked.split("初合格を")[0]).not.toContain("checked=");
+    expect(linked).toContain('href="/r/lab?packId=A"');
+    expect(linked).not.toMatch(/member-secret|target-a|x.com\/intent/);
+  });
+
+  it("revokes a choice when another tab turns off notifications or clears the browser history", () => {
+    const data = setup();
+    const notify = (key: string | null) => window.dispatchEvent(Object.assign(new Event("storage"), { key }));
+    const revoke = vi.fn();
+    const off = listenForOptOut(member.id, "target-a", revoke);
+    saveProgress({ ...fresh(), notifyTarget: "target-a" }, member.id);
+    const [key] = data.keys();
+    notify(key);
+    saveProgress(fresh(), member.id);
+    notify("another-member");
+    expect(revoke).not.toHaveBeenCalled();
+    notify(key);
+    expect(revoke).toHaveBeenCalledOnce();
+    data.clear();
+    notify(null);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    off();
+    notify(key);
+    expect(revoke).toHaveBeenCalledTimes(2);
   });
 
   it("uses the selected physical key, Shift and legend on both layouts", () => {

@@ -5,10 +5,11 @@ import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, type Lesson, type Run } from "./lessons";
 import type { Stage } from "./plan";
-import { achieved, bestPass, finish, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
+import { achieved, bestPass, finish, listenForOptOut, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
 import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
 import { Practice } from "./Practice";
 import { TrainingShare } from "./TrainingShare";
+import { RoomNotice, TrainingOptIn, useRoomPasses, type TrainingRoom } from "./RoomTraining";
 import "./training.css";
 
 type Session = { id: Lesson; run: Run; done: boolean; opened?: string[] };
@@ -66,8 +67,8 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
   );
 }
 
-function Summary({ session: { id, run, opened }, start, exit, progress }: Navigation & {
-  session: Session; exit: () => void;
+function Summary({ session: { id, run, opened }, start, exit, progress, receipt }: Navigation & {
+  session: Session; exit: () => void; receipt?: React.ReactNode;
 }) {
   const { accuracy, passed, speed } = result(id, run);
   const { stage, exam, practice, finalExam } = lessons[id];
@@ -124,7 +125,7 @@ function Summary({ session: { id, run, opened }, start, exit, progress }: Naviga
         {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
         {next !== id && <button className={secondary} onClick={() => start(id)}>もう一度</button>}
       </div>
-      {passed && <TrainingShare examId={id} guided={run.guided} />}
+      {passed && <><div className="mb-4">{receipt}</div><TrainingShare examId={id} guided={run.guided} /></>}
       <button className="drill-link" onClick={exit}>練習一覧へ</button>
     </section>
   );
@@ -211,8 +212,9 @@ function CourseList({ progress, start, store, startButton }: Navigation & {
   </>;
 }
 
-export default function TrainingPage() {
-  const [progress, setProgress] = useState(() => readProgress());
+export default function TrainingPage({ room }: { room?: TrainingRoom }) {
+  const [progress, setProgress] = useState(() => readProgress(room?.member));
+  const passes = useRoomPasses(room, progress.notifyTarget);
   const [warning, setWarning] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -220,15 +222,22 @@ export default function TrainingPage() {
     soundEngine.preload();
   }, []);
   useEffect(() => {
+    if (!room || !progress.notifyTarget) return;
+    return listenForOptOut(room.member.id, progress.notifyTarget,
+      () => setProgress(prev => ({ ...prev, notifyTarget: undefined })));
+  }, [room?.member.id, progress.notifyTarget]);
+  useEffect(() => {
     if (!session) startButton.current?.focus({ preventScroll: true });
   }, [session]);
 
   const active = session && !session.done;
+  const from = window.history.state?.trainingFrom;
+  const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
 
   function store(next: Progress) {
     if (progress.layout !== next.layout) saveLayout(next.layout);
     setProgress(next);
-    setWarning(saveProgress(next) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
+    setWarning(saveProgress(next, room?.member.id) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
   }
 
   function start(id: Lesson) {
@@ -243,10 +252,13 @@ export default function TrainingPage() {
     window.scrollTo(0, 0);
   }
   function clearHistory() {
-    const message = "このブラウザの基礎練習の進捗と腕前を消しますか？";
+    const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
+      : "このブラウザの基礎練習の進捗と腕前を消しますか？";
     if (!window.confirm(message)) return;
-    const removed = saveProgress(null);
-    if (removed) setProgress(readProgress());
+    const removed = saveProgress(null, room?.member.id);
+    if (removed) setProgress(readProgress(room && {
+      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
+    }));
     setWarning(removed ? "" : "保存済みの記録を消去できませんでした。");
   }
 
@@ -257,13 +269,21 @@ export default function TrainingPage() {
         {!active && <Rank exams={progress.exams} />}
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
-      {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit} /> :
+      {!session && room && <>
+        <RoomNotice room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />
+        {passes.status()}
+      </>}
+      {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
+        receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
+          examNotice={room?.member.training.notification && !progress.exams[session.id]?.length &&
+            <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />}
           onGuide={guide => store({ ...progress, guide })}
           onLayout={layout => store({ ...progress, layout })}
           onExit={exit}
           onDone={run => {
             const { passed } = result(session.id, run);
+            if (passed) passes.report(session.id, run);
             const next = finish(progress, session.id, passed ? run.guided ? "guided" : "solo" : null);
             const stage = lessons[session.id].stage;
             const opened = !achieved(progress, stage) && achieved(next, stage)
@@ -275,14 +295,16 @@ export default function TrainingPage() {
         : <CourseList progress={progress} store={store} start={start} startButton={startButton} />}
       {!active && <>
         <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">
+          {returnTo && <Link className={secondary} to={returnTo}>元のルームに戻る</Link>}
           <span>公開コースへ</span>
           {CHALLENGE_IDS.map(id => <Link className="drill-link" key={id} to={CHALLENGES[id].path}>{CHALLENGES[id].label}</Link>)}
         </nav>
         {!session && <div className="border-t border-rule pt-4 text-xs leading-6 text-ink-muted">
-          練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。
+          {room ? "練習履歴を消してもルームの合格記録は残ります。番付への登録はありません。"
+            : "練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。"}
           共有端末ではほかの人にも見えます。{" "}
           <button className="drill-link" onClick={clearHistory}>
-            基礎練習の記録を消す
+            {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}
           </button>
         </div>}
       </>}

@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type {
   RoomMemberInfo,
   RoomPublicInfo,
@@ -12,8 +12,11 @@ import { ApiError, api } from "../lib/api";
 import { initialPackId, packLinks } from "../../shared/pack-links";
 import { Link, useLocation } from "../lib/router";
 
+const TrainingPage = lazy(() => import("../training/TrainingPage"));
+
 interface RoomPlayPageProps {
   slug: string;
+  training?: boolean;
 }
 
 function getMemberStorageKey(slug: string) {
@@ -25,7 +28,7 @@ interface StoredMember {
   nickname: string;
 }
 
-export function RoomPlayPage({ slug }: RoomPlayPageProps) {
+export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const { search } = useLocation();
   const [room, setRoom] = useState<RoomPublicInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -97,7 +100,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
   }, [slug, search]);
 
   useEffect(() => {
-    if (!selectedPackId || !room) return;
+    if (training || !selectedPackId || !room) return;
     let cancelled = false;
     setLoadingWords(true);
     void api
@@ -112,7 +115,7 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
     return () => {
       cancelled = true;
     };
-  }, [room, selectedPackId, slug]);
+  }, [room, selectedPackId, slug, training]);
 
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
@@ -216,6 +219,9 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
     );
   }
 
+  const roomPath = packLinks(`/r/${slug}`, selectedPackId).play;
+  const trainingPath = packLinks(`/r/${slug}/training`, selectedPackId).play;
+
   if (!member) {
     return (
       <div className="mx-auto max-w-md px-5 py-14">
@@ -223,8 +229,12 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
           <div className="text-xs font-bold text-[#176448]">参加受付</div>
           <h1 className="mt-1 text-2xl font-bold text-[#202622]">{room.name}</h1>
           <p className="mt-1.5 text-xs text-[#58605A]">
-            アカウント登録は不要です。番付に表示される名前を入力してください。
+            {training ? "このルームで基礎練習を始めます。合格した級を記録する名前を入力してください。"
+              : "アカウント登録は不要です。番付に表示される名前を入力してください。"}
           </p>
+          {!training && <Link to={trainingPath} className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
+            このルームで基礎練習をする <PageLinkIcon />
+          </Link>}
 
           {error && (
             <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
@@ -265,11 +275,15 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
               disabled={joining}
               className="btn-keycap w-full py-2.5 text-sm font-bold"
             >
-              {joining ? "入室中…" : "入室する"}
+              {joining ? "入室中…" : training ? "入室して基礎練習を始める" : "入室する"}
             </button>
           </form>
 
-          <div className="mt-5 border-t border-[#D6D3C7] pt-4 text-center">
+          <div className="mt-5 flex flex-wrap justify-center gap-4 border-t border-[#D6D3C7] pt-4 text-center">
+            <Link to="/training" navigationState={{ trainingFrom: roomPath }}
+              className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
+              入室せずに基礎練習を試す <PageLinkIcon />
+            </Link>
             <Link
               to={packLinks(`/r/${slug}`, selectedPackId).ranking}
               className="inline-flex items-center gap-1 text-xs font-bold text-[#176448] hover:underline"
@@ -281,6 +295,12 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
         </div>
       </div>
     );
+  }
+
+  if (training) {
+    return <Suspense fallback={<p className="p-10 text-center text-sm text-ink-muted">基礎練習を読み込み中…</p>}>
+      <TrainingPage key={member.id} room={{ slug, name: room.name, member, anonymousToken, returnTo: roomPath }} />
+    </Suspense>;
   }
 
   const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
@@ -310,13 +330,18 @@ export function RoomPlayPage({ slug }: RoomPlayPageProps) {
             </div>
           </div>
 
-          <Link
-            to={packLinks(`/r/${slug}`, selectedPackId).ranking}
-            className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
-          >
-            今週の番付を見る
-            <PageLinkIcon />
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link to={trainingPath} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
+              基礎練習へ{member.training.bestGrade && `　腕前 ${member.training.bestGrade}級`} <PageLinkIcon />
+            </Link>
+            <Link
+              to={packLinks(`/r/${slug}`, selectedPackId).ranking}
+              className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
+            >
+              今週の番付を見る
+              <PageLinkIcon />
+            </Link>
+          </div>
         </div>
       )}
 

@@ -1,11 +1,11 @@
 import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useState } from "react";
 
-export function navigate(to: string, options?: { replace?: boolean }): void {
+export function navigate(to: string, options?: { replace?: boolean; state?: unknown }): void {
   if (window.location.pathname + window.location.search === to) return;
   if (options?.replace) {
-    window.history.replaceState({}, "", to);
+    window.history.replaceState(options?.state ?? {}, "", to);
   } else {
-    window.history.pushState({}, "", to);
+    window.history.pushState(options?.state ?? {}, "", to);
   }
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -36,16 +36,17 @@ export function useLocationPath(): string {
 
 interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   to: string;
+  navigationState?: unknown;
 }
 
-export function Link({ to, onClick, ...rest }: LinkProps) {
+export function Link({ to, navigationState, onClick, ...rest }: LinkProps) {
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (onClick) onClick(e);
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
     e.preventDefault();
-    navigate(to);
+    navigate(to, { state: navigationState });
   };
 
   return <a href={to} onClick={handleClick} {...rest} />;

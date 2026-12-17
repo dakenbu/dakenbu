@@ -64,7 +64,7 @@ function Site({ path }: { path: string }) {
   useEffect(() => {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
-    } else if (path === "/training") {
+    } else if (path === "/training" || /^\/r\/[^/]+\/training$/.test(path)) {
       document.title = "基礎練習 | 打鍵部";
     } else if (path === "/login") {
       document.title = "ログイン・新規登録 | 打鍵部";
@@ -158,9 +158,9 @@ function Site({ path }: { path: string }) {
       return <RoomRankingPage slug={rankingMatch[1]} />;
     }
 
-    const playMatch = path.match(/^\/r\/([^/]+)$/);
+    const playMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)(\/training)?$/);
     if (playMatch) {
-      return <RoomPlayPage slug={playMatch[1]} />;
+      return <RoomPlayPage key={path} slug={playMatch[1]} training={!!playMatch[2]} />;
     }
 
     return (

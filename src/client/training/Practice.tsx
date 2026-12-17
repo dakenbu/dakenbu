@@ -10,13 +10,14 @@ interface Props {
   initial: Run;
   guide: boolean;
   layout: Layout;
+  examNotice?: React.ReactNode;
   onLayout: (layout: Layout) => void;
   onGuide: (show: boolean) => void;
   onDone: (run: Run) => void;
   onExit: () => void;
 }
 
-export function Practice({ id, initial, guide, layout, onLayout, onGuide, onDone, onExit }: Props) {
+export function Practice({ id, initial, guide, layout, examNotice, onLayout, onGuide, onDone, onExit }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
   const [pause, setPause] = useState<"hidden" | "blur" | null>(null);
@@ -86,6 +87,7 @@ export function Practice({ id, initial, guide, layout, onLayout, onGuide, onDone
         <h2 className="font-bold">
           {exam ? title : `${stage.grade ? stage.grade + "級" : stage.label ?? stage.title}　${title}`}
         </h2>
+        {exam && examNotice && <div className="order-last w-full text-xs sm:order-none sm:w-auto">{examNotice}</div>}
         <span className="text-sm font-mono">{term
           ? `${index + 1} / ${run.groups.length} 語` : `${run.correct} / ${run.target.length} 打`}</span>
       </div>

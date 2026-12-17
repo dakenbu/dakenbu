@@ -58,12 +58,14 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
           )}
         </div>
 
-        <Link
-          to={packLinks(`/r/${slug}`, selectedPackId).play}
-          className="btn-keycap px-4 py-2 text-xs font-bold"
-        >
-          記録に挑戦する
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link to={packLinks(`/r/${slug}/training`, selectedPackId).play} className="btn-keycap-light px-4 py-2 text-xs font-bold">
+            基礎練習へ
+          </Link>
+          <Link to={packLinks(`/r/${slug}`, selectedPackId).play} className="btn-keycap px-4 py-2 text-xs font-bold">
+            記録に挑戦する
+          </Link>
+        </div>
       </div>
 
       {/* Pack tabs + Weekly/All toggle */}

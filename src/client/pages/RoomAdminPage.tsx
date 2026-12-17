@@ -377,12 +377,16 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
             to={`/r/${room.slug}`}
             className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2]"
           >
             プレイ画面
+          </Link>
+          <Link to={`/r/${room.slug}/training`}
+            className="rounded-sm border border-rule-strong bg-paper-white px-3 py-1.5 font-bold text-ink hover:bg-paper-sub">
+            基礎練習
           </Link>
           <Link
             to={`/r/${room.slug}/ranking`}

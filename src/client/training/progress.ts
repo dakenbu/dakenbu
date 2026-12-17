@@ -1,4 +1,5 @@
 import type { Layout } from "../../shared/training-keyboard";
+import type { RoomMemberInfo } from "../../shared/types";
 import { lessons, ranked, stages, type Lesson } from "./lessons";
 import type { Stage } from "./plan";
 
@@ -6,6 +7,7 @@ export type Pass = "guided" | "solo";
 export interface Progress {
   guide: boolean;
   layout: Layout;
+  notifyTarget?: string;
   resume: Lesson | null;
   completed: Lesson[];
   exams: Record<Lesson, Pass[] | null>;
@@ -53,6 +55,7 @@ export function finish(p: Progress, id: Lesson, pass: Pass | null): Progress {
 }
 
 const storageKey = "dakenbu_training_v1";
+const keyFor = (memberId?: string) => memberId ? storageKey + ":" + memberId : storageKey;
 const layoutKey = "dakenbu_training_layout";
 
 export function saveLayout(layout: Layout) {
@@ -61,9 +64,18 @@ export function saveLayout(layout: Layout) {
   } catch { /* The current screen still uses the selected layout. */ }
 }
 
-function readLocalProgress(): Progress {
+export function listenForOptOut(memberId: string, target: string, revoke: () => void) {
+  const changed = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== keyFor(memberId)) return;
+    if (readLocalProgress(memberId).notifyTarget !== target) revoke();
+  };
+  window.addEventListener("storage", changed);
+  return () => window.removeEventListener("storage", changed);
+}
+
+function readLocalProgress(memberId?: string): Progress {
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    const raw = window.localStorage.getItem(keyFor(memberId));
     if (raw) {
       const p = JSON.parse(raw);
       if (typeof p.guide !== "boolean" || (p.resume !== null && (typeof p.resume !== "string" || !lessons[p.resume])) ||
@@ -72,6 +84,7 @@ function readLocalProgress(): Progress {
       progress.guide = p.guide;
       progress.resume = p.resume;
       progress.layout = p.layout === "us" ? "us" : "jis";
+      if (memberId && typeof p.notifyTarget === "string") progress.notifyTarget = p.notifyTarget;
       progress.completed = p.completed.filter((id: unknown) => typeof id === "string" && lessons[id]?.practice);
       for (const { id } of ranked) {
         const marks = p.exams[id];
@@ -94,19 +107,35 @@ function readLocalProgress(): Progress {
   return fresh();
 }
 
-export function readProgress(): Progress {
-  const progress = readLocalProgress();
+export function readProgress(member?: RoomMemberInfo): Progress {
+  const progress = readLocalProgress(member?.id);
   try {
     const layout = window.localStorage.getItem(layoutKey);
     if (layout === "jis" || layout === "us") progress.layout = layout;
+    else if (member) progress.layout = readLocalProgress().layout;
   } catch { /* Storage is optional. */ }
+  if (!member) return progress;
+  if (progress.notifyTarget !== member.training.notification?.target) delete progress.notifyTarget;
+
+  // A room can restore passes, never private exercises or another member's history.
+  const previous = bestPass(progress.exams);
+  for (const { examId, guided } of member.training.passes) {
+    if (!lessons[examId]?.exam) continue;
+    const marks = progress.exams[examId] ?? [];
+    const pass = guided ? "guided" : "solo";
+    if (!marks.includes(pass)) progress.exams[examId] = [...marks, pass];
+  }
+  const best = bestPass(progress.exams);
+  if (best && (!progress.resume || previous !== best)) {
+    progress.resume = nextStep(progress, best.id) ?? best.stage.lessons[0].id;
+  }
   return progress;
 }
 
-export function saveProgress(p: Progress | null) {
+export function saveProgress(p: Progress | null, memberId?: string) {
   try {
-    if (p) window.localStorage.setItem(storageKey, JSON.stringify(p));
-    else window.localStorage.removeItem(storageKey);
+    if (p) window.localStorage.setItem(keyFor(memberId), JSON.stringify(p));
+    else window.localStorage.removeItem(keyFor(memberId));
     return true;
   } catch {
     return false;
