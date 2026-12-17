@@ -1,3 +1,4 @@
+import { parseChallengeCsv } from "./challenge-csv";
 import { describe, expect, it } from "vitest";
 import { generateAiWordListPrompt, parseWordListText } from "./csv-import";
 
@@ -52,5 +53,32 @@ API連携,APIレンケイ,外部システムと通信
     const prompt = generateAiWordListPrompt("自然言語処理", 25);
     expect(prompt).toContain("自然言語処理");
     expect(prompt).toContain("25個");
+  });
+});
+
+describe("CSV files", () => {
+  it("reads spreadsheet CSV with BOM, CRLF, quoted commas and escaped quotes", () => {
+    const text = '\uFEFFdisplay,reading,hint\r\n"A, B",Ａ ビー,"a ""quote"", here"\r\n';
+    expect(parseWordListText(text).items).toEqual([
+      { display: "A, B", reading: "aびー", hint: 'a "quote", here', lineNumber: 2, error: null },
+    ]);
+  });
+
+  it.each(['語,ご,"未完', '語,ご,"解説"余分', '語,ご,解,説', '語,ご,' + "長".repeat(81)])(
+    "flags invalid input without silently truncating it (%s)", row => {
+      expect(parseWordListText(row).errorCount).toBe(1);
+      expect(() => parseChallengeCsv("demo.csv", "demo", 1, "display,reading,hint\n" + row))
+        .toThrow("demo.csv:2:");
+    },
+  );
+
+  it("requires the public header, hints and expected count", () => {
+    const parse = (text: string) => parseChallengeCsv("demo.csv", "demo", 1, text);
+    expect(() => parse("語,ご,解説")).toThrow("demo.csv:1:");
+    expect(() => parse("display,reading,hint\n\n語,ご")).toThrow("demo.csv:3:");
+    expect(() => parse("display,reading,hint\n語,ご,解説\n字,じ,説明")).toThrow("wordCount");
+    expect(parse("\uFEFFdisplay,reading,hint\r\n語,ゴ,解説")).toEqual([
+      { id: "demo-1", display: "語", reading: "ご", hint: "解説" },
+    ]);
   });
 });

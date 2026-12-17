@@ -1,10 +1,13 @@
-import { normalizeReading } from "./typing-engine";
+import { normalizeReading } from "./typing-engine.ts";
 
-export interface ParsedWordDraft {
-  lineNumber: number;
+export interface WordDraft {
   display: string;
   reading: string;
   hint: string;
+}
+
+export interface ParsedWordDraft extends WordDraft {
+  lineNumber: number;
   error: string | null;
 }
 
@@ -16,6 +19,17 @@ export interface CsvImportResult {
 
 // Allowed characters in normalized reading: hiragana, long vowel ー, ASCII alphanumerics, basic punctuation (no whitespace)
 const VALID_READING_REGEX = /^[\u3041-\u3096ーa-z0-9\-_.,/:!?+()]+$/;
+
+export const WORD_LIMITS = { display: 60, reading: 80, hint: 80 } as const;
+export const ROOM_PACK_LIMITS = { min: 3, max: 200 } as const;
+
+function normalizeWordReading(reading: string) {
+  return normalizeReading(reading).toLowerCase().replace(/\s+/g, "");
+}
+
+function isValidWordReading(reading: string) {
+  return VALID_READING_REGEX.test(reading);
+}
 
 export function generateAiWordListPrompt(topic: string, count = 30): string {
   const safeTopic = topic.trim() || "【ここに研究室のテーマや専門分野を入力】";
@@ -32,40 +46,45 @@ export function generateAiWordListPrompt(topic: string, count = 30): string {
 /**
  * Parse CSV, TSV, or Markdown table pasted from ChatGPT / Gemini / Claude / Spreadsheets.
  */
+export const WORD_CSV_HEADER = "display,reading,hint";
+
 export function parseWordListText(rawText: string): CsvImportResult {
   const lines = rawText
-    .replace(/\r\n/g, "\n")
+    .replace(/\r\n?/g, "\n")
     .split("\n")
     .map((line) => line.trim());
 
   const items: ParsedWordDraft[] = [];
+  // A known CSV header takes precedence over Markdown and TSV heuristics.
+  const csv = lines[0] === WORD_CSV_HEADER;
 
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = csv ? 1 : 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line) continue;
 
     // Skip Markdown code fences or table divider lines like |---|---|---|
-    if (line.startsWith("```")) continue;
-    if (/^\|?[\s:-]+\|[\s|:-]+$/.test(line)) continue;
+    if (!csv && line.startsWith("```")) continue;
+    if (!csv && /^\|?[\s:-]+\|[\s|:-]+$/.test(line)) continue;
 
     let parts: string[];
-    if (line.startsWith("|") && line.endsWith("|")) {
+    let error: string | null = null;
+    if (!csv && line.startsWith("|") && line.endsWith("|")) {
       // Markdown table row
       parts = line
         .slice(1, -1)
         .split("|")
         .map((s) => s.trim());
-    } else if (line.includes("\t")) {
+    } else if (!csv && line.includes("\t")) {
       // TSV (e.g. Google Sheets / Excel copy-paste)
       parts = line.split("\t").map((s) => s.trim());
     } else {
       // CSV (handle optional surrounding quotes cleanly)
-      parts = splitCsvLine(line);
+      ({ parts, error } = splitCsvLine(line));
     }
 
     // Skip obvious header rows
     if (
-      items.length === 0 &&
+      !csv && !error && items.length === 0 &&
       parts.length >= 2 &&
       /^(表示|単語|word|display|用語)/i.test(parts[0]) &&
       /^(読み|よみ|reading|かな|ひらがな)/i.test(parts[1])
@@ -74,29 +93,20 @@ export function parseWordListText(rawText: string): CsvImportResult {
     }
 
     const display = (parts[0] ?? "").trim();
-    const rawReading = (parts[1] ?? "").trim();
-    const hint = (parts[2] ?? "").trim().slice(0, 80);
-
-    // Normalize katakana/full-width ASCII and strip whitespace so players never hit unexpected spaces
-    const normalizedReading = normalizeReading(rawReading).toLowerCase().replace(/\s+/g, "");
-
-    let error: string | null = null;
-    if (!display) {
-      error = "表示テキストが空です";
-    } else if (display.length > 60) {
-      error = "表示テキストは60文字以内にしてください";
-    } else if (!normalizedReading) {
-      error = "よみがなが空です（2列目にひらがな・英数字を入力）";
-    } else if (normalizedReading.length > 80) {
-      error = "よみがなは80文字以内にしてください";
-    } else if (!VALID_READING_REGEX.test(normalizedReading)) {
-      error = "よみがなに漢字または未対応記号が含まれています";
-    }
+    const reading = normalizeWordReading(parts[1] ?? "");
+    const hint = (parts[2] ?? "").trim();
+    if (parts.length > 3) error ??= "列が多すぎます。カンマを含む項目はダブルクォートで囲んでください";
+    if (!display) error ??= "表示テキストが空です";
+    if (display.length > WORD_LIMITS.display) error ??= `表示テキストは${WORD_LIMITS.display}文字以内にしてください`;
+    if (!reading) error ??= "よみがなが空です（2列目にひらがな・英数字を入力）";
+    if (reading.length > WORD_LIMITS.reading) error ??= `よみがなは${WORD_LIMITS.reading}文字以内にしてください`;
+    if (!isValidWordReading(reading)) error ??= "よみがなに漢字または未対応記号が含まれています";
+    if (hint.length > WORD_LIMITS.hint) error ??= `解説は${WORD_LIMITS.hint}文字以内にしてください`;
 
     items.push({
       lineNumber: i + 1,
       display,
-      reading: normalizedReading,
+      reading,
       hint,
       error,
     });
@@ -108,27 +118,38 @@ export function parseWordListText(rawText: string): CsvImportResult {
   return { items, validCount, errorCount };
 }
 
-function splitCsvLine(line: string): string[] {
-  const result: string[] = [];
+// One prompt per physical line. A double quote inside a quoted cell is written twice.
+export function splitCsvLine(line: string, preserveSpaces = false) {
+  const parts: string[] = [];
   let current = "";
-  let inQuotes = false;
+  let quoted = false;
+  let closed = false;
+  const invalid = { parts, error: "ダブルクォートの位置を確認してください" };
 
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+    if (quoted) {
+      if (ch !== '"') current += ch;
+      else if (line[i + 1] === '"') {
         current += '"';
         i++;
       } else {
-        inQuotes = !inQuotes;
+        quoted = false;
+        closed = true;
       }
-    } else if (ch === "," && !inQuotes) {
-      result.push(current.trim());
+    } else if (ch === ",") {
+      parts.push(preserveSpaces ? current : current.trim());
       current = "";
+      closed = false;
+    } else if (closed) {
+      if (ch.trim()) return invalid;
+    } else if (ch === '"') {
+      if (current.trim()) return invalid;
+      quoted = true;
     } else {
       current += ch;
     }
   }
-  result.push(current.trim());
-  return result;
+  parts.push(preserveSpaces ? current : current.trim());
+  return { parts, error: quoted ? "ダブルクォートが閉じていません" : null };
 }
