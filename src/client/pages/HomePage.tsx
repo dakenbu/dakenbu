@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { PhysicsFigure } from "../components/PhysicsFigure";
@@ -9,6 +11,7 @@ import { CHALLENGES, CHALLENGE_IDS, challengeNumber } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
+import { TrainingPreview } from "../training/TrainingPreview";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -23,11 +26,61 @@ const PACK_TAB_LABELS: Record<string, string> = {
 const STEP_LINK_CLASS =
   "btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-2 md:px-3.5 md:text-[15px]";
 
+const PRACTICE_CARD =
+  "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
+const PRACTICE_TITLE =
+  "text-lg font-bold leading-snug text-ink transition-colors group-hover:text-pine";
+
 const SAMPLE_BOARD = [
   { rank: "01", name: "田中（M1）", kps: "5.82", score: "2,840" },
   { rank: "02", name: "佐藤（B4）", kps: "5.41", score: "2,610" },
   { rank: "03", name: "鈴木（教員）", kps: "4.98", score: "2,390" },
 ];
+
+function PracticeHeading({ id, title, conditions }: { id: string; title: string; conditions: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id={id} className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
+        {title}
+      </h2>
+      <span id={`${id}-conditions`} className="border border-pine/30 bg-pine-tint px-2.5 py-0.5 text-xs font-bold text-pine">
+        {conditions}
+      </span>
+    </div>
+  );
+}
+
+function TrainingEntry() {
+  return (
+    <section className="mt-12 pt-2" aria-labelledby="training">
+      <div aria-hidden="true" className="wavy-divider mb-10" />
+      <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 時間制限なし · 番付なし" />
+      <Link
+        id="training-guide"
+        to="/training"
+        aria-labelledby="training-action"
+        aria-describedby="training-intro training-conditions"
+        className={`${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`}
+      >
+        <div>
+          <h3 className={PRACTICE_TITLE}>はじめてのタイピング</h3>
+          <p id="training-intro" className="mt-2 text-sm leading-6 text-ink-muted">
+            ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
+            Let's 打鍵！
+            <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
+          </p>
+        </div>
+        <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">
+          <TrainingPreview />
+        </div>
+        <span id="training-action" className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
+          基礎練習を始める
+          <ArrowRight aria-hidden="true" size={18} className="transition-transform motion-safe:group-hover:translate-x-1" />
+        </span>
+      </Link>
+    </section>
+  );
+}
 
 export function HomePage({ user }: HomePageProps) {
   const visit = useVisit("home");
@@ -63,80 +116,29 @@ export function HomePage({ user }: HomePageProps) {
   };
 
   return (
-    <div className="mx-auto max-w-3xl px-5 py-10 sm:px-6 sm:py-12">
-      {/* Section 1: これは何？ */}
+    <div className="mx-auto max-w-3xl px-5 py-6 sm:px-6 sm:py-9">
       {!isPlaying && (
-        <section className="pb-12">
-          <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
-            これは何？
-          </h2>
-
-          <h1 className="mt-4 text-2xl font-bold text-[#202622] sm:text-3xl">
-            チームでタイピングの週間番付をつける
+        <header className="mb-8 sm:mb-10">
+          <h1 className="text-2xl font-bold text-ink sm:text-3xl">
+            チームでタイピングの<span className="inline-block">週間番付をつける</span>
           </h1>
-
-          {/* Simple pure-CSS 3-step workflow diagram */}
-          <ol
-            aria-label="打鍵部の使い方"
-            className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-1.5 md:gap-2.5"
-          >
-            <li className="w-full shrink-0 sm:w-auto">
-              <Link
-                to={user ? "/dashboard" : "/login?mode=register"}
-                className={STEP_LINK_CLASS}
-              >
-                <span className="font-mono text-sm font-bold text-[#176448]">01</span>
-                <span>ルーム作成</span>
-                <PageLinkIcon className="text-pine" />
-              </Link>
-            </li>
-            <li aria-hidden="true" className="workflow-arrow" />
-            <li className="w-full shrink-0 sm:w-auto">
-              <Link
-                to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
-                className={STEP_LINK_CLASS}
-              >
-                <span className="font-mono text-sm font-bold text-[#176448]">02</span>
-                <span>チャットツールで共有</span>
-                <PageLinkIcon className="text-pine" />
-              </Link>
-            </li>
-            <li aria-hidden="true" className="workflow-arrow" />
-            <li className="w-full shrink-0 sm:w-auto">
-              <a
-                href="#ranking-example"
-                onClick={(e) => {
-                  e.preventDefault();
-                  document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
-                }}
-                className={STEP_LINK_CLASS}
-              >
-                <span className="font-mono text-sm font-bold text-[#176448]">03</span>
-                <span>週間番付を通知</span>
-                <span className="text-xs text-[#176448]">↓</span>
-              </a>
-            </li>
-          </ol>
-
-          <ul className="mt-6 space-y-1.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
-            <li>・ルームの招待URLを貼るだけで、メンバーは登録なしですぐに参加できます。</li>
-            <li>・標準の論文・IT問題に加え、チーム独自の専門用語リストを出題できます。</li>
-            <li>・王座交代や自己ベスト更新、毎週金曜の集計が Slack・Discord・Teams・Google Chat に届きます。</li>
-          </ul>
-        </section>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm sm:text-base">
+            <p className="text-ink-muted">仲間と同じ問題集で練習し、結果をチャットで共有できます。</p>
+            <nav aria-label="ページ内の案内" className="flex gap-5 font-bold text-pine">
+              <a href="#training-guide" className="underline-offset-4 hover:underline">基礎練習 ↓</a>
+              <a href="#room-guide" className="underline-offset-4 hover:underline">ルームの使い方 ↓</a>
+            </nav>
+          </div>
+        </header>
       )}
 
-      {/* Section 2: 試してみる — TypingGame stays mounted in the exact same tree position */}
-      <section className={isPlaying ? "" : "pt-2"}>
+      {/* Keep TypingGame mounted in the same tree position while playing. */}
+      <section>
         {!isPlaying && (
           <>
-            <div aria-hidden="true" className="wavy-divider mb-10" />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">試してみる</h2>
-              <Link to="/training" className="inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
-                ホームポジションから練習する <PageLinkIcon />
-              </Link>
-            </div>
+            <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
+              {GAME_DURATION_SEC}秒の腕試し
+            </h2>
 
             <div className="mt-5 flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
               {packs.map((pack) => {
@@ -194,22 +196,11 @@ export function HomePage({ user }: HomePageProps) {
         </div>
       </section>
 
-      {/* Section 3: 物理の特別問題 */}
       {!isPlaying && (
         <>
           <section className="mt-10 pt-2" aria-labelledby="special-typing">
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2
-                id="special-typing"
-                className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]"
-              >
-                物理の特別問題
-              </h2>
-              <span className="border border-[#176448]/30 bg-[#E7F0EC] px-2.5 py-0.5 text-xs font-bold text-[#176448]">
-                ログイン不要 · 公開番付あり · スマホ対応
-              </span>
-            </div>
+            <PracticeHeading id="special-typing" title="物理の特別問題" conditions="ログイン不要 · 公開番付あり · スマホ対応" />
 
             <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
               ルームを作らなくても今すぐ挑戦できる公開タイピングです。解説メモ付きで、完走後にそのまま公開番付へ記録を残せます。
@@ -222,7 +213,7 @@ export function HomePage({ user }: HomePageProps) {
                   <Link
                     key={id}
                     to={path}
-                    className="group flex flex-col justify-between rounded-b-[7px] border border-[#D6D3C7] border-t-[3px] border-t-[#176448] bg-[#FCFBF7] p-5 shadow-[0_3px_0_#E9E6DC] transition hover:-translate-y-0.5 hover:border-[#176448] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#176448]"
+                    className={`${PRACTICE_CARD} flex flex-col justify-between p-5 hover:-translate-y-0.5`}
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
@@ -231,7 +222,7 @@ export function HomePage({ user }: HomePageProps) {
                             <span>{challengeNumber(id)}</span>
                             <span className="font-normal text-[#7E857F]">60秒 · 全{wordCount}問</span>
                           </div>
-                          <h3 className="mt-1.5 text-lg font-bold leading-snug text-[#202622] transition group-hover:text-[#176448]">
+                          <h3 className={`mt-1.5 ${PRACTICE_TITLE}`}>
                             {title}
                           </h3>
                         </div>
@@ -257,11 +248,54 @@ export function HomePage({ user }: HomePageProps) {
               })}
             </div>
           </section>
+          <TrainingEntry />
           <section className="mt-12 pt-2">
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold text-[#176448]">
-              説明
+            <h2 id="room-guide" className="scroll-mt-24 border-l-4 border-pine pl-3 text-base font-bold text-pine">
+              ルームの使い方
             </h2>
+
+            <ol
+              aria-label="打鍵部の使い方"
+              className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-1.5 md:gap-2.5"
+            >
+              <li className="w-full shrink-0 sm:w-auto">
+                <Link
+                  to={user ? "/dashboard" : "/login?mode=register"}
+                  className={STEP_LINK_CLASS}
+                >
+                  <span className="font-mono text-sm font-bold text-[#176448]">01</span>
+                  <span>ルーム作成</span>
+                  <PageLinkIcon className="text-pine" />
+                </Link>
+              </li>
+              <li aria-hidden="true" className="workflow-arrow" />
+              <li className="w-full shrink-0 sm:w-auto">
+                <Link
+                  to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
+                  className={STEP_LINK_CLASS}
+                >
+                  <span className="font-mono text-sm font-bold text-[#176448]">02</span>
+                  <span>チャットツールで共有</span>
+                  <PageLinkIcon className="text-pine" />
+                </Link>
+              </li>
+              <li aria-hidden="true" className="workflow-arrow" />
+              <li className="w-full shrink-0 sm:w-auto">
+                <a
+                  href="#ranking-example"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                  className={STEP_LINK_CLASS}
+                >
+                  <span className="font-mono text-sm font-bold text-[#176448]">03</span>
+                  <span>週間番付を通知</span>
+                  <span className="text-xs text-[#176448]">↓</span>
+                </a>
+              </li>
+            </ol>
 
             <div className="mt-6 space-y-12">
               <div>

@@ -17,6 +17,15 @@ function sprite(tile: number, right: boolean) {
   };
 }
 
+export function HomeFingers() {
+  return (
+    <span className="drill-hands" aria-hidden="true">
+      <span className="drill-hand" data-side="left" style={sprite(handFrame("f"), false)} />
+      <span className="drill-hand" data-side="right" style={sprite(handFrame("j"), true)} />
+    </span>
+  );
+}
+
 interface Props {
   active: string;
   layout: Layout;

@@ -145,8 +145,9 @@
 .drill-practice[data-japanese] .drill-keys {
   width: min(70%, clamp(290px, calc((100svh - var(--reserved) - 32px) / var(--hand-height)), 520px));
 }
-.drill-practice .drill-keys :is(.row-2 kbd,.lit,.held) { padding-bottom: 3.4cqw; }
-.drill-practice .drill-keys [data-notch]::after { bottom: 3.2cqw; }
+.drill-preview .drill-keys { width: 80%; aspect-ratio: 1 / .51; }
+:is(.drill-practice, .drill-preview) .drill-keys :is(.row-2 kbd,.lit,.held) { padding-bottom: 3.4cqw; }
+:is(.drill-practice, .drill-preview) .drill-keys [data-notch]::after { bottom: 3.2cqw; }
 .drill-hands {
   position: absolute;
   inset: 0 -19.1cqw 0 -21.7cqw;
