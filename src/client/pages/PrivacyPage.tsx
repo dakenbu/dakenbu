@@ -102,9 +102,12 @@ export function PrivacyPage() {
         </section>
 
         <section>
-          <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">4. Cookie および LocalStorage の利用</h2>
+          <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">4. Cookie とブラウザ内の保存領域の利用</h2>
           <p className="mt-2.5 text-[#58605A]">
             本サービスでは、管理者のログインセッション維持のために HttpOnly Cookie を使用します。また、参加者のニックネームの復元、打鍵音の設定、基礎練習の進捗・腕前・通知の選択・ガイド設定・キーボード配列の保存にブラウザの LocalStorage を使用します。基礎練習の記録は同じブラウザを使う人にも見えます。練習一覧からブラウザの練習履歴を消しても、ルームの合格記録は残ります。ルームの削除時にその合格記録も削除します。広告トラッキング目的の Cookie は使用していません。
+          </p>
+          <p className="mt-2.5 text-[#58605A]">
+            ルームで通信が途切れたときに合格を保存し直せるよう、参加者と課題の識別子、正打数、ミス数、ガイドの有無、選んだ通知先を照合するための情報を、このタブの sessionStorage に一時保存します。保存を確認したときか、このタブで練習履歴を消したときに削除します。
           </p>
           <p className="mt-2.5 text-[#58605A]">
             ブラウザが Do Not Track（DNT）または Global Privacy Control（GPC）の拒否信号を送信している場合は、上記のトップページ・デモ・特別問題の利用状況を記録しません。

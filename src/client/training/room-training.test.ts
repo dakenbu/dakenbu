@@ -5,6 +5,7 @@ import type { RoomMemberInfo } from "../../shared/types";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { fresh, listenForOptOut, readProgress, saveLayout, saveProgress } from "./progress";
+import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
 import { TrainingShare } from "./TrainingShare";
 import TrainingPage from "./TrainingPage";
 
@@ -15,8 +16,14 @@ const member: RoomMemberInfo = {
 
 function setup() {
   const data = new Map<string, string>();
+  const session = new Map<string, string>();
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
     history: { state: null },
+    sessionStorage: {
+      getItem: (key: string) => session.get(key) ?? null,
+      setItem: (key: string, value: string) => session.set(key, value),
+      removeItem: (key: string) => session.delete(key),
+    },
     localStorage: {
       getItem: (key: string) => data.get(key) ?? null,
       setItem: (key: string, value: string) => data.set(key, value),
@@ -102,6 +109,78 @@ describe("room and private training", () => {
     off();
     notify(key);
     expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("restores unsubmitted passes in course order and never sends them merely by opening the page", () => {
+    const local = setup();
+    const progress = fresh();
+    progress.completed = ["intro"];
+    progress.exams.test5 = ["guided"];
+    progress.exams.test4 = ["solo"];
+    const first = { examId: "test5", guided: true, correctKeys: 40, missKeys: 4, notifyTarget: "target-a" };
+    const second = { examId: "test4", guided: false, correctKeys: 40, missKeys: 3 };
+    const withExtras = { ...first, anonymousToken: "never-cache", nickname: "部員A" };
+    keepRetry(member.id, second);
+    keepRetry(member.id, withExtras);
+    expect(local.size).toBe(0);
+    expect(window.sessionStorage.getItem("dakenbu_training_retry:member-a:test5")).not.toMatch(/never-cache|部員A/);
+    saveProgress(progress, member.id);
+    const restored = unsavedPasses(member, readProgress(member));
+    expect(Object.keys(restored)).toEqual(["test5", "test4"]);
+    expect(restored.test5.retry).toEqual(first);
+    expect(restored.test4.retry).toEqual(second);
+    expect(unsavedPasses({ ...member, id: "member-b" }, progress).test5.retry).toBeUndefined();
+    const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", member, returnTo: "/r/lab" };
+    const html = renderToStaticMarkup(createElement(TrainingPage, { room }));
+    expect(html).toContain("もう一度保存する");
+    expect(html).toContain("先に5級の合格を保存してください");
+    expect(html).not.toContain("保存時に初合格を連携先に知らせます");
+    expect(html).not.toContain("member-secret");
+    forgetRetry(member.id, first.examId);
+    const legacy = renderToStaticMarkup(createElement(TrainingPage, { room }));
+    expect(legacy).toContain("5級の力だめしを受け直す");
+    expect(legacy).not.toContain("もう一度保存する");
+  });
+
+  it("requires a real, passing submission for the correct grade and guide mode", () => {
+    setup();
+    const progress = fresh();
+    progress.exams.test5 = ["guided", "solo"];
+    const pass = { examId: "test5", correctKeys: 40, missKeys: 1, guided: false };
+    for (const bad of [{ guided: true }, { correctKeys: 41 }, { missKeys: 5 }, { missKeys: -1 }, { missKeys: 0.5 }]) {
+      keepRetry(member.id, { ...pass, ...bad });
+      expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
+    }
+    keepRetry(member.id, pass);
+    const earned = (guided: boolean) => ({ ...member, training: {
+      ...member.training, passes: [{ examId: "test5", guided }], bestGrade: 5,
+    } });
+    expect(unsavedPasses(earned(true), progress).test5.retry).toEqual(pass);
+    expect(unsavedPasses(earned(false), progress)).toEqual({});
+    expect(readProgress(earned(false)).exams.test5).toEqual(["solo"]);
+    window.sessionStorage.setItem("dakenbu_training_retry:member-a:test5", "{");
+    expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
+    vi.stubGlobal("window", {});
+    expect(() => keepRetry(member.id, pass)).not.toThrow();
+    expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
+    expect(() => forgetRetry(member.id, "test5")).not.toThrow();
+  });
+
+  it("waits for the previous grade, ignores the optional branch and only upgrades guided passes", () => {
+    const known = new Map<string, boolean>();
+    expect(missingPrerequisite("test5", known)).toBeUndefined();
+    expect(missingPrerequisite("test4", known)).toBe("test5");
+    known.set("test5", false);
+    expect(missingPrerequisite("test4", known)).toBeUndefined();
+    expect(missingPrerequisite("test1", known)).toBe("test2");
+    known.set("test2", true);
+    expect(missingPrerequisite("test1", known)).toBeUndefined();
+    expect(missingPrerequisite("test2", known)).toBeUndefined();
+    for (const guided of [true, false]) {
+      expect(coversPass(undefined, guided)).toBe(false);
+      expect(coversPass(true, guided)).toBe(guided);
+      expect(coversPass(false, guided)).toBe(true);
+    }
   });
 
   it("uses the selected physical key, Shift and legend on both layouts", () => {

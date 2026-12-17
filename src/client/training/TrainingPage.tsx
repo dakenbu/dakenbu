@@ -214,7 +214,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
 
 export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   const [progress, setProgress] = useState(() => readProgress(room?.member));
-  const passes = useRoomPasses(room, progress.notifyTarget);
+  const passes = useRoomPasses(room, progress, start);
   const [warning, setWarning] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -240,11 +240,11 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     setWarning(saveProgress(next, room?.member.id) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
   }
 
-  function start(id: Lesson) {
+  function start(id: Lesson, guide = progress.guide) {
     if (lockedBy(progress, lessons[id].stage)) return;
     void soundEngine.prepare();
-    store({ ...progress, resume: id });
-    setSession({ id, run: begin(id, progress.guide), done: false });
+    store({ ...progress, guide, resume: id });
+    setSession({ id, run: begin(id, guide), done: false });
     window.scrollTo(0, 0);
   }
   function exit() {
@@ -256,9 +256,12 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
     if (!window.confirm(message)) return;
     const removed = saveProgress(null, room?.member.id);
-    if (removed) setProgress(readProgress(room && {
-      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
-    }));
+    if (removed) {
+      passes.clearRetries();
+      setProgress(readProgress(room && {
+        ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
+      }));
+    }
     setWarning(removed ? "" : "保存済みの記録を消去できませんでした。");
   }
 
@@ -276,7 +279,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
         receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
-          examNotice={room?.member.training.notification && !progress.exams[session.id]?.length &&
+          examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ ...progress, notifyTarget })} />}
           onGuide={guide => store({ ...progress, guide })}
           onLayout={layout => store({ ...progress, layout })}
