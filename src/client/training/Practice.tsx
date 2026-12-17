@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
 import { physicalKey, type Layout } from "../../shared/training-keyboard";
 import { Hands } from "./Hands";
-import { KeyboardDiagram, displayKeys, keyHint } from "./KeyboardDiagram";
+import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
 import { classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
 
@@ -10,12 +10,13 @@ interface Props {
   initial: Run;
   guide: boolean;
   layout: Layout;
+  onLayout: (layout: Layout) => void;
   onGuide: (show: boolean) => void;
   onDone: (run: Run) => void;
   onExit: () => void;
 }
 
-export function Practice({ id, initial, guide, layout, onGuide, onDone, onExit }: Props) {
+export function Practice({ id, initial, guide, layout, onLayout, onGuide, onDone, onExit }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
   const [pause, setPause] = useState<"hidden" | "blur" | null>(null);
@@ -67,7 +68,7 @@ export function Practice({ id, initial, guide, layout, onGuide, onDone, onExit }
     const expected = physicalKey(key, layout);
     if (hit) setNotice("");
     else if (/[+=]/.test(key) && e.code === expected.code && e.shiftKey === expected.shift) {
-      setNotice("配列が違うかもしれません。端末の設定を確認してください。");
+      setNotice("配列が違うかもしれません。JIS・US の選択と端末の設定を確認してください。");
     } else if (e.getModifierState("CapsLock") && /[a-z]/.test(key) && e.key === key.toUpperCase()) {
       setNotice("Caps Lock がオンです。解除してみましょう。");
     } else setNotice("同じ文字をもう一度。");
@@ -144,6 +145,7 @@ export function Practice({ id, initial, guide, layout, onGuide, onDone, onExit }
           soundEngine.setEnabled(!sound);
           setSound(!sound);
         }}>打鍵音 {sound ? "ON" : "OFF"}</button>
+        <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(""); }} />
         {chooseLayout && <button {...toggleProps} onClick={() => {
             soundEngine.cancelPending();
             setRun({ ...initial, guided: guide });

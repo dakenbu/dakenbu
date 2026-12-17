@@ -25,6 +25,22 @@
 .drill-controls [aria-pressed=true] {
   @apply border-pine bg-pine-tint text-pine;
 }
+.drill-layout {
+  @apply relative inline-grid items-center gap-2 rounded-sm py-1.5 font-bold text-ink-muted select-none;
+  grid-template-columns: auto auto auto;
+}
+.drill-layout .toggle-switch {
+  @apply border-pine-dark bg-pine;
+}
+.drill-layout[data-layout=jis] > span:first-child,
+.drill-layout[data-layout=us] > span:nth-child(3) { color: var(--color-pine); }
+.drill-layout input {
+  @apply absolute inset-0 h-full w-full cursor-pointer touch-pan-y opacity-0;
+}
+.drill-layout:has(input:focus-visible) { @apply outline-2 outline-offset-2 outline-pine; }
+@media (prefers-reduced-motion: reduce) {
+  .drill-layout .toggle-switch-thumb { transition: none; }
+}
 .drill-keys {
   container-type: inline-size;
   position: relative;

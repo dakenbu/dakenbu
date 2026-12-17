@@ -3,7 +3,7 @@ import definition from "../../../data/training.json";
 import csv from "../../../data/training.csv?raw";
 import { checkPublicReadings, compileTrainingCourse } from "../../shared/training-course";
 import { physicalKey } from "../../shared/training-keyboard";
-import { begin, classifyKey, lessons, position, result, stages, strike, type Run } from "./lessons";
+import { begin, classifyKey, layoutFromShortcut, lessons, position, result, stages, strike, type Run } from "./lessons";
 import { makeExamDraw, makePlan } from "./plan";
 import { bestPass, finish, fresh, readProgress, saveProgress, lockedBy, nextStep } from "./progress";
 
@@ -87,6 +87,16 @@ describe("literal keys and Japanese words", () => {
     expect(physicalKey("c", "us").finger).toBe("左手の中指");
     expect(physicalKey("6", "us").finger).toBe("右手の人差し指");
     expect(physicalKey("B", "jis").finger).toBe("左手の人差し指");
+  });
+  it("chooses a layout only for a plain Shift+2 with the corresponding symbol", () => {
+    const pick = (override: Partial<KeyboardEvent>) => layoutFromShortcut({
+      code: "Digit2", key: "@", shiftKey: true, ...override,
+    } as KeyboardEvent);
+    expect(pick({})).toBe("us");
+    expect(pick({ key: '"' })).toBe("jis");
+    for (const other of [{ code: "Quote" }, { code: "Numpad2" }, { shiftKey: false }, { key: "2" },
+      { metaKey: true }, { ctrlKey: true }, { altKey: true }, { repeat: true },
+      { isComposing: true }, { keyCode: 229 }]) expect(pick(other)).toBeUndefined();
   });
   it.each(["sio", "shio", "cio"])("adapts the guide to %s, with the same next word", spelling => {
     const original = begin("sounds", true);

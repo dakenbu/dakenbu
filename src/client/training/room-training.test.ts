@@ -24,11 +24,15 @@ afterEach(() => {
 });
 
 describe("room and private training", () => {
-  it("offers the first lesson before any public sharing", () => {
+  it("shows the layout before the first Space", () => {
     setup();
     const solo = renderToStaticMarkup(createElement(TrainingPage, {}));
-    expect(solo).toContain("仮入部を始める");
-    expect(solo).not.toContain("x.com/intent");
+    expect(solo).toContain('type="range"');
+    expect(solo).toContain('aria-label="キーボード配列"');
+    expect(solo).toContain('aria-valuetext="日本語 JIS"');
+    expect(solo).toContain("Shift + 2");
+    expect(solo.indexOf("英語 US")).toBeLessThan(solo.indexOf("仮入部を始める"));
+    expect(solo).not.toContain("初合格を");
   });
 
   it("uses the selected physical key, Shift and legend on both layouts", () => {

@@ -1,6 +1,7 @@
 import stages from "virtual:training-course";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import type { Prompt } from "../../shared/training-course";
+import { shiftLegend } from "../../shared/training-keyboard";
 import { makeExamDraw, makePlan, type Lesson } from "./plan";
 
 export { stages, type Lesson };
@@ -83,4 +84,9 @@ export function classifyKey(e: KeyboardEvent) {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return "ignore";
   if (e.key === "Escape") return "exit";
   return /^[ -~]$/.test(e.key) ? "type" : "ignore";
+}
+
+export function layoutFromShortcut(e: KeyboardEvent) {
+  if (e.code !== "Digit2" || !e.shiftKey || classifyKey(e) !== "type") return;
+  return (["jis", "us"] as const).find(mode => shiftLegend("2", mode) === e.key);
 }

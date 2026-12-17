@@ -3,10 +3,10 @@ import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "l
 import { Link } from "../lib/router";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
-import { begin, first, lessons, stages, result, type Lesson, type Run } from "./lessons";
+import { begin, first, layoutFromShortcut, lessons, stages, result, type Lesson, type Run } from "./lessons";
 import type { Stage } from "./plan";
-import { achieved, bestPass, finish, lockedBy, nextStep, readProgress, saveProgress, type Progress } from "./progress";
-import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { achieved, bestPass, finish, lockedBy, nextStep, readProgress, saveLayout, saveProgress, type Progress } from "./progress";
+import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
 import { Practice } from "./Practice";
 import "./training.css";
 
@@ -131,6 +131,19 @@ function Summary({ session: { id, run, opened }, start, exit, progress }: Naviga
 function CourseList({ progress, start, store, startButton }: Navigation & {
   store: (p: Progress) => void; startButton: React.Ref<HTMLButtonElement>;
 }) {
+  const [pickedByKey, setPickedByKey] = useState(false);
+  useEffect(() => {
+    const pick = (e: KeyboardEvent) => {
+      const layout = layoutFromShortcut(e);
+      if (!layout || e.defaultPrevented) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
+          e.target.closest("input:not([type=range]), textarea, select"))) return;
+      setPickedByKey(true);
+      store({ ...progress, layout });
+    };
+    window.addEventListener("keydown", pick);
+    return () => window.removeEventListener("keydown", pick);
+  }, [progress, store]);
   const { resume } = progress;
   const item = lessons[resume ?? first];
   const { id, stage, exam } = item;
@@ -148,6 +161,15 @@ function CourseList({ progress, start, store, startButton }: Navigation & {
         <p className="my-4 text-sm leading-7">
           {exam ? `${exam.length}打の力だめしです。正確率 ${exam.threshold}% 以上で合格。速度は合否に関係ありません。`
             : stage.note}
+        </p>
+        <LayoutPicker layout={progress.layout} onLayout={layout => {
+          setPickedByKey(false);
+          store({ ...progress, layout });
+        }} />
+        <p role="status" className="mb-4 mt-2 text-xs text-ink-muted">
+          {pickedByKey
+            ? (progress.layout === "jis" ? "「\"」が出たので JIS を選びました。" : "「@」が出たので US を選びました。")
+            : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
           <button ref={startButton} className={primary} onClick={() => start(id)}>
@@ -202,6 +224,7 @@ export default function TrainingPage() {
   const active = session && !session.done;
 
   function store(next: Progress) {
+    if (progress.layout !== next.layout) saveLayout(next.layout);
     setProgress(next);
     setWarning(saveProgress(next) ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
   }
@@ -235,6 +258,7 @@ export default function TrainingPage() {
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit} /> :
         <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
           onGuide={guide => store({ ...progress, guide })}
+          onLayout={layout => store({ ...progress, layout })}
           onExit={exit}
           onDone={run => {
             const { passed } = result(session.id, run);
