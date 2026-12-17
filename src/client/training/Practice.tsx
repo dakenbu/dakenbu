@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
-import { physicalKey, type Layout } from "../../shared/training-keyboard";
+import type { Layout } from "../../shared/training-keyboard";
 import { Hands } from "./Hands";
-import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint } from "./KeyboardDiagram";
+import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
 import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
+
+const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
 
 interface Props {
   id: Lesson;
@@ -21,7 +23,7 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
   const [pause, setPause] = useState<"hidden" | "blur" | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Feedback | null>(null);
   const [sound, setSound] = useState(() => soundEngine.isEnabled());
   const key = run.target[run.correct];
   const { stage, title, exam, practice } = lessons[id];
@@ -32,6 +34,7 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   const chooseLayout = /[+=]/.test(keys);
 
   function interrupt(reason: "hidden" | "blur") {
+    setNotice(null);
     setPause(prev => prev === "hidden" ? prev : reason);
     setRun(prev => prev.start === null ? prev : { ...prev, interrupted: true });
     soundEngine.cancelPending();
@@ -52,7 +55,7 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
   function type(e: ReactKeyEvent<HTMLInputElement>) {
     if (pause || document.hidden) return;
     switch (classifyKey(e.nativeEvent)) {
-      case "ime": setNotice("日本語入力をオフにして、半角英数に切り替えてください。"); return;
+      case "ime": setNotice(imeNotice); return;
       case "exit": e.preventDefault(); onExit(); return;
       case "ignore": return;
     }
@@ -67,13 +70,7 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
       return;
     }
     setRun(nextRun);
-    const expected = physicalKey(key, layout);
-    if (hit) setNotice("");
-    else if (/[+=]/.test(key) && e.code === expected.code && e.shiftKey === expected.shift) {
-      setNotice("配列が違うかもしれません。JIS・US の選択と端末の設定を確認してください。");
-    } else if (e.getModifierState("CapsLock") && /[a-z]/.test(key) && e.key === key.toUpperCase()) {
-      setNotice("Caps Lock がオンです。解除してみましょう。");
-    } else setNotice("同じ文字をもう一度。");
+    setNotice(hit ? null : missFeedback(key, layout, guide ? keys : null, e.nativeEvent));
   }
 
   const toggleProps = {
@@ -96,20 +93,22 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
         max={term ? run.groups.length : run.target.length} value={term ? index + at / word.length : run.correct} />
       <div className="drill-prompt my-5 text-center">
         <p className="text-xs text-ink-muted">
-          {exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}　・　ミス {run.misses} 回
+          {exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}　・　<span className="relative">ミス {run.misses} 回
+            {notice?.outside && <kbd className="drill-missed-key" aria-hidden="true">{notice.outside}</kbd>}
+          </span>
         </p>
         {term && <p className="text-lg font-bold">{term.target}
           {term.target !== term.reading && <span className="ml-3 text-sm font-normal text-ink-muted">{term.reading}</span>}
         </p>}
         <div className="drill-spelling mt-3 font-mono text-5xl leading-tight sm:text-6xl" aria-hidden="true">
           <span className="text-pine">{displayKeys(word.slice(0, at))}</span>
-          <span className={`drill-cursor ${notice ? "wrong" : ""}`}>{displayKeys(key)}</span>
+          <span className={`drill-cursor ${notice && !guide ? "wrong" : ""}`}>{displayKeys(key)}</span>
           <span className="text-ink-muted">{displayKeys(word.slice(at + 1))}</span>
         </div>
         <p className="mt-3 text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
       </div>
       {guide && (
-        <KeyboardDiagram active={key} layout={layout} keys={keys}>
+        <KeyboardDiagram active={key} layout={layout} keys={keys} missed={notice?.missed}>
           <Hands active={key} keys={keys} correct={run.correct} paused={!!pause} layout={layout} />
         </KeyboardDiagram>
       )}
@@ -126,13 +125,13 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
           onBlur={() => interrupt("blur")} onKeyDown={type}
           onKeyUp={e => soundEngine.release(e.code || e.key)}
           onPaste={e => e.preventDefault()} onDrop={e => e.preventDefault()}
-          onCompositionStart={() => setNotice("日本語入力をオフにして、半角英数に切り替えてください。")}
+          onCompositionStart={() => setNotice(imeNotice)}
           onCompositionEnd={e => { e.currentTarget.value = ""; }}
           onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) e.currentTarget.value = ""; }}
         />
         <div role="status" className={`mt-2 min-h-6 text-sm font-medium ${pause || notice ? "text-shu" : "text-ink-muted"}`}>
           {pause ? (pause === "hidden" ? "練習を一時停止しました。" : "練習欄に戻ると再開できます。")
-            : notice || (guide && practice?.tip)}
+            : notice?.message || (guide && practice?.tip)}
         </div>
         {pause === "hidden" && <button className="btn-keycap px-6 py-2" onClick={() => {
           setPause(null);
@@ -142,18 +141,19 @@ export function Practice({ id, initial, guide, layout, examNotice, onLayout, onG
       <div className="drill-controls mt-4 border-t border-rule pt-4">
         <button {...toggleProps} aria-pressed={guide} onClick={() => {
           if (!guide) setRun(prev => ({ ...prev, guided: true }));
+          setNotice(null);
           onGuide(!guide);
         }}>ガイド {guide ? "あり" : "なし"}</button>
         <button {...toggleProps} aria-pressed={sound} onClick={() => {
           soundEngine.setEnabled(!sound);
           setSound(!sound);
         }}>打鍵音 {sound ? "ON" : "OFF"}</button>
-        <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(""); }} />
+        <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(null); }} />
         {chooseLayout && <button {...toggleProps} onClick={() => {
           soundEngine.cancelPending();
           setRun(begin(id, guide));
           setPause(null);
-          setNotice("");
+          setNotice(null);
           field.current?.focus({ preventScroll: true });
         }}>やり直す</button>}
         <button className="sm:ml-auto" onClick={onExit}>中断して一覧へ</button>

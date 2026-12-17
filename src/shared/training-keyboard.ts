@@ -27,13 +27,28 @@ export function shiftLegend(key: string, layout: Layout) {
   return shiftLegends[layout][key];
 }
 
+function keyCode(key: string) {
+  return codes[key] ?? (/\d/.test(key) ? "Digit" + key : "Key" + key.toUpperCase());
+}
+
+// A misprint may be any printable character, including ones outside the course.
+// Prefer the physical position so shifted symbols point to their base key.
+const keycaps = [...keyRows.join(""), " "];
+export function pressedKey(code: string, value: string, layout: Layout) {
+  return keycaps.find(key => {
+    if (layout === "jis" && key === "=") return false;
+    if (code && code !== "Unidentified") return keyCode(key) === code;
+    return key === value.toLowerCase() || shiftLegend(key, layout) === value;
+  });
+}
+
 export function physicalKey(value: string, layout: Layout) {
   const key = shifted[layout][value] ?? value.toLowerCase();
   const column = columns.findIndex(keys => keys.includes(key));
   if (column < 0 || value.length !== 1) throw new Error(`運指ガイドに未登録の文字です ${JSON.stringify(value)}`);
   const right = column >= 4;
   const shift = key !== value;
-  const code = codes[key] ?? (/\d/.test(key) ? "Digit" + key : "Key" + key.toUpperCase());
+  const code = keyCode(key);
   return { key, right, shift, code, home: homes[column], finger: (right ? "右手の" : "左手の") + names[column] };
 }
 

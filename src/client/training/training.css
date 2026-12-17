@@ -68,7 +68,7 @@
   @apply border-rule-strong bg-paper-sub text-ink;
   box-shadow: 0 .65cqw var(--color-rule-strong);
 }
-.drill-keys .row-3 kbd:not(.lit,.held) { opacity: .6; }
+.drill-keys .row-3 kbd:not(.lit,.held,.missed) { opacity: .6; }
 .drill-keys .shift {
   position: absolute;
   width: 13cqw;
@@ -82,12 +82,24 @@
   margin-left: 22cqw;
   font-size: 2.85cqw;
 }
-.drill-keys .space:not(.lit) { opacity: .45; }
+.drill-keys .space:not(.lit,.missed) { opacity: .45; }
 .drill-keys .lit, .drill-keys .held {
   @apply bg-pine border-pine-dark text-paper-white;
   box-shadow: 0 .65cqw var(--color-pine-dark);
   outline: 1px solid var(--color-pine);
   outline-offset: 1px;
+}
+.drill-keys .missed {
+  @apply border-shu bg-shu text-paper-white;
+  box-shadow: 0 .65cqw var(--color-shu);
+}
+.drill-missed-key {
+  @apply absolute left-full top-1/2 ml-2 grid size-6 -translate-y-1/2 place-items-center rounded-sm bg-shu text-base font-bold text-paper-white;
+}
+/* Fingers can hide the bottom row and keys below the current reach. */
+.drill-keys .row-3 .missed, .drill-keys div:has(.lit) ~ div .missed {
+  z-index: 1;
+  opacity: .93;
 }
 @container (min-width: 300px) {
   .drill-keys [data-shift]::before {

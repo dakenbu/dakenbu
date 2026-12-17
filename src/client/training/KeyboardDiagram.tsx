@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { keyRows, physicalKey, shiftLegend, type Layout } from "../../shared/training-keyboard";
+import { keyRows, physicalKey, pressedKey, shiftLegend, type Layout } from "../../shared/training-keyboard";
 
 export const displayKeys = (text: string) => text.replaceAll(" ", "␣");
 
@@ -63,18 +63,53 @@ export function keyHint(value: string, layout: Layout) {
   return `${name}　${finger}${back}`;
 }
 
+export interface Feedback {
+  message: string;
+  missed?: string;
+  outside?: string;
+}
+
+const showsNumbers = (keys: string) => /[0-9!%+=-]/.test(keys);
+
+export function missFeedback(value: string, layout: Layout, guideKeys: string | null,
+  e: Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "getModifierState">): Feedback {
+  const expected = physicalKey(value, layout);
+  if (/[+=]/.test(value) && e.code === expected.code && e.shiftKey === expected.shift) {
+    return { message: "配列が違うかもしれません。JIS・US の選択と端末の設定を確認してください。" };
+  }
+  if (e.getModifierState("CapsLock") && /[a-z]/i.test(value) && e.key.toLowerCase() === value.toLowerCase()) {
+    return { message: "Caps Lock がオンです。解除してみましょう。" };
+  }
+  if (!guideKeys) return { message: "同じ文字をもう一度。" };
+  const missed = pressedKey(e.code, e.key, layout);
+  if (missed === expected.key) {
+    if (e.shiftKey !== expected.shift) {
+      return { message: expected.shift ? "Shift を押しながら打ちましょう。" : "Shift を離して打ちましょう。" };
+    }
+    return { message: "同じ文字をもう一度。" };
+  }
+  const name = e.key === " " ? "Space" : (missed ?? e.key).toUpperCase();
+  const message = `${name} を押しました。もう一度。`;
+  if (!missed || (keyRows[0].includes(missed) && !showsNumbers(guideKeys))) {
+    return { message, outside: name };
+  }
+  return { message, missed };
+}
+
 interface Props {
   active: string;
   layout: Layout;
   keys?: string;
+  missed?: string;
   children?: React.ReactNode;
 }
 
-export function KeyboardDiagram({ active, layout, keys = active, children }: Props) {
+export function KeyboardDiagram({ active, layout, keys = active, missed, children }: Props) {
   const selected = [...active].map(value => physicalKey(value, layout));
   const caps = new Set(selected.map(item => item.key));
+  const highlight = (key: string) => caps.has(key) ? "lit" : key === missed ? "missed" : "";
   const modifier = selected.find(item => item.shift);
-  const numbers = /[0-9!%+=-]/.test(keys);
+  const numbers = showsNumbers(keys);
   const showShift = /[A-Z!+%?=]/.test(keys);
   const pad = (side: "left" | "right") => (
     <kbd className={`shift ${side} ${modifier && modifier.right === (side === "left") ? "held" : ""}`}>
@@ -88,14 +123,14 @@ export function KeyboardDiagram({ active, layout, keys = active, children }: Pro
         const chars = !i && layout === "jis" ? row.slice(0, -1) : row;
         return <div key={i} className={`row-${i}`}>
           {[...chars].map(key => <kbd key={key}
-            className={caps.has(key) ? "lit" : i === 2 && !"gh".includes(key) ? "home" : ""}
+            className={highlight(key) || (i === 2 && !"gh".includes(key) ? "home" : "")}
             data-shift={shiftLegend(key, layout)}
             data-notch={key === "f" || key === "j" || undefined}>{key.toUpperCase()}</kbd>)}
           {i === 3 && showShift && <>{pad("left")}{pad("right")}</>}
         </div>;
       })}
-      {(children || keys.includes(" ")) && <kbd className={`space ${caps.has(" ") ? "lit" : ""}`}>
-        {keys.includes(" ") && "Space"}
+      {(children || keys.includes(" ")) && <kbd className={`space ${highlight(" ")}`}>
+        {(keys.includes(" ") || missed === " ") && "Space"}
       </kbd>}
       {children}
     </div>
