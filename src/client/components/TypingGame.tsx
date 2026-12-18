@@ -1,7 +1,8 @@
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
-import { JapaneseTypingEngine, type TypingDisplayState } from "../../shared/typing-engine";
+import type { TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
+import { createWordEngine, type WordEngine } from "../../shared/word-typing";
 import { soundEngine } from "../lib/sound";
 
 export interface TypingRunSummary {
@@ -20,6 +21,7 @@ export interface GameBoardProps {
   phase: "ready" | "starting" | "playing";
   word: WordItem | null;
   nextWord: WordItem | null;
+  reading: string;
   typed: string;
   remaining: string;
   timeLeftMs: number;
@@ -93,7 +95,7 @@ export function TypingGame({
 
   const queueRef = useRef<WordItem[]>([]);
   const queueIdxRef = useRef(0);
-  const engineRef = useRef<JapaneseTypingEngine | null>(null);
+  const engineRef = useRef<WordEngine | null>(null);
   const currentWordRef = useRef<WordItem | null>(null);
   const startTimeRef = useRef(0);
   const correctRef = useRef(0);
@@ -113,7 +115,7 @@ export function TypingGame({
   // Preview word is always guaranteed to be Question #1 when the game starts
   const previewWord = words[0] ?? null;
   const previewRomaji = useMemo(() => previewWord
-    ? new JapaneseTypingEngine(previewWord.reading).getDisplayState().remainingRomaji
+    ? createWordEngine(previewWord).getDisplayState().remainingRomaji
     : "", [previewWord]);
 
   const notifyPlaying = useCallback(
@@ -169,7 +171,7 @@ export function TypingGame({
       currentWordRef.current = word;
       wordCorrectRef.current = 0;
       wordMissRef.current = 0;
-      const eng = new JapaneseTypingEngine(word.reading);
+      const eng = createWordEngine(word);
       engineRef.current = eng;
 
       setCurrentWord(word);
@@ -411,6 +413,7 @@ export function TypingGame({
         phase={phase}
         word={playing ? currentWord : previewWord}
         nextWord={playing ? nextWord : null}
+        reading={playing ? displayState?.reading ?? "" : previewWord?.reading ?? ""}
         typed={playing ? displayState?.typedRomaji ?? "" : ""}
         remaining={playing ? displayState?.remainingRomaji ?? "" : previewRomaji}
         timeLeftMs={timeLeftMs}
