@@ -1,9 +1,10 @@
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GAME_DURATION_SEC } from "../../shared/scoring";
+import { computeScoreMetrics, GAME_DURATION_SEC } from "../../shared/scoring";
 import type { TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
 import { createWordEngine, type WordEngine } from "../../shared/word-typing";
 import { soundEngine } from "../lib/sound";
+import { typingQueue } from "../lib/typing-queue";
 
 export interface TypingRunSummary {
   durationMs: number;
@@ -16,19 +17,17 @@ export interface TypingRunSummary {
   completedHints: Array<{ display: string; hint: string }>;
 }
 
-// Both boards share the same queue, timer, scoring, and physical key handler.
-export interface GameBoardProps {
+export interface TypingBoardProps {
   phase: "ready" | "starting" | "playing";
   word: WordItem | null;
   nextWord: WordItem | null;
   reading: string;
   typed: string;
   remaining: string;
-  timeLeftMs: number;
-  durationSec: number;
-  accuracy: string;
-  kps: string;
+  words: WordItem[];
   completed: number;
+  score: number;
+  accuracy: string;
   missFlash: boolean;
   imeWarning: boolean;
   soundOn: boolean;
@@ -39,7 +38,13 @@ export interface GameBoardProps {
   onIme: () => void;
 }
 
-export function soundButtonProps(phase: GameBoardProps["phase"], soundOn: boolean, onToggle: () => void) {
+export interface GameBoardProps extends TypingBoardProps {
+  timeLeftMs: number;
+  durationSec: number;
+  kps: string;
+}
+
+export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: boolean, onToggle: () => void) {
   return {
     type: "button" as const,
     "aria-pressed": soundOn,
@@ -52,26 +57,19 @@ export function soundButtonProps(phase: GameBoardProps["phase"], soundOn: boolea
   };
 }
 
-interface TypingGameProps {
-  board?: ComponentType<GameBoardProps>;
+type TypingGameProps = {
   packTitle: string;
   words: WordItem[];
   onStartSession?: () => Promise<void>;
   onPlayingChange?: (isPlaying: boolean) => void;
   onComplete: (summary: TypingRunSummary) => void;
-  durationSec?: number;
-}
-
-function shuffleWords(words: WordItem[]): WordItem[] {
-  const copy = [...words];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
+} & (
+  | { mode?: "timed"; board?: ComponentType<GameBoardProps>; durationSec?: number }
+  | { mode: "ordered"; board: ComponentType<TypingBoardProps>; durationSec?: never }
+);
 
 export function TypingGame({
+  mode = "timed",
   board: Board,
   words,
   onStartSession,
@@ -81,7 +79,7 @@ export function TypingGame({
 }: TypingGameProps) {
   const [phase, setPhase] = useState<"ready" | "starting" | "playing">("ready");
   const [soundOn, setSoundOn] = useState(() => soundEngine.isEnabled());
-  const [timeLeftMs, setTimeLeftMs] = useState(durationSec * 1000);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const [currentWord, setCurrentWord] = useState<WordItem | null>(null);
   const [nextWord, setNextWord] = useState<WordItem | null>(null);
   const [displayState, setDisplayState] = useState<TypingDisplayState | null>(null);
@@ -93,8 +91,7 @@ export function TypingGame({
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
 
-  const queueRef = useRef<WordItem[]>([]);
-  const queueIdxRef = useRef(0);
+  const queueRef = useRef<ReturnType<typeof typingQueue> | null>(null);
   const engineRef = useRef<WordEngine | null>(null);
   const currentWordRef = useRef<WordItem | null>(null);
   const startTimeRef = useRef(0);
@@ -150,36 +147,20 @@ export function TypingGame({
     soundEngine.setEnabled(next);
   };
 
-  const loadWordAt = useCallback(
-    (idx: number) => {
-      if (queueRef.current.length === 0) return;
-
-      // Always keep at least one upcoming word pre-queued so the "次" preview matches 100%
-      if (idx + 1 >= queueRef.current.length && words.length > 0) {
-        const nextBatch = shuffleWords(words);
-        const lastQueued = queueRef.current[queueRef.current.length - 1];
-        if (nextBatch.length > 1 && lastQueued && nextBatch[0].id === lastQueued.id) {
-          [nextBatch[0], nextBatch[1]] = [nextBatch[1], nextBatch[0]];
-        }
-        queueRef.current = [...queueRef.current, ...nextBatch];
-      }
-
-      queueIdxRef.current = idx;
-      const word = queueRef.current[idx];
-      const next = queueRef.current[idx + 1] ?? null;
-
-      currentWordRef.current = word;
-      wordCorrectRef.current = 0;
-      wordMissRef.current = 0;
-      const eng = createWordEngine(word);
-      engineRef.current = eng;
-
-      setCurrentWord(word);
-      setNextWord(next);
-      setDisplayState(eng.getDisplayState());
-    },
-    [words],
-  );
+  const loadNextWord = useCallback(() => {
+    const item = queueRef.current?.next();
+    if (!item || item.done) return false;
+    const { word, nextWord } = item.value;
+    currentWordRef.current = word;
+    wordCorrectRef.current = 0;
+    wordMissRef.current = 0;
+    const engine = createWordEngine(word, { digits: mode === "ordered" });
+    engineRef.current = engine;
+    setCurrentWord(word);
+    setNextWord(nextWord);
+    setDisplayState(engine.getDisplayState());
+    return true;
+  }, [mode]);
 
   const finishGame = useCallback(() => {
     if (finishedRef.current) return;
@@ -187,10 +168,14 @@ export function TypingGame({
     phaseRef.current = "ready";
     notifyPlaying(false);
 
-    if (currentWordRef.current && (wordCorrectRef.current > 0 || wordMissRef.current > 0)) {
+    const durationMs = Math.max(
+      mode === "timed" ? durationSec * 1000 : 0,
+      Math.round(performance.now() - startTimeRef.current),
+    );
+    if (mode === "timed" && currentWordRef.current && (wordCorrectRef.current || wordMissRef.current)) {
       wordLogsRef.current.push({
         wordId: currentWordRef.current.id,
-        completedAtMs: Math.max(0, Math.round(performance.now() - startTimeRef.current)),
+        completedAtMs: durationMs,
         correctKeys: wordCorrectRef.current,
         missKeys: wordMissRef.current,
         completed: false,
@@ -198,10 +183,6 @@ export function TypingGame({
     }
 
     soundEngine.playFinish();
-    const durationMs = Math.max(
-      durationSec * 1000,
-      Math.round(performance.now() - startTimeRef.current),
-    );
     const completedHints = [...completedHintsRef.current.entries()]
       .slice(0, 6)
       .map(([display, hint]) => ({ display, hint }));
@@ -216,7 +197,7 @@ export function TypingGame({
       wordLogs: [...wordLogsRef.current],
       completedHints,
     });
-  }, [durationSec, notifyPlaying, onComplete]);
+  }, [durationSec, mode, notifyPlaying, onComplete]);
 
   const startGame = useCallback(async () => {
     if (words.length === 0 || phaseRef.current !== "ready") return;
@@ -240,29 +221,27 @@ export function TypingGame({
     missKeyCountsRef.current = {};
     wordLogsRef.current = [];
     completedHintsRef.current = new Map();
-    // Keep the previewed word as Question #1 so fingers prepared on the ready screen match immediately
-    const rest = previewWord ? words.filter((w) => w.id !== previewWord.id) : words;
-    queueRef.current = previewWord ? [previewWord, ...shuffleWords(rest)] : shuffleWords(words);
+    queueRef.current = typingQueue(words, mode);
     startTimeRef.current = performance.now();
 
     setCorrectKeys(0);
     setMissKeys(0);
-    setTimeLeftMs(durationSec * 1000);
+    setElapsedMs(0);
     setImeWarning(false);
     setMissFlash(false);
 
-    loadWordAt(0);
+    loadNextWord();
     setPhase("playing");
     notifyPlaying(true);
-  }, [durationSec, loadWordAt, notifyPlaying, onStartSession, previewWord, words]);
+  }, [loadNextWord, mode, notifyPlaying, onStartSession, words]);
 
   const abortGame = useCallback(() => {
     finishedRef.current = true;
     soundEngine.cancelPending();
     setPhase("ready");
-    setTimeLeftMs(durationSec * 1000);
+    setElapsedMs(0);
     notifyPlaying(false);
-  }, [durationSec, notifyPlaying]);
+  }, [notifyPlaying]);
 
   // A pending or rejected session never enters play. Timer renders must stay silent.
   useEffect(() => {
@@ -270,20 +249,20 @@ export function TypingGame({
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== "playing") return;
+    // Ordered practice measures duration on completion and has no live clock.
+    if (mode !== "timed" || phase !== "playing") return;
     const totalMs = durationSec * 1000;
     const interval = window.setInterval(() => {
       const elapsed = performance.now() - startTimeRef.current;
-      const remaining = Math.max(0, totalMs - elapsed);
-      setTimeLeftMs(remaining);
-      if (remaining <= 0) {
+      setElapsedMs(elapsed);
+      if (elapsed >= totalMs) {
         window.clearInterval(interval);
         finishGame();
       }
     }, 50);
 
     return () => window.clearInterval(interval);
-  }, [durationSec, finishGame, phase]);
+  }, [durationSec, finishGame, mode, phase]);
 
   const warnIme = useCallback(() => {
     setImeWarning(true);
@@ -301,7 +280,7 @@ export function TypingGame({
 
   const typeKey = useCallback((key: string, code = key) => {
     if (phaseRef.current !== "playing" || finishedRef.current) return;
-    if (performance.now() - startTimeRef.current >= durationSec * 1000) {
+    if (mode === "timed" && performance.now() - startTimeRef.current >= durationSec * 1000) {
       finishGame();
       return;
     }
@@ -343,7 +322,7 @@ export function TypingGame({
             completed: true,
           });
         }
-        loadWordAt(queueIdxRef.current + 1);
+        if (!loadNextWord()) finishGame();
       }
     } else {
       missRef.current += 1;
@@ -357,7 +336,7 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [durationSec, finishGame, loadWordAt]);
+  }, [durationSec, finishGame, loadNextWord, mode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -399,11 +378,11 @@ export function TypingGame({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [abortGame, startGame, typeKey, warnIme]);
 
-  const elapsedSec = Math.max(0.5, (durationSec * 1000 - timeLeftMs) / 1000);
-  const liveKps = phase === "playing" ? (correctKeys / elapsedSec).toFixed(1) : "0.0";
-  const totalAttempts = correctKeys + missKeys;
-  const liveAcc =
-    totalAttempts > 0 ? ((correctKeys / totalAttempts) * 100).toFixed(1) : "100.0";
+  const timeLeftMs = Math.max(0, durationSec * 1000 - elapsedMs);
+  const elapsedSec = Math.max(0.5, elapsedMs / 1000);
+  const liveKps = mode === "timed" && phase === "playing" ? (correctKeys / elapsedSec).toFixed(1) : "0.0";
+  const metrics = computeScoreMetrics(correctKeys, missKeys, elapsedMs);
+  const liveAcc = correctKeys + missKeys > 0 ? metrics.accuracy.toFixed(1) : "100.0";
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / (durationSec * 1000)) * 100));
 
   if (Board) {
@@ -416,8 +395,10 @@ export function TypingGame({
         reading={playing ? displayState?.reading ?? "" : previewWord?.reading ?? ""}
         typed={playing ? displayState?.typedRomaji ?? "" : ""}
         remaining={playing ? displayState?.remainingRomaji ?? "" : previewRomaji}
+        words={words}
         timeLeftMs={timeLeftMs}
         durationSec={durationSec}
+        score={metrics.score}
         accuracy={liveAcc}
         kps={liveKps}
         completed={playing ? completedWordsRef.current : 0}
