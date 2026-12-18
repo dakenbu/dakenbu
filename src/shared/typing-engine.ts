@@ -417,6 +417,11 @@ export interface TypingDisplayState {
   isCompleted: boolean;
 }
 
+export interface DigitAlternative {
+  digits: string;
+  consumeLen: number;
+}
+
 export class JapaneseTypingEngine {
   private readonly reading: string;
   private pos = 0;
@@ -424,9 +429,22 @@ export class JapaneseTypingEngine {
   private typedRomaji = "";
   private activeCandidates: Candidate[] = [];
 
-  constructor(rawReading: string) {
+  private readonly numbers?: ReadonlyMap<number, DigitAlternative>;
+
+  constructor(rawReading: string, numbers?: ReadonlyMap<number, DigitAlternative>) {
+    this.numbers = numbers;
     this.reading = normalizeReading(rawReading);
-    this.activeCandidates = getCandidatesAt(this.reading, 0);
+    this.activeCandidates = this.candidatesAt(0);
+  }
+
+  private candidatesAt(pos: number) {
+    const candidates = getCandidatesAt(this.reading, pos);
+    // Append shortcuts after the ordinary spellings to preserve the default guide.
+    const number = this.numbers?.get(pos);
+    if (number) candidates.push({ romaji: number.digits, consumeLen: number.consumeLen });
+    const afterN = this.reading[pos] === "ん" && this.numbers?.get(pos + 1);
+    if (afterN) candidates.push({ romaji: "n" + afterN.digits, consumeLen: 1 + afterN.consumeLen });
+    return candidates;
   }
 
   public isCompleted(): boolean {
@@ -441,7 +459,7 @@ export class JapaneseTypingEngine {
       return { accepted: false, wordCompleted: true, expectedKey: "" };
     }
 
-    const key = rawKey.toLowerCase();
+    const key = /^[０-９]$/.test(rawKey) ? rawKey.normalize("NFKC") : rawKey.toLowerCase();
     const nextBuf = this.buffer + key;
     const matching = this.activeCandidates.filter((c) => c.romaji.startsWith(nextBuf));
 
@@ -463,7 +481,7 @@ export class JapaneseTypingEngine {
       // Therefore an exact match always unambiguously commits `exactMatch.consumeLen`!
       this.pos += exactMatch.consumeLen;
       this.buffer = "";
-      this.activeCandidates = getCandidatesAt(this.reading, this.pos);
+      this.activeCandidates = this.candidatesAt(this.pos);
     } else {
       this.activeCandidates = matching;
     }
