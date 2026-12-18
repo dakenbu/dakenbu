@@ -6,6 +6,7 @@
 }
 .practice-tools { gap: 16px; color: var(--color-ink-muted); font-size: 13px; font-weight: 600 }
 .practice-tools button { justify-content: center; min-width: 36px; min-height: 36px }
+.drill .practice-tools { gap: 8px; font-size: 12px }
 .practice-tools button:hover { color: var(--color-pine) }
 .practice-tools button, .practice-settings button { cursor: pointer; touch-action: manipulation }
 .practice-tools button:focus-visible, .practice-settings button:focus-visible {
@@ -33,7 +34,7 @@
   line-height: 1.5;
 }
 .practice-settings::backdrop { background: rgb(32 38 34 / 40%) }
-.practice-settings header, .practice-settings footer, .setting-switch {
+.practice-settings header, .practice-settings footer, .setting-switch, .training-settings > .flex {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -66,7 +67,7 @@
 .practice-settings footer button { flex-shrink: 0; padding: 7px 26px; font-size: 14px; font-weight: 700 }
 .settings-body { padding: 12px var(--gutter) 22px }
 .settings-timing { margin: 12px var(--gutter) 0; color: var(--color-shu); font-size: 13px }
-.setting-switch, .settings-body legend { font-weight: 700; font-size: 15px }
+.setting-switch, .settings-body legend, .training-settings > .flex > span { font-weight: 700; font-size: 15px }
 .setting-switch { width: 100%; min-height: 40px }
 .settings-note { color: var(--color-ink-muted); font-size: 12px; margin-bottom: 12px }
 .settings-body fieldset { margin-top: 20px; min-width: 0 }
@@ -95,6 +96,19 @@
 .keyboards button { padding-block: 13px 10px; font-size: 14px }
 .keyboards svg { position: absolute; top: 5px; right: 6px }
 .keyboards small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--color-ink-muted) }
+.training-settings { border-top: 1px solid var(--color-rule); margin-top: 20px; padding-top: 10px }
+.training-settings > .flex { min-height: 44px; flex-wrap: wrap }
+.drill-voices { margin-top: 6px }
+.voice-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-top: 6px;
+  font-weight: 600;
+  color: var(--color-pine);
+}
+.voice-preview:hover { text-decoration: underline }
 @media (max-width: 480px) {
   .practice-tools { gap: 8px; font-size: 12px }
   .practice-tools button[aria-pressed] span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }

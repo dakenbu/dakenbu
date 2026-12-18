@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
-import type { Layout } from "../../shared/training-keyboard";
 import { TypingInput } from "../components/TypingInput";
+import { TrainingSettings, type TrainingSettingsProps } from "./TrainingSettings";
 import { Hands } from "./Hands";
-import { KeyboardDiagram, LayoutPicker, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
+import { KeyboardDiagram, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
 import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
-import { voices, type CheerVoice, type createCheerPlayer } from "./cheer-voices";
 import type { Cheer, createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
@@ -14,32 +13,22 @@ function isMissCheer(cue: Cheer) {
   return cue.kind === "easy" || cue.kind === "close";
 }
 
-interface Props {
+interface Props extends TrainingSettingsProps {
   id: Lesson;
   initial: Run;
-  guide: boolean;
-  cheer: boolean;
   cheers: ReturnType<typeof createCheers>;
-  voice?: CheerVoice;
-  player: ReturnType<typeof createCheerPlayer>;
-  onCheer: (enabled: boolean, voiceId: string | null) => void;
-  layout: Layout;
   examNotice?: React.ReactNode;
-  onLayout: (layout: Layout) => void;
-  onGuide: (show: boolean) => void;
   onDone: (run: Run) => void;
   onExit: () => void;
 }
 
 export function Practice({
-  id, initial, guide, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit,
+  id, initial, guide, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit, storageError,
 }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
   const [pause, setPause] = useState<"hidden" | "blur" | null>(null);
   const [notice, setNotice] = useState<Feedback | null>(null);
-  const [sound, setSound] = useState(() => soundEngine.isEnabled());
-  const [previewFailed, setPreviewFailed] = useState(false);
   const [cue, setCue] = useState<Cheer>();
   useEffect(() => {
     if (!cue) return;
@@ -54,14 +43,6 @@ export function Practice({
   const keys = exam?.keys ?? initial.target;
   const chooseLayout = /[+=]/.test(keys);
   const instruction = term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください";
-
-  function changeCheer(enabled: boolean, nextVoice: CheerVoice | undefined) {
-    player.stop();
-    setPreviewFailed(false);
-    setCue(undefined);
-    if (enabled !== cheer) cheers.resetRun();
-    onCheer(enabled, nextVoice?.id ?? null);
-  }
 
   function interrupt(reason: "hidden" | "blur") {
     setNotice(null);
@@ -154,7 +135,9 @@ export function Practice({
             aria-describedby="drill-target drill-hint"
             readOnly={pause === "hidden"}
             onFocus={() => setPause(prev => prev === "hidden" ? prev : null)}
-            onBlur={() => interrupt("blur")}
+            onBlur={e => {
+              if (!e.relatedTarget?.closest("dialog")) interrupt("blur");
+            }}
             onKeyDown={type}
             onKeyUp={e => soundEngine.release(e.code || e.key)}
             onCompositionStart={() => setNotice(imeNotice)}
@@ -189,19 +172,19 @@ export function Practice({
         }}>再開</button>}
       </div>
       <div className="drill-controls mt-4 border-t border-rule pt-4">
-        <button {...toggleProps} aria-pressed={guide} onClick={() => {
-          if (!guide) setRun(prev => ({ ...prev, guided: true }));
-          setNotice(null);
-          onGuide(!guide);
-        }}>ガイド {guide ? "あり" : "なし"}</button>
-        <button {...toggleProps} aria-pressed={sound} onClick={() => {
-          soundEngine.setEnabled(!sound);
-          setSound(!sound);
-        }}>打鍵音 {sound ? "ON" : "OFF"}</button>
-        <button {...toggleProps} aria-pressed={cheer} onClick={() => changeCheer(!cheer, voice)}>
-          応援 {cheer ? "ON" : "OFF"}
-        </button>
-        <LayoutPicker layout={layout} onLayout={mode => { onLayout(mode); setNotice(null); }} />
+        <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} cheer={cheer}
+          layout={layout} voice={voice} player={player} storageError={storageError}
+          onGuide={show => {
+            if (show) setRun(prev => ({ ...prev, guided: true }));
+            setNotice(null);
+            onGuide(show);
+          }}
+          onCheer={(enabled, voiceId) => {
+            setCue(undefined);
+            if (enabled !== cheer) cheers.resetRun();
+            onCheer(enabled, voiceId);
+          }}
+          onLayout={mode => { onLayout(mode); setNotice(null); }} />
         {chooseLayout && <button {...toggleProps} onClick={() => {
           soundEngine.cancelPending();
           player.stop();
@@ -213,23 +196,6 @@ export function Practice({
           field.current?.focus({ preventScroll: true });
         }}>やり直す</button>}
         <button className="sm:ml-auto" onClick={onExit}>中断して一覧へ</button>
-        {cheer && voices.length > 0 && (
-          <div className="drill-voices flex w-full flex-wrap items-center gap-1.5" role="group" aria-label="応援の声">
-            <span className="font-bold max-[360px]:sr-only">応援の声</span>
-            <button {...toggleProps} aria-pressed={!voice} onClick={() => changeCheer(true, undefined)}>文字のみ</button>
-            {voices.map(item => (
-              <button key={item.id} {...toggleProps} aria-pressed={voice?.id === item.id}
-                onClick={() => changeCheer(true, item)}>{item.name}</button>
-            ))}
-            {voice && <button {...toggleProps} onClick={() => {
-              setPreviewFailed(false);
-              player.play(voice.clips.get("good-0") ?? voice.clips.values().next().value, {
-                kind: "preview", onError: () => setPreviewFailed(true),
-              });
-            }}>試聴</button>}
-            {previewFailed && <span role="status" className="text-shu">試聴できませんでした。</span>}
-          </div>
-        )}
       </div>
     </section>
   );

@@ -13,6 +13,7 @@ import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
 import { createCheers, type Cheer } from "./cheers";
 import { createCheerPlayer, voices } from "./cheer-voices";
 import { Practice } from "./Practice";
+import { TrainingSettings } from "./TrainingSettings";
 import { TrainingShare } from "./TrainingShare";
 import { RoomNotice, TrainingOptIn, useRoomPasses, type TrainingRoom } from "./RoomTraining";
 import "./training.css";
@@ -140,14 +141,14 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
 function CourseList({ progress, start, store, startButton, inRoom }: Navigation & {
   store: (change: ProgressChange) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
 }) {
-  const [pickedByKey, setPickedByKey] = useState(false);
+  const [pickedByKey, setPickedByKey] = useState<Progress["layout"]>();
   useEffect(() => {
     const pick = (e: KeyboardEvent) => {
       const layout = layoutFromShortcut(e);
       if (!layout || e.defaultPrevented) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
           e.target.closest("input:not([type=range]), textarea, select"))) return;
-      setPickedByKey(true);
+      setPickedByKey(layout);
       store({ layout });
     };
     window.addEventListener("keydown", pick);
@@ -172,11 +173,11 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
             : stage.note}
         </p>
         <LayoutPicker layout={progress.layout} onLayout={layout => {
-          setPickedByKey(false);
+          setPickedByKey(undefined);
           store({ layout });
         }} />
         <p role="status" className="mb-4 mt-2 text-xs text-ink-muted">
-          {pickedByKey
+          {pickedByKey === progress.layout
             ? (progress.layout === "jis" ? "「\"」が出たので JIS を選びました。" : "「@」が出たので US を選びました。")
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
@@ -197,13 +198,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
       </div>
     </section>
     <p className="mt-4 text-sm text-ink-muted">時間制限はありません。パソコンか、外付けキーボードをつないだ端末で練習してください。</p>
-    <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-bold">練習一覧</h2>
-      <label className="flex items-center gap-2 text-sm">
-        <input className="size-4 accent-pine" type="checkbox" checked={progress.guide}
-          onChange={e => store({ guide: e.target.checked })} />キーと指のガイド
-      </label>
-    </div>
+    <h2 className="mt-8 text-lg font-bold">練習一覧</h2>
     <p className="my-3 text-sm text-ink-muted">
       {label(stages[0])}を終えたら、各級の力だめしに合格して先に進みます。ガイドを使っても合格できます。
     </p>
@@ -231,11 +226,15 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   useEffect(() => {
     soundEngine.preload();
     const silence = () => {
-      if (document.hidden) player.stop();
+      if (document.hidden) {
+        soundEngine.stopPreview();
+        player.stop();
+      }
     };
     document.addEventListener("visibilitychange", silence);
     return () => {
       document.removeEventListener("visibilitychange", silence);
+      soundEngine.stopPreview();
       player.stop();
     };
   }, [player]);
@@ -307,7 +306,13 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
         <h1 className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
-        {!active && <Rank exams={progress.exams} />}
+        {!active && <div className="ml-auto flex flex-wrap items-center gap-4">
+          <Rank exams={progress.exams} />
+          {!session && <TrainingSettings settingsOnly storageError={!!warning} guide={progress.guide} layout={progress.layout}
+            cheer={progress.cheer} voice={voice} player={player}
+            onCheer={(cheer, cheerVoice) => store({ cheer, cheerVoice })}
+            onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />}
+        </div>}
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
@@ -321,7 +326,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
         receipt={passes.status(session.id)} /> :
-        <Practice id={session.id} initial={session.run} guide={progress.guide} layout={progress.layout}
+        <Practice id={session.id} initial={session.run} storageError={!!warning} guide={progress.guide} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />}
           cheers={cheers} cheer={progress.cheer} voice={voice} player={player}
