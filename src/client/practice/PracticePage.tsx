@@ -1,3 +1,4 @@
+import { ArrowUpRight } from "lucide-react";
 import { useMemo, useState } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { ScoreStats } from "../components/ScoreStats";
@@ -36,12 +37,47 @@ function PassageList() {
   );
 }
 
+function PassageReferences({ references }: Pick<Passage, "references">) {
+  if (!references?.length) return null;
+  return (
+    <section className="passage-references mt-10" aria-labelledby="passage-references-title">
+      <h2 id="passage-references-title" className="mb-3 border-l-4 border-pine pl-3 font-bold text-pine">参考文献</h2>
+      <ul className="divide-y divide-rule border-y border-rule">
+        {references.map(({ title, citation, url, page, locator }) => {
+          const href = page ? url + "#page=" + page : url;
+          return (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noopener noreferrer"
+                className="group grid grid-cols-[1fr_auto] gap-x-2 gap-y-1 py-4 text-ink-muted focus-visible:outline-pine sm:grid-cols-[1fr_auto_auto] sm:gap-x-4">
+                <span className="text-balance font-bold text-pine underline-offset-4 group-hover:underline">{title}</span>
+                <span className="col-start-1 row-start-2 text-balance text-sm sm:col-span-3">{citation}</span>
+                {(page || locator) && (
+                  <span className="col-start-1 text-xs sm:col-start-2 sm:row-start-1 sm:self-center">
+                    {[page && `PDF ${page}頁`, locator].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+                <ArrowUpRight size={17} className="col-start-[-2] row-start-1 mt-1 text-pine" aria-hidden />
+                <span className="sr-only">新しいタブで開く</span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 export function PassageRun({ passage }: { passage: Passage }) {
   const [result, setResult] = useState<TypingRunSummary | null>(null);
   const words = useMemo(() => passageWords(passage), [passage]);
-  return result
-    ? <PassageResult result={result} onRetry={() => setResult(null)} />
-    : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words} onComplete={setResult} />;
+  return (
+    <>
+      {result
+        ? <PassageResult result={result} onRetry={() => setResult(null)} />
+        : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words} onComplete={setResult} />}
+      <PassageReferences references={passage.references} />
+    </>
+  );
 }
 
 export function PassageResult({ result, onRetry }: {

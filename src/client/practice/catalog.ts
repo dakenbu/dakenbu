@@ -9,6 +9,13 @@ export interface Passage {
   title: string;
   subject: string;
   level: typeof levels[number];
+  references?: {
+    title: string;
+    citation: string;
+    url: string;
+    page?: number;
+    locator?: string;
+  }[];
   segments: Pick<WordItem, "display" | "reading" | "alternatives">[];
 }
 
