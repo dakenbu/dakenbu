@@ -1,7 +1,7 @@
 .passage-page:has(.exercise[data-playing=true]) {
   padding-top: 16px;
 }
-.passage-page:has(.exercise[data-playing=true]) > :is(nav, p) { display: none }
+.passage-page:has(.exercise[data-playing=true]) > :is(nav, p, .passage-references) { display: none }
 .passage-page:has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
 
 /* Keep the reading and guide at the same height when a longer phrase uses smaller type. */

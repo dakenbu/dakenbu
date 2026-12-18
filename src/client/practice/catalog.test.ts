@@ -30,6 +30,7 @@ describe("自主練", () => {
     expect(menu).toContain('href="/practice/long-text"');
     expect(menu).toContain("長文打ち");
     const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
+    expect(list).not.toContain("参考文献");
     if (!published.length) expect(list).toContain("原稿を準備");
     for (const item of published) {
       const path = "/practice/long-text/" + item.id;
@@ -48,6 +49,45 @@ describe("自主練", () => {
     expect(html).toContain("スタート");
     expect(html).not.toContain("制限時間");
     expect(html).not.toContain("週間番付");
+    expect(html).not.toContain("参考文献");
+  });
+
+  it("keeps references below the exercise and out of the typing prompts", () => {
+    const passage = { ...sample, references: [
+      { title: "実験の写真", citation: "写真の出典", url: "https://example.org/paper.pdf", page: 3, locator: "図2" },
+      { title: "実験の経緯", citation: "資料の出典", url: "https://example.org/history" },
+    ] };
+    const html = renderToStaticMarkup(createElement(PassageRun, { passage }));
+    expect(passageWords(passage)).toEqual(passageWords(sample));
+    expect(html.indexOf("参考文献")).toBeGreaterThan(html.indexOf("スタート"));
+    expect(html).toContain("実験の写真");
+    expect(html).toContain("写真の出典");
+    expect(html).toContain("PDF 3頁 · 図2");
+    expect(html).toContain('href="https://example.org/paper.pdf#page=3"');
+    expect(html).toContain('href="https://example.org/history"');
+    expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(2);
+    expect(renderToStaticMarkup(createElement(PassageRun, {
+      passage: { ...sample, references: [] },
+    }))).not.toContain("参考文献");
+  });
+
+  it("validates published references and their PDF page numbers", () => {
+    for (const { references = [] } of published) {
+      const links = new Set<string>();
+      for (const ref of references) {
+        expect(ref.title.trim()).toBeTruthy();
+        expect(ref.citation.trim()).toBeTruthy();
+        const url = new URL(ref.url);
+        expect(url.protocol).toBe("https:");
+        if (ref.page !== undefined) {
+          expect(url.hash).toBe("");
+          expect(Number.isInteger(ref.page) && ref.page > 0).toBe(true);
+          url.hash = "page=" + ref.page;
+        }
+        expect(links.has(url.href), url.href).toBe(false);
+        links.add(url.href);
+      }
+    }
   });
 
   it("uses the shared exercise controls, shows the next segment and never wraps at the end", () => {
