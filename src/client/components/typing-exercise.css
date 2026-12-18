@@ -1,0 +1,95 @@
+.exercise-controls, .exercise-buttons, .exercise-buttons > button, .exercise-stats,
+.exercise-stats span, .keyboard-tip, .reopen-keyboard { display: flex; align-items: center }
+.exercise button:focus-visible { outline: 2px solid var(--pine); outline-offset: 4px }
+.exercise {
+  --pine: #176448;
+  --ink: #202622;
+  --mute: #58605a;
+  --line: #d6d3c7;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-weight: 500;
+  position: relative;
+  background: #fcfbf7;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--pine);
+  border-radius: 0 0 9px 9px;
+  padding: 16px 32px 36px;
+  box-shadow: 0 3px 0 #e9e6dc;
+}
+.exercise-controls { justify-content: space-between; min-height: 40px }
+.exercise-number { color: var(--pine); font: 700 17px var(--mono); letter-spacing: .055em }
+.exercise-number span { margin-right: 3px }
+.exercise-buttons { gap: 22px; color: var(--mute); font-size: 13px }
+.exercise-buttons > button { gap: 7px; min-height: 40px; cursor: pointer; font-weight: 600; touch-action: manipulation }
+.exercise-buttons > button:hover { color: var(--pine) }
+.exercise-track { height: 4px; margin: 7px 0 18px; background: #e9e6dc; border-radius: 4px; overflow: hidden }
+.exercise-track div { background: var(--pine); height: 100%; transition: width 55ms linear }
+.exercise-track div[data-ending=true] { background: #b83b2a }
+.exercise-stats { justify-content: center; column-gap: clamp(14px, 3vw, 36px); color: var(--mute); font-size: 13px }
+.exercise-stats span { gap: 5px; white-space: nowrap }
+.exercise-stats b { color: var(--ink); font: 700 19px var(--mono) }
+.prompt { text-align: center; padding: clamp(22px, 4.4vh, 48px) 0 0 }
+.prompt-japanese { --prompt-size: clamp(34px, 5.8vw, 54px); font-size: var(--prompt-size); font-weight: 700; line-height: 1.38; letter-spacing: .02em; text-wrap: balance; overflow-wrap: anywhere }
+.prompt-japanese[data-long=true] { font-size: clamp(25px, 4.15vw, 42px); letter-spacing: .015em }
+.prompt-reading { margin-top: 5px; font-size: 16px; letter-spacing: .08em; color: var(--mute); overflow-wrap: anywhere }
+.prompt-roman { margin: 17px auto 0; color: var(--mute) }
+.prompt-guide { font: 500 clamp(19px, 3.3vw, 29px)/1.55 var(--mono); letter-spacing: .045em; overflow-wrap: anywhere; white-space: pre-wrap; pointer-events: none }
+.prompt-done { color: var(--pine) }
+.prompt-cursor { border-bottom: 2px solid var(--pine); font-weight: 700; color: var(--ink); background: #e2ede6 }
+.prompt-roman[data-miss=true] .prompt-cursor { color: #b83b2a; background: #fbece9; border-color: #b83b2a }
+.exercise[data-playing=false] .prompt-roman input { pointer-events: none }
+.exercise[data-playing=true] .prompt-roman { background: #f7f6f0; cursor: text }
+.exercise-ready { text-align: center; margin-top: clamp(25px, 4.8vh, 48px) }
+.exercise-start { min-height: 50px; min-width: 200px; gap: 12px; font-size: 16px; font-weight: 700; touch-action: manipulation }
+.exercise-start kbd { font-size: 13px }
+.keyboard-tip { margin-top: 24px; gap: 9px; justify-content: center; color: var(--mute); font-size: 12px }
+.phone-tip, .reopen-keyboard { display: none }
+.exercise-bottom { margin-top: 28px; text-align: center; font-size: 14px; color: var(--mute) }
+.next-prompt { border-top: 1px solid var(--line); padding: 17px 0 0; font-size: 16px }
+.next-prompt span { margin-right: 16px; color: var(--pine); font-weight: 700; font-size: 12px }
+.exercise[data-playing=true] .prompt { padding: clamp(42px, 8vh, 90px) 0 clamp(20px, 4vh, 52px) }
+@media (min-width: 761px) and (max-height: 790px) {
+  .exercise { padding-bottom: 24px }
+  .exercise-ready { margin-top: 24px }
+  .keyboard-tip { margin-top: 20px }
+  .prompt { padding-top: 20px }
+  .exercise[data-playing=true] .prompt { padding: 36px 0 20px }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .phone-tip { display: inline }
+  .desktop-tip, .exercise-start kbd { display: none }
+  .reopen-keyboard { display: flex; justify-content: center; gap: 7px; min-height: 42px; margin: 0 auto 8px; color: var(--pine); text-decoration: underline; text-underline-offset: 3px }
+  .exercise[data-playing=true] { padding: 6px 14px 15px }
+  .exercise[data-playing=true] .prompt { padding: 14px 0 0 }
+  .exercise-stats b { font-size: 16px }
+  .exercise-track { margin: 3px 0 10px }
+  .exercise-bottom { margin-top: 14px }
+  .next-prompt { padding-top: 11px; font-size: 14px }
+}
+@media (max-width: 760px) {
+  .exercise { padding: 12px 20px 28px }
+  .prompt-reading { font-size: 14px; letter-spacing: .03em }
+  .prompt-roman { margin-top: 12px }
+}
+@media (max-width: 590px) {
+  .prompt { padding-top: 30px }
+  .prompt-japanese { --prompt-size: clamp(28px, 8vw, 38px) }
+  .prompt-japanese[data-long=true] { font-size: clamp(22px, 5.6vw, 30px) }
+  .prompt-guide { font-size: clamp(17px, 4.7vw, 21px) }
+  .exercise-start { width: min(100%, 240px) }
+  .exercise-stats { column-gap: 13px; font-size: 12px }
+  .exercise-stats span { gap: 3px }
+  .exercise-buttons { gap: 14px; font-size: 12px }
+}
+@media (max-width: 385px) {
+  .exercise-stats { column-gap: 9px; font-size: 11px }
+  .exercise-stats b { font-size: 14px }
+  .exercise-stats svg { display: none }
+}
+.exercise[data-compact=true] { padding-block: 0 10px }
+.exercise[data-compact=true] .prompt { padding: 8px 0 0 }
+.exercise[data-compact=true] .prompt-japanese { --prompt-size: 26px }
+.exercise[data-compact=true] .prompt-japanese[data-long=true] { font-size: 21px }
+.exercise[data-compact=true] .prompt-roman, .exercise[data-compact=true] .exercise-bottom { margin-top: 8px }
+.exercise[data-compact=true] .exercise-track { margin: 0 0 6px }
+.exercise[data-compact=true] .next-prompt { padding-top: 6px }
