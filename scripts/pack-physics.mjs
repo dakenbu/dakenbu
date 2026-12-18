@@ -25,8 +25,16 @@ const { output } = await build({
 
 const script = output.find(file => file.type === "chunk")?.code;
 const css = output.find(file => file.fileName.endsWith(".css"))?.source;
-if (!script || !css || output.length !== 2 || (script.match(/data:audio\//g) ?? []).length !== 2) {
-  throw new Error("Expected a self-contained script with two audio samples and one stylesheet");
+if (!script || !css || output.length !== 2) {
+  throw new Error("Expected a self-contained script and one stylesheet");
+}
+
+// The offline player must be able to switch keyboards without fetching any files.
+for (const file of ["mechanical-keys.wav", "pantograph-keys.wav", "capacitive-keys.wav", "desk-reflections.wav"]) {
+  const audio = await readFile(`src/client/audio/${file}`, "base64");
+  if (!script.includes(`data:audio/wav;base64,${audio}`)) {
+    throw new Error(`Missing embedded audio: ${file}`);
+  }
 }
 
 const icon = (await readFile("public/apple-touch-icon.png")).toString("base64");
