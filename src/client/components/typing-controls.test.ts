@@ -2,11 +2,30 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { practiceResult } from "../lib/practice";
+import { ChallengeBoard } from "./ChallengeBoard";
 import { ScoreResult } from "./ScoreResult";
-import { soundButtonProps } from "./TypingGame";
+import { soundButtonProps, TypingGame } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
 
 describe("タイピング中の入力とフォーカス", () => {
+  it("通常の練習と公開コースの開始前に、消音と音の種類を別々に選べる", () => {
+    for (const board of [undefined, ChallengeBoard]) {
+      const html = renderToStaticMarkup(createElement(TypingGame, {
+        board, packTitle: "打鍵", words: [], onComplete: vi.fn(),
+      }));
+      expect(html).toContain("打鍵音 ON");
+      expect(html).toContain('aria-label="練習設定" aria-haspopup="dialog"');
+      expect(html).toContain('<dialog');
+      const dialog = html.slice(html.indexOf("<dialog"), html.indexOf("</dialog>"));
+      for (const text of ["メカニカル", "パンタグラフ", "静電容量式", "ミスしたときの音", "低い打鍵音", "ポン", "ブッ", "なし"]) {
+        expect(dialog).toContain(text);
+      }
+      expect(dialog).toContain('aria-pressed="true">ブッ</button>');
+      expect(dialog).not.toContain("応援");
+      expect(dialog).not.toContain("計測は続きます");
+    }
+  });
+
   it("未確定文字の背景ごと入力欄を透明にし、タップとキーボード入力は受け付ける", () => {
     const html = renderToStaticMarkup(createElement(TypingInput, { "aria-label": "ローマ字入力" }));
     expect(html).toContain('type="text"');

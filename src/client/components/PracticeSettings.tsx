@@ -1,0 +1,118 @@
+import { Check, Settings, Volume2, VolumeX, X } from "lucide-react";
+import { memo, useId, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { missSounds, soundEngine, type KeyboardSound, type MissSound } from "../lib/sound";
+import "./practice-settings.css";
+
+const keyboards = {
+  mechanical: ["メカニカル", "カチャカチャ"],
+  pantograph: ["パンタグラフ", "パタパタ"],
+  capacitive: ["静電容量式", "コトコト"],
+} satisfies Record<KeyboardSound, [string, string]>;
+const misses: Record<MissSound, string> = {
+  low: "低い打鍵音", pop: "ポン", buzz: "ブッ", silent: "なし",
+};
+
+export function SettingSwitch({ label, checked, onClick }: {
+  label: string; checked: boolean; onClick: () => void;
+}) {
+  return (
+    <button type="button" className="setting-switch" role="switch" aria-checked={checked} onClick={onClick}>
+      {label}
+      <span className="toggle-switch" data-checked={checked} aria-hidden="true">
+        <span className="toggle-switch-thumb" />
+      </span>
+    </button>
+  );
+}
+
+interface Props {
+  "aria-pressed": boolean;
+  onClick: () => void;
+  onMouseDown?: MouseEventHandler<HTMLButtonElement>;
+  settingsOnly?: boolean;
+  timing?: boolean;
+  storageError?: boolean;
+  children?: ReactNode;
+  stopVoice?: () => void;
+}
+
+// A running timer updates the board every 50 ms, even when the dialog is open.
+export const PracticeSettings = memo(function PracticeSettings({
+  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice,
+}: Props) {
+  const [keyboard, setKeyboard] = useState(() => soundEngine.getKeyboard());
+  const [miss, setMiss] = useState(() => soundEngine.getMissSound());
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+
+  const stopSamples = () => {
+    stopVoice?.();
+    soundEngine.stopPreview();
+  };
+
+  return <>
+    <div className="practice-tools">
+      {!settingsOnly && (
+        <button type="button" aria-pressed={enabled} onMouseDown={onMouseDown} onClick={onClick}>
+          {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
+          <span>打鍵音 {enabled ? "ON" : "OFF"}</span>
+        </button>
+      )}
+      <button type="button" aria-label="練習設定" aria-haspopup="dialog" onMouseDown={onMouseDown}
+        onClick={() => {
+          stopVoice?.();
+          soundEngine.cancelPending();
+          dialog.current?.showModal();
+        }}>
+        <Settings size={16} aria-hidden />{settingsOnly ? "練習設定" : "設定"}
+      </button>
+    </div>
+    <dialog ref={dialog} className="practice-settings" aria-labelledby={title}
+      onClose={stopSamples}
+      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+      onKeyDown={e => e.stopPropagation()}>
+      <div>
+        <header>
+          <h2 id={title}>練習設定</h2>
+          <button type="button" aria-label="設定を閉じる" onClick={() => dialog.current?.close()}><X size={20} /></button>
+        </header>
+        {timing && <p className="settings-timing">設定中も時間の計測は続きます。</p>}
+        <div className="settings-body">
+          <SettingSwitch label="打鍵音" checked={enabled} onClick={onClick} />
+          <p className="settings-note">{enabled ? "音を選ぶと試聴できます。" : "打鍵音をオンにすると試聴できます。"}</p>
+          <div className="settings-choices keyboards" role="group" aria-label="打鍵音の種類">
+            {(Object.keys(keyboards) as KeyboardSound[]).map(type => (
+              <button key={type} type="button" aria-pressed={keyboard === type} onClick={() => {
+                stopVoice?.();
+                setKeyboard(type);
+                void soundEngine.selectKeyboard(type);
+              }}>
+                {keyboard === type && <Check size={14} aria-hidden />}
+                {keyboards[type][0]}<small>{keyboards[type][1]}</small>
+              </button>
+            ))}
+          </div>
+          <fieldset>
+            <legend>ミスしたときの音</legend>
+            <div className="settings-choices misses">
+              {missSounds.map(type => (
+                <button key={type} type="button" aria-pressed={miss === type} onClick={() => {
+                  stopVoice?.();
+                  setMiss(type);
+                  void soundEngine.selectMissSound(type);
+                }}>{misses[type]}</button>
+              ))}
+            </div>
+          </fieldset>
+          {children}
+        </div>
+        <footer>
+          {storageError || soundEngine.hasStorageError()
+            ? <span role="status" className="text-shu">設定を保存できませんでした。</span>
+            : <span>このブラウザに自動保存</span>}
+          <button type="button" className="btn-keycap" onClick={() => dialog.current?.close()}>完了</button>
+        </footer>
+      </div>
+    </dialog>
+  </>;
+});

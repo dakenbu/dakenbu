@@ -1,5 +1,6 @@
-import { Keyboard, Volume2, VolumeX, X } from "lucide-react";
+import { Keyboard, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
+import { PracticeSettings } from "./PracticeSettings";
 import { soundButtonProps, type TypingBoardProps } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
 import { useTypingInput } from "./useTypingInput";
@@ -23,10 +24,7 @@ export function TypingExercise({ board, number, status, nextLabel }: {
       <div className="exercise-controls">
         <span className="exercise-number">{number}</span>
         <div className="exercise-buttons">
-          <button {...soundButtonProps(phase, soundOn, onToggleSound)}>
-            {soundOn ? <Volume2 size={17} aria-hidden /> : <VolumeX size={17} aria-hidden />}
-            打鍵音 {soundOn ? "ON" : "OFF"}
-          </button>
+          <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={playing} />
           {playing && <button type="button" onClick={onAbort}><X size={16} aria-hidden />中断</button>}
         </div>
       </div>

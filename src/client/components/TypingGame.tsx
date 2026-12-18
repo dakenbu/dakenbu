@@ -5,6 +5,7 @@ import type { WordItem, WordPlayLog } from "../../shared/types";
 import { createWordEngine, type WordEngine } from "../../shared/word-typing";
 import { soundEngine } from "../lib/sound";
 import { typingQueue } from "../lib/typing-queue";
+import { PracticeSettings } from "./PracticeSettings";
 
 export interface TypingRunSummary {
   durationMs: number;
@@ -44,16 +45,17 @@ export interface GameBoardProps extends TypingBoardProps {
   kps: string;
 }
 
+function keepTypingFocus(e: Pick<MouseEvent, "button" | "preventDefault">) {
+  if (e.button === 0) e.preventDefault();
+}
+
 export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: boolean, onToggle: () => void) {
   return {
-    type: "button" as const,
     "aria-pressed": soundOn,
     onClick: onToggle,
     // Space can start play with focus on the page. Keep that focus (or the
     // text input's) on a click, while Tab and keyboard activation stay native.
-    onMouseDown: (e: Pick<MouseEvent, "button" | "preventDefault">) => {
-      if (phase === "playing" && e.button === 0) e.preventDefault();
-    },
+    onMouseDown: phase === "playing" ? keepTypingFocus : undefined,
   };
 }
 
@@ -141,11 +143,11 @@ export function TypingGame({
     };
   }, []);
 
-  const toggleSound = () => {
+  const toggleSound = useCallback(() => {
     const next = !soundOn;
     setSoundOn(next);
     soundEngine.setEnabled(next);
-  };
+  }, [soundOn]);
 
   const loadNextWord = useCallback(() => {
     const item = queueRef.current?.next();
@@ -442,15 +444,9 @@ export function TypingGame({
             <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
           </button>
 
-          <div className="flex items-center gap-4 text-xs text-[#7E857F]">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#7E857F]">
             <span>制限時間 {durationSec}秒 · 全{words.length}問</span>
-            <span>·</span>
-            <button
-              {...soundButtonProps(phase, soundOn, toggleSound)}
-              className="underline-offset-2 hover:text-[#202622] hover:underline cursor-pointer"
-            >
-              打鍵音 {soundOn ? "ON" : "OFF"}
-            </button>
+            <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} />
           </div>
           <p className="text-[11px] text-[#7E857F]">
             半角英数（直接入力）で打ってください
@@ -471,12 +467,7 @@ export function TypingGame({
       <div className="mb-3 flex items-center justify-between text-xs text-[#7E857F]">
         <span className="font-mono">{durationSec}s</span>
         <div className="flex items-center gap-4">
-          <button
-            {...soundButtonProps(phase, soundOn, toggleSound)}
-            className="hover:text-[#202622] cursor-pointer"
-          >
-            音 {soundOn ? "ON" : "OFF"}
-          </button>
+          <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} timing />
           <button
             type="button"
             onClick={abortGame}
