@@ -1,0 +1,121 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { JapaneseTypingEngine, normalizeReading } from "../../shared/typing-engine";
+import { createWordEngine } from "../../shared/word-typing";
+import { levels, passageWords, published, type Passage } from "./catalog";
+import { PassageBoard } from "./PassageBoard";
+import { preview, readingPreview } from "./preview";
+import { practiceRoute } from "./routes";
+import PracticePage, { PassageResult, PassageRun } from "./PracticePage";
+
+const sample: Passage = {
+  id: "sample",
+  title: "入力例",
+  level: "学部編",
+  subject: "物理",
+  segments: [
+    { display: "一つ、", reading: "ひとつ、" },
+    { display: "二つ。", reading: "ふたつ。" },
+  ],
+};
+
+describe("自主練", () => {
+  it("keeps menu, list and manuscript routes separate", () => {
+    expect(practiceRoute("/practice/")?.page).toBe("menu");
+    expect(practiceRoute("/practice/long-text")?.page).toBe("list");
+    expect(practiceRoute("/practice/long-text/unknown/path")).toBeNull();
+    expect(practiceRoute("/training")).toBeNull();
+    const menu = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice")! }));
+    expect(menu).toContain('href="/practice/long-text"');
+    expect(menu).toContain("長文打ち");
+    const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
+    if (!published.length) expect(list).toContain("原稿を準備");
+    for (const item of published) {
+      const path = "/practice/long-text/" + item.id;
+      expect(list).toContain('href="' + path + '"');
+      expect(practiceRoute(path)?.page).toBe("passage");
+    }
+  });
+
+  it("shows the entire text and the first guide without a countdown or ranking", () => {
+    const html = renderToStaticMarkup(createElement(PassageRun, { passage: sample }));
+    const text = html.replace(/<[^>]*>/g, "");
+    expect(text).toContain("一つ、ひとつ、hitotsu,");
+    expect(text).toContain("全文一つ、二つ。");
+    expect(html).toContain('class="prompt-japanese"');
+    expect(html.indexOf('aria-label="全文"')).toBeLessThan(html.indexOf('class="exercise"'));
+    expect(html).toContain("スタート");
+    expect(html).not.toContain("制限時間");
+    expect(html).not.toContain("週間番付");
+  });
+
+  it("uses the shared exercise controls, shows the next segment and never wraps at the end", () => {
+    const words = passageWords(sample);
+    function render(completed: number) {
+      return renderToStaticMarkup(createElement(PassageBoard, {
+        phase: "playing", words, completed, reading: words[completed].reading, word: words[completed], nextWord: words[completed + 1] ?? null,
+        score: 1234, accuracy: "97.8",
+        typed: "h", remaining: "itotsu,", missFlash: true, imeWarning: false, soundOn: false,
+        onToggleSound: vi.fn(), onStart: vi.fn(), onAbort: vi.fn(), onType: vi.fn(), onIme: vi.fn(),
+      }));
+    }
+    const first = render(0);
+    expect(first).toContain('class="prompt-cursor">i');
+    expect(first).toContain('data-miss="true"');
+    expect(first).toContain("中断");
+    expect(first).toContain('<span>次</span>二つ。');
+    expect(first).toContain("exercise-stats");
+    const stats = first.replace(/<[^>]*>/g, "");
+    expect(stats).toContain("スコア1,234 pt");
+    expect(stats).not.toMatch(/打鍵速度|打\/秒|WPM/);
+    expect(stats).toContain("正確率97.8 %");
+    expect(first).not.toContain("lucide-timer");
+    const last = render(1);
+    expect(last).toContain('aria-valuenow="1"');
+    expect(last).not.toContain("next-prompt");
+  });
+
+  it("長文打ちの結果は速度を表示せず、スコアと正確率、打鍵数、所要時間を残す", () => {
+    const html = renderToStaticMarkup(createElement(PassageResult, {
+      result: { correctKeys: 240, missKeys: 10, durationMs: 74_000 },
+      onRetry: vi.fn(),
+    }));
+    const text = html.replace(/<[^>]*>/g, "");
+    expect(text).not.toMatch(/打鍵速度|打\/秒|WPM/);
+    expect(text).toContain("スコア2,212 pt");
+    expect(text).toContain("正確率96%");
+    expect(text).toContain("正打 ／ ミス240/10");
+    expect(text).toContain("所要時間1分14秒");
+  });
+
+  it("requires unique IDs, valid levels and fully typeable readings for all published manuscripts", () => {
+    expect(new Set(published.map(item => item.id)).size).toBe(published.length);
+    for (const item of [sample, preview, readingPreview, ...published]) {
+      expect(item.id).toMatch(/^[a-z][a-z0-9-]*$/);
+      expect(item.title.trim()).toBeTruthy();
+      expect(item.subject.trim()).toBeTruthy();
+      expect(levels).toContain(item.level);
+      const words = passageWords(item);
+      expect(words.length).toBeGreaterThan(0);
+      expect(new Set(words.map(word => word.id)).size).toBe(words.length);
+      for (const word of words) {
+        const { display, reading, alternatives = [] } = word;
+        expect(display.trim()).toBeTruthy();
+        expect(Array.isArray(alternatives), display).toBe(true);
+        const readings = [reading, ...alternatives];
+        expect(new Set(readings.map(normalizeReading)).size, display).toBe(readings.length);
+        for (const candidate of readings) {
+          expect(candidate.trim(), display).toBe(candidate);
+          const engine = createWordEngine(word, { digits: true });
+          const guide = new JapaneseTypingEngine(candidate).getDisplayState().remainingRomaji;
+          expect(guide, display).toMatch(/^[ -~]+$/);
+          for (const key of guide) expect(engine.inputKey(key).accepted, display).toBe(true);
+          expect(engine.getDisplayState(), display).toMatchObject({
+            isCompleted: true, reading: normalizeReading(candidate),
+          });
+        }
+      }
+    }
+  });
+});

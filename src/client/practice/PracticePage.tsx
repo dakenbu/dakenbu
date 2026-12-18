@@ -1,0 +1,98 @@
+import { useMemo, useState } from "react";
+import { computeScoreMetrics } from "../../shared/scoring";
+import { ScoreStats } from "../components/ScoreStats";
+import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
+import { Link } from "../lib/router";
+import { passages, passageWords, type Passage } from "./catalog";
+import { longTextPath, practiceMenus, type practiceRoute } from "./routes";
+import { PassageBoard } from "./PassageBoard";
+import "./passage.css";
+
+const row = "block border-b border-rule bg-paper-white p-5 hover:bg-pine-tint focus-visible:outline-pine";
+
+function PassageList() {
+  if (!passages.length) return <p>ただいま原稿を準備しています。</p>;
+  const subjects = [...new Set(passages.map(item => item.subject))];
+  return (
+    <>
+      <p className="mb-5 text-sm text-ink-muted">教養編・学部編・専門編は、文章を読むときに必要な予備知識の目安です。</p>
+      {subjects.map(subject => (
+        <section key={subject} className="mb-8">
+          <h2 className="mb-2 border-l-4 border-pine pl-3 font-bold text-pine">{subject}</h2>
+          {passages.filter(item => item.subject === subject).map(item => (
+            <Link key={item.id} to={longTextPath + "/" + item.id} className={row}>
+              <span className="flex flex-wrap items-baseline gap-3">
+                <span className="text-xs font-bold text-pine">{item.level}</span>
+                <span className="font-bold">{item.title}</span>
+                <span className="ml-auto text-sm text-ink-muted">
+                  {item.segments.reduce((n, segment) => n + Array.from(segment.display).length, 0)}字
+                </span>
+              </span>
+            </Link>
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
+
+export function PassageRun({ passage }: { passage: Passage }) {
+  const [result, setResult] = useState<TypingRunSummary | null>(null);
+  const words = useMemo(() => passageWords(passage), [passage]);
+  return result
+    ? <PassageResult result={result} onRetry={() => setResult(null)} />
+    : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words} onComplete={setResult} />;
+}
+
+export function PassageResult({ result, onRetry }: {
+  result: Pick<TypingRunSummary, "correctKeys" | "missKeys" | "durationMs">;
+  onRetry: () => void;
+}) {
+  const metrics = computeScoreMetrics(result.correctKeys, result.missKeys, result.durationMs);
+  const seconds = Math.round(result.durationMs / 1000);
+  return (
+    <section role="status" className="border-t-[3px] border-pine bg-paper-white p-6">
+      <h2 className="text-lg font-bold">最後まで打ちました</h2>
+      <div className="mt-5 text-xs text-ink-muted">スコア</div>
+      <div className="mt-1 font-mono text-4xl font-bold">
+        {metrics.score.toLocaleString("ja-JP")} <span className="text-base font-medium text-ink-muted">pt</span>
+      </div>
+      <ScoreStats showSpeed={false} result={{ ...metrics, correctKeys: result.correctKeys, missKeys: result.missKeys }}>
+        <div>
+          <dt className="text-[11px] text-ink-faint">所要時間</dt>
+          <dd className="mt-0.5 font-mono text-lg font-bold">{Math.floor(seconds / 60)}分{seconds % 60}秒</dd>
+        </div>
+      </ScoreStats>
+      <div className="mt-6 flex flex-wrap items-center gap-5">
+        <button type="button" className="btn-keycap px-5 py-3" onClick={onRetry}>もう一度打つ</button>
+        <Link to={longTextPath} className="font-bold text-pine">別の文章を選ぶ</Link>
+      </div>
+    </section>
+  );
+}
+
+export default function PracticePage({ route }: { route: NonNullable<ReturnType<typeof practiceRoute>> }) {
+  const passage = route.page === "passage" ? passages.find(item => item.id === route.id) : undefined;
+  return (
+    <div className={`mx-auto px-5 py-8 sm:py-12 ${passage ? "max-w-[908px] passage-page" : "max-w-3xl"}`}>
+      <nav aria-label="現在の位置" className="mb-4 flex gap-2 text-sm font-bold text-pine">
+        <Link to="/">打鍵部</Link>
+        {route.page !== "menu" && <> / <Link to="/practice">自主練</Link></>}
+        {route.page === "passage" && <> / <Link to={longTextPath}>長文打ち</Link></>}
+      </nav>
+      <h1 className="text-2xl font-bold">{passage?.title ?? route.title}</h1>
+      <p className="mb-6 mt-2 text-sm text-ink-muted">
+        {passage && <span className="mr-4 inline-block">{passage.subject} · {passage.level}</span>}
+        <span className="inline-block">ログイン不要 · 時間制限なし · 番付なし</span>
+      </p>
+      {route.page === "menu" && practiceMenus.map(menu => (
+        <Link key={menu.path} to={menu.path} className={row}>
+          <h2 className="text-lg font-bold text-pine">{menu.title}{!menu.available && "（準備中）"}</h2>
+          <p className="mt-2 text-sm">{menu.description}</p>
+        </Link>
+      ))}
+      {route.page === "list" && <PassageList />}
+      {passage && <PassageRun key={passage.id} passage={passage} />}
+    </div>
+  );
+}
