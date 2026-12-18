@@ -109,7 +109,8 @@ function geometry(opts) {
     let ink = 0;
     for (let k = 4 * i; k < 4 * i + 4; k++) {
       const bone = joints[k];
-      if (Math.floor(bone / 5) === opts.finger) ink += weights[k] * [1, 1, 1, 0.54, 0][bone % 5];
+      // Fade from the fingertip to the palm in the finger's own coordinates.
+      if (Math.floor(bone / 5) === opts.finger) ink += weights[k] * [1, 1, 0.78, 0.32, 0][bone % 5];
     }
     const attrs = markings(i);
     const [u, along, z, pip, n] = attrs;
@@ -208,13 +209,13 @@ function raster(verts, triangles, w, h, opts) {
 const shadow = [202, 174, 145],
   middle = [238, 218, 188],
   paper = [255, 249, 234];
-const dark = [11, 67, 52],
-  green = [23, 100, 72],
-  mint = [60, 136, 103];
+const apricotShadow = [193, 107, 54],
+  apricot = [239, 161, 95],
+  apricotLight = [255, 183, 115];
 function tones(s, ao, lit) {
-  const a = lit ? dark : shadow,
-    b = lit ? green : middle,
-    c = lit ? mint : paper;
+  const a = lit ? apricotShadow : shadow,
+    b = lit ? apricot : middle,
+    c = lit ? apricotLight : paper;
   const s1 = 0.25 * smooth(-0.44, 0.35, s) + 0.75 * smooth(-0.1, 0.02, s);
   const s2 = 0.33 * smooth(0.16, 0.97, s) + 0.67 * smooth(0.54, 0.66, s);
   return b.map((ch, k) => mix(mix(a[k], ch, s1), c[k], s2) * (1 - ao * 0.25));
@@ -223,7 +224,6 @@ function tones(s, ao, lit) {
 function paint({ depth, shade, pigment, line, nail }, w, h, opts) {
   const rgba = Buffer.alloc(w * h * 4);
   const r = Math.round((3.1 * w) / (opts.row ? 768 : 640));
-  const tipEnd = opts.row ? (((opts.row === -2 ? 297 : 169) + opts.row * 102 * opts.travel) * w) / 768 : null;
   const dirs = [1, -1, w, -w];
   const offsets = dirs.map((d) => d * r);
   const diag = Math.round(0.707 * r);
@@ -246,12 +246,8 @@ function paint({ depth, shade, pigment, line, nail }, w, h, opts) {
     for (let k = 0; k < 3; k++) {
       const surface = mix(normal[k], highlight[k], lit);
       const lighter = mix(surface, [255, 251, 238][k], nail[i] * (0.81 - 0.48 * lit));
-      const contour = mix(lighter, mix([104, 81, 59][k], 241, lit), line[i] * 0.66);
-      // Leave a narrow light contour where a green finger meets the green key.
-      const y = Math.floor(i / w);
-      const tip = lit * (tipEnd === null ? smooth(0.31, 0.23, y / h) : smooth(0.074, 0.023, (y - tipEnd) / w));
-      const ink = mix([53, 59, 51][k], [221, 241, 226][k], tip);
-      rgba[i * 4 + k] = mix(contour, ink, edge);
+      const contour = mix(lighter, [104, 81, 59][k], line[i] * 0.66);
+      rgba[i * 4 + k] = mix(contour, [53, 59, 51][k], edge);
     }
     rgba[i * 4 + 3] = 255;
   }

@@ -46,7 +46,8 @@ npm test -- src/client/training/hand-frames.test.ts src/client/training/hand-can
 コマの並びや分割を変えたら [hand-frames.ts](../../src/client/training/hand-frames.ts) も更新します。
 `npm run dev` で起動し、`/training` の4級「人差し指で G と H」で、F・G・F と J・H・J を打って往復を確認します。
 3級の E と C では上下の段への移動、1級では数字と空白、反対の手で Shift を押す動きを確認します。
-指先でキーの文字が隠れないこと、単独のキーを打つときに両手が同時に緑にならないことも確かめます。
+次に押すキーは深緑、担当する指は指先が杏色（基準色 `#EFA15F`）で、付け根に向かって肌色に戻ります。
+指先でキーの文字が隠れないこと、単独のキーを打つときに両手が同時に杏色にならないことも確かめます。
 
 ## モデルと参考資料
 
