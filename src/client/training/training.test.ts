@@ -71,6 +71,18 @@ function play(run: Run, keys: string) {
 }
 
 describe("literal keys and Japanese words", () => {
+  it("accepts another reading in a Japanese lesson without changing the next target", () => {
+    const terms = [
+      { target: "明日", reading: "あす", guide: "asu" },
+      { target: "猫", reading: "ねこ", guide: "neko" },
+    ];
+    const start = { ...begin("intro", true), terms, groups: ["asu", "neko"], target: "asuneko" };
+    expect(play(start, "m")).toMatchObject({ misses: 1, correct: 0 });
+    expect(play(start, "ash")).toMatchObject({ activeReading: "あした", misses: 0 });
+    expect(play(start, "ashitaneko")).toMatchObject({ misses: 0, correct: 10, target: "ashitaneko" });
+    expect(play(start, "asuneko")).toMatchObject({ misses: 0, correct: 7, target: "asuneko" });
+  });
+
   it("requires exact spaces and Shift forms, without counting Shift on its own", () => {
     const caps = play(begin("capital", false), "AJA");
     expect(caps.target[caps.correct]).toBe(" ");

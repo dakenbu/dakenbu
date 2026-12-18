@@ -140,7 +140,7 @@ export function Practice({
           </span>
         </p>
         {term && <p className="text-lg font-bold">{term.target}
-          {term.target !== term.reading && <span className="ml-3 text-sm font-normal text-ink-muted">{term.reading}</span>}
+          {term.target !== term.reading && <span className="ml-3 text-sm font-normal text-ink-muted">{run.activeReading ?? term.reading}</span>}
         </p>}
         <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl">
           <div aria-hidden="true" className="pointer-events-none">
