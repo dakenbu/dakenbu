@@ -1,10 +1,27 @@
 const STORAGE_KEY = "dakenbu_sound_enabled";
-const KEY_BANK = new URL("../audio/mechanical-keys.wav", import.meta.url);
+const KEYBOARD_KEY = "dakenbu_sound_keyboard";
+const MISS_KEY = "dakenbu_sound_miss";
+const samples = {
+  mechanical: audioFile(new URL("../audio/mechanical-keys.wav", import.meta.url)),
+  pantograph: audioFile(new URL("../audio/pantograph-keys.wav", import.meta.url)),
+  capacitive: audioFile(new URL("../audio/capacitive-keys.wav", import.meta.url)),
+};
+export type KeyboardSound = keyof typeof samples;
+type KeyBank = { buffer: AudioBuffer; missGain: readonly number[] };
+export const missSounds = ["low", "pop", "buzz", "silent"] as const;
+export type MissSound = typeof missSounds[number];
 const REFLECTIONS = new URL("../audio/desk-reflections.wav", import.meta.url);
 
 // Each key has two adjacent 80 ms samples, down then up. Keep repeated letters consistent.
 const SAMPLE_SECONDS = 0.08;
 const KEY_GROUPS = ["dtj", "wgv", "np", "ey", "oz", "kh", "am", "rq", "bc", "il", "ux", "fs"];
+// Match the energy of a low miss over 300 ms after the pitch shift and 1750 Hz filter.
+// The laptop's F/S pair loses an extra 3.5 dB in that filter.
+const lowMissGain: Record<KeyboardSound, readonly number[]> = {
+  mechanical: KEY_GROUPS.map(() => 1.25),
+  pantograph: KEY_GROUPS.map(group => group === "fs" ? 3.2 : 2.1),
+  capacitive: KEY_GROUPS.map(() => 1.2),
+};
 // Short C5–G5 pickup. The second note ends 160 ms after the game begins.
 const START_NOTES = [
   { hz: 523.25, offset: 0, level: 0.10, duration: 0.08 },
@@ -16,7 +33,7 @@ type HeldKey = { timer: number; release: () => void };
 // Share one fetch across preview mounts. Let the next load retry a failed asset.
 function audioFile(url: URL) {
   let request: Promise<ArrayBuffer | null> | undefined;
-  let started = false;
+  let loading: Promise<void> | undefined;
 
   function preload() {
     request ??= fetch(url)
@@ -25,20 +42,16 @@ function audioFile(url: URL) {
     return request;
   }
 
-  async function load(install: (bytes: ArrayBuffer) => Promise<void>) {
-    if (started) return;
-    started = true;
-    try {
-      const bytes = await preload();
-      if (bytes) {
-        await install(bytes);
-        return;
-      }
-    } catch {
-      // A decoding error must not interrupt the game or the other sound path.
-    }
-    started = false;
-    request = undefined;
+  function load(install: (bytes: ArrayBuffer) => Promise<void>) {
+    // A preview can join the decode already started on the ready screen.
+    loading ??= preload().then(bytes => {
+      if (!bytes) throw new Error("Audio unavailable");
+      return install(bytes);
+    }).catch(() => {
+      loading = undefined;
+      request = undefined;
+    });
+    return loading;
   }
 
   return { preload, load };
@@ -86,45 +99,167 @@ function addReflections(output: ReturnType<typeof createOutput>, impulse: AudioB
     .connect(filter(ctx, "highshelf", 2300, -0.8)).connect(room).connect(wet).connect(master);
 }
 
+// Let the cue carry past the next key click without a loud initial spike.
+// The square wave needs a shorter tail than the sine.
+function missTone(output: ReturnType<typeof createOutput>, sound: "pop" | "buzz") {
+  const { ctx, keys, miss } = output;
+  const now = ctx.currentTime;
+  const pop = sound === "pop";
+  const end = now + (pop ? 0.3 : 0.18);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = pop ? "sine" : "square";
+  osc.frequency.setValueAtTime(pop ? 690 : 165, now);
+  osc.frequency.exponentialRampToValueAtTime(pop ? 360 : 115, now + 0.06);
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(pop ? 0.225 : 0.2, now + 0.003);
+  gain.gain.exponentialRampToValueAtTime(pop ? 0.036 : 0.074, now + (pop ? 0.21 : 0.132));
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+  osc.connect(gain).connect(pop ? keys : miss);
+  osc.start(now);
+  osc.stop(end);
+  return osc;
+}
+
+function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key: string, kind: KeySound, start: number) {
+  const { ctx, keys, miss } = output;
+  const letter = key.toLowerCase();
+  const charCode = letter.charCodeAt(0);
+  const group = KEY_GROUPS.findIndex(letters => letters.includes(letter));
+  const index = group < 0 ? charCode % KEY_GROUPS.length : group;
+  const normalRate = 1 + ((charCode % 9) - 4) * 0.008;
+  const rate = kind === "clear" ? 0.89 : kind === "miss" ? 0.735 : normalRate;
+  const level = kind === "clear" ? 1.085 : kind === "miss" ? bank.missGain[index] : 1;
+  const tap = (part: 0 | 1, when: number, volume: number, speed: number) => {
+    const src = ctx.createBufferSource();
+    src.buffer = bank.buffer;
+    src.playbackRate.value = speed;
+    const gain = ctx.createGain();
+    gain.gain.value = volume;
+    src.connect(gain).connect(kind === "miss" ? miss : keys);
+    src.start(when, (index * 2 + part) * SAMPLE_SECONDS, SAMPLE_SECONDS);
+    return src;
+  };
+  return {
+    press: tap(0, start, level, rate),
+    release: (when = ctx.currentTime) =>
+      tap(1, Math.max(when, start + 0.023), level * (kind === "miss" ? 0.72 : 0.88), rate * 0.986),
+  };
+}
+
 class SoundEngine {
   private output: ReturnType<typeof createOutput> | null = null;
-  private bank: AudioBuffer | null = null;
+  private keyboard: KeyboardSound = "mechanical";
+  private missSound: MissSound = "buzz";
+  private readonly banks = new Map<KeyboardSound, KeyBank>();
+  private readonly preview: AudioScheduledSourceNode[] = [];
+  private previewId = 0;
   private startCue: GainNode | null = null;
-  private readonly samples = audioFile(KEY_BANK);
   private reflections = audioFile(REFLECTIONS);
   private retryKeysAt = 0;
   private readonly held = new Map<string, HeldKey>();
   private enabled = true;
+  private storageError = false;
 
   constructor() {
     try {
-      if (typeof window !== "undefined") this.enabled = window.localStorage.getItem(STORAGE_KEY) !== "false";
+      if (typeof window === "undefined") return;
+      this.enabled = window.localStorage.getItem(STORAGE_KEY) !== "false";
+      const saved = window.localStorage.getItem(KEYBOARD_KEY);
+      if (saved && Object.hasOwn(samples, saved)) this.keyboard = saved as KeyboardSound;
+      const miss = window.localStorage.getItem(MISS_KEY);
+      this.missSound = missSounds.find(sound => sound === miss) ?? this.missSound;
     } catch {
       // Browsers can disable storage even when audio is available.
+      this.storageError = true;
     }
+  }
+
+  public hasStorageError() {
+    return this.storageError;
   }
 
   public isEnabled() {
     return this.enabled;
   }
 
-  public setEnabled(value: boolean) {
-    this.enabled = value;
+  public getKeyboard() {
+    return this.keyboard;
+  }
+
+  public getMissSound() {
+    return this.missSound;
+  }
+
+  public selectKeyboard(keyboard: KeyboardSound) {
+    this.cancelPending();
+    this.keyboard = keyboard;
+    this.retryKeysAt = 0;
+    this.save(KEYBOARD_KEY, keyboard);
+    return this.playPreview("hit");
+  }
+
+  public selectMissSound(sound: MissSound) {
+    this.cancelPending();
+    this.missSound = sound;
+    this.save(MISS_KEY, sound);
+    if (sound !== "silent") return this.playPreview(sound);
+  }
+
+  private save(key: string, value: string) {
     try {
-      window.localStorage.setItem(STORAGE_KEY, String(value));
+      window.localStorage.setItem(key, value);
     } catch {
       // Keep the in-memory setting for this page.
+      this.storageError = true;
     }
+  }
+
+  private async playPreview(kind: "hit" | Exclude<MissSound, "silent">) {
+    const audio = this.prepareOutput();
+    if (!audio) return;
+    const { output, resumed, keys } = audio;
+    const id = this.previewId;
+    const deadline = performance.now() + 1000;
+    // A cached bank may be ready before the speaker resumes. Reflections can join later.
+    const tone = kind === "pop" || kind === "buzz";
+    await Promise.all([resumed, tone ? undefined : keys]);
+    if (id !== this.previewId || performance.now() > deadline || output.ctx.state !== "running") return;
+    if (tone) {
+      this.preview.push(missTone(output, kind));
+      return;
+    }
+    const bank = this.banks.get(this.keyboard);
+    if (!bank) return;
+    // Use real press/release pairs and the same levels and pitch as a typed key.
+    const letters = kind === "low" ? "d" : "dw";
+    for (let i = 0; i < letters.length; i++) {
+      const start = output.ctx.currentTime + i * 0.16;
+      const pair = recordedKey(output, bank, letters[i], kind === "low" ? "miss" : "hit", start);
+      this.preview.push(pair.press, pair.release(start + 0.07));
+    }
+  }
+
+  public stopPreview() {
+    this.previewId++;
+    for (const source of this.preview) source.stop();
+    this.preview.length = 0;
+  }
+
+  public setEnabled(value: boolean) {
+    this.enabled = value;
+    this.save(STORAGE_KEY, String(value));
     if (!value) this.cancelPending();
     if (this.output) this.output.master.gain.value = value ? 1 : 0;
     if (value) void this.prepare();
   }
 
   private loadKeys(ctx?: AudioContext) {
-    return this.samples.load(async bytes => {
+    const keyboard = this.keyboard;
+    return samples[keyboard].load(async bytes => {
       // Decode at the native rate on the ready screen without opening a speaker.
       const decoder = ctx ?? new window.OfflineAudioContext(1, 1, 32000);
-      this.bank = await decoder.decodeAudioData(bytes);
+      this.banks.set(keyboard, { buffer: await decoder.decodeAudioData(bytes), missGain: lowMissGain[keyboard] });
     });
   }
 
@@ -132,12 +267,12 @@ class SoundEngine {
     if (!this.enabled || this.output || typeof window === "undefined") return;
     if (!window.AudioContext && !("webkitAudioContext" in window)) return;
     if (window.OfflineAudioContext) void this.loadKeys();
-    else void this.samples.preload();
+    else void samples[this.keyboard].preload();
     // ConvolverNode requires the playback sample rate, which we don't know yet.
     void this.reflections.preload();
   }
 
-  public async prepare() {
+  private prepareOutput() {
     if (!this.enabled || typeof window === "undefined") return;
     try {
       if (this.output?.ctx.state === "closed") {
@@ -155,17 +290,22 @@ class SoundEngine {
       }
       const output = this.output;
       const { ctx } = output;
-      if (ctx.state !== "running") void ctx.resume().catch(() => {});
-      await Promise.all([
-        this.loadKeys(ctx),
-        this.reflections.load(async bytes => addReflections(output, await ctx.decodeAudioData(bytes))),
-      ]);
+      const resumed = ctx.state === "running" ? undefined : ctx.resume().catch(() => {});
+      const keys = this.loadKeys(ctx);
+      const reflections = this.reflections.load(async bytes => addReflections(output, await ctx.decodeAudioData(bytes)));
+      return { output, resumed, keys, reflections };
     } catch {
       // Audio is optional. Starting a game must work without an output device.
     }
   }
 
+  public async prepare() {
+    const audio = this.prepareOutput();
+    if (audio) await Promise.all([audio.resumed, audio.keys, audio.reflections]);
+  }
+
   public playStart() {
+    this.stopPreview();
     if (!this.enabled || !this.output) return;
     const { ctx, master } = this.output;
     this.fadeStart();
@@ -202,6 +342,7 @@ class SoundEngine {
   }
 
   public press(code: string, key: string, kind: KeySound) {
+    this.stopPreview();
     this.fadeStart();
     if (!this.enabled) return;
     // A real keydown is also a user gesture. The context may have been lost
@@ -211,52 +352,37 @@ class SoundEngine {
     const { ctx, keys, miss } = this.output;
     if (ctx.state !== "running") void ctx.resume().catch(() => {});
     this.release(code);
-    const bank = this.bank;
+    if (kind === "miss" && this.missSound !== "low") {
+      if (this.missSound !== "silent") missTone(this.output, this.missSound);
+      return;
+    }
+    const bank = this.banks.get(this.keyboard);
     if (!bank) {
       // Click immediately while the recording is unavailable. Don't queue
       // late taps, or start a new network request for every failed keystroke.
       const now = ctx.currentTime;
+      const decay = kind === "miss" ? 0.24 : 0.032;
       const click = ctx.createOscillator();
       const gain = ctx.createGain();
       click.type = "triangle";
       click.frequency.setValueAtTime(kind === "miss" ? 680 : kind === "clear" ? 1200 : 1560, now);
       click.frequency.exponentialRampToValueAtTime(220, now + 0.018);
-      gain.gain.setValueAtTime(0.3, now);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      gain.gain.setValueAtTime(kind === "miss" ? 0.5 : 0.3, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
       click.connect(gain).connect(kind === "miss" ? miss : keys);
       click.start(now);
-      click.stop(now + 0.034);
+      click.stop(now + decay + 0.002);
       if (now >= this.retryKeysAt) {
         this.retryKeysAt = now + 2;
         void this.loadKeys(ctx);
       }
       return;
     }
-    const letter = key.toLowerCase();
-    const charCode = letter.charCodeAt(0);
-    const group = KEY_GROUPS.findIndex(letters => letters.includes(letter));
-    const index = group < 0 ? charCode % KEY_GROUPS.length : group;
-    const normalRate = 1 + ((charCode % 9) - 4) * 0.008;
-    const rate = kind === "clear" ? 0.89 : kind === "miss" ? 0.735 : normalRate;
-    const level = kind === "clear" ? 1.085 : kind === "miss" ? 0.81 : 1;
-    const start = ctx.currentTime;
-    const tap = (part: 0 | 1, when: number, volume: number, speed: number) => {
-      const src = ctx.createBufferSource();
-      src.buffer = bank;
-      src.playbackRate.value = speed;
-      const gain = ctx.createGain();
-      gain.gain.value = volume;
-      src.connect(gain).connect(kind === "miss" ? miss : keys);
-      src.start(when, (index * 2 + part) * SAMPLE_SECONDS, SAMPLE_SECONDS);
-    };
-    tap(0, start, level, rate);
+    const { release } = recordedKey(this.output, bank, key, kind, ctx.currentTime);
     // Recover from lost keyup events, without doubling the click on a late release.
     this.held.set(code, {
       timer: window.setTimeout(() => this.release(code), 225),
-      release: () => {
-        const when = Math.max(ctx.currentTime, start + 0.023);
-        tap(1, when, level * (kind === "miss" ? 0.46 : 0.88), rate * 0.986);
-      },
+      release,
     });
   }
 
@@ -269,6 +395,7 @@ class SoundEngine {
   }
 
   public cancelPending() {
+    this.stopPreview();
     this.fadeStart();
     for (const held of this.held.values()) window.clearTimeout(held.timer);
     this.held.clear();
