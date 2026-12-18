@@ -1,5 +1,5 @@
 import stages from "virtual:training-course";
-import { JapaneseTypingEngine } from "../../shared/typing-engine";
+import { createWordEngine } from "../../shared/word-typing";
 import type { Prompt } from "../../shared/training-course";
 import { shiftLegend } from "../../shared/training-keyboard";
 import { makeExamDraw, makePlan, type Lesson } from "./plan";
@@ -11,6 +11,7 @@ const draw = makeExamDraw();
 export interface Run {
   groups: string[];
   terms?: Prompt[];
+  activeReading?: string;
   target: string;
   correct: number;
   misses: number;
@@ -45,21 +46,24 @@ export function strike(run: Run, key: string, now: number): Run {
   if (!expected) return run;
   let hit = key === expected;
   let groups = run.groups;
+  let activeReading = run.activeReading;
   if (run.terms) {
     // Rebuild just the current short word. Accept alternate spellings without
     // mutating the previous React state or changing the next prompt.
     const { index, word, at } = position(run);
-    const engine = new JapaneseTypingEngine(run.terms[index].reading);
+    const term = run.terms[index];
+    const engine = createWordEngine({ display: term.target, reading: term.reading });
     for (const ch of word.slice(0, at)) engine.inputKey(ch);
     hit = engine.inputKey(key).accepted;
     if (hit) {
-      const { typedRomaji, remainingRomaji } = engine.getDisplayState();
+      const { typedRomaji, remainingRomaji, reading, isCompleted } = engine.getDisplayState();
+      activeReading = isCompleted ? undefined : reading;
       groups = [...groups];
       groups[index] = typedRomaji + remainingRomaji;
     }
   }
   return {
-    ...run, groups, target: groups === run.groups ? run.target : groups.join(""),
+    ...run, activeReading, groups, target: groups === run.groups ? run.target : groups.join(""),
     start: run.start ?? now, end: now,
     firstCorrect: run.start === null ? hit : run.firstCorrect,
     correct: run.correct + Number(hit),
