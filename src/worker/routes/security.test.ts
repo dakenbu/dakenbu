@@ -258,6 +258,23 @@ describe("Score anti-cheat validation", () => {
     return { anonymousToken, sessionId };
   }
 
+  it("uses server-side reading variants for room scores and rejects gaps between readings", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    db.sqlite.prepare("UPDATE words SET display = ?, reading = ? WHERE id = 'w-1'").run("明日", "あした");
+    const session = await startPlaySession(slug, packId);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    const submit = (correctKeys: number) => apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST", body: JSON.stringify({
+        ...session, durationMs: 60_000, correctKeys, missKeys: 0, completedWords: 1,
+        wordLogs: [{ wordId: "w-1", completedAtMs: 3000, correctKeys, missKeys: 0, completed: true }],
+      }),
+    });
+    expect((await submit(2)).status).toBe(400);
+    expect((await submit(4)).status).toBe(400);
+    expect((await submit("myounichi".length)).status).toBe(400);
+    expect((await submit(3)).status).toBe(200);
+  });
+
   it("rejects early submissions even with small keystroke counts", async () => {
     const { slug, packId } = await seedRoomAndPack();
     const { anonymousToken, sessionId } = await startPlaySession(slug, packId);

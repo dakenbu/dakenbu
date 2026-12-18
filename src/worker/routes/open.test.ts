@@ -142,6 +142,29 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     }
   });
 
+  it.each([
+    ["磁場を反転する", "じじょうをはんてんする"],
+    ["電場はどちら向き", "でんじょうはどちらむき"],
+    ["昨日の図が出ない", "さくじつのずがでない"],
+  ])("keeps ranked key counts within the original reading of %s", async (display, unwanted) => {
+    const word = CHALLENGE_WORDS.physics.find(item => item.display === display)!;
+    const { sessionId } = await (await apiFetch("/api/open/physics/sessions", {
+      method: "POST", body: "{}",
+    })).json() as { sessionId: string };
+    currentNow += 60_000;
+    const submit = (correctKeys: number) => apiFetch("/api/open/physics/scores", {
+      method: "POST", body: JSON.stringify({
+        sessionId, nickname: "テスト", durationMs: 60_000, correctKeys, missKeys: 0, completedWords: 1,
+        wordLogs: [{ wordId: word.id, completedAtMs: 3000, correctKeys, missKeys: 0, completed: true }],
+      }),
+    });
+    const original = estimateKeystrokeBounds(word.reading);
+    const alternate = estimateKeystrokeBounds(unwanted);
+    expect(alternate.max).toBeGreaterThan(original.max);
+    expect((await submit(alternate.max)).status).toBe(400);
+    expect((await submit(original.max)).status).toBe(200);
+  });
+
   it("returns 404 for unknown topics", async () => {
     const r1 = await apiFetch("/api/open/unknown/ranking");
     expect(r1.status).toBe(404);
