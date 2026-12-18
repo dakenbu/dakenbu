@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import type { TypingBoardProps } from "../components/TypingGame";
 import { TypingExercise } from "../components/TypingExercise";
+import { passageScroller } from "./passage-scroll";
 
 // The manuscript only changes when a segment ends, not on every keystroke.
 const PassageText = memo(function PassageText({
@@ -9,13 +10,24 @@ const PassageText = memo(function PassageText({
   const text = useRef<HTMLParagraphElement>(null);
   const active = useRef<HTMLSpanElement>(null);
 
+  const scroll = useRef<ReturnType<typeof passageScroller> | null>(null);
+
   useLayoutEffect(() => {
-    if (text.current && active.current) text.current.scrollTop = active.current.offsetTop;
+    if (!text.current) return;
+    const scroller = passageScroller(text.current);
+    scroll.current = scroller;
+    return () => scroller.stop();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (active.current) scroll.current?.follow(active.current.offsetTop, playing && completed > 0);
   }, [completed, playing]);
 
   return (
     <p
       ref={text}
+      onWheel={() => scroll.current?.stop()}
+      onPointerDown={() => scroll.current?.stop()}
       className="relative mt-2 max-h-[3lh] sm:max-h-[4lh] overflow-y-auto leading-loose sm:text-lg"
     >
       {words.map((item, index) => (
