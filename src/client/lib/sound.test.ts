@@ -1,16 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-async function setup(enabled = true) {
+async function setup(enabled = true, keyboard?: string, storageBlocked = false, miss?: string) {
   vi.resetModules();
   vi.useFakeTimers();
-  const taps: { rate: number; when: number; offset: number; duration: number }[] = [];
+  const taps: { rate: number; level: number; when: number; offset: number; duration: number; path?: string }[] = [];
+  const stopPreview = vi.fn();
   const tone = vi.fn();
   const stopTone = vi.fn();
   const pitch = vi.fn();
   const fade = vi.fn();
   const attack = vi.fn();
+  const decay = vi.fn();
   const stored = new Map([["dakenbu_sound_enabled", String(enabled)]]);
-  const fetchFile = vi.fn(async (_url: URL) => new Response(new Uint8Array(8)));
+  if (keyboard) stored.set("dakenbu_sound_keyboard", keyboard);
+  if (miss) stored.set("dakenbu_sound_miss", miss);
+  const fetchFile = vi.fn(async (url: URL) => new Response(url.pathname));
   const param = () => ({
     value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
     linearRampToValueAtTime: attack, setTargetAtTime: fade,
@@ -25,22 +29,27 @@ async function setup(enabled = true) {
     state = "running";
     resume = vi.fn(async () => { this.state = "running"; });
     destination = node();
-    createGain = () => ({ ...node(), gain: param() });
+    createGain = () => ({ ...node(), gain: { ...param(), exponentialRampToValueAtTime: decay } });
     createBiquadFilter = () => ({ ...node(), frequency: param(), Q: param(), gain: param() });
     createDynamicsCompressor = () => ({
       ...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(),
     });
     createConvolver = node;
-    decodeAudioData = async () => ({});
+    decodeAudioData = async (bytes: ArrayBuffer) => ({ path: new TextDecoder().decode(bytes) });
     createOscillator() {
       return { ...node(), frequency: { ...param(), setValueAtTime: pitch }, start: tone, stop: stopTone };
     }
     createBufferSource() {
       const playbackRate = param();
+      let level = 1;
       return {
-        ...node(), playbackRate,
-        start: (when: number, offset: number, duration: number) => {
-          taps.push({ rate: playbackRate.value, when, offset, duration });
+        playbackRate, stop: stopPreview, buffer: null as { path?: string } | null,
+        connect(target: { gain?: { value: number } }) {
+          level = target.gain?.value ?? 1;
+          return target;
+        },
+        start(when: number, offset: number, duration: number) {
+          taps.push({ rate: playbackRate.value, level, when, offset, duration, path: this.buffer?.path });
         },
       };
     }
@@ -48,12 +57,15 @@ async function setup(enabled = true) {
 
   vi.stubGlobal("window", {
     AudioContext: TestContext,
-    localStorage: { getItem: stored.get.bind(stored), setItem: stored.set.bind(stored) },
+    get localStorage() {
+      if (storageBlocked) throw new Error("Storage disabled");
+      return { getItem: stored.get.bind(stored), setItem: stored.set.bind(stored) };
+    },
     setTimeout, clearTimeout,
   });
   vi.stubGlobal("fetch", fetchFile);
   const { soundEngine: sound } = await import("./sound");
-  return { sound, stored, taps, tone, stopTone, pitch, fade, attack, fetchFile, contexts };
+  return { sound, stored, taps, stopPreview, tone, stopTone, pitch, fade, attack, decay, fetchFile, contexts };
 }
 
 afterEach(() => {
@@ -61,7 +73,261 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("close mechanical key sounds", () => {
+describe("打鍵音の種類と試聴", () => {
+  it.each(["mechanical", "pantograph", "capacitive"])("保存した %s の音だけを準備し、押下と解放の両方に使う", async keyboard => {
+    const { sound, fetchFile, taps } = await setup(true, keyboard);
+    expect(sound.getKeyboard()).toBe(keyboard);
+    sound.preload();
+    await sound.prepare();
+    expect(fetchFile).toHaveBeenCalledTimes(2);
+    expect(taps).toHaveLength(0);
+    sound.press("KeyA", "a", "hit");
+    sound.release("KeyA");
+    expect(taps).toHaveLength(2);
+    for (const tap of taps) expect(tap.path).toContain(keyboard + "-keys.wav");
+  });
+
+  it("ミュート中は種類だけを保存し、オンに戻すまで読み込みも試聴もしない", async () => {
+    const { sound, stored, fetchFile, taps } = await setup(false, "__proto__");
+    expect(sound.getKeyboard()).toBe("mechanical");
+    await sound.selectKeyboard("capacitive");
+    expect(stored.get("dakenbu_sound_keyboard")).toBe("capacitive");
+    expect(stored.get("dakenbu_sound_enabled")).toBe("false");
+    expect(fetchFile).not.toHaveBeenCalled();
+    sound.setEnabled(true);
+    await sound.prepare();
+    expect(taps).toHaveLength(0);
+    sound.press("KeyF", "f", "clear");
+    expect(taps[0].path).toContain("capacitive-keys");
+  });
+
+  it("保存できなくても音を選べて、試聴は最初の打鍵で止める", async () => {
+    const { sound, taps, stopPreview } = await setup(true, undefined, true);
+    expect(sound.getKeyboard()).toBe("mechanical");
+    expect(sound.getMissSound()).toBe("buzz");
+    expect(sound.hasStorageError()).toBe(true);
+    await sound.selectKeyboard("pantograph");
+    expect(sound.getKeyboard()).toBe("pantograph");
+    expect(taps).toHaveLength(4);
+    expect(taps.map(tap => tap.offset)).toEqual([0, 0.08, 0.16, 0.24]);
+    expect(taps[0].path).toContain("pantograph-keys");
+    sound.press("KeyD", "d", "hit");
+    expect(stopPreview).toHaveBeenCalledTimes(4);
+    expect(taps[4].duration).toBe(0.08);
+    expect(taps[4].path).toBe(taps[0].path);
+    await sound.selectKeyboard("mechanical");
+    sound.release("KeyD");
+    vi.advanceTimersByTime(300);
+    expect(taps).toHaveLength(9);
+    expect(taps[5].path).toContain("mechanical-keys");
+  });
+
+  it("遅れて届いた音で現在の試聴や打鍵を上書きせず、再選択にはキャッシュを使う", async () => {
+    const { sound, taps, fetchFile } = await setup();
+    let finish!: (response: Response) => void;
+    fetchFile.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    const first = sound.selectKeyboard("pantograph");
+    await sound.selectKeyboard("capacitive");
+    finish(new Response("pantograph-keys.wav"));
+    await first;
+    sound.press("KeyF", "f", "hit");
+    expect(taps).toHaveLength(5);
+    expect(taps.every(tap => tap.path?.includes("capacitive-keys"))).toBe(true);
+    await sound.selectKeyboard("pantograph");
+    expect(taps[5].path).toContain("pantograph-keys");
+    expect(fetchFile).toHaveBeenCalledTimes(3);
+  });
+
+  it("試聴の準備中にオフにしてオンに戻しても、試聴は再開しない", async () => {
+    const { sound, taps } = await setup();
+    const loading = sound.selectKeyboard("pantograph");
+    sound.setEnabled(false);
+    sound.setEnabled(true);
+    await loading;
+    expect(taps).toHaveLength(0);
+    sound.press("KeyF", "f", "hit");
+    expect(taps[0].path).toContain("pantograph-keys");
+  });
+
+  it("読み込み済みの音でも、試聴は音声出力の再開を待つ", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    const ctx = contexts[0];
+    ctx.state = "suspended";
+    let resume!: () => void;
+    ctx.resume.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resume = () => {
+        ctx.state = "running";
+        resolve();
+      };
+    }));
+    const preview = sound.selectKeyboard("mechanical");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(taps).toHaveLength(0);
+    resume();
+    await preview;
+    expect(taps).toHaveLength(4);
+  });
+
+  it("1秒以上待たされた試聴は鳴らさず、次の打鍵には選んだ音を使う", async () => {
+    const { sound, taps, fetchFile } = await setup();
+    let finish!: (response: Response) => void;
+    fetchFile.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    const preview = sound.selectKeyboard("capacitive");
+    vi.advanceTimersByTime(1100);
+    finish(new Response("capacitive-keys.wav"));
+    await preview;
+    expect(taps).toHaveLength(0);
+    sound.press("KeyA", "a", "hit");
+    expect(taps[0].path).toContain("capacitive-keys");
+  });
+});
+
+describe("ミスしたときの音", () => {
+  it.each([undefined, "invalid"])("保存値が %s なら初回の誤打から「ブッ」が鳴り、設定は書き込まない", async saved => {
+    const { sound, pitch, taps, stored } = await setup(true, undefined, false, saved);
+    expect(sound.getMissSound()).toBe("buzz");
+    sound.press("KeyF", "f", "miss");
+    sound.release("KeyF");
+    await sound.prepare();
+    sound.press("KeyJ", "j", "miss");
+    sound.release("KeyJ");
+    expect(pitch.mock.calls).toEqual([[165, 1], [165, 1]]);
+    expect(taps).toHaveLength(0);
+    expect(stored.get("dakenbu_sound_miss")).toBe(saved);
+  });
+
+  it.each(["pop", "buzz"] as const)("保存した %s を再選択せずに使える", async saved => {
+    const { sound, pitch } = await setup(true, "mechanical", false, saved);
+    expect(sound.getMissSound()).toBe(saved);
+    sound.press("KeyF", "f", "miss");
+    expect(pitch).toHaveBeenCalledWith(saved === "pop" ? 690 : 165, 1);
+  });
+
+  it.each([
+    ["mechanical", 1.25], ["pantograph", 2.1], ["capacitive", 1.2],
+  ] as const)("%s では低い打鍵音だけを増幅し、試聴と誤打に同じ音量を使う", async (keyboard, level) => {
+    const { sound, taps } = await setup(true, keyboard);
+    await sound.selectMissSound("low");
+    for (const kind of ["miss", "hit", "clear"] as const) {
+      sound.press("KeyD", "d", kind);
+      sound.release("KeyD");
+    }
+    expect(taps.map(tap => tap.level)).toEqual([
+      level, level * 0.72, level, level * 0.72, 1, 0.88, 1.085, 1.085 * 0.88,
+    ]);
+  });
+
+  it("パンタグラフで低音が弱い録音を補正し、正打の音量は変えない", async () => {
+    const { sound, taps } = await setup(true, "pantograph", false, "low");
+    await sound.prepare();
+    for (const key of ["f", "S", "d"]) {
+      for (const kind of ["miss", "hit"] as const) {
+        sound.press(key, key, kind);
+        sound.release(key);
+      }
+    }
+    expect(taps.filter((_, i) => i % 2 === 0).map(tap => tap.level)).toEqual([3.2, 1, 3.2, 1, 2.1, 1]);
+  });
+
+  it("保存した低い打鍵音を試聴・再生する", async () => {
+    const { sound, taps, tone, contexts } = await setup(true, "capacitive", false, "low");
+    expect(sound.getMissSound()).toBe("low");
+    await sound.selectMissSound("low");
+    sound.press("KeyD", "d", "miss");
+    contexts[0].currentTime += 0.07;
+    sound.release("KeyD");
+    expect(tone).not.toHaveBeenCalled();
+    expect(taps).toHaveLength(4);
+    expect(taps.slice(0, 2)).toEqual(taps.slice(2));
+    expect(taps[0].rate).toBeLessThan(1);
+    expect(taps.every(tap => tap.path?.includes("capacitive-keys"))).toBe(true);
+  });
+
+  it.each([["pop", 690, 0.225], ["buzz", 165, 0.2]] as const)("%s は試聴と誤打で同じ音を1回鳴らし、キーを離しても鳴らない", async (miss, hz, level) => {
+    const { sound, taps, pitch, stored, attack, decay, stopTone } = await setup(true, "pantograph");
+    await sound.selectMissSound(miss);
+    expect(sound.getMissSound()).toBe(miss);
+    expect(stored.get("dakenbu_sound_miss")).toBe(miss);
+    expect(stored.get("dakenbu_sound_keyboard")).toBe("pantograph");
+    sound.press("KeyK", "k", "miss");
+    sound.release("KeyK");
+    vi.advanceTimersByTime(300);
+    expect(pitch.mock.calls).toEqual([[hz, 1], [hz, 1]]);
+    expect(attack.mock.calls).toEqual([[level, 1.003], [level, 1.003]]);
+    // Both cues should still be audible 100 ms after a miss.
+    expect(decay.mock.calls).toHaveLength(4);
+    expect(decay.mock.calls.slice(0, 2)).toEqual(decay.mock.calls.slice(2));
+    const [[tailLevel, tailTime], [endLevel, endTime]] = decay.mock.calls;
+    expect(tailLevel).toBeGreaterThan(level * 0.1);
+    expect(tailTime).toBeGreaterThan(1.1);
+    expect(endLevel).toBeLessThan(0.001);
+    expect(endTime).toBeGreaterThan(tailTime);
+    // The real keydown also cancels the preview with an immediate stop().
+    expect(stopTone.mock.calls).toEqual([[endTime], [], [endTime]]);
+    expect(taps).toHaveLength(0);
+    await sound.prepare();
+    sound.press("KeyF", "f", "hit");
+    sound.release("KeyF");
+    expect(taps).toHaveLength(2);
+    expect(taps[0].path).toContain("pantograph-keys");
+  });
+
+  it("録音を読み込む前の代替音でも誤打だけに余韻をつける", async () => {
+    const { sound, decay, stopTone } = await setup(true, undefined, false, "low");
+    for (const kind of ["hit", "miss", "clear"] as const) sound.press("KeyD", "d", kind);
+    const [hit, miss, clear] = decay.mock.calls;
+    expect(hit).toEqual([0.0001, 1.032]);
+    expect(clear).toEqual(hit);
+    expect(miss[1]).toBeGreaterThan(1.1);
+    expect(stopTone.mock.calls[1][0]).toBeGreaterThanOrEqual(miss[1]);
+  });
+
+  it("ミス音なしでは読み込み前後とも誤打だけが無音になる", async () => {
+    const { sound, taps, tone, stored } = await setup(true, "mechanical", false, "silent");
+    expect(sound.getMissSound()).toBe("silent");
+    sound.press("KeyK", "k", "miss");
+    sound.release("KeyK");
+    await sound.prepare();
+    await sound.selectMissSound("silent");
+    expect(stored.get("dakenbu_sound_miss")).toBe("silent");
+    sound.press("KeyK", "k", "miss");
+    vi.advanceTimersByTime(300);
+    expect(taps).toHaveLength(0);
+    expect(tone).not.toHaveBeenCalled();
+    sound.press("KeyF", "f", "clear");
+    sound.release("KeyF");
+    expect(taps).toHaveLength(2);
+  });
+
+  it("打鍵音オフの間はミス音を保存しても再生しない", async () => {
+    const { sound, fetchFile, pitch, taps, stored } = await setup(false);
+    await sound.selectMissSound("buzz");
+    sound.press("KeyK", "k", "miss");
+    expect(fetchFile).not.toHaveBeenCalled();
+    expect(taps).toHaveLength(0);
+    expect(pitch).not.toHaveBeenCalled();
+    expect(stored.get("dakenbu_sound_miss")).toBe("buzz");
+    sound.setEnabled(true);
+    sound.press("KeyK", "k", "miss");
+    expect(pitch).toHaveBeenCalledWith(165, 1);
+  });
+
+  it("録音の読み込みを待たずにミス音を試せて、設定を閉じた後は試聴が始まらない", async () => {
+    const { sound, taps, fetchFile, tone } = await setup();
+    let finish!: (response: Response) => void;
+    fetchFile.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }));
+    await sound.selectMissSound("pop");
+    expect(tone).toHaveBeenCalledOnce();
+    const low = sound.selectMissSound("low");
+    sound.stopPreview();
+    finish(new Response("mechanical-keys.wav"));
+    await low;
+    expect(taps).toHaveLength(0);
+  });
+});
+
+describe("keyboard playback", () => {
   it("prepares the first press before start, without opening the audio device", async () => {
     const { sound, taps } = await setup();
     const decode = vi.fn(async () => ({}));
@@ -129,7 +395,7 @@ describe("close mechanical key sounds", () => {
   });
 
   it("keeps the same key recording, changes tone for clears and misses, and plays four finish notes", async () => {
-    const { sound, taps, tone } = await setup();
+    const { sound, taps, tone } = await setup(true, undefined, false, "low");
     await sound.prepare();
     for (const kind of ["hit", "hit", "clear", "miss"] as const) {
       sound.press("KeyD", "D", kind);
@@ -264,7 +530,7 @@ describe("close mechanical key sounds", () => {
   });
 
   it("keeps clicks and the start cue audible while limiting failed retries", async () => {
-    const { sound, fetchFile, taps, tone, contexts } = await setup();
+    const { sound, fetchFile, taps, tone, contexts } = await setup(true, undefined, false, "low");
     fetchFile.mockResolvedValue(new Response(null, { status: 404 }));
     await sound.prepare();
     sound.press("KeyD", "d", "hit");
