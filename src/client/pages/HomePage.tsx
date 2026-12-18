@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
@@ -11,6 +11,7 @@ import { CHALLENGES, CHALLENGE_IDS, challengeNumber } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
+import { hasPractice } from "../practice/routes";
 import { TrainingPreview } from "../training/TrainingPreview";
 
 interface HomePageProps {
@@ -50,35 +51,46 @@ function PracticeHeading({ id, title, conditions }: { id: string; title: string;
   );
 }
 
-function TrainingEntry() {
+function PracticeEntry({ id, title, intro, preview, action, to }: {
+  id: string;
+  title: string;
+  intro: ReactNode;
+  preview: ReactNode;
+  action: string;
+  to: string;
+}) {
   return (
-    <section className="mt-10 pt-2" aria-labelledby="training">
-      <div aria-hidden="true" className="wavy-divider mb-10" />
-      <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 時間制限なし · 番付なし" />
-      <Link
-        id="training-guide"
-        to="/training"
-        aria-labelledby="training-action"
-        aria-describedby="training-intro training-conditions"
-        className={`${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`}
-      >
-        <div>
-          <h3 className={PRACTICE_TITLE}>はじめてのタイピング</h3>
-          <p id="training-intro" className="mt-2 text-sm leading-6 text-ink-muted">
-            ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
-            Let's 打鍵！
-            <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
-          </p>
-        </div>
-        <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">
-          <TrainingPreview />
-        </div>
-        <span id="training-action" className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
-          基礎練習を始める
-          <ArrowRight aria-hidden="true" size={18} className="transition-transform motion-safe:group-hover:translate-x-1" />
-        </span>
-      </Link>
-    </section>
+    <Link
+      id={`${id}-guide`}
+      to={to}
+      aria-labelledby={`${id}-action`}
+      aria-describedby={`${id}-intro training-conditions`}
+      className={`${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`}
+    >
+      <div>
+        <h3 className={PRACTICE_TITLE}>{title}</h3>
+        <p id={`${id}-intro`} className="mt-2 text-sm leading-6 text-ink-muted">{intro}</p>
+      </div>
+      <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">{preview}</div>
+      <span id={`${id}-action`} className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
+        {action}
+        <ArrowRight aria-hidden="true" size={18} className="transition-transform motion-safe:group-hover:translate-x-1" />
+      </span>
+    </Link>
+  );
+}
+
+function PassagePreview() {
+  return (
+    <div aria-hidden="true" className="mx-auto max-w-64 border-l-2 border-pine/35 pl-4 text-left text-base leading-8">
+      <div className="border-b border-rule text-ink-muted">研究室の窓を開けると、</div>
+      <div className="border-b border-rule">
+        <span className="bg-pine-tint font-bold text-pine underline underline-offset-4">涼しい風が</span>入ってきた。
+      </div>
+      <div className="pt-2 font-mono text-lg tracking-wide text-ink-muted">
+        <span className="text-pine">suzushi</span><span className="bg-pine text-white">i</span>kazega
+      </div>
+    </div>
   );
 }
 
@@ -198,7 +210,32 @@ export function HomePage({ user }: HomePageProps) {
 
       {!isPlaying && (
         <>
-          <TrainingEntry />
+          <section className="mt-10 pt-2" aria-labelledby="training">
+            <div aria-hidden="true" className="wavy-divider mb-10" />
+            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 時間制限なし · 番付なし" />
+            <PracticeEntry
+              id="training"
+              title="はじめてのタイピング"
+              intro={<>
+                ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
+                Let's 打鍵！
+                <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
+              </>}
+              preview={<TrainingPreview />}
+              action="基礎練習を始める"
+              to="/training"
+            />
+            {hasPractice && (
+              <PracticeEntry
+                id="practice"
+                title="自主練"
+                intro={<>好きなお題を、自分のペースで。<br />練習後にスコアと正確率を確認。</>}
+                preview={<PassagePreview />}
+                action="自主練メニューを見る"
+                to="/practice"
+              />
+            )}
+          </section>
           <section className="mt-12 pt-2" aria-labelledby="special-typing">
             <div aria-hidden="true" className="wavy-divider mb-10" />
             <PracticeHeading id="special-typing" title="物理の特別問題" conditions="ログイン不要 · 公開番付あり · スマホ対応" />
