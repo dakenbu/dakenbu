@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
+import { hasPractice } from "../practice/routes";
 import { HomePage } from "./HomePage";
 
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
@@ -12,8 +13,26 @@ describe("home practice navigation", () => {
     const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
     const headings = Array.from(html.matchAll(/<h2\b[^>]*>([^<]+)<\/h2>/g), match => match[1]);
     expect(headings).toEqual([`${GAME_DURATION_SEC}秒の腕試し`, "打鍵部へ入部", "物理の特別問題", "ルームの使い方"]);
+    expect(html).not.toContain('id="practice-conditions"');
     expect(html).toContain('href="#training-guide"');
     expect(html).toContain('href="#room-guide"');
+  });
+
+  it("自主練の入口では個別の練習名を使わず、メニューに案内する", () => {
+    const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
+    const card = html.match(/<a\b[^>]*id="practice-guide"[^>]*>.*?<\/a>/s)?.[0] ?? "";
+    if (!hasPractice) {
+      expect(html).not.toContain('href="/practice"');
+      expect(card).toBe("");
+      return;
+    }
+    expect(card).toContain('href="/practice"');
+    expect(card).toMatch(/<h3\b[^>]*>自主練<\/h3>/);
+    const intro = card.match(/<p\b[^>]*id="practice-intro"[^>]*>(.*?)<\/p>/s)?.[1] ?? "";
+    expect(intro).toContain("好きなお題");
+    expect(intro).toContain("スコアと正確率");
+    expect(intro).not.toMatch(/長文|速さ|速度/);
+    expect(card).toContain("自主練メニューを見る");
   });
 
   it.each([null, member])("links directly to personal training even before the demo loads (case %#)", user => {
