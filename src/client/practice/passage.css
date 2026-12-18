@@ -1,0 +1,14 @@
+.passage-page:has(.exercise[data-playing=true]) {
+  padding-top: 16px;
+}
+.passage-page:has(.exercise[data-playing=true]) > :is(nav, p) { display: none }
+.passage-page:has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
+
+/* Keep the reading and guide at the same height when a longer phrase uses smaller type. */
+.passage-page .prompt-japanese {
+  display: grid;
+  align-items: center;
+  min-height: calc(1.38 * var(--prompt-size));
+}
+.passage-page .exercise-bottom { min-height: 42px }
+.passage-page .next-prompt { overflow-wrap: anywhere }

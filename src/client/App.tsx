@@ -17,7 +17,9 @@ import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+import { practiceRoute } from "./practice/routes";
 
+const PracticePage = lazy(() => import("./practice/PracticePage"));
 const TrainingPage = lazy(() => import("./training/TrainingPage"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 
@@ -47,6 +49,7 @@ export function App() {
 }
 
 function Site({ path }: { path: string }) {
+  const practice = practiceRoute(path);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
@@ -65,6 +68,8 @@ function Site({ path }: { path: string }) {
   useEffect(() => {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
+    } else if (practice) {
+      document.title = practice.title + " | 打鍵部";
     } else if (isTrainingPath(path) || /^\/r\/[^/]+\/training$/.test(path)) {
       document.title = trainingTitle;
     } else if (path === "/login") {
@@ -106,6 +111,12 @@ function Site({ path }: { path: string }) {
   const renderPage = () => {
     if (path === "/" || path === "" || path === "/demo") {
       return <HomePage user={user} />;
+    }
+
+    if (practice) {
+      return <Suspense fallback={<p className="p-10 text-ink-muted">自主練を読み込み中…</p>}>
+        <PracticePage route={practice} />
+      </Suspense>;
     }
 
     if (isTrainingPath(path)) {
