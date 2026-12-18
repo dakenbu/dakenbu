@@ -53,6 +53,8 @@ export const DEFAULT_NOTIFY_CONFIG: NotifyConfig = {
 
 export interface WordItem {
   id: string;
+  /** Extra whole-prompt readings. Omit to use the shared dictionary, [] to opt out. */
+  alternatives?: string[];
   display: string;
   reading: string;
   hint?: string | null;
