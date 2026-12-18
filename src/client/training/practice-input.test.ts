@@ -27,7 +27,7 @@ describe("基礎練習のお題と入力欄", () => {
   it.each([true, false])("ガイドの有無にかかわらず、お題の位置で入力できる（ガイド %s）", guide => {
     const html = practice("intro", guide, "f");
     const fields = html.match(/<input [^>]*type="text"[^>]*>/g) ?? [];
-    expect(html).toContain('aria-pressed="false">応援 OFF');
+    expect(html).toContain('aria-checked="false">応援');
     expect(fields).toHaveLength(1);
     const [field = ""] = fields;
     expect(field).toContain('aria-label="練習用入力欄"');
@@ -43,11 +43,23 @@ describe("基礎練習のお題と入力欄", () => {
     expect(practice("intro", true, "", false, "a")).not.toContain("応援の声");
     const silent = practice("intro", true, "", true);
     expect(silent).toContain('aria-pressed="true">文字のみ');
-    expect(silent).not.toContain("試聴");
+    expect(silent).not.toContain('class="voice-preview"');
     const voiced = practice("intro", false, "", true, "b");
     expect(voiced).toContain('aria-pressed="false">あおい');
     expect(voiced).toContain('aria-pressed="true">みどり');
-    expect(voiced).toContain("試聴");
+    expect(voiced).toContain("みどりを試聴");
+  });
+
+  it("応援とガイドを使わないときも打鍵音の種類を選べる", () => {
+    const html = practice("intro", false);
+    expect(html).toContain("打鍵音 ON");
+    expect(html).toContain('aria-label="練習設定"');
+    const settings = html.slice(html.indexOf("<dialog"), html.indexOf("</dialog>"));
+    expect(settings).toContain('aria-label="打鍵音の種類"');
+    expect(settings).toContain('aria-checked="false">キーと指のガイド');
+    expect(settings).toContain('aria-label="キーボード配列"');
+    expect(settings).toContain("ミスしたときの音");
+    expect(settings).toContain('aria-pressed="true">ブッ</button>');
   });
 
   it("空白の表示と読み方、課題別の案内を残す", () => {

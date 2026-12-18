@@ -133,15 +133,17 @@ describe("room and private training", () => {
   it("shows the layout before the first Space and offers an unchecked, member-only notification choice", () => {
     setup();
     const solo = renderToStaticMarkup(createElement(TrainingPage, {}));
-    expect(solo).toContain('type="range"');
-    expect(solo).toContain('aria-label="キーボード配列"');
-    expect(solo).toContain('aria-valuetext="日本語 JIS"');
+    expect(solo).toContain('aria-label="練習設定"');
+    const outsideDialog = solo.replace(/<dialog\b[\s\S]*?<\/dialog>/g, "");
+    expect(outsideDialog).toContain('type="range"');
+    expect(outsideDialog).toContain('aria-label="キーボード配列"');
+    expect(outsideDialog).toContain('aria-valuetext="日本語 JIS"');
     expect(solo).toContain("Shift + 2");
     expect(solo).not.toContain("drill-room-info");
     expect(solo).toContain('aria-describedby="drill-personal-info"');
     expect(solo).toContain("チームには通知されません");
     expect(solo.indexOf("チームには通知されません")).toBeLessThan(solo.indexOf("仮入部を始める"));
-    expect(solo.indexOf("英語 US")).toBeLessThan(solo.indexOf("仮入部を始める"));
+    expect(outsideDialog.indexOf("英語 US")).toBeLessThan(outsideDialog.indexOf("仮入部を始める"));
     expect(solo).not.toContain("初合格を");
     const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", member, returnTo: "/r/lab?packId=A" };
     saveLayout("us");
@@ -154,7 +156,14 @@ describe("room and private training", () => {
     expect(linked).toContain('id="drill-room-info"');
     expect(linked).not.toContain("drill-personal-info");
     expect(linked).toContain("初合格の通知はオフです");
-    expect(linked.split("初合格を")[0]).not.toContain("checked=");
+    // The settings dialog has independent switches with aria-checked and data-checked.
+    const notification = /<input\b[^>]*type="checkbox"[^>]*>\s*各級の初合格を/;
+    const optIn = linked.match(notification)?.[0];
+    expect(optIn).toBeDefined();
+    expect(optIn).not.toMatch(/\schecked\b/);
+    saveProgress({ ...fresh(), notifyTarget: "target-a" }, member.id);
+    const optedIn = renderToStaticMarkup(createElement(TrainingPage, { room }));
+    expect(optedIn.match(notification)?.[0]).toMatch(/\schecked\b/);
     expect(linked).toContain('href="/r/lab?packId=A"');
     expect(linked).not.toMatch(/member-secret|target-a|x.com\/intent/);
   });

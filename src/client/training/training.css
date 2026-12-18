@@ -25,11 +25,10 @@
 .drill-controls {
   @apply flex flex-wrap items-center gap-2 text-xs;
 }
-.drill-controls button {
+.drill-controls > button, .drill .practice-tools button {
   @apply border border-rule-strong rounded-sm px-3 py-2 font-medium hover:bg-paper-sub;
 }
-.drill-controls .drill-voices button { @apply max-sm:px-2; }
-.drill-controls [aria-pressed=true] {
+.drill .practice-tools [aria-pressed=true] {
   @apply border-pine bg-pine-tint text-pine;
 }
 .drill-layout {
