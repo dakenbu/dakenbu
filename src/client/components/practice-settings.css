@@ -1,0 +1,112 @@
+.practice-tools, .practice-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.practice-tools { gap: 16px; color: var(--color-ink-muted); font-size: 13px; font-weight: 600 }
+.practice-tools button { justify-content: center; min-width: 36px; min-height: 36px }
+.practice-tools button:hover { color: var(--color-pine) }
+.practice-tools button, .practice-settings button { cursor: pointer; touch-action: manipulation }
+.practice-tools button:focus-visible, .practice-settings button:focus-visible {
+  outline: 2px solid var(--color-pine);
+  outline-offset: 2px;
+}
+
+.practice-settings {
+  --gutter: 24px;
+  margin: auto;
+  width: min(480px, 100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scroll-padding-block: 66px 84px;
+  overscroll-behavior: contain;
+  color: var(--color-ink);
+  background: var(--color-paper-white);
+  border: 1px solid var(--color-rule-strong);
+  border-top: 3px solid var(--color-pine);
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 8px 32px #20262226;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.practice-settings::backdrop { background: rgb(32 38 34 / 40%) }
+.practice-settings header, .practice-settings footer, .setting-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.practice-settings header, .practice-settings footer {
+  position: sticky;
+  background: var(--color-paper-white);
+  z-index: 1;
+  padding: 10px var(--gutter);
+}
+.practice-settings header { top: 0; border-bottom: 1px solid var(--color-rule) }
+.practice-settings h2 { font-size: 19px; font-weight: 700 }
+.practice-settings header button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: -8px;
+  color: var(--color-ink-muted);
+}
+.practice-settings header button:hover { background: var(--color-paper-sub) }
+.practice-settings footer {
+  bottom: 0;
+  border-top: 1px solid var(--color-rule);
+  padding-block: 14px 18px;
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+.practice-settings footer button { flex-shrink: 0; padding: 7px 26px; font-size: 14px; font-weight: 700 }
+.settings-body { padding: 12px var(--gutter) 22px }
+.settings-timing { margin: 12px var(--gutter) 0; color: var(--color-shu); font-size: 13px }
+.setting-switch, .settings-body legend { font-weight: 700; font-size: 15px }
+.setting-switch { width: 100%; min-height: 40px }
+.settings-note { color: var(--color-ink-muted); font-size: 12px; margin-bottom: 12px }
+.settings-body fieldset { margin-top: 20px; min-width: 0 }
+.settings-body legend { margin-bottom: 10px }
+.settings-choices { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.settings-choices.misses { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+.settings-choices button {
+  position: relative;
+  min-height: 40px;
+  padding: 8px 2px;
+  background: var(--color-paper-white);
+  color: var(--color-ink);
+  border: 1px solid var(--color-rule-strong);
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-choices button:hover { background: var(--color-paper-sub) }
+.settings-choices button[aria-pressed=true] {
+  border-color: var(--color-pine);
+  background: var(--color-pine-tint);
+  color: var(--color-pine);
+  box-shadow: inset 0 0 0 1px var(--color-pine);
+  font-weight: 700;
+}
+.keyboards button { padding-block: 13px 10px; font-size: 14px }
+.keyboards svg { position: absolute; top: 5px; right: 6px }
+.keyboards small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--color-ink-muted) }
+@media (max-width: 480px) {
+  .practice-tools { gap: 8px; font-size: 12px }
+  .practice-tools button[aria-pressed] span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  .practice-settings { --gutter: 16px }
+  .settings-choices { gap: 6px }
+  .keyboards button { padding-block: 16px 8px; font-size: 12px }
+  .keyboards svg { top: 2px; right: 3px; width: 12px }
+}
+@media (max-width: 380px) {
+  .settings-choices.misses { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .practice-settings footer button { padding-inline: 18px }
+}
+@media (max-height: 460px) {
+  .practice-settings footer { position: static }
+}
