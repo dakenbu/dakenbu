@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { practiceResult } from "../lib/practice";
+import { ScoreResult } from "./ScoreResult";
 import { soundButtonProps } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
 
@@ -30,4 +32,15 @@ describe("タイピング中の入力とフォーカス", () => {
     button.onMouseDown?.(mouse);
     expect(mouse.preventDefault).not.toHaveBeenCalled();
   });
+});
+
+it("時間制限のある腕試しの結果には打鍵速度と WPM を表示する", () => {
+  const run = practiceResult({
+    durationMs: 60_000, correctKeys: 240, missKeys: 10, completedWords: 13,
+    maxCombo: 54, missKeyCounts: {}, wordLogs: [], completedHints: [],
+  });
+  const html = renderToStaticMarkup(createElement(ScoreResult, {
+    ...run, packTitle: "腕試し", isDemo: true, onRetry: vi.fn(),
+  }));
+  expect(html.replace(/<[^>]*>/g, "")).toContain("打鍵速度4 打/秒48 WPM");
 });
