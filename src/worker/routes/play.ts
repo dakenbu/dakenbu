@@ -11,7 +11,7 @@ import {
   getJstWeekKey,
   getRankGrade,
 } from "../../shared/scoring";
-import { estimateKeystrokeBounds } from "../../shared/typing-engine";
+import { isValidWordKeyCount } from "../../shared/word-typing";
 import type {
   GrowthEntry,
   RankingEntry,
@@ -567,24 +567,14 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     }
     prevCompletedAtMs = log.completedAtMs;
 
-    const bounds = estimateKeystrokeBounds(word.reading);
-    if (log.completed) {
-      if (log.correctKeys < bounds.min || log.correctKeys > bounds.max) {
-        return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
-      }
-      verifiedCompletedWords += 1;
-    } else {
-      // Only the final in-progress word at time-up may be incomplete
-      if (i !== parsed.data.wordLogs.length - 1) {
-        return c.json({ error: "プレイログの形式が不正です" }, 400);
-      }
-      if (log.correctKeys === 0 && log.missKeys === 0) {
-        return c.json({ error: "プレイログの形式が不正です" }, 400);
-      }
-      if (bounds.max > 0 ? log.correctKeys >= bounds.max : log.correctKeys > 0) {
-        return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
-      }
+    // Only the final in-progress word at time-up may be incomplete.
+    if (!log.completed && (i !== parsed.data.wordLogs.length - 1 || (log.correctKeys === 0 && log.missKeys === 0))) {
+      return c.json({ error: "プレイログの形式が不正です" }, 400);
     }
+    if (!isValidWordKeyCount(word, log)) {
+      return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
+    }
+    if (log.completed) verifiedCompletedWords += 1;
 
     verifiedCorrectKeys += log.correctKeys;
     verifiedMissKeys += log.missKeys;
