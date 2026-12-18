@@ -1,0 +1,92 @@
+import { type ComponentPropsWithRef, type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { romanEdit } from "../lib/roman-input";
+import type { TypingBoardProps } from "./TypingGame";
+
+// Match the existing sound engine's keyup codes when a physical keyboard
+// is used with the focused text field.
+function keyCodeForSound(key: string) {
+  if (key === ",") return "Comma";
+  if (key === ".") return "Period";
+  if (key === "-") return "Minus";
+  if (key === "'") return "Quote";
+  if (key === " ") return "Space";
+  if (/^[0-9]$/.test(key)) return "Digit" + key;
+  return "Key" + key.toUpperCase();
+}
+
+export function useTypingInput({
+  phase, word, onStart, onAbort, onType, onIme,
+}: TypingBoardProps) {
+  const field = useRef<HTMLInputElement>(null);
+  const prefix = useRef("");
+  const [focused, setFocused] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const playing = phase === "playing";
+
+  // Mobile browsers need a focus call in the original tap event. Keep this
+  // input mounted across ready → playing and never focus it from a timer.
+  const begin = () => {
+    field.current?.focus({ preventScroll: true });
+    onStart();
+  };
+  const clear = () => {
+    prefix.current = "";
+    if (field.current) field.current.value = "";
+  };
+
+  useLayoutEffect(() => {
+    if (!playing) {
+      field.current?.blur();
+      clear();
+      return;
+    }
+    const viewport = window.visualViewport;
+    const position = () => {
+      // A software keyboard can shrink only the visual viewport, leaving
+      // CSS height queries and the layout viewport unchanged.
+      if (viewport && viewport.scale !== 1) return;
+      const height = viewport?.height ?? window.innerHeight;
+      setCompact(height <= 440);
+      const rect = field.current?.getBoundingClientRect();
+      if (!rect || document.activeElement !== field.current) return;
+      const top = viewport?.offsetTop ?? 0;
+      if (rect.top < top || rect.bottom > top + height - 8) {
+        field.current?.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+    };
+    position();
+    const target = viewport ?? window;
+    target.addEventListener("resize", position);
+    return () => target.removeEventListener("resize", position);
+  }, [playing, word?.id]);
+
+  const input = (event: FormEvent<HTMLInputElement>) => {
+    const change = event.nativeEvent as InputEvent;
+    if (!playing) {
+      clear();
+      return;
+    }
+    const edit = romanEdit(event.currentTarget.value, change.inputType, change.isComposing, prefix.current);
+    prefix.current = edit.prefix;
+    if (!change.isComposing) clear();
+    if (edit.warn) onIme();
+    if (edit.key) onType(edit.key, keyCodeForSound(edit.key));
+  };
+
+  const inputProps: ComponentPropsWithRef<"input"> = {
+    ref: field,
+    "aria-label": "ローマ字入力",
+    tabIndex: playing ? 0 : -1,
+    onFocus: () => setFocused(true),
+    onBlur: () => { setFocused(false); clear(); },
+    onCompositionEnd: clear,
+    onInput: input,
+    onKeyDown: e => {
+      if (e.key === "Escape" && !e.isDefaultPrevented() && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        onAbort();
+      }
+    },
+  };
+  return { inputProps, focused, compact, begin, focus: () => field.current?.focus() };
+}
