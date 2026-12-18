@@ -1,4 +1,4 @@
-import { collectVoices } from "../../shared/cheer-voices";
+import { collectVoices, type CheerVoice } from "../../shared/cheer-voices";
 import { lines } from "./cheers";
 
 export type { CheerVoice } from "../../shared/cheer-voices";
@@ -9,6 +9,13 @@ export const voices = collectVoices(
   import.meta.glob<string>("../audio/cheers/*/name.txt", { eager: true, query: "?raw", import: "default" }),
   import.meta.glob<string>("../audio/cheers/*/*-*.{mp3,wav}", { eager: true, query: "?url&no-inline", import: "default" }),
 );
+
+export function previewClip(voice: CheerVoice) {
+  const { name, clips } = voice;
+  const short = clips.get("good-0");
+  const sample = name.startsWith("男性") ? short : clips.get("done-5") ?? short;
+  return sample ?? clips.values().next().value;
+}
 
 type Playback = "praise" | "miss" | "preview";
 

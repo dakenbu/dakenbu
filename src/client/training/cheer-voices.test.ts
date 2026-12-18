@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectVoices } from "../../shared/cheer-voices";
 import { lines } from "./cheers";
-import { createCheerPlayer } from "./cheer-voices";
+import { createCheerPlayer, previewClip } from "./cheer-voices";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -29,6 +29,24 @@ function audioDevice() {
 }
 
 describe("応援の話者と音声", () => {
+  it.each([
+    ["男性A", "good-0"], ["男性B", "good-0"],
+    ["女性A", "done-5"], ["女性B", "done-5"], ["女性C", "done-5"],
+  ])("%s の試聴には %s を使う", (name, id) => {
+    const clips = new Map([["good-0", "short.mp3"], ["done-5", "long.wav"]]);
+    expect(previewClip({ id: "speaker", name, clips })).toBe(clips.get(id));
+  });
+
+  it("試聴用の台詞が未収録なら、同じ話者の音声から選ぶ", () => {
+    const voices = collectVoices(lines, {
+      "a/name.txt": "男性A", "b/name.txt": "女性B", "c/name.txt": "女性C",
+    }, {
+      "a/good-1.mp3": "first.mp3", "a/done-5.mp3": "long.mp3",
+      "b/good-0.mp3": "short.mp3", "c/good-1.wav": "other.wav",
+    });
+    expect(voices.map(previewClip)).toEqual(["first.mp3", "short.mp3", "other.wav"]);
+  });
+
   it("フォルダ名によらず男性、女性、その他の順に表示名で並べ、音声との対応を保つ", () => {
     const labels = ["女性C", "あおい", "男性B", "女性A", "男性A", "女性B"];
     const voices = collectVoices(lines,

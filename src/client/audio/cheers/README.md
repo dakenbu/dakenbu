@@ -28,8 +28,8 @@ echo
 有料モデルを使う場合だけ `--model s3-pro` を追加してください。
 
 ```bash
-# 任意で「いいね！」だけ先に試す
-npm run cheers:generate -- --voice "$VOICE" --speaker aoi --name あおい --only good-0
+# 任意で試聴用の「最後の一打、決まった！」だけ先に試す
+npm run cheers:generate -- --voice "$VOICE" --speaker aoi --name あおい --only done-5
 
 # 未収録分をすべて生成する（初回は105件、試聴後なら104件）
 npm run cheers:generate -- --voice "$VOICE" --speaker aoi --name あおい
@@ -37,7 +37,7 @@ node scripts/check-cheers.mjs
 unset FISH_API_KEY
 ```
 
-この例では `aoi/name.txt` と `aoi/good-0.mp3` などがこの README と同じ場所にできます。
+この例では `aoi/name.txt` と `aoi/done-5.mp3` などがこの README と同じ場所にできます。
 `--speaker` を省くと Model ID がフォルダ名になり、`--name` を省くと新規話者の表示名にフォルダ名を使います。
 別の声を作るときは別のフォルダ名を使い、再開するときは同じ話者とモデルを指定してください。
 
@@ -47,7 +47,7 @@ unset FISH_API_KEY
 
 ## 2人の声を試す
 
-1. 「いいね！」（`good-0`）を2人分作ります。試聴に使うので、この1件だけでも切り替えを確認できます。
+1. 「最後の一打、決まった！」（`done-5`）を2人分作ります。この1件だけでも試聴で声や間の取り方を比べられます。
 2. この README と同じ場所に、話者ごとのフォルダを作ります。例では `aoi` と `midori` を使います。
 3. 各フォルダの `name.txt` に、ボタンに表示する名前を UTF-8 で1行書きます。例では「あおい」と「みどり」です。
 4. 音声を次のように置きます。各台詞につき MP3 または WAV のどちらか1つを使います。
@@ -56,16 +56,18 @@ unset FISH_API_KEY
 src/client/audio/cheers/
 ├── aoi/
 │   ├── name.txt
-│   └── good-0.mp3
+│   └── done-5.mp3
 └── midori/
     ├── name.txt
-    └── good-0.wav
+    └── done-5.wav
 ```
 
 リポジトリのルートで `node scripts/check-cheers.mjs` を実行すると、話者ごとの収録件数と未収録件数が分かります。
 `npm run dev` で開発サーバーを起動し、`/training` の「練習設定」で「応援」をオンにします。
 話者を選んで「〇〇を試聴」を押し、もう一人の声と聴き比べてください。
-`good-0` がない場合は、台本の先頭から探して最初に見つかった音声を試聴できます。
+表示名が「男性」で始まる話者は「いいね！」（`good-0`）を試聴します。
+それ以外の話者は「最後の一打、決まった！」（`done-5`）を使い、未収録なら「いいね！」を再生します。
+該当する音声がない場合は、同じ話者の収録から台本の先頭に最も近い台詞を再生します。
 
 ## 収録を続ける
 
