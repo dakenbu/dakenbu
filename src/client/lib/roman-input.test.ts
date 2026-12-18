@@ -22,6 +22,14 @@ describe("native romaji input", () => {
     expect(romanEdit("u", "insertFromComposition", false).key).toBe("");
   });
 
+  it("accepts individual full-width digits without allowing conversions or bulk input", () => {
+    expect(romanEdit("１", "insertText", false)).toEqual({ key: "1", prefix: "", warn: false });
+    expect(romanEdit("９０", "insertCompositionText", true, "9").key).toBe("0");
+    expect(romanEdit("９０", "insertText", false).key).toBe("");
+    expect(romanEdit("１", "insertFromPaste", false).key).toBe("");
+    expect(romanEdit("１つ", "insertText", false).warn).toBe(true);
+  });
+
   it("forwards printable mistakes, but never counts a control character", () => {
     for (const key of [" ", "5", "!"]) {
       expect(romanEdit(key, "insertText", false).key).toBe(key);
