@@ -15,7 +15,7 @@ function keyCodeForSound(key: string) {
 }
 
 export function ChallengeBoard({
-  phase, word, nextWord, typed, remaining, timeLeftMs, durationSec, accuracy, kps, completed,
+  phase, word, nextWord, reading, typed, remaining, timeLeftMs, durationSec, accuracy, kps, completed,
   missFlash, imeWarning, soundOn, onToggleSound, onStart, onAbort, onType, onIme,
 }: GameBoardProps) {
   const field = useRef<HTMLInputElement>(null);
@@ -103,7 +103,7 @@ export function ChallengeBoard({
       <div className="prompt">
         <div className="prompt-japanese" data-long={(word?.display.length ?? 0) >= 10}>{word?.display}</div>
         <div className="prompt-reading" id="challenge-reading">
-          {imeWarning ? <span role="status" className="text-shu">半角英字に切り替えてください</span> : word?.reading}
+          {imeWarning ? <span role="status" className="text-shu">半角英字に切り替えてください</span> : reading}
         </div>
         <div className="typing-line prompt-roman" data-miss={missFlash}>
           <div className="prompt-guide" aria-hidden="true">
