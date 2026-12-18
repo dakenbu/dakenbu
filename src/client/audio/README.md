@@ -1,6 +1,10 @@
-# Mechanical keyboard audio
+# Keyboard audio
 
-## Recordings
+Each keyboard has 12 pairs of 80 ms press and release samples in mono 32 kHz 16-bit PCM.
+Keep the order in sync with `KEY_GROUPS` in [sound.ts](../lib/sound.ts).
+The app loads the selected keyboard and plays the two samples on keydown and keyup.
+
+## Mechanical
 
 `mechanical-keys.wav` contains 12 tactile keyboard recordings by **StavSounds**.
 All 12 Freesound source pages were checked on 2026-12-13 and identify the recordings as [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
@@ -27,9 +31,25 @@ No Clatterbox code is included.
 | 11 | `down-11.mp3` | [Keyboard_Tactile_8 (766639)](https://freesound.org/people/StavSounds/sounds/766639/) |
 | 12 | `down-12.mp3` | [Keyboard_Tactile_9 (766640)](https://freesound.org/people/StavSounds/sounds/766640/) |
 
-Each pair occupies two consecutive 80 ms slots (press and release) in mono 32 kHz 16-bit PCM.
 We trimmed and split the takes, filtered them, matched their levels, softened peaks and faded the tails.
-Keep this order in sync with `KEY_GROUPS` in [sound.ts](../lib/sound.ts).
+
+## Scissor switch and capacitive
+
+Both recordings are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). We selected individual impacts from each typing session and used the quieter return sounds for keyup.
+
+| Output | Keyboard | Freesound recording | Source for regeneration |
+| --- | --- | --- | --- |
+| `pantograph-keys.wav` | 2021 MacBook Pro, 14 inch | [Typing on Laptop Keyboard](https://freesound.org/people/justamudkip/sounds/853601/) by **justamudkip** | [macbook.mp3](https://cdn.freesound.org/previews/853/853601_14675142-hq.mp3) |
+| `capacitive-keys.wav` | HHKB Professional Hybrid, Topre | [Keyboard Typing 2 (HHKB, Topre)](https://freesound.org/people/grcekh/sounds/546033/) by **grcekh** | [hhkb.mp3](https://cdn.freesound.org/previews/546/546033_12206738-hq.mp3) |
+
+To regenerate the two WAVs, save the linked HQ previews under the names above and run the following from the repository root with FFmpeg on your path.
+
+```sh
+node scripts/generate-key-sounds.mjs /path/to/macbook.mp3 /path/to/hhkb.mp3
+```
+
+The script checks the source hashes before using the recorded timestamps, filters the audio, fades each cut, matches loudness and softens peaks.
+The built-in WAVs are ready to use. Building and running the app requires no source downloads or FFmpeg.
 
 ## Desk reflections
 
