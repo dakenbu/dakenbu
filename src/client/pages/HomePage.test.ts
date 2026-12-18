@@ -14,8 +14,12 @@ describe("home practice navigation", () => {
     const headings = Array.from(html.matchAll(/<h2\b[^>]*>([^<]+)<\/h2>/g), match => match[1]);
     expect(headings).toEqual([`${GAME_DURATION_SEC}秒の腕試し`, "打鍵部へ入部", "物理の特別問題", "ルームの使い方"]);
     expect(html).not.toContain('id="practice-conditions"');
-    expect(html).toContain('href="#training-guide"');
-    expect(html).toContain('href="#room-guide"');
+    const header = html.match(/<header\b.*?<\/header>/s)?.[0] ?? "";
+    expect(header).not.toContain('href="#training-guide"');
+    expect(header).toContain('href="#room-guide"');
+    const items = header.match(/<li>.*?<\/li>/g) ?? [];
+    expect(items[3]).toContain("タッチタイピング");
+    expect(items[4]).toMatch(/物理の特別問題.*公開番付/);
   });
 
   it("自主練の入口では個別の練習名を使わず、メニューに案内する", () => {

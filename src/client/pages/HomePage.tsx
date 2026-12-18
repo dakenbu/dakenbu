@@ -134,12 +134,15 @@ export function HomePage({ user }: HomePageProps) {
           <h1 className="text-2xl font-bold text-ink sm:text-3xl">
             チームでタイピングの<span className="inline-block">週間番付をつける</span>
           </h1>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm sm:text-base">
-            <p className="text-ink-muted">仲間と同じ問題集で練習し、結果をチャットで共有できます。</p>
-            <nav aria-label="ページ内の案内" className="flex gap-5 font-bold text-pine">
-              <a href="#training-guide" className="underline-offset-4 hover:underline">基礎練習 ↓</a>
-              <a href="#room-guide" className="underline-offset-4 hover:underline">ルームの使い方 ↓</a>
-            </nav>
+          <div className="mt-3 flex flex-wrap items-end justify-between gap-3 text-sm sm:text-base">
+            <ul className="list-disc space-y-1 pl-5 text-ink-muted marker:text-pine">
+              <li>招待リンクから登録なしでルームに参加</li>
+              <li>同じ問題集で仲間と今週のベストスコアを競う</li>
+              <li>自己ベストの更新をチャットに自動通知</li>
+              <li>ひとりでもタッチタイピングを基礎から練習</li>
+              <li>物理の特別問題はルームなしで公開番付に挑戦</li>
+            </ul>
+            <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
           </div>
         </header>
       )}
