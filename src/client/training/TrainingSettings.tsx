@@ -4,7 +4,7 @@ import type { Layout } from "../../shared/training-keyboard";
 import { PracticeSettings, SettingSwitch } from "../components/PracticeSettings";
 import { soundEngine } from "../lib/sound";
 import { LayoutPicker } from "./KeyboardDiagram";
-import { voices, type CheerVoice, type createCheerPlayer } from "./cheer-voices";
+import { previewClip, voices, type CheerVoice, type createCheerPlayer } from "./cheer-voices";
 
 export interface TrainingSettingsProps {
   guide: boolean;
@@ -56,7 +56,7 @@ export function TrainingSettings({
             {voice && <button type="button" className="voice-preview" onClick={() => {
               soundEngine.stopPreview();
               setPreviewFailed(false);
-              player.play(voice.clips.get("good-0") ?? voice.clips.values().next().value, {
+              player.play(previewClip(voice), {
                 kind: "preview", onError: () => setPreviewFailed(true),
               });
             }}><Volume2 size={15} aria-hidden />{voice.name}を試聴</button>}
