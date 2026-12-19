@@ -262,7 +262,9 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
 }) {
   const { slug } = room;
   const [error, setError] = useState<string | null>(null);
-  const [selectedPackId, setSelectedPackId] = useState(initialPack);
+  // A repeated selection also retries a failed request for the same pack.
+  const [selection, setSelection] = useState({ id: initialPack });
+  const selectedPackId = selection.id;
   const [packWords, setPackWords] = useState<WordItem[]>([]);
   const [loadingWords, setLoadingWords] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -278,22 +280,24 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
   const activeSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!selectedPackId) return;
+    if (!selection.id) return;
     let cancelled = false;
     setLoadingWords(true);
     void api
-      .getPackWords(slug, selectedPackId)
+      .getPackWords(slug, selection.id)
       .then((res) => {
         if (!cancelled) setPackWords(res.words);
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) setError("お題を読み込めませんでした。問題集を選び直してください。");
+      })
       .finally(() => {
         if (!cancelled) setLoadingWords(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [selectedPackId, slug]);
+  }, [selection, slug]);
 
   const handleStartSession = useCallback(async () => {
     if (!anonymousToken || !selectedPackId) return;
@@ -387,7 +391,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
       )}
 
       {error && (
-        <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
+        <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
           {error}
         </div>
       )}
@@ -402,7 +406,9 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
                 key={pack.id}
                 type="button"
                 onClick={() => {
-                  setSelectedPackId(pack.id);
+                  setError(null);
+                  setPackWords([]);
+                  setSelection({ id: pack.id });
                   setLastResult(null);
                   setRunKey((k) => k + 1);
                 }}
