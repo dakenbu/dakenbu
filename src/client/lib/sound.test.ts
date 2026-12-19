@@ -138,6 +138,18 @@ describe("打鍵音の種類と試聴", () => {
     expect(fetchFile).toHaveBeenCalledTimes(3);
   });
 
+  it("試聴の一音が停止済みでも残りを止めて次の打鍵を受け付ける", async () => {
+    const { sound, taps, stopPreview } = await setup();
+    await sound.selectKeyboard("mechanical");
+    stopPreview.mockImplementationOnce(() => { throw new DOMException("ended", "InvalidStateError"); });
+    const before = taps.length;
+    sound.press("KeyA", "a", "hit");
+    expect(stopPreview).toHaveBeenCalledTimes(4);
+    expect(taps).toHaveLength(before + 1);
+    sound.stopPreview();
+    expect(stopPreview).toHaveBeenCalledTimes(4);
+  });
+
   it("試聴の準備中にオフにしてオンに戻しても、試聴は再開しない", async () => {
     const { sound, taps } = await setup();
     const loading = sound.selectKeyboard("pantograph");
@@ -297,6 +309,16 @@ describe("ミスしたときの音", () => {
     expect(tone).not.toHaveBeenCalled();
     sound.press("KeyF", "f", "clear");
     sound.release("KeyF");
+    expect(taps).toHaveLength(2);
+  });
+
+  it("試聴中に出力が失敗しても次の打鍵音を再生できる", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    vi.spyOn(contexts[0], "createOscillator").mockImplementationOnce(() => { throw new Error("device lost"); });
+    await expect(sound.selectMissSound("pop")).resolves.toBeUndefined();
+    sound.press("KeyD", "d", "hit");
+    sound.release("KeyD");
     expect(taps).toHaveLength(2);
   });
 
