@@ -16,8 +16,8 @@ const PassageText = memo(function PassageText({
     if (!text.current) return;
     const scroller = passageScroller(text.current);
     scroll.current = scroller;
-    return () => scroller.stop();
-  }, []);
+    return playing ? scroller.watch(() => active.current) : scroller.stop;
+  }, [playing]);
 
   useLayoutEffect(() => {
     if (active.current) scroll.current?.follow(active.current.offsetTop, playing && completed > 0);
