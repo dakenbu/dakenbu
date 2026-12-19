@@ -87,6 +87,7 @@ export interface RoomSummary {
   slug: string;
   name: string;
   hasPasscode: boolean;
+  rankingApiEnabled: boolean;
   webhookProvider: WebhookProvider | null;
   webhookEnabled: boolean;
   webhookUrlHint: string | null;

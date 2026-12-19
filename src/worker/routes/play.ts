@@ -1,5 +1,5 @@
-import { and, desc, eq, isNull, or } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
+import { and, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { packLinks } from "../../shared/pack-links";
@@ -23,7 +23,7 @@ import type {
 } from "../../shared/types";
 import * as schema from "../db/schema";
 import { getAuthenticatedUser } from "../lib/auth";
-import { hashPassword, needsPasswordRehash, verifyPassword } from "../lib/crypto";
+import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import {
@@ -37,6 +37,14 @@ import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
 import { memberTraining } from "./training";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
+
+// The room entry page and both rankings must agree on the default pack.
+function availableRoomPacks(db: DrizzleD1Database<typeof schema>, roomId: string) {
+  const packs = schema.wordPacks;
+  return db.select().from(packs)
+    .where(and(eq(packs.isActive, 1), or(isNull(packs.roomId), eq(packs.roomId, roomId))))
+    .orderBy(desc(isNotNull(packs.roomId)), desc(packs.createdAt), sql`rowid`);
+}
 
 interface RoomBestScoreRow {
   id: string;
@@ -192,18 +200,9 @@ playRoutes.get("/r/:slug", async (c) => {
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const weekKey = getJstWeekKey();
+  const weekKey = getJstWeekKey(new Date(Date.now()));
   const [packRows, members, weekScores] = await Promise.all([
-    db
-      .select()
-      .from(schema.wordPacks)
-      .where(
-        and(
-          eq(schema.wordPacks.isActive, 1),
-          or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)),
-        ),
-      )
-      .orderBy(desc(schema.wordPacks.createdAt)),
+    availableRoomPacks(db, room.id),
     db
       .select({ id: schema.roomMembers.id })
       .from(schema.roomMembers)
@@ -234,13 +233,6 @@ playRoutes.get("/r/:slug", async (c) => {
       createdAt: p.createdAt,
     });
   }
-
-  // Sort custom packs first, then presets
-  packs.sort((a, b) => {
-    if (a.roomId && !b.roomId) return -1;
-    if (!a.roomId && b.roomId) return 1;
-    return b.createdAt - a.createdAt;
-  });
 
   const weeklyTotalKeys = weekScores.reduce((acc, s) => acc + s.correctKeys, 0);
 
@@ -606,7 +598,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     return c.json({ error: "セッションが無効または送信済みです" }, 400);
   }
 
-  const weekKey = getJstWeekKey();
+  const weekKey = getJstWeekKey(new Date(Date.now()));
 
   const packRow = await db.query.wordPacks.findFirst({ where: eq(schema.wordPacks.id, session.packId) });
 
@@ -780,6 +772,57 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   return c.json({ result });
 });
 
+const rankingPath = "/v1/rooms/:slug/ranking";
+playRoutes.get(rankingPath, async (c) => {
+  c.header("Cache-Control", "no-store");
+  const limit = await checkSharedRateLimit(c.env.DB, {
+    key: `ranking-v1:${getClientIp(c)}`, limit: 60, windowMs: 60_000,
+  });
+  if (!limit.allowed) {
+    c.header("Retry-After", String(limit.retryAfterSec));
+    return c.json({ error: "取得回数の上限に達しました" }, 429);
+  }
+
+  const params = new URL(c.req.url).searchParams;
+  const scope = params.get("scope") ?? "weekly";
+  const packId = params.get("packId");
+  if ((scope !== "weekly" && scope !== "all") || packId === "" ||
+      Array.from(params.keys()).some(key => (key !== "scope" && key !== "packId") || params.getAll(key).length > 1)) {
+    return c.json({ error: "scope は weekly または all、packId は問題集の ID を指定してください" }, 400);
+  }
+
+  const token = /^Bearer ([a-zA-Z0-9_-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+  const db = drizzle(c.env.DB, { schema });
+  const room = token && await db.query.rooms.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(schema.rooms.slug, c.req.param("slug")),
+      isNull(schema.rooms.passcodeHash),
+      eq(schema.rooms.rankingApiKeyHash, await sha256Base64Url(token)),
+    ),
+  });
+  if (!room) {
+    c.header("WWW-Authenticate", 'Bearer realm="ranking"');
+    return c.json({ error: "このルームで有効な番付APIキーが必要です" }, 401);
+  }
+
+  const packs = await availableRoomPacks(db, room.id);
+  const pack = packId === null ? packs[0] : packs.find(p => p.id === packId);
+  if (!pack) return c.json({ error: "対象の問題集が見つかりません" }, 404);
+
+  const week = scope === "weekly" ? getJstWeekKey(new Date(Date.now())) : undefined;
+  const rows = await fetchRoomPackBests(c.env.DB, room.id, pack.id, week);
+  return c.json({
+    scope, packId: pack.id, week,
+    ranking: rows.map(({ nickname, score }, i) => ({ rank: i + 1, nickname, score })),
+  });
+});
+
+playRoutes.all(rankingPath, (c) => {
+  c.header("Allow", "GET, HEAD");
+  return c.json({ error: "GET で取得してください" }, 405);
+});
+
 playRoutes.get("/r/:slug/ranking", async (c) => {
   const slug = c.req.param("slug");
   const requestedPackId = c.req.query("packId");
@@ -788,19 +831,9 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const weekKey = getJstWeekKey();
+  const weekKey = getJstWeekKey(new Date(Date.now()));
 
-  const availablePacks = await db
-    .select()
-    .from(schema.wordPacks)
-    .where(
-      and(
-        eq(schema.wordPacks.isActive, 1),
-        or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)),
-      ),
-    )
-    .orderBy(desc(schema.wordPacks.createdAt));
-
+  const availablePacks = await availableRoomPacks(db, room.id);
   const targetPack =
     availablePacks.find((p) => p.id === requestedPackId) ?? availablePacks[0] ?? null;
   if (!targetPack) {

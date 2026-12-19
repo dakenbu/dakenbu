@@ -8,7 +8,7 @@ import { pbkdf2Sync } from "node:crypto";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
-import { decryptSecret, encryptSecret, hashPassword, signSessionToken, verifyPassword } from "../lib/crypto";
+import { decryptSecret, encryptSecret, hashPassword, sha256Base64Url, signSessionToken, verifyPassword } from "../lib/crypto";
 import { roomGreeting } from "../../shared/room-greeting";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { AppBindings } from "../lib/env";
@@ -39,6 +39,7 @@ function createTestD1() {
     "0007_session_expiry_index",
     "0008_visit_page",
     "0011_room_training",
+    "0012_room_ranking_api",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
@@ -806,6 +807,258 @@ describe("Stored password and public read regressions", () => {
   });
 });
 
+describe("room ranking API v1", () => {
+  async function adminCookie(uid = "user-1") {
+    return "dakenbu_session=" + await signSessionToken({ uid, exp: BASE_TIME + 60_000 }, SESSION_SECRET);
+  }
+
+  async function changeKey(action: "issue" | "rotate" | "revoke", roomId = "room-1", cookie?: string, version?: string) {
+    return apiFetch(`/api/rooms/${roomId}/ranking-key`, {
+      method: "POST", headers: { Cookie: cookie ?? await adminCookie() }, body: JSON.stringify({ action, version }),
+    });
+  }
+
+  async function activeVersion(roomId = "room-1") {
+    const res = await apiFetch(`/api/rooms/${roomId}`, { headers: { Cookie: await adminCookie() } });
+    const { room } = await res.json() as { room: { rankingKeyVersion: string } };
+    expect(room.rankingKeyVersion).toHaveLength(43);
+    return room.rankingKeyVersion;
+  }
+
+  async function issue(roomId = "room-1") {
+    const res = await changeKey("issue", roomId);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const { key } = await res.json() as { key: string };
+    expect(typeof key === "string" && key.length === 43).toBe(true);
+    return { Authorization: `Bearer ${key}` };
+  }
+
+  it("allows exactly one initial issue across tabs and keeps the winning key valid", async () => {
+    const { slug } = await seedRoomAndPack();
+    const responses = await Promise.all([changeKey("issue"), changeKey("issue")]);
+    expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
+    const winner = await responses.find(res => res.ok)!.json() as { key: string };
+    const conflict = await responses.find(res => !res.ok)!.json();
+    expect(conflict).not.toHaveProperty("key");
+    const headers = { Authorization: `Bearer ${winner.key}` };
+    expect((await apiFetch(`/api/v1/rooms/${slug}/ranking`, { headers })).status).toBe(200);
+  });
+
+  it("rejects stale rotations and revocations, including after a key is disabled", async () => {
+    const { slug, roomId } = await seedRoomAndPack();
+    await issue();
+    const version = await activeVersion();
+    const rotate = () => changeKey("rotate", roomId, undefined, version);
+    const results = await Promise.all([rotate(), rotate()]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const winner = await results.find(r => r.ok)!.json() as { key: string; version: string };
+    expect(winner.version).not.toBe(version);
+    expect(winner.version).toBe(await activeVersion());
+    expect((await changeKey("revoke", roomId, undefined, version)).status).toBe(409);
+    expect((await changeKey("rotate")).status).toBe(400);
+    expect((await changeKey("revoke")).status).toBe(400);
+    const headers = { Authorization: `Bearer ${winner.key}` };
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    expect((await apiFetch(url, { headers })).status).toBe(200);
+    expect((await changeKey("revoke", roomId, undefined, winner.version)).status).toBe(200);
+    expect((await changeKey("rotate", roomId, undefined, winner.version)).status).toBe(409);
+    expect((await apiFetch(url, { headers })).status).toBe(401);
+  });
+
+  it("allows only the owner to manage a room-specific key and never returns it on reads", async () => {
+    const { slug, roomId } = await seedRoomAndPack();
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    db.sqlite.exec(`
+      INSERT INTO users (id,email,name,plan,created_at) VALUES ('outsider','o@example.com','other','free',1);
+      INSERT INTO rooms (id,owner_id,slug,name,notify_config_json,created_at) VALUES ('second','user-1','second','別室','{}',1)`);
+    const owner = await adminCookie();
+    const other = await adminCookie("outsider");
+    expect((await changeKey("issue", roomId, "")).status).toBe(401);
+    expect((await changeKey("issue", roomId, other)).status).toBe(404);
+    expect((await apiFetch(url, { headers: { Cookie: owner } })).status).toBe(401);
+    const detail = () => apiFetch(`/api/rooms/${roomId}`, { headers: { Cookie: owner } });
+    expect(await (await detail()).json()).toMatchObject({ room: { rankingApiEnabled: false } });
+    const first = await issue();
+    const key = first.Authorization.slice(7);
+    const row = db.sqlite.prepare("SELECT ranking_api_key_hash AS hash FROM rooms WHERE id=?").get(roomId) as {hash: string};
+    expect(row.hash === await sha256Base64Url(key)).toBe(true);
+    const summary = await (await detail()).text();
+    expect(summary.includes(key) || summary.includes(row.hash)).toBe(false);
+    expect(JSON.parse(summary).room.rankingApiEnabled).toBe(true);
+    expect((await apiFetch(url + "?key=invalid")).status).toBe(400);
+    expect((await apiFetch(url, { headers: { Authorization: "Bearer invalid" } })).status).toBe(401);
+    expect((await apiFetch(url, { headers: await issue("second") })).status).toBe(401);
+    const version = await activeVersion();
+    expect((await changeKey("revoke", roomId, other, version)).status).toBe(404);
+    expect((await changeKey("rotate", roomId, other, version)).status).toBe(404);
+    expect((await apiFetch(url, { headers: first })).status).toBe(200);
+    const rotated = await changeKey("rotate", roomId, owner, version);
+    expect(rotated.status).toBe(200);
+    const fresh = await rotated.json() as { key: string; version: string };
+    const next = { Authorization: `Bearer ${fresh.key}` };
+    expect((await apiFetch(url, { headers: first })).status).toBe(401);
+    expect((await apiFetch(url, { headers: next })).status).toBe(200);
+    expect((await changeKey("revoke", roomId, owner, fresh.version)).status).toBe(200);
+    expect((await apiFetch(url, { headers: next })).status).toBe(401);
+  });
+
+  async function patchRoom(payload: Record<string, unknown>) {
+    return apiFetch("/api/rooms/room-1", {
+      method: "PATCH", headers: { Cookie: await adminCookie() }, body: JSON.stringify(payload),
+    });
+  }
+
+  it("rejects stale passcode saves without changing the room or invalidating a newer key", async () => {
+    const { slug } = await seedRoomAndPack();
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    const headers = await issue();
+    const version = await activeVersion();
+    for (const payload of [{}, { rankingKeyVersion: null }]) {
+      const res = await patchRoom({ name: "古い画面", passcode: "guard", ...payload });
+      expect(res.status).toBe(409);
+      expect((await apiFetch(url, { headers })).status).toBe(200);
+    }
+    const rotated = await changeKey("rotate", "room-1", undefined, version);
+    const fresh = await rotated.json() as { key: string; version: string };
+    expect((await patchRoom({ passcode: "guard", rankingKeyVersion: version })).status).toBe(409);
+    expect(await activeVersion()).toBe(fresh.version);
+    expect(db.sqlite.prepare("SELECT name, passcode_hash FROM rooms WHERE id='room-1'").get())
+      .toMatchObject({ name: "テスト研", passcode_hash: null });
+    expect((await patchRoom({ passcode: "guard", rankingKeyVersion: fresh.version })).status).toBe(200);
+    expect((await apiFetch(url, { headers: { Authorization: `Bearer ${fresh.key}` } })).status).toBe(401);
+  });
+
+  it("lets just one operation win when initial issue and passcode setup race", async () => {
+    const { slug } = await seedRoomAndPack();
+    const [save, issued] = await Promise.all([
+      patchRoom({ passcode: "guard", rankingKeyVersion: null }), changeKey("issue"),
+    ]);
+    expect(Number(save.ok) + Number(issued.ok)).toBe(1);
+    if (issued.ok) {
+      expect(save.status).toBe(409);
+      const { key } = await issued.json() as { key: string };
+      const headers = { Authorization: `Bearer ${key}` };
+      expect((await apiFetch(`/api/v1/rooms/${slug}/ranking`, { headers })).status).toBe(200);
+    } else {
+      expect([404, 409]).toContain(issued.status);
+      expect((await changeKey("issue")).status).toBe(404);
+    }
+  });
+
+  it("keeps the active key when saving a name or notifications", async () => {
+    await seedRoomAndPack();
+    await issue();
+    const version = await activeVersion();
+    expect((await patchRoom({ name: "新しい名前" })).status).toBe(200);
+    expect((await patchRoom({ notifyConfig: DEFAULT_NOTIFY_CONFIG })).status).toBe(200);
+    expect(await activeVersion()).toBe(version);
+  });
+
+  it("setting a passcode permanently revokes the key until a new one is issued", async () => {
+    const { slug, roomId } = await seedRoomAndPack();
+    const headers = await issue();
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    for (const passcode of ["room-pass", null]) {
+      const res = await apiFetch(`/api/rooms/${roomId}`, {
+        method: "PATCH", headers: { Cookie: await adminCookie() }, body: JSON.stringify({ passcode, rankingKeyVersion: passcode ? await activeVersion() : undefined }),
+      });
+      expect(res.status).toBe(200);
+      expect((await apiFetch(url, { headers })).status).toBe(401);
+      if (passcode) expect((await changeKey("issue")).status).toBe(404);
+    }
+    expect((await apiFetch(url, { headers: await issue() })).status).toBe(200);
+  });
+
+  it("returns only the selected board, preserving ties, personal bests and the JST Monday boundary", async () => {
+    const { slug, roomId, packId } = await seedRoomAndPack();
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    const headers = await issue();
+    const monday = Date.parse("2027-01-04T00:00:00+09:00");
+    const member = db.sqlite.prepare(`INSERT INTO room_members
+      (id, room_id, anonymous_token, nickname, created_at) VALUES (?, ?, ?, ?, ?)`);
+    const score = db.sqlite.prepare(`INSERT INTO scores
+      (id, room_id, member_id, pack_id, score, keys_per_sec, accuracy, correct_keys,
+       miss_keys, completed_words, week_key, created_at)
+      VALUES (?, ?, ?, ?, ?, 1, 1, 10, 0, 1, ?, ?)`);
+    for (const id of ["b", "a", "c"]) {
+      member.run(id, roomId, "token-" + id, "部員" + id, monday - 1);
+      score.run("old-" + id, roomId, id, packId, id === "b" ? 200 : 50, "2026-W53", monday - 1);
+    }
+    vi.mocked(Date.now).mockReturnValue(monday - 1);
+    expect(await (await apiFetch(url, { headers })).json()).toMatchObject({ week: "2026-W53" });
+    vi.mocked(Date.now).mockReturnValue(monday);
+    expect(await (await apiFetch(url, { headers })).json()).toEqual({ scope: "weekly", week: "2027-W01", packId, ranking: [] });
+    score.run("b", roomId, "b", packId, 100, "2027-W01", monday + 1);
+    score.run("a", roomId, "a", packId, 100, "2027-W01", monday + 1);
+    score.run("c", roomId, "c", packId, 100, "2027-W01", monday);
+    score.run("lower", roomId, "c", packId, 80, "2027-W01", monday + 2);
+    vi.mocked(Date.now).mockReturnValue(monday + 2);
+    const ui = await (await apiFetch(`/api/r/${slug}/ranking?packId=${packId}`)).json() as {
+      weeklyRanking: {rank: number; nickname: string; score: number}[];
+      allTimeRanking: {rank: number; nickname: string; score: number}[];
+    };
+    expect(ui.weeklyRanking.map(r => r.nickname)).toEqual(["部員c", "部員a", "部員b"]);
+    for (const scope of ["weekly", "all"]) {
+      const res = await apiFetch(`${url}?scope=${scope}&packId=${packId}`, { headers: { ...headers, Origin: "https://other.example" } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
+      const rows = scope === "weekly" ? ui.weeklyRanking : ui.allTimeRanking;
+      expect(await res.json()).toEqual({
+        scope, packId, ...(scope === "weekly" ? { week: "2027-W01" } : {}),
+        ranking: rows.map(({ rank, nickname, score }) => ({ rank, nickname, score })),
+      });
+    }
+  });
+
+  it("prefers the room pack over newer presets and rejects invalid or inactive selections", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const url = `/api/v1/rooms/${slug}/ranking`;
+    const headers = await issue();
+    db.sqlite.exec(`
+      INSERT INTO rooms (id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','別室','{}',1);
+      INSERT INTO word_packs (id,room_id,title,visibility,is_active,created_at) VALUES
+        ('preset',NULL,'標準','preset',1,${BASE_TIME + 1}),
+        ('foreign','other','別室専用','private',1,${BASE_TIME + 2}),
+        ('off','room-1','非表示','private',0,${BASE_TIME + 3})`);
+    expect(await (await apiFetch(`/api/r/${slug}`)).json()).toMatchObject({
+      room: { packs: [{ id: packId }, { id: "preset" }] },
+    });
+    for (const path of [url, `/api/r/${slug}/ranking`]) {
+      expect(await (await apiFetch(path, { headers })).json()).toMatchObject({ packId });
+    }
+    expect(await (await apiFetch(url + "?packId=preset", { headers })).json()).toMatchObject({ packId: "preset" });
+    for (const id of ["foreign", "off", "unknown"]) {
+      expect((await apiFetch(url + "?packId=" + id, { headers })).status).toBe(404);
+    }
+    for (const query of ["scope=monthly", "scope=weekly&scope=all", "packId=", "week=2025-W01"]) {
+      expect((await apiFetch(url + "?" + query)).status).toBe(400);
+    }
+    expect((await apiFetch(url, { method: "POST" })).status).toBe(405);
+    expect((await apiFetch("/api/v1/open/quantum/ranking")).status).toBe(404);
+  });
+
+  it("does not offer protected rooms through v1 and preserves in-app viewing", async () => {
+    const { slug } = await seedRoomAndPack({ passcode: "test-room" });
+    const res = await apiFetch(`/api/v1/rooms/${slug}/ranking`);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual(await (await apiFetch("/api/v1/rooms/missing/ranking")).json());
+    expect((await apiFetch(`/api/r/${slug}/ranking`)).status).toBe(200);
+  });
+
+  it("shares the limit across slugs and scopes and resets after 60 seconds", async () => {
+    const url = "/api/v1/rooms/missing/ranking";
+    for (let i = 0; i < 60; i++) expect((await apiFetch(url)).status).toBe(401);
+    const blocked = await apiFetch("/api/v1/rooms/other/ranking?scope=all");
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    expect((await apiFetch(url, { headers: { "CF-Connecting-IP": "192.0.2.1" } })).status).toBe(401);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    expect((await apiFetch(url)).status).toBe(401);
+  });
+});
+
 describe("OAuth webhook connection boundaries", () => {
   async function beginConnection(provider: "slack" | "discord", roomId: string, userId = "user-1", setup = false) {
     const session = await signSessionToken(
@@ -1397,7 +1650,7 @@ describe("room training milestones", () => {
 
   it("rejects foreign members, unknown tests, forged fields, skips, and failing scores", async () => {
     const { pass, payload, records, send } = await trainingRoom();
-    db.sqlite.prepare("INSERT INTO rooms VALUES ('other','user-1','other','別室',NULL,'{}',0)").run();
+    db.sqlite.prepare("INSERT INTO rooms (id,owner_id,slug,name,passcode_hash,notify_config_json,created_at) VALUES ('other','user-1','other','別室',NULL,'{}',0)").run();
     expect((await pass({}, "/api/r/other/training/passes")).status).toBe(401);
     expect((await pass({ anonymousToken: "not-this-member" })).status).toBe(401);
     expect((await pass(payload(second))).status).toBe(409);

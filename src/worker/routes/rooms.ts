@@ -8,7 +8,7 @@ import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary, type WordPack
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
-import { encryptSecret, generateRandomSlug, hashPassword } from "../lib/crypto";
+import { encryptSecret, generateOpaqueToken, generateRandomSlug, hashPassword, sha256Base64Url } from "../lib/crypto";
 import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import { generateTeamsLinkCode } from "../lib/teams-bot";
@@ -27,6 +27,7 @@ const createRoomSchema = z.object({
 const updateRoomSchema = z.object({
   name: z.string().trim().min(1).max(50).optional(),
   passcode: z.string().trim().max(32).nullable().optional(),
+  rankingKeyVersion: z.string().length(43).nullable().optional(),
   notifyConfig: z
     .object({
       onNewLeader: z.boolean(),
@@ -94,6 +95,7 @@ roomRoutes.get("/", async (c) => {
       slug: r.slug,
       name: r.name,
       hasPasscode: Boolean(r.passcodeHash),
+      rankingApiEnabled: Boolean(r.rankingApiKeyHash),
       webhookProvider: webhookProvider(wh?.provider),
       webhookEnabled: Boolean(wh?.enabled),
       webhookUrlHint: wh?.urlHint ?? null,
@@ -157,6 +159,7 @@ roomRoutes.post("/", async (c) => {
     slug,
     name: parsed.data.name,
     hasPasscode: Boolean(passcodeHash),
+    rankingApiEnabled: false,
     webhookProvider: null,
     webhookEnabled: false,
     webhookUrlHint: null,
@@ -233,6 +236,7 @@ roomRoutes.get("/:roomId", async (c) => {
     slug: room.slug,
     name: room.name,
     hasPasscode: Boolean(room.passcodeHash),
+    rankingApiEnabled: Boolean(room.rankingApiKeyHash),
     webhookProvider: webhookProvider(wh?.provider),
     webhookEnabled: Boolean(wh?.enabled),
     webhookUrlHint: wh?.urlHint ?? null,
@@ -254,7 +258,60 @@ roomRoutes.get("/:roomId", async (c) => {
       : null,
   };
 
-  return c.json({ room: summary, packs, integrations });
+  c.header("Cache-Control", "no-store");
+  return c.json({ room: { ...summary, rankingKeyVersion: await keyVersion(room.rankingApiKeyHash) }, packs, integrations });
+});
+
+// A version identifies the key shown as active in the admin tab, without exposing its stored hash.
+async function keyVersion(hash: string | null) {
+  return hash ? sha256Base64Url(`ranking-version:${hash}`) : null;
+}
+
+function matchesRankingKey(hash: string | null) {
+  return hash === null ? isNull(schema.rooms.rankingApiKeyHash) : eq(schema.rooms.rankingApiKeyHash, hash);
+}
+
+const rankingKeyAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("issue") }).strict(),
+  z.object({ action: z.enum(["rotate", "revoke"]), version: z.string().length(43) }).strict(),
+]);
+
+roomRoutes.post("/:roomId/ranking-key", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+  const parsed = rankingKeyAction.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "操作を確認して画面を再読み込みしてください。" }, 400);
+
+  const db = drizzle(c.env.DB, { schema });
+  const rooms = schema.rooms;
+  const owned = and(eq(rooms.id, c.req.param("roomId")), eq(rooms.ownerId, user.id));
+  const room = await db.query.rooms.findFirst({
+    columns: { rankingApiKeyHash: true, passcodeHash: true }, where: owned,
+  });
+  if (!room || room.passcodeHash) {
+    return c.json({ error: "対象のルームが見つかりません。合言葉の設定を確認してください。" }, 404);
+  }
+
+  const conflict = () => c.json({ error: "別の画面で設定が変更されました。最新の状態を確認してください。" }, 409);
+  const current = room.rankingApiKeyHash;
+  const command = parsed.data;
+  if (command.action === "issue" ? current !== null : command.version !== await keyVersion(current)) {
+    return conflict();
+  }
+
+  const key = command.action === "revoke" ? null : generateOpaqueToken();
+  const hash = key ? await sha256Base64Url(key) : null;
+  // Check again inside the write so two requests reading the same state cannot both win.
+  const [updated] = await db.update(rooms)
+    .set({ rankingApiKeyHash: hash })
+    .where(and(
+      owned, isNull(rooms.passcodeHash),
+      matchesRankingKey(current),
+    ))
+    .returning({ id: rooms.id });
+  if (!updated) return conflict();
+  return c.json({ key, version: await keyVersion(hash) });
 });
 
 roomRoutes.patch("/:roomId", async (c) => {
@@ -282,15 +339,27 @@ roomRoutes.patch("/:roomId", async (c) => {
       ...parsed.data.notifyConfig,
     });
   }
+  const settingPasscode = Boolean(parsed.data.passcode);
+  const conflict = () => c.json({ error: "番付APIの設定が変更されたため、保存しませんでした。設定を確認してからもう一度保存してください。" }, 409);
+  if (settingPasscode && (parsed.data.rankingKeyVersion ?? null) !== await keyVersion(room.rankingApiKeyHash)) {
+    return conflict();
+  }
   if (parsed.data.passcode !== undefined) {
     updates.passcodeHash =
       parsed.data.passcode && parsed.data.passcode.length > 0
         ? await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env))
         : null;
+    if (updates.passcodeHash) updates.rankingApiKeyHash = null;
   }
 
   if (Object.keys(updates).length > 0) {
-    await db.update(schema.rooms).set(updates).where(eq(schema.rooms.id, roomId));
+    // Issuance or rotation may have completed while the passcode was being hashed.
+    const [saved] = await db.update(schema.rooms).set(updates).where(and(
+      eq(schema.rooms.id, roomId),
+      eq(schema.rooms.ownerId, user.id),
+      settingPasscode ? matchesRankingKey(room.rankingApiKeyHash) : undefined,
+    )).returning({ id: schema.rooms.id });
+    if (!saved) return conflict();
   }
 
   return c.json({ ok: true });

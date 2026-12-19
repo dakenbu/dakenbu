@@ -10,6 +10,7 @@ import {
 import { ROOM_PACK_LIMITS, type WordDraft } from "../../shared/csv-import";
 import { AiImportModal } from "../components/AiImportModal";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
+import { RankingKeySettings } from "../components/RankingKeySettings";
 import { RoomSetup, setupStep } from "../components/RoomSetup";
 import { RoomLinks } from "../components/RoomLinks";
 import { TeamsSetupModal } from "../components/TeamsSetup";
@@ -30,7 +31,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     return q === "packs" || q === "settings" ? q : "webhook";
   })();
 
-  const [room, setRoom] = useState<RoomSummary | null>(null);
+  const [room, setRoom] = useState<(RoomSummary & { rankingKeyVersion: string | null }) | null>(null);
   const [packs, setPacks] = useState<WordPackDetail[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationAvailability>({
     slack: false,
@@ -50,6 +51,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const [roomName, setRoomName] = useState("");
   const [passcode, setPasscode] = useState("");
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const [editingPackId, setEditingPackId] = useState<string | "new" | null>(null);
@@ -210,30 +213,49 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  const handleSaveBasicSettings = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!room) return;
-    try {
-      await api.updateRoom(room.id, {
-        name: roomName.trim(),
-        passcode: passcode.trim() ? passcode.trim() : undefined,
-      });
-      setPasscode("");
-      showMessage("ok", "基本設定を保存しました");
-      await loadDetail();
-    } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "保存に失敗しました");
-    }
+  // Refresh just this section. A full loading screen would discard the one-time key display.
+  const refreshBasicSettings = async () => {
+    const latest = await api.getRoomDetail(roomId);
+    setRoom(prev => prev?.id === roomId ? latest.room : prev);
+    setRoomName(latest.room.name);
+    return latest.room;
   };
 
-  const handleClearPasscode = async () => {
-    if (!room) return;
+  const saveBasicSettings = async (clearPasscode = false) => {
+    if (!room || settingsBusy) return;
+    const nextPasscode = clearPasscode ? null : passcode.trim() || undefined;
+    if (room.rankingApiEnabled && nextPasscode &&
+        !window.confirm("合言葉を設定すると番付APIが無効になり、現在のキーは失効します。保存しますか？")) return;
+    setSettingsBusy(true);
+    setSettingsError("");
     try {
-      await api.updateRoom(room.id, { passcode: null });
-      showMessage("ok", "合言葉の制限を解除しました");
-      await loadDetail();
+      await api.updateRoom(room.id, {
+        name: clearPasscode ? undefined : roomName.trim(),
+        passcode: nextPasscode,
+        rankingKeyVersion: nextPasscode ? room.rankingKeyVersion : undefined,
+      });
+      setPasscode("");
+      // A successful passcode save invalidates the displayed key even if the refresh fails.
+      if (nextPasscode) {
+        setRoom(prev => prev?.id === room.id
+          ? { ...prev, hasPasscode: true, rankingApiEnabled: false, rankingKeyVersion: null } : prev);
+      }
+      await refreshBasicSettings();
+      showMessage("ok", clearPasscode ? "合言葉の制限を解除しました" : "基本設定を保存しました");
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "解除に失敗しました");
+      if (err instanceof ApiError && err.status < 500 && err.status !== 409) {
+        setSettingsError(err.message);
+        return;
+      }
+      try {
+        await refreshBasicSettings();
+        setSettingsError(err instanceof ApiError && err.status === 409
+          ? err.message : "通信が中断されたため、設定を再取得しました。保存結果を確認してください。");
+      } catch {
+        setSettingsError("最新の設定を取得できませんでした。画面を再読み込みしてください。");
+      }
+    } finally {
+      setSettingsBusy(false);
     }
   };
 
@@ -981,13 +1003,14 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {/* TAB 3: SETTINGS */}
       {!setup && tab === "settings" && (
         <div className="mt-6 space-y-8">
-          <form onSubmit={(e) => void handleSaveBasicSettings(e)} className="space-y-4 border-b border-[#D6D3C7] pb-8">
+          <form onSubmit={e => { e.preventDefault(); void saveBasicSettings(); }} className="space-y-4 border-b border-[#D6D3C7] pb-8">
             <h2 className="text-base font-bold text-[#202622]">ルーム基本設定</h2>
             <div>
               <label className="mb-1 block text-xs font-bold text-[#202622]">ルーム名</label>
               <input
                 type="text"
                 required
+                disabled={settingsBusy}
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
                 className="w-full max-w-md border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
@@ -1001,6 +1024,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <input
                   type="text"
+                  disabled={settingsBusy}
                   value={passcode}
                   onChange={(e) => setPasscode(e.target.value)}
                   placeholder="変更する場合のみ入力"
@@ -1009,7 +1033,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 {room.hasPasscode && (
                   <button
                     type="button"
-                    onClick={() => void handleClearPasscode()}
+                    disabled={settingsBusy}
+                    onClick={() => void saveBasicSettings(true)}
                     className="rounded-sm border border-[#B8B4A4] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
                   >
                     合言葉を解除
@@ -1018,13 +1043,20 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               </div>
             </div>
 
+            {settingsError && <p role="alert" className="text-sm text-shu">{settingsError}</p>}
             <button
               type="submit"
+              disabled={settingsBusy}
               className="rounded-sm bg-[#176448] px-5 py-2 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
             >
               基本設定を保存
             </button>
           </form>
+
+          <RankingKeySettings key={room.id} room={room}
+            busy={settingsBusy} setBusy={setSettingsBusy} onRefresh={refreshBasicSettings}
+            onChange={rankingKeyVersion => setRoom(prev => prev?.id === room.id
+              ? { ...prev, rankingKeyVersion, rankingApiEnabled: Boolean(rankingKeyVersion) } : prev)} />
 
           <div>
             <h3 className="text-sm font-bold text-[#B83B2A]">ルームの削除</h3>

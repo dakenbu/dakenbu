@@ -83,17 +83,21 @@ export const api = {
     }),
   getRoomDetail: (roomId: string) =>
     request<{
-      room: RoomSummary;
+      room: RoomSummary & { rankingKeyVersion: string | null };
       packs: WordPackDetail[];
       integrations: IntegrationAvailability;
     }>(`/api/rooms/${roomId}`),
   updateRoom: (
     roomId: string,
-    payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },
+    payload: { name?: string; passcode?: string | null; rankingKeyVersion?: string | null; notifyConfig?: NotifyConfig },
   ) =>
     request<{ ok: boolean }>(`/api/rooms/${roomId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
+    }),
+  changeRankingKey: (roomId: string, command: { action: "issue" } | { action: "rotate" | "revoke"; version: string }) =>
+    request<{ key: string | null; version: string | null }>(`/api/rooms/${roomId}/ranking-key`, {
+      method: "POST", body: JSON.stringify(command),
     }),
   deleteRoom: (roomId: string) =>
     request<{ ok: boolean }>(`/api/rooms/${roomId}`, { method: "DELETE" }),
