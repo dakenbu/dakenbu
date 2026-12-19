@@ -80,8 +80,19 @@ export function wordKeystrokeRanges(prompt: ReadingPrompt) {
   return keystrokeRanges(readingParts(prompt).map(part => part.readings));
 }
 
-export function isValidWordKeyCount(prompt: ReadingPrompt, log: Pick<WordPlayLog, "correctKeys" | "completed">) {
-  const ranges = wordKeystrokeRanges(prompt);
+// Cache by the actual immutable prompt, never a user-supplied ID. Public
+// prompts are fixed at build time; room caches live for a single submission.
+export type WordKeyCountCache = Map<ReadingPrompt, ReturnType<typeof wordKeystrokeRanges>>;
+
+export function isValidWordKeyCount(
+  prompt: ReadingPrompt, log: Pick<WordPlayLog, "correctKeys" | "completed">, cache?: WordKeyCountCache,
+) {
+  if (!Number.isSafeInteger(log.correctKeys) || log.correctKeys < 0) return false;
+  let ranges = cache?.get(prompt);
+  if (!ranges) {
+    ranges = wordKeystrokeRanges(prompt);
+    cache?.set(prompt, ranges);
+  }
   // An unfinished word can be any prefix of the longest supported spelling.
   if (!log.completed) return log.correctKeys < Math.max(1, ranges[ranges.length - 1].max);
   return ranges.some(({ min, max }) => log.correctKeys >= min && log.correctKeys <= max);
