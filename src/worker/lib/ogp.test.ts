@@ -116,3 +116,51 @@ describe("Open challenge OGP / X share cards", () => {
     expect(botOHtml).toContain('name="twitter:image" content="https://typing.example.org/og-often.png?v=2"');
   });
 });
+
+describe("Slack link previews", () => {
+  it.each([
+    ["/demo", "タイピング体験", "demo"],
+    ["/practice", "自主練", "practice"],
+    ["/practice/endurance", "耐久練習", "endurance"],
+    ["/practice/long-text", "長文打ち", "long-text"],
+    ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text"],
+    ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
+    ["/guide/google-chat", "Google Chat 連携ガイド", "google-chat"],
+    ["/terms", "利用規約", "terms"],
+    ["/privacy", "プライバシーポリシー", "privacy"],
+    ["/login", "ログイン・新規登録", "login"],
+    ["/verify-email", "メールアドレスの確認", "verify-email"],
+    ["/dashboard", "管理画面", "dashboard"],
+    ["/dashboard/rooms/abc", "ルーム設定", "settings"],
+    ["/r/lab-1", "ルームでタイピング", "room"],
+    ["/r/lab-1/ranking", "週間番付表", "ranking"],
+    ["/r/lab-1/training", "基礎練習", "training"],
+    ["/training", "基礎練習", "training"],
+  ])("returns a complete card without JavaScript for %s", async (path, title, image) => {
+    const origin = "https://typing.example.org";
+    const env = {
+      APP_URL: origin,
+      ASSETS: { fetch: async (request: Request) => {
+        expect(new URL(request.url).pathname).toBe("/");
+        return new Response(baseHtml, { headers: { ETag: "home" } });
+      } },
+    } as unknown as AppBindings;
+    const res = await worker.fetch(new Request(origin + path + "?token=private-token", {
+      headers: { "User-Agent": "Slackbot-LinkExpanding 1.0", Accept: "*/*" },
+    }), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.has("etag")).toBe(false);
+    const html = await res.text();
+    expect(html).not.toContain("private-token");
+    expect(html).toContain(`property="og:url" content="${origin}${path}"`);
+    for (const key of ["og", "twitter"]) {
+      expect(html).toContain(`"${key}:title" content="${title}｜打鍵部"`);
+      expect(html).toContain(`"${key}:image" content="${origin}/og-${image}.png"`);
+      const description = html.match(new RegExp(`"${key}:description"\\s+content="([^"]+)"`))?.[1];
+      expect(description).toBeTruthy();
+      expect(baseHtml).not.toContain(description!);
+    }
+    const png = readFileSync(`public/og-${image}.png`);
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
+  });
+});

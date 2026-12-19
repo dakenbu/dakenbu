@@ -442,7 +442,22 @@ function renderHtml(card, iconDataUrl) {
 </html>`;
 }
 
+function renderPage([title, description], icon) {
+  return `<!doctype html><html lang="ja"><meta charset="utf-8">
+  <style>
+    body { margin: 0; background: #F7F6F0; color: #202622; font-family: "Zen Kaku Gothic New", "Hiragino Sans", sans-serif; }
+    main { margin: 48px 76px; border-top: 10px solid #176448; border-bottom: 2px solid #176448; height: 532px; }
+    header { display: flex; align-items: center; gap: 20px; margin: 48px 0 52px; font-size: 44px; font-weight: 700; }
+    img { width: 78px; }
+    h1 { font-size: ${title.length > 15 ? 74 : 94}px; line-height: 1.3; margin: 0; color: #176448; }
+    p { margin: 30px 0; font-size: 36px; line-height: 1.6; text-wrap: pretty; }
+  </style>
+  <main><header><img src="${icon}">打鍵部</header><h1>${title}</h1><p>${description}</p></main></html>`;
+}
+
+const pages = JSON.parse(await readFile("src/worker/lib/page-cards.json", "utf8"));
 const CARDS = [
+  ...Object.entries(pages).map(([index, page]) => ({ index, page, output: `public/og-${index}.png` })),
   {
     output: "public/og-image.png",
     index: "home",
@@ -506,9 +521,10 @@ const workDir = await mkdtemp(join(tmpdir(), "dakenbu-og-"));
 
 try {
   for (const card of CARDS) {
+    if (process.argv.includes("--pages-only") && !card.page) continue;
     const htmlPath = join(workDir, `${card.index}.html`);
     const outPath = resolve(card.output);
-    const html = card.index === "home" ? homeHtml.replace("{{ICON}}", iconDataUrl) : renderHtml(card, iconDataUrl);
+    const html = card.page ? renderPage(card.page, iconDataUrl) : card.index === "home" ? homeHtml.replace("{{ICON}}", iconDataUrl) : renderHtml(card, iconDataUrl);
     await writeFile(htmlPath, html, "utf8");
     await execFileAsync(CHROME, [
       "--headless=new",
