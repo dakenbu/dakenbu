@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { physicalKey, type Layout } from "../../shared/training-keyboard";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { diagramKeys, physicalKey, type Layout } from "../../shared/training-keyboard";
 import { handFrame, handSheets, keyMotion, tilePosition } from "./hand-frames";
 import { createSheetLoader, handBox, handPainter } from "./hand-canvas";
 import home from "./hands.webp";
@@ -7,8 +7,9 @@ import upper from "./hands-upper.webp";
 import lower from "./hands-lower.webp";
 import numbers from "./hands-numbers.webp";
 import controls from "./hands-controls.webp";
+import symbols from "./hands-symbols.webp";
 
-const images = [home, upper, lower, numbers, controls];
+const images = [home, upper, lower, numbers, controls, symbols];
 function preview(tile: number, right: boolean) {
   const pos = tilePosition(tile);
   return {
@@ -34,15 +35,17 @@ interface Props {
   keys: string;
 }
 
-function Hand({ active, paused, correct, right, layout, load }: Props & {
+function Hand({ active, paused, correct, right, layout, wideShift, load }: Props & {
   right: boolean;
+  wideShift: boolean;
   load: ReturnType<typeof createSheetLoader>;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const key = physicalKey(active, layout);
   const tile = handFrame(key.key);
   const holding = key.right !== right && key.shift;
-  const target = holding ? handFrame(right ? "ShiftRight" : "ShiftLeft") + 2 : key.right === right ? tile : 0;
+  const rightShift = wideShift ? "ShiftRightJis" : "ShiftRight";
+  const target = holding ? handFrame(right ? rightShift : "ShiftLeft") + 2 : key.right === right ? tile : 0;
   const last = useRef({ tile, side: key.right, correct });
 
   useLayoutEffect(() => {
@@ -86,14 +89,15 @@ function Hand({ active, paused, correct, right, layout, load }: Props & {
 
 export function Hands(props: Props) {
   const { keys, layout } = props;
+  const wideShift = useMemo(() => diagramKeys(keys, layout).wideShift, [keys, layout]);
   const [load] = useState(() => createSheetLoader(images));
   useEffect(() => {
     for (const sheet of handSheets(keys, layout)) void load(sheet);
   }, [keys, layout, load]);
   return (
     <span className="drill-hands" aria-hidden="true">
-      <Hand {...props} load={load} right={false} />
-      <Hand {...props} load={load} right />
+      <Hand {...props} load={load} wideShift={wideShift} right={false} />
+      <Hand {...props} load={load} wideShift={wideShift} right />
     </span>
   );
 }

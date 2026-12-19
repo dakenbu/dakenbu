@@ -88,6 +88,6 @@ for (const [index, group] of reachKeys.entries()) {
       [2 / 3, 0],
     ].map(([travel, press]) => ({ ...keyPose(key), travel, press })),
   );
-  const name = ["upper", "lower", "numbers", "controls"][index];
+  const name = ["upper", "lower", "numbers", "controls", "symbols"][index];
   renderSheet(`hands-${name}`, poses, index === 2 ? 10 : group.length, 384, index === 2 ? 320 : 256);
 }

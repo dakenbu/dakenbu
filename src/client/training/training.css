@@ -82,6 +82,7 @@
 }
 .drill-keys .shift.left { left: -15.1cqw; }
 .drill-keys .shift.right { left: 95.9cqw; }
+.drill-keys [data-wide] .shift.right { left: 103.4cqw; }
 .drill-keys .space {
   width: 53.4cqw;
   height: 8.4cqw;
@@ -142,6 +143,8 @@
   width: min(70%, clamp(300px, calc((100svh - var(--reserved)) / var(--hand-height)), 520px));
 }
 .drill-practice .drill-keys[data-number] { --hand-height: .612; }
+/* Keep the right Shift beside the JIS ろ key inside the content box. */
+.drill-practice .drill-keys:has([data-wide]) { max-width: 68%; }
 .drill-practice[data-japanese] .drill-keys {
   width: min(70%, clamp(290px, calc((100svh - var(--reserved) - 32px) / var(--hand-height)), 520px));
 }
@@ -162,6 +165,12 @@
 .drill-hand[data-side="right"] { transform: scaleX(-1); }
 .drill-hand[data-held] { filter: saturate(.58); }
 .drill:not(:has(.drill-practice)) .drill-keys:has(.shift, .row-0) { width: 76%; }
+/* Extra symbol columns extend only to the right. The widest JIS Shift
+   reaches 123cqw, while the left Shift starts at -8.5cqw. */
+.drill:not(:has(.drill-practice)) .drill-keys[data-extended] {
+  width: 72%;
+  margin-inline: 9% auto;
+}
 @media (max-width: 639px) {
   .drill-spelling { font-size: clamp(1.5rem, 8vw, 3rem); }
 }

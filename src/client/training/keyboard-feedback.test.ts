@@ -1,13 +1,43 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { KeyboardDiagram, missFeedback } from "./KeyboardDiagram";
+import { diagramKeys, keyLegend, physicalKey, pressedKey, shiftLegend } from "../../shared/training-keyboard";
+import { KeyboardDiagram, keyHint, missFeedback } from "./KeyboardDiagram";
 
 const stroke = (key: string, code: string, shiftKey = false, caps = false) => ({
   key, code, shiftKey, getModifierState: (name: string) => caps && name === "CapsLock",
 });
 
 describe("基礎練習の誤打ガイド", () => {
+  it.each([
+    ["(", "Digit8", true, "Digit9", true],
+    [")", "Digit9", true, "Digit0", true],
+    ['"', "Digit2", true, "Quote", true],
+    ["'", "Digit7", true, "Quote", false],
+    ["_", "IntlRo", true, "Minus", true],
+    ["*", "Quote", true, "Digit8", true],
+    [":", "Quote", false, "Semicolon", true],
+    ["<", "Comma", true, "Comma", true],
+    [">", "Period", true, "Period", true],
+    ["[", "BracketRight", false, "BracketLeft", false],
+    ["]", "Backslash", false, "BracketRight", false],
+    ["{", "BracketRight", true, "BracketLeft", true],
+    ["}", "Backslash", true, "BracketRight", true],
+    ["+", "Semicolon", true, "Equal", true],
+    ["=", "Minus", true, "Equal", false],
+  ] as const)("%s の物理キー、刻印、Shift と誤打の位置が JIS・US それぞれで一致する", (value, jis, jisShift, us, usShift) => {
+    for (const [layout, code, shift] of [["jis", jis, jisShift], ["us", us, usShift]] as const) {
+      const cap = physicalKey(value, layout);
+      expect(cap).toMatchObject({ code, shift });
+      expect(pressedKey(code, "", layout)).toBe(cap.key);
+      expect(pressedKey("", value, layout)).toBe(cap.key);
+      expect((shift ? shiftLegend : keyLegend)(cap.key, layout)).toBe(value);
+      const diagram = diagramKeys(value, layout);
+      expect(diagram.rows.flat()).toContain(cap.key);
+      expect(diagram.shift).toBe(shift);
+    }
+  });
+
   it("押したキーだけに誤打の印を付け、次に打つキーを残す", () => {
     const { missed, message } = missFeedback("f", "jis", "fj", stroke("d", "KeyD"));
     expect(message).toContain("D");
@@ -55,5 +85,32 @@ describe("基礎練習の誤打ガイド", () => {
 
   it("ガイドなしでは誤打したキーを表示しない", () => {
     expect(missFeedback("f", "jis", null, stroke("d", "KeyD"))).toEqual({ message: "同じ文字をもう一度。" });
+    expect(missFeedback("a", "jis", null, stroke("A", "KeyA", true))).toEqual({
+      message: "Shift を離して、小文字で打ちましょう。",
+    });
+    expect(missFeedback("a", "us", null, stroke("A", "KeyA", false, true)).message).toContain("Caps Lock");
+    expect(missFeedback("S", "us", null, stroke("s", "KeyS"))).toEqual({
+      message: "Shift を押しながら、大文字で打ちましょう。",
+    });
+  });
+
+  it("JIS の「ろ」のキーはヒント、誤打の説明、図の外の表示でも識別できる", () => {
+    const event = stroke("_", "IntlRo", true);
+    expect(keyHint("_", "jis")).toContain("「ろ」のキー");
+    expect(missFeedback("r", "jis", "run_id", event)).toEqual({
+      message: "「ろ」のキーを押しました。もう一度。", missed: "IntlRo",
+    });
+    expect(missFeedback("r", "jis", "run", event).outside).toBe("ろ");
+    expect(missFeedback("r", "us", "run_id", stroke("_", "Minus", true)).message).toContain("-");
+  });
+
+  it.each(["jis", "us"] as const)("一覧の %s 角括弧は数字段も Shift もないときも記号列を確保する", layout => {
+    const render = (active: string) => renderToStaticMarkup(createElement(KeyboardDiagram, { active, layout }));
+    const brackets = render("[]");
+    expect(brackets).toContain('data-extended="true"');
+    expect(brackets).not.toMatch(/class="(?:row-0|shift)/);
+    expect(render("fj")).not.toContain("data-extended");
+    expect(render("_*").includes('data-wide="true"')).toBe(layout === "jis");
+    expect(render("_*").includes('data-extended="true"')).toBe(layout === "jis");
   });
 });
