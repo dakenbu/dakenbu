@@ -1,5 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { romanEdit } from "./roman-input";
+import { romanEdit, typingKey } from "./roman-input";
+
+describe("typing shortcuts", () => {
+  const key = (key: string, props: Partial<KeyboardEvent> = {}) => ({ key, ...props }) as KeyboardEvent;
+
+  it("leaves conversion, shortcuts and handled keys alone before and during play", () => {
+    for (const name of ["Enter", " ", "Escape"]) {
+      for (const props of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { defaultPrevented: true }]) {
+        expect(typingKey(key(name, props), false)).toBe("ignore");
+        expect(typingKey(key(name, props), true)).toBe("ignore");
+      }
+      for (const props of [{ isComposing: true }, { keyCode: 229 }]) {
+        expect(typingKey(key(name, props), false)).toBe("ignore");
+        expect(typingKey(key(name, props), true)).toBe("ime");
+      }
+    }
+    expect(typingKey(key("Process"), true)).toBe("ime");
+    expect(typingKey(key("１"), true)).toBe("ime");
+    expect(typingKey(key("１"), true, true)).toBe("type");
+    expect(typingKey(key("１", { isComposing: true }), true, true)).toBe("ime");
+    expect(typingKey(key("Escape", { repeat: true }), true)).toBe("ignore");
+    expect(typingKey(key(" ", { shiftKey: true }), false)).toBe("ignore");
+  });
+
+  it("keeps ordinary start, abort, space and printable keys working", () => {
+    for (const name of ["Enter", " "]) {
+      expect(typingKey(key(name), false)).toBe("start");
+      expect(typingKey(key(name, { repeat: true }), false)).toBe("ignore");
+    }
+    expect(typingKey(key("Escape"), true)).toBe("abort");
+    expect(typingKey(key(" "), true)).toBe("type");
+    expect(typingKey(key("Q", { shiftKey: true }), true)).toBe("type");
+  });
+});
 
 describe("native romaji input", () => {
   it("accepts individual software keyboard characters, including long vowels", () => {
