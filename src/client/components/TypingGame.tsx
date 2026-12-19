@@ -93,6 +93,7 @@ export function TypingGame({
   const [missFlash, setMissFlash] = useState(false);
   const [imeWarning, setImeWarning] = useState(false);
 
+  const abortDialog = useRef<HTMLDialogElement>(null);
   const phaseRef = useRef(phase);
   const changePhase = useCallback((next: TypingBoardProps["phase"]) => {
     phaseRef.current = next;
@@ -248,16 +249,22 @@ export function TypingGame({
     notifyPlaying(true);
   }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, openingWord, words]);
 
-  const abortGame = useCallback(() => {
+  const resetGame = useCallback(() => {
     if (finishedRef.current || phaseRef.current !== "playing") return;
-    if (mode === "ordered" && completedWordsRef.current > 0 &&
-        !window.confirm("ここまでの入力を消して、最初に戻りますか？")) return;
     finishedRef.current = true;
     soundEngine.cancelPending();
     changePhase("ready");
     setElapsedMs(0);
     notifyPlaying(false);
-  }, [changePhase, mode, notifyPlaying]);
+  }, [changePhase, notifyPlaying]);
+
+  const abortGame = useCallback(() => {
+    if (mode === "ordered" && completedWordsRef.current > 0) {
+      abortDialog.current?.showModal();
+      return;
+    }
+    resetGame();
+  }, [mode, resetGame]);
 
   // A pending or rejected session never enters play. Timer renders must stay silent.
   useEffect(() => {
@@ -387,7 +394,7 @@ export function TypingGame({
 
   if (Board) {
     const playing = phase === "playing";
-    return (
+    const board = (
       <Board
         phase={phase}
         allowFullWidthDigits={mode === "ordered"}
@@ -412,6 +419,23 @@ export function TypingGame({
         onType={typeKey}
         onIme={warnIme}
       />
+    );
+    if (mode !== "ordered") return board;
+    return (
+      <>
+        {board}
+        <dialog ref={abortDialog} className="practice-settings" aria-label="練習を中断しますか？">
+          <header><h2>練習を中断しますか？</h2></header>
+          <p className="p-5">中断すると、ここまでの入力が消えて最初に戻ります。</p>
+          <footer>
+            <button type="button" className="btn-keycap-light" onClick={() => abortDialog.current?.close()}>続ける</button>
+            <button type="button" className="btn-keycap" onClick={() => {
+              abortDialog.current?.close();
+              resetGame();
+            }}>中断する</button>
+          </footer>
+        </dialog>
+      </>
     );
   }
 

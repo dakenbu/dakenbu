@@ -56,8 +56,7 @@ function type(text: string) {
 
 // jsdom lacks native modal focus management. Simulate only that browser
 // behavior and exercise the real React handlers on both sides of the dialog.
-function openSettings() {
-  const dialog = host.querySelector("dialog")!;
+function mockModal(dialog: HTMLDialogElement) {
   const previous = document.activeElement as HTMLElement;
   dialog.showModal = () => {
     dialog.open = true;
@@ -68,6 +67,11 @@ function openSettings() {
     previous.focus();
     dialog.dispatchEvent(new Event("close"));
   };
+}
+
+function openSettings() {
+  const dialog = host.querySelector("dialog")!;
+  mockModal(dialog);
   click('[aria-label="練習設定"]');
   expect(dialog.open).toBe(true);
   return dialog;
@@ -125,21 +129,38 @@ it("names the passage, focuses the result and retries from the first segment", (
   expect(document.activeElement).toBe(field());
 });
 
+it("returns to the start immediately on Escape before completing the first segment", () => {
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  type("hi");
+  press("Escape");
+  expect(host.querySelector(".exercise-start")).toBeTruthy();
+  expect(host.querySelector("dialog[open]")).toBeNull();
+});
+
 it("protects completed segments on Escape and starts over only after confirmation", () => {
   const onComplete = vi.fn();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
   act(() => root.render(createElement(TypingGame, {
     mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete,
   })));
   click(".exercise-start");
+  const dialog = host.querySelector<HTMLDialogElement>('dialog[aria-label="練習を中断しますか？"]')!;
+  mockModal(dialog);
   type("1tsua");
   press("Escape", field(), { isComposing: true });
-  expect(confirm).not.toHaveBeenCalled();
+  expect(dialog.open).toBe(false);
   press("Escape");
-  expect(confirm).toHaveBeenCalledOnce();
+  expect(dialog.open).toBe(true);
+  press("s", document.body);
+  click("dialog[open] footer button:first-child");
+  expect(document.activeElement).toBe(field());
   expect(host.querySelector(".prompt-done")?.textContent).toBe("a");
   press("Escape", document.body);
-  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(dialog.open).toBe(true);
+  click("dialog[open] footer button:last-child");
+  expect(dialog.open).toBe(false);
   expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ");
   expect(onComplete).not.toHaveBeenCalled();
   click(".exercise-start");
