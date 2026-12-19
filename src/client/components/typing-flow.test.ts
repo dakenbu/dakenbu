@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
 import { PassageBoard } from "../practice/PassageBoard";
 import { PassageRun } from "../practice/PracticePage";
+import TrainingPage from "../training/TrainingPage";
 import { ChallengeBoard } from "./ChallengeBoard";
 import { TypingGame, type TypingRunSummary } from "./TypingGame";
 
@@ -360,4 +361,24 @@ it("releases the field after a rejected start and accepts a retry", async () => 
   expect(document.activeElement).toBe(field());
   type("hi");
   expect(host.querySelector(".prompt-done")?.textContent).toBe("hi");
+});
+
+it("ignores layout shortcuts on the dialog backdrop and clears stale shortcut notices", async () => {
+  act(() => root.render(createElement(TrainingPage, {})));
+  const dialog = openSettings();
+  const shortcut = () => press("@", document.body, { shiftKey: true, code: "Digit2" });
+  shortcut();
+  expect(host.textContent).not.toContain("US を選びました");
+  act(() => dialog.close());
+  await act(async () => { shortcut(); });
+  expect(host.textContent).toContain("US を選びました");
+  openSettings();
+  const picker = dialog.querySelector("input[type=range]")!;
+  for (const value of ["0", "1"]) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(picker, value);
+      picker.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  expect(host.textContent).not.toContain("US を選びました");
 });

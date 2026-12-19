@@ -145,7 +145,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
   useEffect(() => {
     const pick = (e: KeyboardEvent) => {
       const layout = layoutFromShortcut(e);
-      if (!layout || e.defaultPrevented) return;
+      if (!layout || e.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (e.target instanceof HTMLElement && (e.target.isContentEditable ||
           e.target.closest("input:not([type=range]), textarea, select"))) return;
       setPickedByKey(layout);
@@ -153,7 +153,11 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
     };
     window.addEventListener("keydown", pick);
     return () => window.removeEventListener("keydown", pick);
-  }, [progress, store]);
+  }, [store]);
+  // A manual change in the settings dialog supersedes the shortcut notice.
+  useEffect(() => {
+    if (pickedByKey && pickedByKey !== progress.layout) setPickedByKey(undefined);
+  }, [pickedByKey, progress.layout]);
   const { resume } = progress;
   const item = lessons[resume ?? first];
   const { id, stage, exam } = item;
