@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import dictionary from "../data/reading-variants.json" with { type: "json" };
 
 // Produce a local review prompt. No network request or edits to the manuscript.
@@ -29,7 +30,7 @@ ${JSON.stringify({ title, subject, level, segments: segments.map(({ display, rea
     ({ number: i + 1, display, reading, alternatives })) }, null, 2)}`;
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file = process.argv[2];
   if (!file) throw new Error("npm run practice:review -- 下書き.json");
   console.log(readingReviewPrompt(JSON.parse(readFileSync(file, "utf8"))));
