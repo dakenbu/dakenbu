@@ -5,6 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
 import { PassageBoard } from "../practice/PassageBoard";
 import { PassageRun } from "../practice/PracticePage";
+import { createCheerPlayer } from "../training/cheer-voices";
+import { createCheers } from "../training/cheers";
+import { begin, result, strike, type Run } from "../training/lessons";
+import { Practice } from "../training/Practice";
 import TrainingPage from "../training/TrainingPage";
 import { ChallengeBoard } from "./ChallengeBoard";
 import { TypingGame, type TypingRunSummary } from "./TypingGame";
@@ -381,4 +385,36 @@ it("ignores layout shortcuts on the dialog backdrop and clears stale shortcut no
     });
   }
   expect(host.textContent).not.toContain("US を選びました");
+});
+
+it.each(["before", "settings", "outside"] as const)("preserves exam accuracy and only omits speed after a break (%s)", target => {
+  const initial = begin("test5", false);
+  const run = target === "before" ? initial
+    : [...initial.target.slice(0, -1)].reduce((prev, key, i) => strike(prev, key, i), initial);
+  const onDone = vi.fn<(run: Run) => void>();
+  act(() => root.render(createElement(Practice, {
+    id: "test5", initial: run, guide: false, cheer: false, layout: "jis", player: createCheerPlayer(),
+    cheers: createCheers(), onGuide: vi.fn(), onCheer: vi.fn(), onLayout: vi.fn(), onExit: vi.fn(), onDone,
+  })));
+  if (target !== "outside") {
+    const dialog = openSettings();
+    act(() => { vi.advanceTimersByTime(30_000); });
+    act(() => dialog.close());
+    expect(host.textContent).not.toContain("お題をクリック");
+  } else {
+    act(() => field().blur());
+    expect(host.textContent).toContain("お題をクリック");
+    act(() => { vi.advanceTimersByTime(30_000); });
+    act(() => field().focus());
+  }
+  expect(document.activeElement).toBe(field());
+  if (target === "before") {
+    for (const key of initial.target.slice(0, -1)) press(key);
+    act(() => { vi.advanceTimersByTime(20_000); });
+  }
+  press(initial.target.at(-1)!);
+  expect(onDone).toHaveBeenCalledOnce();
+  expect(result("test5", onDone.mock.calls[0][0])).toEqual({
+    passed: true, accuracy: 100, speed: target === "before" ? 1.95 : null,
+  });
 });
