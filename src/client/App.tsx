@@ -11,6 +11,7 @@ import { GoogleChatGuidePage } from "./pages/GoogleChatGuidePage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { PrivacyPage } from "./pages/PrivacyPage";
+import { RankingApiPage } from "./pages/RankingApiPage";
 import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
@@ -50,6 +51,7 @@ export function App() {
 
 function Site({ path }: { path: string }) {
   const practice = practiceRoute(path);
+  const isApiGuide = path === "/docs/api" || path === "/docs/api/";
   const [user, setUser] = useState<AuthUser | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
@@ -87,6 +89,8 @@ function Site({ path }: { path: string }) {
       document.title = "ルームプレイ | 打鍵部";
     } else if (path === "/terms") {
       document.title = "利用規約 | 打鍵部";
+    } else if (isApiGuide) {
+      document.title = "番付API | 打鍵部";
     } else if (path === "/privacy") {
       document.title = "プライバシーポリシー | 打鍵部";
     } else if (path === "/guide/teams") {
@@ -129,6 +133,8 @@ function Site({ path }: { path: string }) {
     if (path === "/terms") {
       return <TermsPage />;
     }
+
+    if (isApiGuide) return <RankingApiPage />;
 
     if (path === "/privacy") {
       return <PrivacyPage />;

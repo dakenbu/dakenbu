@@ -51,6 +51,7 @@ export const rooms = sqliteTable("rooms", {
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
   passcodeHash: text("passcode_hash"),
+  rankingApiKeyHash: text("ranking_api_key_hash"),
   notifyConfigJson: text("notify_config_json").notNull(),
   createdAt: integer("created_at").notNull(),
 });

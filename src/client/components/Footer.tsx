@@ -14,6 +14,7 @@ export function Footer() {
         </div>
 
         <nav className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-5">
+          <Link to="/docs/api" className="transition hover:text-[#202622]">番付API</Link>
           <Link to="/terms" className="transition hover:text-[#202622]">
             利用規約
           </Link>
