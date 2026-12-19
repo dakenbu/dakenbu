@@ -10,6 +10,10 @@ export function passageScroller(container: HTMLElement) {
 
   function follow(offsetTop: number, animate: boolean) {
     const lineHeight = parseFloat(getComputedStyle(container).lineHeight);
+    if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
+      stop();
+      return;
+    }
     const line = Math.floor(offsetTop / lineHeight);
     const top = Math.min(Math.max(0, line - 1) * lineHeight, container.scrollHeight - container.clientHeight);
     if (animate && frame !== undefined && target === top) return;
@@ -35,5 +39,22 @@ export function passageScroller(container: HTMLElement) {
     frame = requestAnimationFrame(step);
   }
 
-  return { follow, stop };
+  // Reflow can move the current line even when no key has been pressed.
+  // Stop the old animation before aligning to the new line breaks.
+  function watch(current: () => HTMLElement | null) {
+    const align = () => {
+      const phrase = current();
+      if (phrase) follow(phrase.offsetTop, false);
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(container);
+    document.fonts?.addEventListener("loadingdone", align);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", align);
+      stop();
+    };
+  }
+
+  return { follow, stop, watch };
 }

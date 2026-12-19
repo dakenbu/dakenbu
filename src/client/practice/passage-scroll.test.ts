@@ -26,8 +26,18 @@ function setup(reduce = false) {
     callbacks.forEach(fn => fn(now));
     return container.scrollTop;
   }
-  return { ...passageScroller(container), tick, pending };
+  return { ...passageScroller(container), tick, pending, container };
 }
+
+it.each(["normal", "0px"])("cancels movement until a valid line height is available (%s)", lineHeight => {
+  const { follow, tick, pending } = setup();
+  follow(72, true);
+  const before = tick(100);
+  vi.stubGlobal("getComputedStyle", () => ({ lineHeight }));
+  follow(144, true);
+  expect(tick(400)).toBe(before);
+  expect(pending.size).toBe(0);
+});
 
 it("keeps one line above the phrase and follows a new line smoothly without restarting", () => {
   const { follow, tick, pending } = setup();
@@ -62,4 +72,36 @@ it("honors reduced motion and stops at the bottom of the manuscript", () => {
   follow(330, true);
   expect(tick(0)).toBe(216);
   expect(pending.size).toBe(0);
+});
+
+it("realigns the current phrase on reflow, cancels stale frames and cleans up listeners", () => {
+  const { watch, follow, tick, pending, container } = setup();
+  let resize!: () => void;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  const fonts = new EventTarget();
+  vi.stubGlobal("document", { fonts });
+  let active = { offsetTop: 78 } as HTMLElement;
+  const cleanup = watch(() => active);
+  expect(observe).toHaveBeenCalledWith(container);
+  follow(78, true);
+  tick(100);
+  active = { offsetTop: 186 } as HTMLElement;
+  resize();
+  expect(pending.size).toBe(0);
+  expect(tick(400)).toBe(144);
+  active = { offsetTop: 42 } as HTMLElement;
+  fonts.dispatchEvent(new Event("loadingdone"));
+  expect(container.scrollTop).toBe(0);
+  follow(144, true);
+  cleanup();
+  active = { offsetTop: 186 } as HTMLElement;
+  fonts.dispatchEvent(new Event("loadingdone"));
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(tick(400)).toBe(0);
 });
