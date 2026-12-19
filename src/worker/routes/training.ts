@@ -2,7 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
-import course from "../../../data/training.json";
+import exams from "virtual:training-exams";
+import { includeRank, passesExam, rankName } from "../../shared/training-rank";
 import type { RoomTraining, TrainingReceipt } from "../../shared/types";
 import * as schema from "../db/schema";
 import { parseNotifyConfig } from "../lib/digest";
@@ -32,14 +33,13 @@ export async function memberTraining(db: DB, room: Room, memberId: string, nickn
       : undefined,
   ]);
   if (!passes) return { unavailable: true, passes: [], bestGrade: null, notification: null };
-  const grades = exams.filter(exam => passes.some(p => p.examId === exam.id)).map(exam => exam.grade);
-  return { passes, bestGrade: grades.length ? Math.min(...grades) : null,
+  const passed = new Set(passes.map(p => p.examId));
+  const best = exams.filter(exam => passed.has(exam.id))
+    .reduce<Pick<RoomTraining, "bestGrade" | "bestDan">>(includeRank, { bestGrade: null });
+  return { passes, ...best,
     notification: await trainingNotification(hook, memberId, nickname) };
 }
 
-// Use the same thresholds and order as the UI without shipping practice prompts to the Worker.
-const exams = course.flatMap(stage => stage.exam && stage.grade
-  ? [{ ...stage.exam, grade: stage.grade, branch: !!stage.branch }] : []);
 const submission = z.strictObject({
   anonymousToken: z.string().min(8).max(128),
   examId: z.string().min(1).max(128),
@@ -64,7 +64,7 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
   const { anonymousToken, examId, correctKeys, missKeys, guided, notifyTarget } = input.data;
   const index = exams.findIndex(exam => exam.id === examId);
   const exam = exams[index];
-  if (!exam || correctKeys !== exam.length || 100 * correctKeys / (correctKeys + missKeys) < exam.threshold) {
+  if (!exam || !passesExam(exam, correctKeys, missKeys, guided)) {
     return c.json({ error: "合格条件を満たしていません。" }, 400);
   }
   const db = drizzle(c.env.DB, { schema });
@@ -82,7 +82,7 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
   const known = passed.has(examId);
   const previous = exams.slice(0, index).filter(e => !e.branch).at(-1);
   if (!known && previous && !passed.has(previous.id)) {
-    return c.json({ error: `先に${previous.grade}級の合格をルームに記録してください。` }, 409);
+    return c.json({ error: `先に${rankName(previous)}の合格をルームに記録してください。` }, 409);
   }
 
   // Only a new row can trigger a notification. The losing tab can still
@@ -108,7 +108,7 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
       db, roomId: room.id, memberId: member.id, trainingTarget: notifyTarget,
       encryptionKey: getWebhookEncryptionKey(c.env), teamsBot: getTeamsBotCredentials(c.env),
       event: {
-        type: "training_pass", roomName: room.name, nickname: member.nickname, grade: exam.grade,
+        type: "training_pass", roomName: room.name, nickname: member.nickname, grade: exam.grade, dan: exam.dan,
         roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}/training`,
       },
     });

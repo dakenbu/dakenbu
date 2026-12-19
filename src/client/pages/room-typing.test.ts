@@ -26,7 +26,10 @@ beforeEach(async () => {
     id: "lab", slug: "lab", name: "研究室", hasPasscode: false, packs, weeklyTotalKeys: 0, memberCount: 1,
   } });
   vi.spyOn(api, "joinRoom").mockResolvedValue({
-    member: { id: "me", nickname: "部員", linkedUserId: null, training: { bestGrade: null, passes: [], notification: null } },
+    member: { id: "me", nickname: "部員", linkedUserId: null, training: {
+      bestGrade: 1, bestDan: 1, passes: [{ examId: "test1", guided: true }, { examId: "dan1", guided: false }],
+      notification: null,
+    } },
     anonymousToken: "member",
   });
   vi.spyOn(api, "getPackWords").mockResolvedValueOnce(pack(0)).mockResolvedValue(pack(1));
@@ -43,6 +46,12 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("shows the highest dan ahead of the grade on the room's training link", () => {
+  const link = host.querySelector('a[href^="/r/lab/training"]');
+  expect(link?.textContent).toContain("腕前 初段");
+  expect(link?.textContent).not.toContain("1級");
 });
 
 it("keeps the preview across the JST boundary and shows the selected pack next", async () => {

@@ -2,6 +2,7 @@ import { challengeActions, podiumLines, type PodiumEntry } from "./leaderboard";
 import { and, eq, gte } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getJstDayKey } from "../../shared/scoring";
+import { rankName } from "../../shared/training-rank";
 import { webhookProvider, type RankGrade, type WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
 import { decryptSecret, sha256Base64Url } from "./crypto";
@@ -106,7 +107,8 @@ export type WebhookEventPayload =
       roomName: string;
       roomUrl: string;
       nickname: string;
-      grade: number;
+      grade?: number;
+      dan?: number;
     }
   | {
       type: "test";
@@ -193,7 +195,7 @@ function escapeDiscord(value: string): string {
 function buildSlackPayload(event: WebhookEventPayload): Record<string, unknown> {
   switch (event.type) {
     case "training_pass": {
-      const line = `${escapeSlack(event.nickname)} さんが基礎練習の${event.grade}級に合格しました！`;
+      const line = `${escapeSlack(event.nickname)} さんが基礎練習の${rankName(event)}に合格しました！`;
       return {
         text: line,
         blocks: [{
@@ -375,7 +377,7 @@ function buildDiscordPayload(event: WebhookEventPayload): Record<string, unknown
         ...noMentions,
         embeds: [{
           title: `基礎練習｜${escapeDiscord(event.roomName)}`,
-          description: `**${escapeDiscord(event.nickname)}** さんが${event.grade}級に合格しました！\n[基礎練習を開く](${event.roomUrl})`,
+          description: `**${escapeDiscord(event.nickname)}** さんが${rankName(event)}に合格しました！\n[基礎練習を開く](${event.roomUrl})`,
           color: colorMap.training_pass,
         }],
       };
