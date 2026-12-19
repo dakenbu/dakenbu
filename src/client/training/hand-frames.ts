@@ -37,6 +37,7 @@ const sheets = [
   { start: 75, cols: 10, rows: 5, width: 76.8, height: 51.2, top: 0 },
   { start: 125, cols: 10, rows: 6, width: 76.8, height: 64, top: -12.8 },
   { start: 185, cols: 3, rows: 5, width: 76.8, height: 51.2, top: 0 },
+  { start: 200, cols: 6, rows: 5, width: 76.8, height: 51.2, top: 0 },
 ];
 
 export function tilePosition(tile: number) {

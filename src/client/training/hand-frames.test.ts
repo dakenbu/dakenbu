@@ -10,6 +10,13 @@ describe("基礎練習の運指ガイド", () => {
     expect(handSheets("c 1E", "jis")).toEqual(new Set([0, 1, 2, 3, 4]));
     expect(handSheets("+", "jis")).toEqual(new Set([0, 4]));
     expect(handSheets("+", "us")).toEqual(new Set([0, 3, 4]));
+    expect(handSheets("_", "jis")).toEqual(new Set([0, 4, 5]));
+    expect(handSheets("_", "us")).toEqual(new Set([0, 3, 4]));
+    expect(handSheets('"', "jis")).toEqual(new Set([0, 3, 4]));
+    expect(handSheets('"', "us")).toEqual(new Set([0, 4, 5]));
+    expect(handSheets("[]", "jis")).toEqual(new Set([0, 5]));
+    expect(handSheets("{}", "us")).toEqual(new Set([0, 4, 5]));
+    expect(tilePosition(handFrame("ShiftRightJis") + 2).sheet).toBe(5);
   });
 
   it("すべての教材を両配列で案内し、ホームポジションの同じ指を左右で対応させる", () => {
@@ -52,7 +59,7 @@ describe("基礎練習の運指ガイド", () => {
     }
   });
 
-  it("200の姿勢を重複なく使い、全てのコマが画像内に収まる", () => {
+  it("230の姿勢を重複なく使い、全てのコマが画像内に収まる", () => {
     const positions = new Set<string>();
     const tiles = [0, 1, 4, 7, 10, 13, ...reachKeys.flatMap(keys => [...keys].map(handFrame))];
     for (const from of tiles) for (const to of tiles) {
@@ -63,7 +70,7 @@ describe("基礎練習の運指ガイド", () => {
         positions.add(sheet + " " + backgroundPosition);
       }
     }
-    expect(positions.size).toBe(200);
+    expect(positions.size).toBe(230);
     for (const value of positions) {
       const [, x, y] = value.split(" ");
       expect(parseFloat(x)).toBeLessThanOrEqual(100);

@@ -1,6 +1,6 @@
 # 基礎練習の運指ガイド
 
-手の3Dモデルから200通りの姿勢を描き、キーの位置ごとに5枚のWebPにまとめています。
+手の3Dモデルから230通りの姿勢を描き、キーの位置ごとに6枚のWebPにまとめています。
 ブラウザはガイドを表示するときに、待機姿勢とその練習で使う段の画像を読み込みます。
 左右で展開済みの画像を共有し、打鍵中は左右の Canvas に必要なコマだけを描きます。別の段の画像が届くまでは、直前のコマを残します。
 右手は左右反転して表示します。ホーム段以外はキーの列が左右対称でないので、左右それぞれのキーに指先の位置を合わせています。
@@ -13,6 +13,7 @@
 | [hands-lower.webp](../../src/client/training/hands-lower.webp) | Z から / | 50 | 10 × 5 |
 | [hands-numbers.webp](../../src/client/training/hands-numbers.webp) | 数字とその右の記号 | 60 | 10 × 6 |
 | [hands-controls.webp](../../src/client/training/hands-controls.webp) | Space、左 Shift、右 Shift | 15 | 3 × 5 |
+| [hands-symbols.webp](../../src/client/training/hands-symbols.webp) | P・セミコロン・スラッシュの右の記号キーと「ろ」の右の Shift | 30 | 6 × 5 |
 
 ## 画像を作り直す
 
@@ -42,10 +43,11 @@ npm test -- src/client/training/hand-frames.test.ts src/client/training/hand-can
 | 16〜20 | 人差し指を F から G へ伸ばす。F へ戻るときは逆順 |
 | 21〜24 | 次に別の指を使うため、強調色を消して G から F へ戻す |
 
-ほかの4枚は `reachKeys` の順に1キー5コマずつです。構え、押す途中、打鍵、ホームからの移動の3分の1、3分の2の順で収めています。
+ほかの5枚は `reachKeys` の順に1キー5コマずつです。構え、押す途中、打鍵、ホームからの移動の3分の1、3分の2の順で収めています。
 コマの並びや分割を変えたら [hand-frames.ts](../../src/client/training/hand-frames.ts) も更新します。
 `npm run dev` で起動し、`/training` の4級「人差し指で G と H」で、F・G・F と J・H・J を打って往復を確認します。
 3級の E と C では上下の段への移動、1級では数字と空白、反対の手で Shift を押す動きを確認します。
+四段では JIS と US の配列を切り替え、引用符、角括弧、波括弧、アンダースコアを確認します。JIS で「ろ」を含む課題では右 Shift も1キー分右に移ります。
 次に押すキーは深緑、担当する指は指先が杏色（基準色 `#EFA15F`）で、付け根に向かって肌色に戻ります。
 指先でキーの文字が隠れないこと、単独のキーを打つときに両手が同時に杏色にならないことも確かめます。
 

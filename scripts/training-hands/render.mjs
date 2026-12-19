@@ -150,7 +150,7 @@ function raster(verts, triangles, w, h, opts) {
   const theta = 0.405,
     s = Math.sin(theta),
     c = Math.cos(theta);
-  const extended = !!opts.row;
+  const extended = !!opts.row || !!opts.dx;
   const scale = w / (extended ? 768 : 640);
   // Reserve extra room on the inside edge for the stretch from J to 6.
   const originX = extended ? (opts.row === -2 ? 255 : 281) : 217;

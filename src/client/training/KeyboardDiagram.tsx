@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { keyRows, physicalKey, pressedKey, shiftLegend, type Layout } from "../../shared/training-keyboard";
+import { diagramKeys, keyLegend, physicalKey, pressedKey, shiftLegend, type Layout } from "../../shared/training-keyboard";
 
 export const displayKeys = (text: string) => text.replaceAll(" ", "␣");
 
@@ -54,10 +54,14 @@ export function LayoutPicker({ layout, onLayout }: {
   </div>;
 }
 
+function keyName(key: string, layout: Layout) {
+  return key === "IntlRo" ? "「ろ」のキー" : keyLegend(key, layout);
+}
+
 export function keyHint(value: string, layout: Layout) {
   const { key, shift, right, finger, home } = physicalKey(value, layout);
   if (key === " ") return "空白　親指で Space を押す";
-  const name = key.toUpperCase();
+  const name = keyName(key, layout);
   if (shift) return `${right ? "左" : "右"}の小指で Shift を押しながら、${finger}で ${name}`;
   const back = home === key ? "" : `　打ったら ${home.toUpperCase()} に戻す`;
   return `${name}　${finger}${back}`;
@@ -69,18 +73,24 @@ export interface Feedback {
   outside?: string;
 }
 
-const showsNumbers = (keys: string) => /[0-9!%+=-]/.test(keys);
-
 export function missFeedback(value: string, layout: Layout, guideKeys: string | null,
   e: Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "getModifierState">): Feedback {
   const expected = physicalKey(value, layout);
-  if (/[+=]/.test(value) && e.code === expected.code && e.shiftKey === expected.shift) {
+  if (e.code === expected.code && e.shiftKey === expected.shift && !/[a-z]/i.test(value)) {
     return { message: "配列が違うかもしれません。JIS・US の選択と端末の設定を確認してください。" };
   }
   if (e.getModifierState("CapsLock") && /[a-z]/i.test(value) && e.key.toLowerCase() === value.toLowerCase()) {
     return { message: "Caps Lock がオンです。解除してみましょう。" };
   }
-  if (!guideKeys) return { message: "同じ文字をもう一度。" };
+  if (!guideKeys) {
+    if (/[a-z]/.test(value) && e.key === value.toUpperCase()) {
+      return { message: e.shiftKey ? "Shift を離して、小文字で打ちましょう。" : "小文字で打ちましょう。" };
+    }
+    if (/[A-Z]/.test(value) && e.key === value.toLowerCase()) {
+      return { message: e.shiftKey ? "大文字で打ちましょう。" : "Shift を押しながら、大文字で打ちましょう。" };
+    }
+    return { message: "同じ文字をもう一度。" };
+  }
   const missed = pressedKey(e.code, e.key, layout);
   if (missed === expected.key) {
     if (e.shiftKey !== expected.shift) {
@@ -88,10 +98,11 @@ export function missFeedback(value: string, layout: Layout, guideKeys: string | 
     }
     return { message: "同じ文字をもう一度。" };
   }
-  const name = e.key === " " ? "Space" : (missed ?? e.key).toUpperCase();
-  const message = `${name} を押しました。もう一度。`;
-  if (!missed || (keyRows[0].includes(missed) && !showsNumbers(guideKeys))) {
-    return { message, outside: name };
+  const name = e.key === " " ? "Space" : missed ? keyName(missed, layout) : e.key.toUpperCase();
+  const message = `${name}${missed === "IntlRo" ? "" : " "}を押しました。もう一度。`;
+  const { rows, numbers } = diagramKeys(guideKeys, layout);
+  if (!missed || (missed !== " " && !rows.some((row, i) => (i || numbers) && row.includes(missed)))) {
+    return { message, outside: missed === "IntlRo" ? "ろ" : name };
   }
   return { message, missed };
 }
@@ -109,23 +120,22 @@ export function KeyboardDiagram({ active, layout, keys = active, missed, childre
   const caps = new Set(selected.map(item => item.key));
   const highlight = (key: string) => caps.has(key) ? "lit" : key === missed ? "missed" : "";
   const modifier = selected.find(item => item.shift);
-  const numbers = showsNumbers(keys);
-  const showShift = /[A-Z!+%?=]/.test(keys);
+  const { rows, numbers, shift: showShift, wideShift, extended } = diagramKeys(keys, layout);
   const pad = (side: "left" | "right") => (
     <kbd className={`shift ${side} ${modifier && modifier.right === (side === "left") ? "held" : ""}`}>
       Shift
     </kbd>
   );
   return (
-    <div className="drill-keys" data-layout={layout} data-number={numbers || undefined} aria-hidden="true">
-      {keyRows.map((row, i) => {
+    <div className="drill-keys" data-layout={layout} data-number={numbers || undefined}
+      data-extended={extended || undefined} aria-hidden="true">
+      {rows.map((row, i) => {
         if (!i && !numbers) return null;
-        const chars = !i && layout === "jis" ? row.slice(0, -1) : row;
-        return <div key={i} className={`row-${i}`}>
-          {[...chars].map(key => <kbd key={key}
-            className={highlight(key) || (i === 2 && !"gh".includes(key) ? "home" : "")}
+        return <div key={i} className={`row-${i}`} data-wide={i === 3 && wideShift || undefined}>
+          {row.map(key => <kbd key={key}
+            className={highlight(key) || (i === 2 && "asdfjkl;".includes(key) ? "home" : "")}
             data-shift={shiftLegend(key, layout)}
-            data-notch={key === "f" || key === "j" || undefined}>{key.toUpperCase()}</kbd>)}
+            data-notch={key === "f" || key === "j" || undefined}>{keyLegend(key, layout)}</kbd>)}
           {i === 3 && showShift && <>{pad("left")}{pad("right")}</>}
         </div>;
       })}
