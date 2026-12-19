@@ -104,6 +104,29 @@ it("finishes an ordered run just once after 60 seconds with digits, alternate re
   ]);
 });
 
+it("protects completed segments on Escape and starts over only after confirmation", () => {
+  const onComplete = vi.fn();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete,
+  })));
+  click(".exercise-start");
+  type("1tsua");
+  press("Escape", field(), { isComposing: true });
+  expect(confirm).not.toHaveBeenCalled();
+  press("Escape");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(host.querySelector(".prompt-done")?.textContent).toBe("a");
+  press("Escape", document.body);
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ");
+  expect(onComplete).not.toHaveBeenCalled();
+  click(".exercise-start");
+  type("hitotsuashita");
+  expect(onComplete).toHaveBeenCalledOnce();
+  expect(onComplete.mock.calls[0][0]).toMatchObject({ completedWords: 2, correctKeys: 13, missKeys: 0 });
+});
+
 it.each([
   "compositionend", "input", "commit-first", "commit-last", "cancel",
   "deleteByComposition", "deleteCompositionText", "commit-only", "delete-after-end",

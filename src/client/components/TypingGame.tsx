@@ -249,12 +249,14 @@ export function TypingGame({
 
   const abortGame = useCallback(() => {
     if (finishedRef.current || phaseRef.current !== "playing") return;
+    if (mode === "ordered" && completedWordsRef.current > 0 &&
+        !window.confirm("ここまでの入力を消して、最初に戻りますか？")) return;
     finishedRef.current = true;
     soundEngine.cancelPending();
     changePhase("ready");
     setElapsedMs(0);
     notifyPlaying(false);
-  }, [changePhase, notifyPlaying]);
+  }, [changePhase, mode, notifyPlaying]);
 
   // A pending or rejected session never enters play. Timer renders must stay silent.
   useEffect(() => {
