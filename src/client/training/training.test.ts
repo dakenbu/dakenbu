@@ -18,7 +18,7 @@ describe("the training course format", () => {
     expect(plan.activities.sample.finalExam).toBe("check");
     expect(plan.ranked.at(-1)?.title).toBe(`${grade}級の力だめし`);
     expect(plan.activities.check.exam?.threshold).toBe(82);
-    expect(makeExamDraw()(plan.activities.check.exam!).join("")).toHaveLength(12);
+    expect(makeExamDraw()(plan.activities.check.exam!).groups.join("")).toHaveLength(12);
   });
 
   it("follows the configured order and offers the optional branch", () => {

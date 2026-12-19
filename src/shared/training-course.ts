@@ -2,30 +2,67 @@
 // the definition validator is needed in the browser.
 import { z } from "zod";
 import { splitCsvLine } from "./csv-import.ts";
-import { JapaneseTypingEngine } from "./typing-engine.ts";
+import { JapaneseTypingEngine, keystrokeRanges } from "./typing-engine.ts";
+import { readingParts } from "./reading-variants.ts";
 import { physicalKey } from "./training-keyboard.ts";
+import { danNames, type ExamRule } from "./training-rank.ts";
 
 const id = z.string().regex(/^[a-z][A-Za-z0-9_-]*$/);
 const title = z.string().min(1);
 const definition = z.array(z.strictObject({
   title, label: title.optional(), note: title, grade: z.number().int().positive().optional(),
+  dan: z.number().int().min(1).max(danNames.length).optional(),
   branch: z.boolean().default(false),
   lessons: z.array(z.strictObject({
     id, title, add: z.string().default(""), japanese: z.boolean().default(false),
     tip: title.optional(), done: title.optional(), startLabel: title.optional(),
   })).min(1),
   exam: z.strictObject({
-    id, length: z.number().int().positive().multipleOf(2).max(200),
+    id, length: z.number().int().positive().multipleOf(2).max(200).optional(),
     threshold: z.number().min(1).max(100), keys: z.string().min(1).optional(),
   }).optional(),
 })).min(1);
 
-export interface Prompt {
+export interface PromptPart {
   target: string;
   reading: string;
   guide: string;
 }
+export interface Prompt extends PromptPart {
+  parts?: PromptPart[];
+}
+export type Exam = ExamRule & { keys: string } & (
+  | { length: number; words?: never }
+  | { words: Prompt[]; length?: never }
+);
 const guideFor = (reading: string) => new JapaneseTypingEngine(reading).getDisplayState().remainingRomaji;
+
+// Keep embedded ASCII literal. For example, "T = 300 K" retains its case
+// and spaces while the surrounding Japanese accepts romaji alternatives.
+function makePrompt(target: string, reading: string, line: number): Prompt {
+  if (!reading) return { target, reading, guide: target };
+  if (!/[ -~]/.test(target) && /^[ぁ-ゖー]+$/.test(reading)) return { target, reading, guide: guideFor(reading) };
+  const segments = (value: string) => value.match(/[ -~]+|[^ -~]+/g) ?? [];
+  const display = segments(target);
+  const readings = segments(reading);
+  const invalid = () => new Error(`training.csv:${line}: 英数字・記号はお題と読みで同じ表記にしてください`);
+  if (display.length !== readings.length || !/[ぁ-ゖー]/.test(reading)) throw invalid();
+  const parts = readings.map((part, i) => {
+    const text = display[i];
+    if (/^[ぁ-ゖー]+$/.test(part) && !/[ -~]/.test(text)) return { target: text, reading: part, guide: guideFor(part) };
+    if (part !== text || !/^[ -~]+$/.test(part)) throw invalid();
+    return { target: text, reading: "", guide: text };
+  });
+  return { target, reading, guide: parts.map(p => p.guide).join(""), parts };
+}
+
+function examCounts(words: Prompt[]) {
+  // Each prompt ends independently (a final ん cannot borrow the next
+  // prompt's first consonant). Shuffling does not affect the possible sums.
+  const parts = words.flatMap(word => word.parts ?? [word]);
+  return keystrokeRanges(parts.flatMap(({ target, reading }) => reading
+    ? readingParts({ display: target, reading }).map(part => part.readings) : [[target]]));
+}
 
 export function compileTrainingCourse(input: unknown, csv: string) {
   const stages = definition.parse(input);
@@ -35,10 +72,10 @@ export function compileTrainingCourse(input: unknown, csv: string) {
   for (const [index, line] of lines.entries()) {
     const { parts, error } = splitCsvLine(line, true);
     const [name, target, reading] = parts;
-    if (error || parts.length !== 3 || !name || !target || !/^[ぁ-ゖー]*$/.test(reading))
+    if (error || parts.length !== 3 || !name || !target || !/^[ぁ-ゖー -~]*$/.test(reading))
       throw new Error(`training.csv:${index + 2}: ${error || "課題ID・お題・読みの3列を確認してください"}`);
     const words = rows.get(name) ?? [];
-    words.push({ target, reading, guide: reading ? guideFor(reading) : target });
+    words.push(makePrompt(target, reading, index + 2));
     rows.set(name, words);
   }
 
@@ -47,12 +84,32 @@ export function compileTrainingCourse(input: unknown, csv: string) {
     if (ids.has(name) || name in Object.prototype) throw new Error(`training.json: 課題IDが重複しています ${name}`);
     ids.add(name);
   }
+  function takeWords(name: string, keys: string, japanese?: boolean) {
+    const words = rows.get(name);
+    if (!words) throw new Error(`training.csv: お題がありません ${name}`);
+    rows.delete(name);
+    for (const { target, reading, guide } of words) {
+      const source = `training.csv: ${name}「${target}」`;
+      if (japanese !== undefined && !!reading !== japanese) throw new Error(source + " の読み欄を確認してください");
+      for (const key of guide) {
+        if (!keys.includes(key)) throw new Error(`${source} に未習のキー ${JSON.stringify(key)} があります`);
+      }
+    }
+    return words;
+  }
   let mainKeys = "";
   const grades = new Set<number>();
+  let previousExam: Exam | undefined;
   const course = stages.map(stage => {
     if (stage.grade) {
       if (grades.has(stage.grade)) throw new Error(`training.json: ${stage.grade}級が重複しています`);
+      if (previousExam?.dan || stage.dan) throw new Error("training.json: 級は段位の前に指定してください");
       grades.add(stage.grade);
+    }
+    if (stage.dan) {
+      const followsRank = stage.dan === 1 ? previousExam?.grade === 1 : previousExam?.dan === stage.dan - 1;
+      if (stage.branch || !stage.exam || !followsRank)
+        throw new Error("training.json: 1級の後に初段から順に力だめしを指定してください");
     }
     let keys = mainKeys;
     const lessons = stage.lessons.map(lesson => {
@@ -63,32 +120,34 @@ export function compileTrainingCourse(input: unknown, csv: string) {
         physicalKey(key, "us");
         keys += key;
       }
-      const words = rows.get(lesson.id);
-      if (!words) throw new Error(`training.csv: お題がありません ${lesson.id}`);
-      rows.delete(lesson.id);
-      for (const { target, reading, guide } of words) {
-        const source = `training.csv: ${lesson.id}「${target}」`;
-        if (!!reading !== lesson.japanese) throw new Error(source + " の読み欄を確認してください");
-        for (const key of guide) {
-          if (!keys.includes(key)) throw new Error(`${source} に未習のキー ${JSON.stringify(key)} があります`);
-        }
-      }
+      const words = takeWords(lesson.id, keys, lesson.japanese);
       return { ...lesson, keys, words };
     });
     // Side courses inherit what the learner knows but introduce no prerequisites
     // for the next grade.
     if (!stage.branch) mainKeys = keys;
-    let exam;
+    let exam: Exam | undefined;
     if (stage.exam) {
-      register(stage.exam.id);
-      const pool = stage.exam.keys ?? [...keys].sort().join("");
-      if (!stage.grade || [...pool].some(key => !keys.includes(key)) || new Set(pool).size !== pool.length)
-        throw new Error(`training.json: ${stage.exam.id} の級と出題キーを確認してください`);
-      const right = [...pool].filter(key => physicalKey(key, "jis").right).length;
-      if ([right, pool.length - right].some(n => n < 1 || n > stage.exam!.length / 2))
-        throw new Error(`training.json: ${stage.exam.id} の打数では左右均等に全キーを出題できません`);
-      exam = { ...stage.exam, keys: pool };
+      const { id, threshold, length } = stage.exam;
+      const rule = { id, threshold, branch: stage.branch };
+      register(id);
+      if (stage.dan) {
+        if (length || stage.exam.keys) throw new Error(`training.json: ${id} のお題はCSVで指定してください`);
+        const words = takeWords(id, keys);
+        if (words.length < 2 || new Set(words.map(w => w.target)).size !== words.length)
+          throw new Error(`training.csv: ${id} は重複のない2問以上が必要です`);
+        exam = { ...rule, dan: stage.dan, words, keys, counts: examCounts(words) };
+      } else {
+        const pool = stage.exam.keys ?? [...keys].sort().join("");
+        if (!stage.grade || !length || [...pool].some(key => !keys.includes(key)) || new Set(pool).size !== pool.length)
+          throw new Error(`training.json: ${id} の級・打数・出題キーを確認してください`);
+        const right = [...pool].filter(key => physicalKey(key, "jis").right).length;
+        if ([right, pool.length - right].some(n => n < 1 || n > length / 2))
+          throw new Error(`training.json: ${id} の打数では左右均等に全キーを出題できません`);
+        exam = { ...rule, grade: stage.grade, length, keys: pool, counts: [{ min: length, max: length }] };
+      }
     }
+    if (exam && !stage.branch) previousExam = exam;
     return { ...stage, lessons, exam };
   });
   if (rows.size) throw new Error(`training.csv: 未定義の課題ID ${[...rows.keys()].join(", ")}`);
@@ -98,7 +157,7 @@ export function compileTrainingCourse(input: unknown, csv: string) {
 export type TrainingCourse = ReturnType<typeof compileTrainingCourse>;
 
 export function checkPublicReadings(course: TrainingCourse, subject: string, words: {id: string; reading: string}[]) {
-  const keys = course.flatMap(stage => stage.lessons).filter(item => item.japanese).at(-1)?.keys;
+  const keys = course.filter(stage => !stage.dan).flatMap(stage => stage.lessons).filter(item => item.japanese).at(-1)?.keys;
   if (!keys) return;
   for (const word of words) {
     for (const key of guideFor(word.reading)) {

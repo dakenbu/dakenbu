@@ -11,13 +11,14 @@ export function challengeWords(): Plugin {
   const name = "virtual:challenge-words";
   const cheers = "virtual:training-cheers";
   const training = "virtual:training-course";
+  const exams = "virtual:training-exams";
   return {
     name: "challenge-words",
     resolveId(id) {
-      if (id === name || id === training || id === cheers) return "\0" + id;
+      if (id === name || id === training || id === exams || id === cheers) return "\0" + id;
     },
     load(id) {
-      if (id !== "\0" + name && id !== "\0" + training && id !== "\0" + cheers) return;
+      if (!id.startsWith("\0") || ![name, training, exams, cheers].includes(id.slice(1))) return;
       const read = (path: string) => {
         this.addWatchFile(resolve(path));
         return readFileSync(path, "utf8");
@@ -25,9 +26,17 @@ export function challengeWords(): Plugin {
       if (id === "\0" + cheers) {
         return "export default " + JSON.stringify(compileCheers(read("data/training-cheers.csv")));
       }
-      const course = id === "\0" + training
+      const course = id !== "\0" + name
         ? compileTrainingCourse(JSON.parse(read("data/training.json")), read("data/training.csv"))
         : null;
+      if (course && id === "\0" + exams) {
+        const rules = course.flatMap(({ exam }) => {
+          if (!exam) return [];
+          const { id, grade, dan, threshold, counts, branch } = exam;
+          return [{ id, grade, dan, threshold, counts, branch }];
+        });
+        return "export default " + JSON.stringify(rules);
+      }
       const banks = mapChallenges((key, course) => {
         const path = `data/challenges/${key}.csv`;
         return parseChallengeCsv(path, key, course.wordCount, read(path));

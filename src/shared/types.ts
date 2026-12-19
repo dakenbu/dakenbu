@@ -132,6 +132,7 @@ export interface RoomMemberInfo {
 export interface RoomTraining {
   unavailable?: true;
   bestGrade: number | null;
+  bestDan?: number;
   passes: { examId: string; guided: boolean }[];
   notification: { provider: WebhookProvider; target: string } | null;
 }
