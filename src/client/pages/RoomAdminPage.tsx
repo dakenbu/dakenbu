@@ -894,8 +894,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   },
                   {
                     key: "onTrainingPass",
-                    label: "基礎練習の昇級",
-                    desc: "本人が通知を選んだ場合に、各級の初合格をニックネームとともに1回だけ通知",
+                    label: "基礎練習の昇級・昇段",
+                    desc: "本人が選んだ級・段位の初合格を、ニックネームとともに各1回だけ通知",
                   },
                   {
                     key: "onNewPack",

@@ -1,15 +1,16 @@
 import { CopyResult } from "../components/CopyResult";
 import { siteOrigin } from "../lib/site";
 import { lessons } from "./lessons";
+import { stageLabel } from "./plan";
 
 export function TrainingShare({ examId, guided }: { examId: string; guided: boolean }) {
   const activity = lessons[examId];
-  if (!activity?.exam) return null;
-  const { grade, title } = activity.stage;
+  if (!activity?.exam || (activity.exam.dan && guided)) return null;
+  const { title } = activity.stage;
   // The public link must never inherit a room path, a pack ID or an invite.
   const origin = siteOrigin();
   const text = [
-    `打鍵部の基礎練習で${grade}級「${title}」に合格しました！`,
+    `打鍵部の基礎練習で${stageLabel(activity.stage)}「${title}」に合格しました！`,
     `${guided ? "ガイドあり" : "ガイドなし"}　#打鍵部`,
     ...(origin ? [`${origin}/training`] : []),
   ].join("\n");

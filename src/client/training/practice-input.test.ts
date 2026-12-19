@@ -69,4 +69,28 @@ describe("基礎練習のお題と入力欄", () => {
     expect(practice("kana", true)).toContain("半角英数でローマ字を入力してください");
     expect(practice("sounds", true)).toContain("「し」は shi でも si でも打てます");
   });
+
+  it.each(["dan1", "dan2", "dan3", "dan4", "dan5"])("%s の受験中だけガイドを隠し、設定からも変更できない", id => {
+    const html = practice(id, true);
+    expect(html).toContain("ガイドなし");
+    expect(html).not.toContain("drill-keys");
+    expect(html).not.toContain("drill-hands");
+    expect(html).not.toContain('aria-checked="false">キーと指のガイド');
+    expect(html).toContain("段位の力だめしでは、キーと指のガイドは使えません。");
+    expect(html).toContain("やり直す");
+    expect(html).toContain("時間制限なし");
+    expect(html).toContain("打鍵音の種類");
+    expect(html).toContain("問");
+  });
+
+  it("五段の通常練習ではガイドを出せて、英字と空白の入力方法を案内する", () => {
+    const html = practice("mixedLab", true, "ondowo300");
+    expect(html).toContain("drill-keys");
+    expect(html).toContain("温度を300 Kに保つ");
+    expect(html).toContain('class="drill-cursor ">␣</span>');
+    expect(html).toContain("試料の厚さは0.5␣mm");
+    expect(html).toContain("日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。");
+    expect(html).toContain('aria-checked="true">キーと指のガイド');
+    expect(practice("test1", true)).toContain("drill-keys");
+  });
 });

@@ -21,7 +21,7 @@ type NoticeProps = {
   room: TrainingRoom; target?: string; change: (target?: string) => void;
 };
 
-export function TrainingOptIn({ room, target, change }: NoticeProps) {
+export function TrainingOptIn({ room, target, change, dan }: NoticeProps & { dan?: boolean }) {
   const notification = room.member.training.notification;
   if (!notification) return null;
   const { provider } = notification;
@@ -37,28 +37,34 @@ export function TrainingOptIn({ room, target, change }: NoticeProps) {
     <input type="checkbox" className="size-4 shrink-0 accent-pine"
       checked={target === notification.target}
       onChange={e => change(e.target.checked ? notification.target : undefined)} />
-    各級の初合格を {label} に知らせる
+    {dan ? "各段" : "各級"}の初合格を {label} に知らせる
   </label>;
 }
 
-export function RoomNotice({ room, target, change, storageRestored }: NoticeProps & { storageRestored?: boolean }) {
+export function RoomNotice({ room, target, change, danTarget, changeDan, storageRestored }: NoticeProps & {
+  storageRestored?: boolean; danTarget?: string; changeDan: (target?: string) => void;
+}) {
   const { member, name } = room;
   const notification = member.training.notification;
   return <section className="mb-4 border-t border-rule pt-3 text-sm">
     <p id="drill-room-info"><Link to={room.returnTo} className="font-bold text-pine hover:underline">← {name}</Link>
       <strong>　{member.nickname} さん</strong>　{member.training.unavailable && !storageRestored
         ? "ルームへの保存を一時休止しています。練習は続けられます。合格後は同じタブから保存し直せます。"
-        : "合格した級とガイドの有無をこのルームに記録します。ガイドなしで合格すると記録を更新します。"}
-      <span className="sr-only">初合格の通知は{notification && target === notification.target ? "オン" : "オフ"}です。
+        : "合格した級・段位とガイドの有無をこのルームに記録します。段位の力だめしはガイドなしで受けます。"}
+      <span className="sr-only">各級の初合格の通知は{notification && target === notification.target ? "オン" : "オフ"}です。
+        各段の初合格の通知は{notification && danTarget === notification.target ? "オン" : "オフ"}です。
         Shift と Tab で{notification ? "通知の選択や" : ""}ルームへのリンクに戻れます。</span></p>
     {notification ? <div className="mt-2">
-      <TrainingOptIn room={room} target={target} change={change} />
+      <div className="flex flex-wrap gap-x-6 gap-y-2">
+        <TrainingOptIn room={room} target={target} change={change} />
+        <TrainingOptIn room={room} target={danTarget} change={changeDan} dan />
+      </div>
       <p className="ml-6 mt-1 text-xs text-ink-muted">
-        ルーム名、ニックネーム、合格した級と練習へのリンクを送ります。選択はこのブラウザに保存します。
+        ルーム名、ニックネーム、合格した級・段位と練習へのリンクを送ります。選択はこのブラウザに保存します。
       </p>
     </div> : <p className="mt-1 text-xs text-ink-muted">{member.training.unavailable
       ? "初合格は通知しません。保存の再開後にルームに入り直すと、通知設定を確認できます。"
-      : "このルームでは昇級の通知はオフです。"}</p>}
+      : "このルームでは昇級・昇段の通知はオフです。"}</p>}
   </section>;
 }
 

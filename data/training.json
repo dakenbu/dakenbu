@@ -84,5 +84,67 @@
       { "id": "formulas", "title": "数式や単位を打つ" }
     ],
     "exam": { "id": "test1", "length": 40, "threshold": 95, "keys": "1234567890; ,./-+=!?%ABDJKNfx" }
+  },
+  {
+    "dan": 1,
+    "title": "日本語の短文を打つ",
+    "note": "短い文を、助詞まで続けて打ちます。半角英数のまま、小文字のローマ字で入力します。",
+    "lessons": [
+      { "id": "shortPhrases", "title": "助詞をつないで打つ", "japanese": true, "tip": "「を」は wo、助詞の「は」は ha と打ちます。" },
+      { "id": "shortSounds", "title": "「っ」「ん」「きょ」を含む文", "japanese": true, "tip": "「きっぷ」は kippu、「きょう」は kyou と打てます。" },
+      { "id": "shortLab", "title": "実験の手順を打つ", "japanese": true, "tip": "「データ」の「ー」はハイフンで打ちます。" },
+      { "id": "shortSeminar", "title": "ゼミの連絡を打つ", "japanese": true, "tip": "「明日」は「あした」「あす」のどちらでも打てます。" }
+    ],
+    "exam": { "id": "dan1", "threshold": 95 }
+  },
+  {
+    "dan": 2,
+    "title": "英単語から英文へ",
+    "note": "文頭の大文字、単語の間の空白、文末の記号まで、見本どおりに打ちます。",
+    "lessons": [
+      { "id": "englishWords", "title": "研究で使う英単語" },
+      { "id": "englishPairs", "title": "単語の間に空白を入れる", "tip": "␣ は親指で Space を1回押します。" },
+      { "id": "englishLines", "title": "大文字で始めてピリオドで結ぶ" },
+      { "id": "englishMail", "title": "依頼や質問を打つ", "tip": "コンマの後にも空白を入れます。" }
+    ],
+    "exam": { "id": "dan2", "threshold": 96 }
+  },
+  {
+    "dan": 3,
+    "title": "測定値と数式を打つ",
+    "note": "小数点や符号、単位の大文字と小文字に気をつけて、数字と式を正確に打ちます。",
+    "lessons": [
+      { "id": "decimals", "title": "符号と小数点を打つ" },
+      { "id": "units", "title": "数値に単位を添える", "tip": "数値と単位の間に空白を1つ入れます。" },
+      { "id": "quantities", "title": "文字に測定値を代入する" },
+      { "id": "equations", "title": "丸括弧を含む式を打つ", "add": "()", "tip": "丸括弧は Shift を押しながら、JIS では 8 と 9、US では 9 と 0 で打ちます。" }
+    ],
+    "exam": { "id": "dan3", "threshold": 97 }
+  },
+  {
+    "dan": 4,
+    "title": "コードと記号を打つ",
+    "note": "Python の短いコードを使って、引用符や括弧を開いて閉じる動き、記号の打ち分けを練習します。",
+    "lessons": [
+      { "id": "codeQuotes", "title": "文字列を引用符で囲む", "add": "\"'", "tip": "二重引用符は JIS では Shift と 2、US では Shift とシングルクォートで打ちます。" },
+      { "id": "codeNames", "title": "変数名と計算式を打つ", "add": "_*", "tip": "アンダースコアは Shift を押しながら、JIS では「ろ」、US ではハイフンを打ちます。" },
+      { "id": "codeTests", "title": "条件式とコロンを打つ", "add": "<>:", "tip": "小なり・大なりは Shift とコンマ・ピリオドで打ちます。" },
+      { "id": "codeLists", "title": "角括弧で要素を取り出す", "add": "[]", "tip": "開きと閉じの角括弧は、どちらも右手の小指で打ちます。" },
+      { "id": "codeDicts", "title": "波括弧で辞書を作る", "add": "{}", "tip": "波括弧は Shift と角括弧のキーで打ちます。" }
+    ],
+    "exam": { "id": "dan4", "threshold": 97.5 }
+  },
+  {
+    "dan": 5,
+    "title": "日本語・英語・記号の総合練習",
+    "note": "研究室で使う一文に、ファイル名や式、コードが入ります。日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。",
+    "lessons": [
+      { "id": "mixedNotes", "title": "予定と略語を書き留める", "japanese": true, "tip": "「PCを」なら、PC は大文字、「を」は小文字の wo で打ちます。" },
+      { "id": "mixedFiles", "title": "文の途中でファイル名を打つ", "japanese": true },
+      { "id": "mixedLab", "title": "実験条件と単位を記録する", "japanese": true },
+      { "id": "mixedCode", "title": "コードの一部を引用する", "japanese": true },
+      { "id": "mixedReport", "title": "図や表を参照して報告する", "japanese": true, "done": "日本語と英数字を交えた報告文を打てました" }
+    ],
+    "exam": { "id": "dan5", "threshold": 98 }
   }
 ]

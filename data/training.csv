@@ -162,3 +162,157 @@ formulas,"2.5 m",
 formulas,"1, 2, 3",
 formulas,"F = ma",
 formulas,"A + B",
+shortPhrases,本を読む,ほんをよむ
+shortPhrases,窓を開ける,まどをあける
+shortPhrases,机に向かう,つくえにむかう
+shortPhrases,今日は晴れだ,きょうははれだ
+shortPhrases,昼は学食に行く,ひるはがくしょくにいく
+shortSounds,切符を買う,きっぷをかう
+shortSounds,電車に乗る,でんしゃにのる
+shortSounds,駅で待っている,えきでまっている
+shortSounds,教室に入る,きょうしつにはいる
+shortSounds,一緒に勉強する,いっしょにべんきょうする
+shortLab,試料を用意する,しりょうをよういする
+shortLab,レーザーを当てる,れーざーをあてる
+shortLab,明るさを測る,あかるさをはかる
+shortLab,データをまとめる,でーたをまとめる
+shortLab,グラフに点を打つ,ぐらふにてんをうつ
+shortSeminar,明日のゼミの準備,あしたのぜみのじゅんび
+shortSeminar,資料を配ります,しりょうをくばります
+shortSeminar,発表を始めます,はっぴょうをはじめます
+shortSeminar,質問はありますか,しつもんはありますか
+shortSeminar,来週も集まろう,らいしゅうもあつまろう
+dan1,明日は実験です,あしたはじっけんです
+dan1,教室で待ち合わせ,きょうしつでまちあわせ
+dan1,ノートを広げる,のーとをひろげる
+dan1,結果を表にまとめる,けっかをひょうにまとめる
+dan1,写真を送ります,しゃしんをおくります
+dan1,次の発表を聞く,つぎのはっぴょうをきく
+englishWords,lab,
+englishWords,sample,
+englishWords,method,
+englishWords,analysis,
+englishWords,experiment,
+englishWords,measurement,
+englishPairs,"raw data",
+englishPairs,"lab notes",
+englishPairs,"sample size",
+englishPairs,"error bars",
+englishPairs,"open access",
+englishPairs,"research group",
+englishLines,"We took notes.",
+englishLines,"The value is zero.",
+englishLines,"This is a sample.",
+englishLines,"The results agree.",
+englishLines,"Some tests failed.",
+englishMail,"Can we meet today?",
+englishMail,"Please send the file.",
+englishMail,"Yes, that works.",
+englishMail,"Is the report ready?",
+englishMail,"Thank you for your help!",
+dan2,"We need more data.",
+dan2,"Can you check the plot?",
+dan2,"Please try again.",
+dan2,"The file is ready.",
+dan2,"Yes, I can help.",
+dan2,"See you next week!",
+decimals,0.05,
+decimals,-1.25,
+decimals,+0.008,
+decimals,3.14159,
+decimals,-273.15,
+decimals,99.9%,
+units,"12 mm",
+units,"4.5 kg",
+units,"250 mL",
+units,"16 MHz",
+units,"3.3 V",
+units,"9.8 m/s",
+quantities,"T = 300 K",
+quantities,"t = 0.5 s",
+quantities,"I = 25 mA",
+quantities,"f = 1.2 kHz",
+quantities,"v = 12 m/s",
+quantities,"P = 0.75 W",
+equations,"(x + y)",
+equations,"(a - b) / 2",
+equations,"R = R1 + R2",
+equations,"f(x) = x + 1",
+equations,"(2 + 4) / 3 = 2",
+equations,"(a + b) / (c - d)",
+dan3,"-0.0625",
+dan3,"3.25 MHz",
+dan3,"T = 293.15 K",
+dan3,"t = 0.025 s",
+dan3,"v = 15.5 m/s",
+dan3,"R = V / I",
+dan3,"g(x) = 2x - 3",
+dan3,"(9 + 3) / 4 = 3",
+dan3,"(x - y) / (x + y)",
+codeQuotes,"""OK""",
+codeQuotes,'lab',
+codeQuotes,"print(""Hello"")",
+codeQuotes,"status = 'Ready'",
+codeQuotes,"print(""a, b"")",
+codeNames,run_id,
+codeNames,sample_rate,
+codeNames,"n_steps = 100",
+codeNames,"x_min = -2.5",
+codeNames,"y = 2 * x + 1",
+codeNames,"r2 = x**2 + y**2",
+codeTests,"x < 0",
+codeTests,"y > 1",
+codeTests,"a == b",
+codeTests,"if n != 0:",
+codeTests,"if x >= 10:",
+codeTests,"if a <= b:",
+codeLists,x[0],
+codeLists,data[-1],
+codeLists,"t = [1, 2, 3]",
+codeLists,"row = a[2:5]",
+codeLists,"print(data[0])",
+codeDicts,{},
+codeDicts,"{""x"": 1}",
+codeDicts,"d = {'a': 0}",
+codeDicts,"d['a'] += 1",
+codeDicts,"{""x"": 1, ""y"": 2}",
+dan4,"print(""Ready"")",
+dan4,"step_size = 0.5",
+dan4,"y = x**2 - 1",
+dan4,"if count > 0:",
+dan4,"z = [0, 1, 2]",
+dan4,"item = z[-1]",
+dan4,"p = {'x': 2}",
+dan4,"print(p['x'])",
+mixedNotes,ゼミは10時から,ぜみは10じから
+mixedNotes,会場はB棟です,かいじょうはBとうです
+mixedNotes,PCを持参する,PCをじさんする
+mixedNotes,資料はPDFで送る,しりょうはPDFでおくる
+mixedNotes,URLを共有する,URLをきょうゆうする
+mixedFiles,図をplot.pngに保存,ずをplot.pngにほぞん
+mixedFiles,メモはnotes.txtに書く,めもはnotes.txtにかく
+mixedFiles,run_01.csvを開く,run_01.csvをひらく
+mixedFiles,data/に移動する,data/にいどうする
+mixedFiles,解析にはfit.pyを使う,かいせきにはfit.pyをつかう
+mixedLab,温度を300 Kに保つ,おんどを300 Kにたもつ
+mixedLab,試料の厚さは0.5 mm,しりょうのあつさは0.5 mm
+mixedLab,電圧を3 Vにする,でんあつを3 Vにする
+mixedLab,条件はx > 0とする,じょうけんはx > 0とする
+mixedLab,t = 0で記録を始める,t = 0できろくをはじめる
+mixedCode,x[0]を表示する,x[0]をひょうじする
+mixedCode,len(a)で長さを調べる,len(a)でながさをしらべる
+mixedCode,"print(""OK"")を試す","print(""OK"")をためす"
+mixedCode,変数名はn_maxとする,へんすうめいはn_maxとする
+mixedCode,辞書からd['x']を読む,じしょからd['x']をよむ
+mixedReport,結果をFig. 1に示す,けっかをFig. 1にしめす
+mixedReport,Table 2を参照する,Table 2をさんしょうする
+mixedReport,誤差は2%未満です,ごさは2%みまんです
+mixedReport,図の横軸は時間t,ずのよこじくはじかんt
+mixedReport,AとBの差は1.5 mm,AとBのさは1.5 mm
+dan5,明日の会場はA棟,あしたのかいじょうはAとう
+dan5,値をdata_2.csvに保存,あたいをdata_2.csvにほぞん
+dan5,条件はT = 280 K,じょうけんはT = 280 K
+dan5,配列のx[1]を確認する,はいれつのx[1]をかくにんする
+dan5,"print(""Hi"")を実行する","print(""Hi"")をじっこうする"
+dan5,平均値をFig. 3に示す,へいきんちをFig. 3にしめす
+dan5,誤差は0.5%以下です,ごさは0.5%いかです
