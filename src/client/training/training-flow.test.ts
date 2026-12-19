@@ -3,8 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import { handFrame } from "./hand-frames";
 import * as canvas from "./hand-canvas";
-import { fresh, saveProgress } from "./progress";
+import { Hands } from "./Hands";
+import { KeyboardDiagram } from "./KeyboardDiagram";
+import { fresh, readProgress, saveProgress } from "./progress";
 import { keepRetry } from "./room-pass-retry";
 import type { TrainingRoom } from "./RoomTraining";
 import TrainingPage from "./TrainingPage";
@@ -65,6 +68,34 @@ function failStorageWrite(key?: string) {
     set.call(this, k, v);
   });
 }
+
+// Use the on-screen prompt so the test follows the actual shuffle.
+async function finish(miss?: string) {
+  const input = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  act(() => input.focus());
+  for (let count = 0; count < 15 && input.isConnected; count++) {
+    const word = host.querySelector(".drill-spelling > div")!.textContent!.replaceAll("␣", " ");
+    const keys = miss && word.includes(miss) ? word.replace(miss, miss.toLowerCase().repeat(5) + miss) : word;
+    for (const key of keys) {
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+    }
+  }
+  await act(async () => {});
+  expect(host.querySelector("#training-result")).not.toBeNull();
+}
+
+it("任意の日本語練習は4課題を初めて終えたときだけ結果に実績を表示する", async () => {
+  saveProgress({ ...fresh(), completed: ["kana", "long", "sounds"], exams: { test2: ["guided"] } });
+  await mount();
+  await click("講義で使う言葉");
+  await finish();
+  expect(host.querySelector(".drill-sheet")?.textContent).toContain("実績解除　日本語練習");
+  await click("もう一度");
+  await finish();
+  expect(host.querySelector(".drill-sheet")?.textContent).not.toContain("実績解除");
+  await click("練習一覧へ");
+  expect(host.querySelector("#stage-kana")?.textContent).toContain("実績解除");
+});
 
 it.each(["v1", "v2", "v2 同時受信"])("別タブでの消去失敗なら再送用の記録を保ち、%s の消去が確定したら破棄する", async version => {
   const r = room("test2");
@@ -178,4 +209,45 @@ it.each(["移行前", "移行後"])("旧版から履歴を消した直後は、�
   expect(save).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain("もう一度保存する");
   expect(sessionStorage.getItem("dakenbu_training_retry:member:test1")).toBeNull();
+});
+
+it.each([["jis", "_A", true], ["jis", "A", false], ["us", "_A", false]] as const)(
+  "%s の %s で図の右 Shift と運指の位置を一致させる", (layout, keys, wide) => {
+    const props = { active: "A", layout, keys };
+    act(() => root.render(createElement(KeyboardDiagram, props,
+      createElement(Hands, { ...props, paused: false, correct: 0 }))));
+    expect(!!host.querySelector("[data-wide] .shift.right.held")).toBe(wide);
+    expect(rightHand).toHaveBeenCalledWith(handFrame(wide ? "ShiftRightJis" : "ShiftRight") + 2);
+  },
+);
+
+it.each([["test1", "test2", "1級"]])(
+  "打数を失った %s の受け直しでは普段のガイドをオフにしない", async (id, previous, label) => {
+    const r = room(previous);
+    saveProgress({ ...fresh(), exams: { [id]: ["solo"] } }, r.member.id);
+    await mount(r);
+    await click(label + "の力だめしをガイドなしで受け直す");
+    expect(host.querySelector(".drill-keys")).toBeNull();
+    expect(readProgress(r.member).guide).toBe(true);
+    await click("中断して一覧へ");
+    await click("F と J から始める");
+    expect(host.querySelector(".drill-keys")).not.toBeNull();
+  },
+);
+
+it("ガイドなしの受け直しで不合格になっても「もう一度」で同じ条件を保ち、合格を保存する", async () => {
+  const r = room("test2");
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  saveProgress({ ...fresh(), exams: { test1: ["solo"] } }, r.member.id);
+  await mount(r);
+  await click("1級の力だめしをガイドなしで受け直す");
+  await finish("A");
+  expect(host.querySelector("#training-result")?.textContent).toBe("力だめしの記録");
+  expect(save).not.toHaveBeenCalled();
+  await click("もう一度");
+  expect(host.querySelector(".drill-keys")).toBeNull();
+  await finish();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1]).toMatchObject({ examId: "test1", guided: false });
+  expect(readProgress(r.member).guide).toBe(true);
 });

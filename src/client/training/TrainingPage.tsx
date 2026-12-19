@@ -31,7 +31,7 @@ function Rank({ exams }: { exams: Progress["exams"] }) {
   </p>;
 }
 
-type Navigation = { progress: Progress; start: (id: Lesson) => void };
+type Navigation = { progress: Progress; start: (id: Lesson, guide?: boolean) => void };
 function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
   const { grade, exam, lessons: items } = stage;
   const marks = exam && progress.exams[exam.id];
@@ -79,6 +79,8 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
   const { accuracy, passed, speed } = result(id, run);
   const { stage, exam, practice, finalExam } = lessons[id];
   const next = nextStep(progress, id);
+  // Repeat an unassisted room attempt without changing the preference for other lessons.
+  const repeat = () => start(id, run.guided && progress.guide);
   const alt = lessons[id].alternative;
   const alternative = alt && !lockedBy(progress, lessons[alt].stage) ? alt : undefined;
   const nextStage = next ? lessons[next].stage : null;
@@ -118,7 +120,7 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
       </p>}
       <div className="my-6 flex flex-wrap justify-center gap-4">
         {next && nextStage && (
-          <button ref={advance} className={primary} aria-describedby="training-result" onClick={() => start(next)}>
+          <button ref={advance} className={primary} aria-describedby="training-result" onClick={next === id ? repeat : () => start(next)}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {next === id ? "もう一度挑戦する" : lessons[next].practice?.startLabel ?? (nextStage === stage ? lessons[next].title
               : nextStage.branch ? nextStage.title : `${label(nextStage)}の練習へ`)}
@@ -130,7 +132,7 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
         </button>}
         {finalExam && next !== finalExam && <button className={secondary} onClick={() => start(finalExam)}>{lessons[finalExam].title}</button>}
         {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
-        {next !== id && <button className={secondary} onClick={() => start(id)}>もう一度</button>}
+        {next !== id && <button className={secondary} onClick={repeat}>もう一度</button>}
       </div>
       {passed && <><div className="mb-4">{receipt}</div><TrainingShare examId={id} guided={run.guided} /></>}
       <button className="drill-link" onClick={exit}>練習一覧へ</button>
@@ -278,7 +280,8 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     const current = writer.checkForClear() ? restoredProgress() : progress;
     if (lockedBy(current, lessons[id].stage)) return;
     void soundEngine.prepare();
-    store(guide === undefined || guide === current.guide ? { resume: id } : { guide, resume: id });
+    // A room retry can start without a guide. Only the settings switch changes the preference.
+    store({ resume: id });
     player.stop();
     cheers.resetRun();
     setSession({ id, run: begin(id, guide ?? current.guide), done: false });
@@ -337,7 +340,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
         receipt={passes.status(session.id)} /> :
-        <Practice id={session.id} initial={session.run} storageError={!!warning} guide={progress.guide} layout={progress.layout}
+        <Practice id={session.id} initial={session.run} storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />}
           cheers={cheers} cheer={progress.cheer} voice={voice} player={player}

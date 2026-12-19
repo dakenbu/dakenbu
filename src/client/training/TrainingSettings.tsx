@@ -19,8 +19,8 @@ export interface TrainingSettingsProps {
 }
 
 export function TrainingSettings({
-  guide, cheer, voice, player, layout, onGuide, onCheer, onLayout, onMouseDown, settingsOnly, storageError,
-}: TrainingSettingsProps & { onMouseDown?: MouseEventHandler<HTMLButtonElement>; settingsOnly?: boolean }) {
+  guide, guideLocked, cheer, voice, player, layout, onGuide, onCheer, onLayout, onMouseDown, settingsOnly, storageError,
+}: TrainingSettingsProps & { onMouseDown?: MouseEventHandler<HTMLButtonElement>; settingsOnly?: boolean; guideLocked?: boolean }) {
   const [sound, setSound] = useState(() => soundEngine.isEnabled());
   const [previewFailed, setPreviewFailed] = useState(false);
 
@@ -41,7 +41,8 @@ export function TrainingSettings({
         setSound(!sound);
       }}>
       <div className="training-settings">
-        <SettingSwitch label="キーと指のガイド" checked={guide} onClick={() => onGuide(!guide)} />
+        {guideLocked ? <p className="settings-note">段位の力だめしでは、キーと指のガイドは使えません。</p>
+          : <SettingSwitch label="キーと指のガイド" checked={guide} onClick={() => onGuide(!guide)} />}
         <LayoutPicker layout={layout} onLayout={onLayout} />
         <SettingSwitch label="応援" checked={cheer} onClick={() => changeCheer(!cheer, voice)} />
         {cheer && voices.length > 0 && (
