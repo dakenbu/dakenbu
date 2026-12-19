@@ -223,26 +223,38 @@ class SoundEngine {
     const deadline = performance.now() + 1000;
     // A cached bank may be ready before the speaker resumes. Reflections can join later.
     const tone = kind === "pop" || kind === "buzz";
-    await Promise.all([resumed, tone ? undefined : keys]);
-    if (id !== this.previewId || performance.now() > deadline || output.ctx.state !== "running") return;
-    if (tone) {
-      this.preview.push(missTone(output, kind));
-      return;
-    }
-    const bank = this.banks.get(this.keyboard);
-    if (!bank) return;
-    // Use real press/release pairs and the same levels and pitch as a typed key.
-    const letters = kind === "low" ? "d" : "dw";
-    for (let i = 0; i < letters.length; i++) {
-      const start = output.ctx.currentTime + i * 0.16;
-      const pair = recordedKey(output, bank, letters[i], kind === "low" ? "miss" : "hit", start);
-      this.preview.push(pair.press, pair.release(start + 0.07));
+    try {
+      await Promise.all([resumed, tone ? undefined : keys]);
+      if (id !== this.previewId || performance.now() > deadline || output.ctx.state !== "running") return;
+      if (tone) {
+        this.preview.push(missTone(output, kind));
+        return;
+      }
+      const bank = this.banks.get(this.keyboard);
+      if (!bank) return;
+      // Use real press/release pairs and the same levels and pitch as a typed key.
+      const letters = kind === "low" ? "d" : "dw";
+      for (let i = 0; i < letters.length; i++) {
+        const start = output.ctx.currentTime + i * 0.16;
+        const pair = recordedKey(output, bank, letters[i], kind === "low" ? "miss" : "hit", start);
+        this.preview.push(pair.press);
+        this.preview.push(pair.release(start + 0.07));
+      }
+    } catch {
+      // A device can disappear mid-preview. Never cancel a newer selection.
+      if (id === this.previewId) this.stopPreview();
     }
   }
 
   public stopPreview() {
     this.previewId++;
-    for (const source of this.preview) source.stop();
+    for (const source of this.preview) {
+      try {
+        source.stop();
+      } catch {
+        // An already stopped source must not block the next key or the other samples.
+      }
+    }
     this.preview.length = 0;
   }
 
