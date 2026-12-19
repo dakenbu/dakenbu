@@ -16,6 +16,9 @@ const member: RoomMemberInfo = {
   training: { passes: [], bestGrade: null, notification: { provider: "slack", target: "target-a" } },
 };
 
+const legacyMarker = JSON.stringify({ generation: "000000000000", state: "legacy" });
+const cleared = JSON.stringify({ generation: "000000000001", state: "cleared" });
+
 function setup() {
   const data = new Map<string, string>();
   const session = new Map<string, string>();
@@ -207,14 +210,17 @@ describe("room and private training", () => {
   it("refreshes history without changing the current guide or opting in from another tab", () => {
     setup();
     const current = fresh();
-    const other = { ...fresh(), completed: ["intro"], guide: false, notifyTarget: "target-a" };
+    const other = { ...fresh(), completed: ["intro"], guide: false, notifyTarget: "target-a", danNotifyTarget: "target-a" };
     other.exams.test5 = ["solo"];
     const synced = syncHistory(current, other);
     expect(synced.exams.test5).toEqual(["solo"]);
     expect(synced.completed).toEqual(["intro"]);
     expect(synced.guide).toBe(true);
     expect(synced.notifyTarget).toBeUndefined();
+    expect(synced.danNotifyTarget).toBeUndefined();
     expect(syncHistory(other, current).notifyTarget).toBeUndefined();
+    expect(syncHistory(other, current).danNotifyTarget).toBeUndefined();
+    expect(syncHistory(other, { ...other, notifyTarget: undefined }).danNotifyTarget).toBe("target-a");
   });
 
   it("keeps both marks if the other tab fails a later attempt and leaves unrelated settings alone", async () => {
@@ -233,22 +239,266 @@ describe("room and private training", () => {
   });
 
   it("listens only to its own local record, including removal and clear", () => {
-    setup();
+    const data = setup();
     const sync = vi.fn();
     const off = listenForProgress(member.id, sync);
-    const key = "dakenbu_training_v1:member-a";
+    const key = "dakenbu_training_v2:member-a";
     const notify = (key: string | null, newValue: string | null, storageArea = window.localStorage) =>
       window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue, storageArea }));
     notify("dakenbu_training_v1", "{}");
     notify("another-member", "{}");
     notify(null, null, window.sessionStorage);
     expect(sync).not.toHaveBeenCalled();
-    notify(key, "{}");
+    expect(saveProgress(fresh(), member.id)).toBe(true);
+    notify(key, data.get(key)!);
+    data.delete("dakenbu_training_v1:" + member.id);
+    data.set(key, cleared);
+    notify(key, cleared);
+    data.delete(key);
     notify(key, null);
     notify(null, null);
     off();
     notify(key, "{}");
-    expect(sync.mock.calls).toEqual([[false], [true], [true]]);
+    expect(sync.mock.calls).toEqual([[false], [true], [true], [true]]);
+  });
+
+  it("ignores a delayed v2 tombstone if deletion rolled back or newer work was saved", () => {
+    setup();
+    const sync = vi.fn();
+    saveProgress({ ...fresh(), completed: ["intro"] });
+    const off = listenForProgress(undefined, sync);
+    for (const newValue of [legacyMarker, cleared, null]) {
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: "dakenbu_training_v2", newValue }));
+    }
+    off();
+    expect(sync).not.toHaveBeenCalledWith(true);
+  });
+
+  it("reports a pair of committed clear events only once, and a later standalone v1 removal again", () => {
+    const data = setup();
+    const key = "dakenbu_training_v2";
+    const oldKey = "dakenbu_training_v1";
+    const sync = vi.fn();
+    const off = listenForProgress(undefined, sync);
+    const notify = (key: string, oldValue: string | null, newValue: string | null) =>
+      window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue }));
+    const record = JSON.stringify(fresh());
+    data.set(key, cleared);
+    notify(key, record, cleared);
+    notify(oldKey, record, null);
+    expect(sync.mock.calls).toEqual([[true]]);
+    data.set(oldKey, record);
+    notify(oldKey, null, record);
+    data.delete(oldKey);
+    notify(oldKey, record, null);
+    expect(sync.mock.calls).toEqual([[true], [true]]);
+    off();
+  });
+
+  it.each([undefined, member])("distinguishes explicit clears of empty storage without importing old records again (%s)", async who => {
+    const data = setup();
+    const suffix = who ? ":" + who.id : "";
+    const key = "dakenbu_training_v2" + suffix;
+    const oldKey = "dakenbu_training_v1" + suffix;
+    const sync = vi.fn();
+    const listener = createProgressWriter();
+    const peer = createProgressWriter();
+    const off = listenForProgress(who?.id, sync, listener.history);
+    const notify = (key: string, oldValue: string | null, newValue: string | null) =>
+      window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue }));
+    for (let i = 1; i <= 4; i++) {
+      const before = data.get(key) ?? null;
+      expect(await peer.update(who, null)).toBe(true);
+      const marker = data.get(key)!;
+      expect(marker).not.toBe(before);
+      expect(data.has(oldKey)).toBe(false);
+      notify(key, before, marker);
+      expect(sync.mock.calls).toEqual(Array.from({ length: i }, () => [true]));
+    }
+    const stale = JSON.stringify({ ...fresh(), completed: ["intro"], exams: { test1: ["solo"] } });
+    data.set(oldKey, stale);
+    notify(oldKey, null, stale);
+    expect(readProgress(who)).toEqual(fresh());
+    data.delete(oldKey);
+    notify(oldKey, stale, null);
+    expect(sync).toHaveBeenCalledTimes(5);
+    expect(await listener.update(who, { lesson: "intro", pass: null, misses: 0 })).toBe(true);
+    expect(readProgress(who).completed).toEqual(["intro"]);
+    expect(readProgress(who).exams.test1).toBeNull();
+    off();
+  });
+
+  it("reports an explicit clear after a legacy-only deletion even when no new history could be stored", async () => {
+    const data = setup();
+    const key = "dakenbu_training_v2:" + member.id;
+    const oldKey = "dakenbu_training_v1:" + member.id;
+    const record = JSON.stringify({ ...fresh(), completed: ["intro"] });
+    data.set(oldKey, record);
+    const tab = createProgressWriter();
+    const sync = vi.fn((cleared: boolean) => { if (cleared) tab.discard(); });
+    const off = listenForProgress(member.id, sync, tab.history);
+    data.delete(oldKey);
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: oldKey, oldValue: record, newValue: null }));
+    expect(data.get(key)).toBe(cleared);
+    expect(sync.mock.calls).toEqual([[true]]);
+
+    const quota = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    expect(await tab.update(member, { lesson: "intro", pass: null, misses: 0 })).toBe(false);
+    quota.mockRestore();
+    expect(tab.read(member).completed).toEqual(["intro"]);
+    expect(await createProgressWriter().update(member, null)).toBe(true);
+    const newValue = data.get(key);
+    expect(newValue).toBe(JSON.stringify({ generation: "000000000002", state: "cleared" }));
+    window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue: cleared, newValue }));
+    expect(sync.mock.calls).toEqual([[true], [true]]);
+    expect(tab.read(member).completed).toEqual([]);
+    off();
+  });
+
+  it.each([undefined, member])("keeps peer sessions active when a pre-migration clear fails (%s)", async who => {
+    const data = setup();
+    const suffix = who ? ":" + who.id : "";
+    const oldKey = "dakenbu_training_v1" + suffix;
+    const key = "dakenbu_training_v2" + suffix;
+    data.set(oldKey, JSON.stringify({ guide: true, completed: ["intro"], resume: "middle", exams: {} }));
+    const sync = vi.fn();
+    const off = listenForProgress(who?.id, sync);
+    vi.spyOn(window.localStorage, "removeItem").mockImplementation(k => {
+      if (k === oldKey) throw new Error("blocked");
+      data.delete(k);
+    });
+    expect(await createProgressWriter().update(who, null)).toBe(false);
+    expect(data.get(key)).toBe(legacyMarker);
+    window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue: null, newValue: legacyMarker }));
+    off();
+    expect(sync).not.toHaveBeenCalledWith(true);
+    expect(readProgress(who).completed).toEqual(["intro"]);
+  });
+
+  it("ignores ordinary legacy writes and stale removal events after migrating personal practice", async () => {
+    const data = setup();
+    const writer = createProgressWriter();
+    const sync = vi.fn();
+    const off = listenForProgress(undefined, sync, writer.history);
+    const legacy = (newValue: string | null) =>
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: "dakenbu_training_v1", newValue }));
+    data.set("dakenbu_training_v1", "{}");
+    legacy("{}");
+    data.delete("dakenbu_training_v1");
+    legacy(null);
+    expect(sync.mock.calls).toEqual([[false], [true]]);
+    sync.mockClear();
+    await writer.update(undefined, { guide: true });
+    legacy("{}");
+    legacy(null);
+    await writer.update(undefined, null);
+    legacy("{}");
+    legacy(null);
+    off();
+    expect(sync).not.toHaveBeenCalled();
+  });
+
+  it.each(["v1", "v2"])("discards a queued write when a %s clear arrives before the lock", async version => {
+    setup();
+    const tab = createProgressWriter();
+    const oldKey = "dakenbu_training_v1:" + member.id;
+    const key = "dakenbu_training_v2:" + member.id;
+    if (version === "v1") window.localStorage.setItem(oldKey, JSON.stringify(fresh()));
+    else expect(saveProgress(fresh(), member.id)).toBe(true);
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync, tab.history);
+    const queue: (() => void)[] = [];
+    Object.assign(window, { navigator: { locks: { request: (_: string, write: () => boolean) =>
+      new Promise<boolean>(resolve => { queue.push(() => resolve(write())); }) } } });
+    const queued = tab.update(member, { lesson: "intro", pass: null, misses: 1 });
+    if (version === "v1") {
+      window.localStorage.removeItem(oldKey);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: oldKey, newValue: null }));
+    } else {
+      expect(saveProgress(null, member.id)).toBe(true);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue: cleared }));
+    }
+    expect(sync.mock.calls).toEqual([[true]]);
+    for (const release of queue) release();
+    expect(await queued).toBe(true);
+    expect(tab.read(member)).toEqual(fresh());
+    expect(window.localStorage.getItem(key)).toBe(cleared);
+    off();
+  });
+
+  it("does not clear a newer record while waiting to confirm a v1 deletion", () => {
+    const data = setup();
+    const saved = { ...fresh(), completed: ["intro"] };
+    saveProgress(saved);
+    data.delete("dakenbu_training_v1");
+    let continueLock!: () => boolean;
+    Object.assign(window, { navigator: { locks: { request: (_: string, write: () => boolean) => {
+      continueLock = write;
+    } } } });
+    const off = listenForProgress(undefined, vi.fn());
+    const newer = { ...fresh(), cheer: true };
+    saveProgress(newer);
+    continueLock();
+    off();
+    expect(readProgress()).toEqual(newer);
+  });
+
+  it.each(["new", "server", "replayed"])("requires fresh dan consent after an ambiguous v1 rewrite (%s)", async state => {
+    const data = setup();
+    const key = "dakenbu_training_v1:" + member.id;
+    const restored = state !== "new";
+    const old = { guide: true, layout: "jis", completed: state === "replayed" ? ["intro"] : [], resume: restored ? "semicolon" : null,
+      exams: { test1: restored ? ["guided"] : null } };
+    if (restored) data.set(key, JSON.stringify(old));
+    const tab = createProgressWriter();
+    await tab.update(member, { danNotifyTarget: "target-a" });
+    expect(tab.read(member).danNotifyTarget).toBe("target-a");
+    expect(JSON.parse(data.get(key)!)).not.toHaveProperty("danNotifyTarget");
+    // Even the same exercise can be completed again after a deletion.
+    data.delete(key);
+    data.set(key, JSON.stringify(old));
+    expect(tab.read(member).danNotifyTarget).toBeUndefined();
+    await tab.update(member, { guide: false });
+    expect(tab.read(member).danNotifyTarget).toBeUndefined();
+    await tab.update(member, { danNotifyTarget: "target-a" });
+    expect(tab.read(member).danNotifyTarget).toBe("target-a");
+  });
+
+  it("does not enable dan notifications if the v1 companion cannot be updated", async () => {
+    const data = setup();
+    const key = "dakenbu_training_v1:" + member.id;
+    data.set(key, JSON.stringify(fresh()));
+    vi.spyOn(window.localStorage, "setItem").mockImplementation((k, v) => {
+      if (k === key) throw new Error("blocked");
+      data.set(k, v);
+    });
+    const tab = createProgressWriter();
+    expect(await tab.update(member, { danNotifyTarget: "target-a" })).toBe(false);
+    expect(tab.read(member).danNotifyTarget).toBeUndefined();
+  });
+
+  it("does not renew consent from a delayed edit after a v1 delete and an identical rewrite", async () => {
+    const data = setup();
+    const key = "dakenbu_training_v1:" + member.id;
+    const tab = createProgressWriter();
+    await tab.update(member, { danNotifyTarget: "target-a" });
+    const off = listenForProgress(member.id, vi.fn());
+    const queue: Array<() => boolean> = [];
+    Object.assign(window, { navigator: { locks: { request: (_: string, write: () => boolean) => queue.push(write) } } });
+    function oldWrite(value: string | null) {
+      const oldValue = data.get(key) ?? null;
+      if (value === null) data.delete(key);
+      else data.set(key, value);
+      window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue: value }));
+    }
+    const settings = JSON.stringify({ guide: false, layout: "us", completed: [], resume: null, exams: {} });
+    oldWrite(settings);
+    oldWrite(null);
+    oldWrite(settings);
+    expect(queue.length).toBeGreaterThan(0);
+    for (const write of queue) write();
+    off();
+    expect(tab.read(member).danNotifyTarget).toBeUndefined();
   });
 
   it("does not restore a revoked notification or deleted history from a stale tab", async () => {
@@ -273,6 +523,131 @@ describe("room and private training", () => {
     vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     expect(await createProgressWriter().update(undefined, { guide: false })).toBe(false);
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it.each(["v1", "v2"])("never grants grade consent after a partial %s storage failure", async version => {
+    const data = setup();
+    const blocked = vi.spyOn(window.localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === "dakenbu_training_" + version + ":" + member.id) throw new Error("quota");
+      data.set(key, value);
+    });
+    const writer = createProgressWriter();
+    expect(await writer.update(member, { notifyTarget: "target-a" })).toBe(false);
+    blocked.mockRestore();
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+    expect(JSON.parse(data.get("dakenbu_training_v1:" + member.id) ?? "{}")).not.toHaveProperty("notifyTarget");
+    await writer.update(member, { cheer: true });
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+  });
+
+  it.each([false, true])("uses the committed generation when a retry is saved during removal (fails: %s)", failed => {
+    const data = setup();
+    const p = fresh();
+    p.exams.test5 = ["solo"];
+    const retry = { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 };
+    expect(saveProgress(null, member.id)).toBe(true);
+    expect(saveProgress(p, member.id)).toBe(true);
+    const remove = vi.spyOn(window.localStorage, "removeItem").mockImplementationOnce(k => {
+      // An adjacent tab receives a result before this removal commits.
+      keepRetry(member.id, retry);
+      if (failed) throw new Error("blocked");
+      data.delete(k);
+    });
+    expect(saveProgress(null, member.id)).toBe(!failed);
+    expect(remove).toHaveBeenCalledOnce();
+    remove.mockRestore();
+    if (!failed) expect(saveProgress(p, member.id)).toBe(true);
+    expect(unsavedPasses(member, readProgress(member)).test5.retry).toEqual(failed ? retry : undefined);
+  });
+
+  it.each(["storage full", "storage cleared"])("consumes a deletion once when %s", situation => {
+    const data = setup();
+    expect(saveProgress(fresh(), member.id)).toBe(true);
+    const tab = createProgressWriter();
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync, tab.history);
+    const oldKey = "dakenbu_training_v1:" + member.id;
+    if (situation === "storage full") {
+      data.delete(oldKey);
+      vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    } else data.clear();
+    window.dispatchEvent(Object.assign(new Event("storage"), {
+      key: situation === "storage full" ? oldKey : null, newValue: null,
+    }));
+    expect(sync.mock.calls).toEqual([[true]]);
+    expect(tab.checkForClear()).toBe(false);
+    expect(sync.mock.calls).toEqual([[true]]);
+    off();
+  });
+
+  it("invalidates the old attempt even if the marker cannot be saved after v1 removal", async () => {
+    const data = setup();
+    const tab = createProgressWriter();
+    const key = "dakenbu_training_v2:" + member.id;
+    const p = fresh();
+    p.exams.test5 = ["solo"];
+    expect(saveProgress(p, member.id)).toBe(true);
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync, tab.history);
+    const set = vi.spyOn(window.localStorage, "setItem").mockImplementation((k, value) => {
+      if (k === key && JSON.parse(value).state === "cleared") throw new Error("storage unavailable");
+      data.set(k, value);
+    });
+    expect(await tab.update(member, null)).toBe(false);
+    expect(sync.mock.calls).toEqual([[true]]);
+    expect(tab.read(member)).toEqual(fresh());
+    set.mockRestore();
+    expect(tab.checkForClear()).toBe(false);
+    expect(data.get(key)).toBe(cleared);
+    expect(await tab.update(member, { resume: "intro" })).toBe(true);
+    expect(tab.read(member).exams.test5).toBeNull();
+    expect(sync.mock.calls).toEqual([[true]]);
+    off();
+  });
+
+  it.each([false, true])("keeps progress and retries if both v1 removal and rollback fail (migrated: %s)", async migrated => {
+    const data = setup();
+    const oldKey = "dakenbu_training_v1:" + member.id;
+    const key = "dakenbu_training_v2:" + member.id;
+    const p = fresh();
+    p.completed = ["intro"];
+    p.exams.test5 = ["solo"];
+    data.set(oldKey, JSON.stringify(p));
+    if (migrated) {
+      p.completed.push("middle");
+      p.danNotifyTarget = "target-a";
+      expect(saveProgress(p, member.id)).toBe(true);
+    }
+    const retry = { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 };
+    keepRetry(member.id, retry);
+    const tab = createProgressWriter();
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync, tab.history);
+    const before = data.get(key);
+    let failed = false;
+    const set = vi.spyOn(window.localStorage, "setItem").mockImplementation((k, v) => {
+      if (failed) throw new Error("blocked");
+      data.set(k, v);
+    });
+    const remove = vi.spyOn(window.localStorage, "removeItem").mockImplementation(() => {
+      failed = true;
+      throw new Error("blocked");
+    });
+    expect(saveProgress(null, member.id)).toBe(false);
+    expect(failed).toBe(true);
+    set.mockRestore();
+    remove.mockRestore();
+    window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue: before, newValue: data.get(key) }));
+    for (const resume of ["intro", "middle"]) {
+      expect(tab.read(member).completed).toEqual(p.completed);
+      expect(tab.read(member).danNotifyTarget).toBe(p.danNotifyTarget);
+      expect(unsavedPasses(member, tab.read(member)).test5.retry).toEqual(retry);
+      expect(await tab.update(member, { resume })).toBe(true);
+      expect(tab.checkForClear()).toBe(false);
+      expect(tab.read(member).resume).toBe(resume);
+    }
+    expect(sync).not.toHaveBeenCalledWith(true);
+    off();
   });
 
   it("recovers failed results alongside another tab's work without retrying an opt-in", async () => {
@@ -336,6 +711,48 @@ describe("room and private training", () => {
     const legacy = renderToStaticMarkup(createElement(TrainingPage, { room }));
     expect(legacy).toContain("5級の力だめしを受け直す");
     expect(legacy).not.toContain("もう一度保存する");
+  });
+
+  it("does not retag a pre-clear submission if the other tab clears just before sessionStorage is written", () => {
+    setup();
+    const p = fresh();
+    p.exams.test5 = ["solo"];
+    expect(saveProgress(p, member.id)).toBe(true);
+    const tab = createProgressWriter();
+    const off = listenForProgress(member.id, vi.fn(), tab.history);
+    expect(tab.checkForClear()).toBe(false);
+    expect(saveProgress(null, member.id)).toBe(true);
+    expect(saveProgress(p, member.id)).toBe(true);
+    keepRetry(member.id, { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 }, tab.history);
+    expect(unsavedPasses(member, readProgress(member)).test5.retry).toBeUndefined();
+    off();
+  });
+
+  it.each(["new", "migrated"])("distinguishes a new room history even when the browser clear notification is still queued (%s)", initial => {
+    const data = setup();
+    const p = fresh();
+    p.exams.test5 = ["solo"];
+    if (initial === "migrated") data.set("dakenbu_training_v1:member-a", JSON.stringify(p));
+    expect(saveProgress(p, member.id)).toBe(true);
+    const tab = createProgressWriter();
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync, tab.history);
+    const first = tab.history.historyId;
+    if (initial === "migrated") expect(first).toBeUndefined();
+    else expect(first).toBeTruthy();
+    const pass = { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 };
+    keepRetry(member.id, pass, tab.history);
+    expect(saveProgress(p, member.id)).toBe(true);
+    expect(tab.checkForClear()).toBe(false);
+    expect(unsavedPasses(member, readProgress(member)).test5.retry).toEqual(pass);
+    data.clear();
+    expect(saveProgress(p, member.id)).toBe(true);
+    expect(tab.checkForClear()).toBe(true);
+    expect(tab.history.historyId).not.toBe(first);
+    expect(unsavedPasses(member, readProgress(member)).test5.retry).toBeUndefined();
+    window.dispatchEvent(Object.assign(new Event("storage"), { key: null, newValue: null }));
+    expect(sync.mock.calls).toEqual([[true]]);
+    off();
   });
 
   it("requires a real, passing submission for the correct grade and guide mode", () => {

@@ -1,7 +1,8 @@
 import type { RoomMemberInfo, TrainingPass } from "../../shared/types";
 import { passesExam } from "../../shared/training-rank";
 import { lessons, stages } from "./lessons";
-import type { Progress } from "./progress";
+import { retryHistory, type Progress, type ProgressHistory } from "./progress";
+import { retryKey } from "./retry-storage";
 
 // Keep the course order, including when several grades were completed offline.
 export const examIds = stages.flatMap(stage => stage.exam ? [stage.exam.id] : []);
@@ -17,26 +18,29 @@ export function coversPass(stored: boolean | undefined, guided: boolean) {
   return stored === false || (stored === true && guided);
 }
 
-const keyFor = (memberId: string, examId: string) => `dakenbu_training_retry:${memberId}:${examId}`;
-
-export function keepRetry(memberId: string, pass: TrainingPass) {
+export function keepRetry(memberId: string, pass: TrainingPass, observed?: ProgressHistory) {
   const { examId, correctKeys, missKeys, guided, notifyTarget } = pass;
   try {
-    window.sessionStorage.setItem(keyFor(memberId, examId), JSON.stringify({ correctKeys, missKeys, guided, notifyTarget }));
+    // A concurrent clear between checking the page and writing this retry
+    // must not turn an earlier result into an attempt in the new history.
+    const history = retryHistory(memberId, observed);
+    window.sessionStorage.setItem(retryKey(memberId, examId), JSON.stringify({ correctKeys, missKeys, guided, notifyTarget, ...history }));
   } catch { /* The in-memory retry button still works without storage. */ }
 }
 
 export function forgetRetry(memberId: string, examId: string) {
   try {
-    window.sessionStorage.removeItem(keyFor(memberId, examId));
+    window.sessionStorage.removeItem(retryKey(memberId, examId));
   } catch { /* Storage is optional. */ }
 }
 
 function readRetry(memberId: string, examId: string, guided: boolean): TrainingPass | undefined {
   try {
-    const raw = window.sessionStorage.getItem(keyFor(memberId, examId));
+    const raw = window.sessionStorage.getItem(retryKey(memberId, examId));
     if (!raw) return;
     const saved = JSON.parse(raw);
+    const { generation, historyId } = retryHistory(memberId);
+    if (saved.generation !== generation || saved.historyId !== historyId) return;
     const exam = lessons[examId].exam!;
     if (saved.guided !== guided || !passesExam(exam, saved.correctKeys, saved.missKeys, guided)) return;
     return { examId, guided, correctKeys: saved.correctKeys, missKeys: saved.missKeys,
