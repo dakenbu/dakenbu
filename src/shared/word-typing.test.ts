@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import commonReadings from "../../data/reading-variants.json";
 import { readingParts, type ReadingPrompt } from "./reading-variants";
 import { JapaneseTypingEngine, estimateKeystrokeBounds } from "./typing-engine";
-import { createWordEngine, isValidWordKeyCount, wordKeystrokeRanges } from "./word-typing";
+import { createWordEngine, isValidWordKeyCount, wordKeystrokeRanges, type WordKeyCountCache } from "./word-typing";
 import { PRESET_PACKS } from "./presets";
 import { CHALLENGE_WORDS } from "./physics-words";
 
@@ -134,6 +134,25 @@ describe("読みの分岐", () => {
     expect(isValidWordKeyCount(word, { correctKeys: 4, completed: false })).toBe(true);
     expect(isValidWordKeyCount(word, { correctKeys: max - 1, completed: false })).toBe(true);
     expect(isValidWordKeyCount(word, { correctKeys: max, completed: false })).toBe(false);
+  });
+
+  it("reuses counts only for the same prompt, excluding invalid totals before lookup", () => {
+    const cache: WordKeyCountCache = new Map();
+    const word = { id: "one", display: "明日", reading: "あした" };
+    for (const correctKeys of [-1, 0.5, NaN, Infinity]) {
+      expect(isValidWordKeyCount(word, { correctKeys, completed: false }, cache)).toBe(false);
+    }
+    expect(cache.size).toBe(0);
+    const short = { correctKeys: 3, completed: true };
+    expect(isValidWordKeyCount(word, short, cache)).toBe(true);
+    const first = cache.get(word);
+    for (const correctKeys of [3, 4, 5, 6, 7]) {
+      const log = { correctKeys, completed: true };
+      expect(isValidWordKeyCount(word, log, cache)).toBe(isValidWordKeyCount(word, log));
+    }
+    expect(cache.get(word)).toBe(first);
+    expect(isValidWordKeyCount({ ...word, alternatives: [] }, short, cache)).toBe(false);
+    expect(cache.size).toBe(2);
   });
 
   it("rejects impossible lengths inside one reading, including after a branch", () => {
