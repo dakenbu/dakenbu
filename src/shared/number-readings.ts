@@ -68,13 +68,16 @@ export function numberReadings(word: Pick<WordItem, "display" | "reading">) {
     if (!value) continue;
     const counter = Object.keys(counterReadings).find(key => rest.startsWith(key));
     const before = word.display.slice(0, match.index);
+    const numerator = !counter && /[〇零一二三四五六七八九十百千万億兆]分の$/.test(before)
+      && !/^\p{Script=Han}/u.test(rest);
     // A numeral in a compound such as 一緒 or 一般 is not a count.
-    if (!counter && written !== word.display) continue;
+    if (!counter && !numerator && written !== word.display) continue;
     const kana = Array.from(written, ch => "(?:" + numeralReadings[ch] + ")").join("");
     const suffix = counter ? "(?=(" + counterReadings[counter] + "))" : "";
     const candidates = [...reading.matchAll(new RegExp(kana + suffix, "g"))];
     const hits = candidates.filter(hit => {
       const spoken = hit[0] + (hit[1] ?? "");
+      if (numerator && !reading.slice(0, hit.index).endsWith("ぶんの")) return false;
       // Avoid guessing when the same count is also written out in kana.
       if (candidates.length > 1 && word.display.includes(spoken)) return false;
       return matchesReadingEdge(before.at(-1), reading[hit.index - 1])
