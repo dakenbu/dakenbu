@@ -1,13 +1,12 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { challengeForPath, legacyChallengeRedirect } from "../shared/challenges";
-import { isTrainingPath } from "../shared/training-page";
+import { legacyChallengeRedirect } from "../shared/challenges";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
-import { OPEN_CHALLENGE_OGP, TRAINING_OGP, rewriteHtmlOgp } from "./lib/ogp";
+import { pageCards, pageOgp, rewriteHtmlOgp } from "./lib/ogp";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
@@ -119,8 +118,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     return c.notFound();
   }
 
-  const topic = challengeForPath(path);
-  const meta = isTrainingPath(path) ? TRAINING_OGP : topic ? OPEN_CHALLENGE_OGP[topic] : null;
+  const meta = pageOgp(path);
   if (meta) {
     const indexUrl = new URL("/", c.req.url);
     const assetRes = await c.env.ASSETS.fetch(
@@ -133,6 +131,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
     const headers = new Headers(assetRes.headers);
     headers.set("Content-Type", "text/html; charset=UTF-8");
+    headers.delete("ETag");
     headers.delete("Content-Length");
     headers.delete("Content-Encoding");
     return new Response(rewritten, { status: assetRes.status, headers });
@@ -142,8 +141,10 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
 }
 
 for (const route of [
-  "/training",
-  "/training/",
+  ...Array.from(pageCards.keys()).flatMap(path => [path, path + "/"]),
+  "/practice/long-text/*",
+  "/dashboard/rooms/*",
+  "/r/*",
   "/quantum",
   "/quantum/",
   "/physics",

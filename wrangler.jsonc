@@ -12,7 +12,13 @@
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/training", "/training/", "/open/*", "/open", "/quantum", "/physics", "/often"]
+    "run_worker_first": [
+      "/api/*", "/training", "/training/", "/open/*", "/open",
+      "/quantum", "/quantum/", "/physics", "/physics/", "/often", "/often/",
+      "/practice", "/practice/*", "/guide/*", "/r/*", "/dashboard", "/dashboard/*",
+      "/demo", "/demo/", "/login", "/login/", "/verify-email", "/verify-email/",
+      "/terms", "/terms/", "/privacy", "/privacy/"
+    ]
   },
   "d1_databases": [
     {
