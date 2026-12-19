@@ -1,5 +1,5 @@
-import commonReadings from "../../data/reading-variants.json";
-import { normalizeReading } from "./typing-engine";
+import commonReadings from "../../data/reading-variants.json" with { type: "json" };
+import { normalizeReading } from "./typing-engine.ts";
 import type { WordItem } from "./types";
 
 export type ReadingPrompt = Pick<WordItem, "display" | "reading" | "alternatives">;

@@ -1,4 +1,5 @@
 import type { RoomMemberInfo, TrainingPass } from "../../shared/types";
+import { passesExam } from "../../shared/training-rank";
 import { lessons, stages } from "./lessons";
 import type { Progress } from "./progress";
 
@@ -37,9 +38,7 @@ function readRetry(memberId: string, examId: string, guided: boolean): TrainingP
     if (!raw) return;
     const saved = JSON.parse(raw);
     const exam = lessons[examId].exam!;
-    if (saved.guided !== guided || saved.correctKeys !== exam.length ||
-        !Number.isSafeInteger(saved.missKeys) || saved.missKeys < 0 ||
-        100 * exam.length / (exam.length + saved.missKeys) < exam.threshold) return;
+    if (saved.guided !== guided || !passesExam(exam, saved.correctKeys, saved.missKeys, guided)) return;
     return { examId, guided, correctKeys: saved.correctKeys, missKeys: saved.missKeys,
       notifyTarget: typeof saved.notifyTarget === "string" ? saved.notifyTarget : undefined };
   } catch { return; }
