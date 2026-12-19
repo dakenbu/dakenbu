@@ -14,18 +14,16 @@ function settings(hasPasscode: boolean, rankingApiEnabled: boolean) {
   }));
 }
 
-it("offers issue only for eligible rooms and never redisplays the key on load", () => {
-  const off = settings(false, false);
+it.each([false, true])("offers key management without revealing a saved key (hasPasscode=%s)", hasPasscode => {
+  const off = settings(hasPasscode, false);
   expect(off).toContain("有効にしてキーを発行");
   expect(off).not.toContain("キーを再発行");
-  const on = settings(false, true);
+  const on = settings(hasPasscode, true);
   expect(on).toContain("キーを再発行");
   expect(on).toContain("無効にする");
   expect(on).toContain("/api/v1/rooms/sample/ranking");
   expect(on).not.toContain("<input");
-  const protectedRoom = settings(true, false);
-  expect(protectedRoom).toContain("合言葉を設定している間は利用できません");
-  expect(protectedRoom).not.toContain("<button");
+  expect(on).toContain("合言葉を設定・変更・解除してもキーは引き続き使えます");
 });
 
 it("documents header authentication and distinguishes the in-app ranking", () => {
@@ -33,5 +31,6 @@ it("documents header authentication and distinguishes the in-app ranking", () =>
   expect(guide).toContain("Authorization: Bearer $DAKENBU_RANKING_KEY");
   expect(guide).toContain("/api/v1/rooms/sample/ranking?scope=weekly");
   expect(guide).toContain("画面上の番付はキーなし");
+  expect(guide).toContain("入室用の合言葉と専用キーは別です");
   expect(guide).toContain("Retry-After");
 });

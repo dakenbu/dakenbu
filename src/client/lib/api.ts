@@ -89,7 +89,7 @@ export const api = {
     }>(`/api/rooms/${roomId}`),
   updateRoom: (
     roomId: string,
-    payload: { name?: string; passcode?: string | null; rankingKeyVersion?: string | null; notifyConfig?: NotifyConfig },
+    payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },
   ) =>
     request<{ ok: boolean }>(`/api/rooms/${roomId}`, {
       method: "PATCH",

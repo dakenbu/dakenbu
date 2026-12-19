@@ -797,7 +797,6 @@ playRoutes.get(rankingPath, async (c) => {
     columns: { id: true },
     where: and(
       eq(schema.rooms.slug, c.req.param("slug")),
-      isNull(schema.rooms.passcodeHash),
       eq(schema.rooms.rankingApiKeyHash, await sha256Base64Url(token)),
     ),
   });

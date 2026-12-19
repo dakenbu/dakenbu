@@ -206,9 +206,8 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
           アカウント登録は不要です。<br />
           プレイと基礎練習で同じ名前を使います。
           <br />
-          {room.hasPasscode
-            ? "合言葉は入室用です。番付は入室前でも閲覧できます。"
-            : "管理者が番付APIを有効にすると、専用キーを持つ人は順位・ニックネーム・得点を取得できます。"}
+          {room.hasPasscode && "合言葉は入室用です。番付は入室前でも閲覧できます。"}
+          管理者が番付APIを有効にすると、専用キーを持つ人は順位・ニックネーム・得点を取得できます。
         </p>
         {error && <p role="alert" className="mt-4 border-l-2 border-shu bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-shu">
           {error}
