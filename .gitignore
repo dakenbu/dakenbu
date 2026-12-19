@@ -21,4 +21,5 @@ dist
 .DS_Store
 
 /src/worker/private/
+/data/practice-drafts/
 .cloudflare/
