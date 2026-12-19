@@ -2,6 +2,19 @@ function digitsToAscii(text: string) {
   return text.replace(/[０-９]/g, digit => digit.normalize("NFKC"));
 }
 
+// The page and the focused input must agree on when Escape belongs to the
+// IME. Some browsers use keyCode 229 on the boundaries of composition.
+export function typingKey(event: KeyboardEvent, playing: boolean, allowFullWidthDigits = false) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return "ignore";
+  if (event.isComposing || event.key === "Process" || event.keyCode === 229) return playing ? "ime" : "ignore";
+  if (!playing) {
+    return !event.repeat && !event.shiftKey && (event.key === " " || event.key === "Enter") ? "start" : "ignore";
+  }
+  if (event.key === "Escape") return event.repeat || event.shiftKey ? "ignore" : "abort";
+  if (!allowFullWidthDigits && /^[０-９]$/.test(event.key)) return "ime";
+  return event.key.length === 1 ? "type" : "ignore";
+}
+
 // A real text field receives input even when a phone emits no printable
 // keydown. Some keyboards send the whole composing Latin prefix on each edit.
 export function romanEdit(value: string, inputType: string, composing: boolean, prefix = "") {

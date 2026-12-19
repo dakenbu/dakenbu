@@ -3,6 +3,7 @@ import { computeScoreMetrics, GAME_DURATION_SEC } from "../../shared/scoring";
 import type { TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
 import { createWordEngine, type WordEngine } from "../../shared/word-typing";
+import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
 import { typingQueue } from "../lib/typing-queue";
 import { PracticeSettings } from "./PracticeSettings";
@@ -20,6 +21,7 @@ export interface TypingRunSummary {
 
 export interface TypingBoardProps {
   phase: "ready" | "starting" | "playing";
+  allowFullWidthDigits?: boolean;
   word: WordItem | null;
   nextWord: WordItem | null;
   reading: string;
@@ -350,43 +352,26 @@ export function TypingGame({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (e.defaultPrevented || phaseRef.current === "starting" || document.querySelector("dialog[open]")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("input, textarea, select, dialog, [contenteditable]:not([contenteditable='false'])")) return;
       if (
         (e.key === " " || e.key === "Enter") &&
-        target?.closest("a, button, [role='button'], [role='switch']")
+        target?.closest("a, button, summary, [role='button'], [role='switch']")
       ) return;
 
-      if (phaseRef.current === "ready") {
-        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-          e.preventDefault();
-          void startGame();
-        }
-        return;
-      }
-
-      if (phaseRef.current !== "playing") return;
-
-      if (e.key === "Escape") {
-        e.preventDefault();
-        abortGame();
-        return;
-      }
-
-      if (e.isComposing || e.key === "Process") {
-        warnIme();
-        return;
-      }
-
-      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
-
+      const action = typingKey(e, phaseRef.current === "playing", mode === "ordered");
+      if (action === "ignore") return;
+      if (action === "ime") return warnIme();
       e.preventDefault();
-      typeKey(e.key, e.code || e.key);
+      if (action === "start") void startGame();
+      else if (action === "abort") abortGame();
+      else typeKey(e.key, e.code || e.key);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortGame, startGame, typeKey, warnIme]);
+  }, [abortGame, mode, startGame, typeKey, warnIme]);
 
   const timeLeftMs = Math.max(0, durationSec * 1000 - elapsedMs);
   const elapsedSec = Math.max(0.5, elapsedMs / 1000);
@@ -400,6 +385,7 @@ export function TypingGame({
     return (
       <Board
         phase={phase}
+        allowFullWidthDigits={mode === "ordered"}
         word={playing ? currentWord : previewWord}
         nextWord={playing ? nextWord : null}
         reading={playing ? displayState?.reading ?? "" : previewWord?.reading ?? ""}

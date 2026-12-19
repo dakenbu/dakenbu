@@ -1,5 +1,5 @@
 import { type ComponentPropsWithRef, type FormEvent, useLayoutEffect, useRef, useState } from "react";
-import { romanEdit } from "../lib/roman-input";
+import { romanEdit, typingKey } from "../lib/roman-input";
 import type { TypingBoardProps } from "./TypingGame";
 
 // Match the existing sound engine's keyup codes when a physical keyboard
@@ -15,7 +15,7 @@ function keyCodeForSound(key: string) {
 }
 
 export function useTypingInput({
-  phase, word, onStart, onAbort, onType, onIme,
+  phase, word, onStart, onAbort, onType, onIme, allowFullWidthDigits,
 }: TypingBoardProps) {
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
@@ -85,7 +85,8 @@ export function useTypingInput({
     onCompositionEnd: clear,
     onInput: input,
     onKeyDown: e => {
-      if (e.key === "Escape" && !e.isDefaultPrevented() && !e.nativeEvent.isComposing) {
+      const action = typingKey(e.nativeEvent, playing, allowFullWidthDigits);
+      if (playing && action === "abort") {
         e.preventDefault();
         onAbort();
       }

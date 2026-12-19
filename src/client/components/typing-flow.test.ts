@@ -78,6 +78,46 @@ it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound se
   expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
 });
 
+it("keeps settings keys out of play, restores input, and counts elapsed time in a timed run", () => {
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "腕試し", words, onComplete })));
+  const before = openSettings();
+  for (const key of [" ", "Enter"]) {
+    expect(press(key).defaultPrevented).toBe(false);
+    expect(press(key, document.body).defaultPrevented).toBe(false);
+  }
+  expect(host.querySelector(".exercise-start")).toBeTruthy();
+  act(() => before.close());
+  click(".exercise-start");
+  type("hi");
+  const dialog = openSettings();
+  for (const key of ["x", " ", "Enter", "Escape"]) {
+    expect(press(key).defaultPrevented).toBe(false);
+    expect(press(key, document.body).defaultPrevented).toBe(false);
+  }
+  act(() => { vi.advanceTimersByTime(15_000); });
+  click('[aria-label="設定を閉じる"]');
+  expect(dialog.open).toBe(false);
+  expect(document.activeElement).toBe(field());
+  type("totu");
+  act(() => { vi.advanceTimersByTime(45_000); });
+  expect(onComplete).toHaveBeenCalledOnce();
+  expect(onComplete.mock.calls[0][0]).toMatchObject({
+    durationMs: 60_000, completedWords: 1, correctKeys: 6, missKeys: 0,
+  });
+});
+
+it("leaves Enter and Space on controls, links and editable fields alone", () => {
+  act(() => root.render(createElement(TypingGame, { packTitle: "腕試し", words, onComplete: vi.fn() })));
+  const controls = host.appendChild(document.createElement("section"));
+  controls.innerHTML = '<a href="#">link</a><button>button</button><input><div role="switch"></div><summary>more</summary><div contenteditable></div>';
+  for (const element of controls.children) {
+    for (const key of ["Enter", " "]) expect(press(key, element).defaultPrevented).toBe(false);
+  }
+  expect(press(" ", document.body).defaultPrevented).toBe(true);
+  expect(host.textContent).toContain("終了");
+});
+
 it("does not start twice or notify a parent after leaving during a pending request", async () => {
   let resolve!: () => void;
   const pending = new Promise<void>(done => { resolve = done; });
