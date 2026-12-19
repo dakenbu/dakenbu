@@ -231,6 +231,26 @@ it("accepts hardware keydown alone after a dialog and leaves software input and 
   expect(down).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the board controls visible when a software keyboard reduces the viewport", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  const board = host.querySelector<HTMLElement>(".exercise")!;
+  vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -20, 350, 280));
+  vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 133, 310, 72));
+  viewport.height = 400;
+  act(() => { viewport.dispatchEvent(new Event("resize")); });
+  expect(board.dataset.compact).toBe("true");
+  expect(scroll).toHaveBeenCalledWith({ top: -28, behavior: "instant" });
+  viewport.scale = 2;
+  act(() => { viewport.dispatchEvent(new Event("resize")); });
+  expect(scroll).toHaveBeenCalledOnce();
+});
+
 it("keeps settings keys out of play, restores input, and counts elapsed time in a timed run", () => {
   const onComplete = vi.fn();
   act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "腕試し", words, onComplete })));

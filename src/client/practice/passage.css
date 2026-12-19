@@ -4,6 +4,10 @@
 .passage-page:has(.exercise[data-playing=true]) > :is(nav, p, .passage-references) { display: none }
 .passage-page:has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
 
+/* With a short visual viewport the navigation must scroll out of the way. */
+header:has(+ main .passage-page .exercise[data-compact=true]) { position: static }
+.passage-page:has(.exercise[data-compact=true]) > [aria-label="全文"] { margin-bottom: 8px }
+
 /* Keep the reading and guide at the same height when a longer phrase uses smaller type. */
 .passage-page .prompt-japanese {
   display: grid;
