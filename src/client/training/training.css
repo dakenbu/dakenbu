@@ -1,5 +1,10 @@
 @reference "../index.css";
 
+/* Starting a lesson scrolls back to the top. Reserve the expanded navbar
+   (h-20 plus its border) so its height transition cannot move the input. */
+header:has(+ main .drill-practice) { position: fixed; inset-inline: 0; }
+main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
+
 .drill-sheet {
   @apply border-y-2 border-ink bg-paper-white p-5 sm:p-8;
 }
