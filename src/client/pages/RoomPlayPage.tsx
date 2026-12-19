@@ -278,6 +278,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
   } | null>(null);
 
   const activeSessionIdRef = useRef<string | null>(null);
+  const startRequest = useRef(0);
 
   useEffect(() => {
     if (!selection.id) return;
@@ -300,13 +301,22 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
   }, [selection, slug]);
 
   const handleStartSession = useCallback(async () => {
-    if (!anonymousToken || !selectedPackId) return;
+    const request = ++startRequest.current;
+    activeSessionIdRef.current = null;
     setError(null);
-    const res = await api.startSession(slug, {
-      anonymousToken,
-      packId: selectedPackId,
-    });
-    activeSessionIdRef.current = res.sessionId;
+    try {
+      if (!anonymousToken || !selectedPackId) throw new Error("Missing room or pack");
+      const res = await api.startSession(slug, { anonymousToken, packId: selectedPackId });
+      // A new pack mounts a new game but shares this room's session ref.
+      if (request !== startRequest.current) return;
+      if (!res.sessionId) throw new Error("Missing session");
+      activeSessionIdRef.current = res.sessionId;
+    } catch (err) {
+      if (request === startRequest.current) {
+        setError(err instanceof ApiError ? err.message : "開始できませんでした。もう一度お試しください。");
+      }
+      throw err;
+    }
   }, [anonymousToken, selectedPackId, slug]);
 
   const handleComplete = useCallback(
@@ -405,7 +415,10 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
               <button
                 key={pack.id}
                 type="button"
+                disabled={submittingScore}
                 onClick={() => {
+                  startRequest.current++;
+                  activeSessionIdRef.current = null;
                   setError(null);
                   setPackWords([]);
                   setSelection({ id: pack.id });
