@@ -349,7 +349,11 @@ class SoundEngine {
   private fadeStart() {
     if (!this.startCue || !this.output) return;
     // Fade both notes together, including a second note that hasn't started yet.
-    this.startCue.gain.setTargetAtTime(0, this.output.ctx.currentTime, 0.002);
+    try {
+      this.startCue.gain.setTargetAtTime(0, this.output.ctx.currentTime, 0.002);
+    } catch {
+      // The previous device may be gone by the time the first key arrives.
+    }
     this.startCue = null;
   }
 
@@ -357,6 +361,14 @@ class SoundEngine {
     this.stopPreview();
     this.fadeStart();
     if (!this.enabled) return;
+    try {
+      this.playKey(code, key, kind);
+    } catch {
+      // An unavailable audio device must never discard an accepted keystroke.
+    }
+  }
+
+  private playKey(code: string, key: string, kind: KeySound) {
     // A real keydown is also a user gesture. The context may have been lost
     // since the start button, e.g. when switching audio devices or tabs.
     if (!this.output || this.output.ctx.state === "closed") void this.prepare();
@@ -403,7 +415,11 @@ class SoundEngine {
     if (!held) return;
     window.clearTimeout(held.timer);
     this.held.delete(code);
-    held.release();
+    try {
+      held.release();
+    } catch {
+      // The device used for the press can disappear before keyup.
+    }
   }
 
   public cancelPending() {
@@ -419,19 +435,23 @@ class SoundEngine {
     const { ctx, master } = this.output;
     const now = ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const start = now + idx * 0.07;
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.2, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start(start);
-      osc.stop(start + 0.3);
-    });
+    try {
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.07;
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.2, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+        osc.connect(gain);
+        gain.connect(master);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
+    } catch {
+      // The score still has to reach the result screen.
+    }
   }
 }
 

@@ -322,6 +322,23 @@ describe("ミスしたときの音", () => {
     expect(taps).toHaveLength(2);
   });
 
+  it("出力の障害で打鍵や結果表示を止めず、復帰後は次のキーを再生する", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    const fail = () => { throw new DOMException("device lost", "InvalidStateError"); };
+    const sample = vi.spyOn(contexts[0], "createBufferSource");
+    sample.mockImplementationOnce(fail);
+    sound.press("KeyF", "f", "hit");
+    sound.press("KeyD", "d", "hit");
+    sample.mockImplementationOnce(fail);
+    sound.release("KeyD");
+    vi.spyOn(contexts[0], "createOscillator").mockImplementationOnce(fail);
+    sound.playFinish();
+    sound.press("KeyD", "d", "clear");
+    sound.release("KeyD");
+    expect(taps).toHaveLength(3);
+  });
+
   it("打鍵音オフの間はミス音を保存しても再生しない", async () => {
     const { sound, fetchFile, pitch, taps, stored } = await setup(false);
     await sound.selectMissSound("buzz");
