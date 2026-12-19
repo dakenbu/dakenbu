@@ -15,12 +15,12 @@ export function TypingExercise({ board, number, status, nextLabel }: {
   const {
     phase, word, nextWord, reading, typed, remaining, missFlash, imeWarning, soundOn, onToggleSound, onAbort,
   } = board;
-  const { inputProps, focused, compact, begin, focus } = useTypingInput(board);
+  const { exercise, inputProps, focused, compact, begin, focus } = useTypingInput(board);
   const playing = phase === "playing";
   const readingId = useId();
 
   return (
-    <section className="exercise" data-playing={playing} data-compact={playing && compact} aria-label="タイピング">
+    <section ref={exercise} className="exercise" data-playing={playing} data-compact={playing && compact} aria-label="タイピング">
       <div className="exercise-controls">
         <span className="exercise-number">{number}</span>
         <div className="exercise-buttons">

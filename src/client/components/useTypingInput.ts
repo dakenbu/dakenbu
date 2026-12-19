@@ -18,6 +18,7 @@ function keyCodeForSound(key: string) {
 export function useTypingInput({
   phase, word, onStart, onAbort, onType, onIme, allowFullWidthDigits,
 }: TypingBoardProps) {
+  const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
   const endedDigit = useRef("");
@@ -52,10 +53,24 @@ export function useTypingInput({
       // CSS height queries and the layout viewport unchanged.
       if (viewport && viewport.scale !== 1) return;
       const height = viewport?.height ?? window.innerHeight;
-      setCompact(height <= 440);
+      // Measure after compact styles take effect, not with the old prompt size.
+      if (compact !== (height <= 440)) {
+        setCompact(height <= 440);
+        return;
+      }
       const rect = field.current?.getBoundingClientRect();
       if (!rect || document.activeElement !== field.current) return;
       const top = viewport?.offsetTop ?? 0;
+      if (compact && exercise.current) {
+        const box = exercise.current.getBoundingClientRect();
+        // Keep the controls as well as the input above the keyboard when they fit.
+        if (rect.bottom - box.top <= height - 16) {
+          const bottom = Math.min(box.bottom, box.top + height - 16);
+          const delta = Math.min(0, box.top - top - 8) || Math.max(0, bottom - (top + height - 8));
+          if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+          return;
+        }
+      }
       if (rect.top < top || rect.bottom > top + height - 8) {
         field.current?.scrollIntoView({ block: "center", behavior: "instant" });
       }
@@ -64,7 +79,7 @@ export function useTypingInput({
     const target = viewport ?? window;
     target.addEventListener("resize", position);
     return () => target.removeEventListener("resize", position);
-  }, [phase, word?.id]);
+  }, [phase, word?.id, compact]);
 
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
@@ -120,5 +135,5 @@ export function useTypingInput({
       }
     },
   };
-  return { inputProps, focused, compact, begin, focus: () => field.current?.focus() };
+  return { exercise, inputProps, focused, compact, begin, focus: () => field.current?.focus() };
 }
