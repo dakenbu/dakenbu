@@ -26,6 +26,8 @@ export function matchesReadingEdge(written: string | undefined, spoken: string |
   return symbol(normalizeReading(written)) === symbol(spoken);
 }
 
+const dependentTail = (value: string) => value.match(/[んっ]+$/)?.[0] ?? "";
+
 // The first reading in each part is always the author's guide. An explicit
 // list (including []) overrides automatic expansion for the entire prompt.
 export function readingParts({ display, reading, alternatives }: ReadingPrompt): ReadingPart[] {
@@ -68,14 +70,34 @@ export function readingParts({ display, reading, alternatives }: ReadingPrompt):
     // A preceding ん or っ needs the first kana of the following branch.
     const prefix = primary.slice(from, start);
     const before = readings.map(value => value + prefix);
-    const carry = before[0].match(/[んっ]+$/)?.[0] ?? "";
-    if (before[0].length > carry.length) {
-      parts.push({
-        display: display.slice(displayFrom, written),
-        readings: before.map(value => value.slice(0, value.length - carry.length)),
-      });
+    let after = [original, ...options.filter(value => value !== original)];
+    const carry = dependentTail(before[0]);
+    if (before.some(value => dependentTail(value) !== carry)) {
+      // がらすばん and がらすいた cannot both give up the last kana.
+      // Move a shared initial kana to the left, or join just this pair
+      // when the next term has a stable ending (e.g. ガラス板・早急).
+      const head = original[0];
+      // A digraph such as しょ must stay together to accept "sho".
+      const sharedHead = after.every(value => value.length > 1 && value[0] === head && !/[ぁぃぅぇぉゃゅょゎ]/.test(value[1]));
+      if (!/[んっ]/.test(head) && sharedHead) {
+        parts.push({ display: display.slice(displayFrom, written), readings: before.map(value => value + head) });
+        after = after.map(value => value.slice(1));
+      } else {
+        if (after.some(value => dependentTail(value) !== dependentTail(original))) continue;
+        readings = before.flatMap(left => after.map(right => left + right));
+        from = start + original.length;
+        continue;
+      }
+    } else {
+      if (before[0].length > carry.length) {
+        parts.push({
+          display: display.slice(displayFrom, written),
+          readings: before.map(value => value.slice(0, value.length - carry.length)),
+        });
+      }
+      after = after.map(value => carry + value);
     }
-    readings = [original, ...options.filter(value => value !== original)].map(value => carry + value);
+    readings = after;
     from = start + original.length;
     displayFrom = written;
   }
