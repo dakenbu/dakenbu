@@ -91,7 +91,10 @@ export function TypingGame({
   const [imeWarning, setImeWarning] = useState(false);
 
   const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  const changePhase = useCallback((next: TypingBoardProps["phase"]) => {
+    phaseRef.current = next;
+    setPhase(next);
+  }, []);
 
   const queueRef = useRef<ReturnType<typeof typingQueue> | null>(null);
   const engineRef = useRef<WordEngine | null>(null);
@@ -137,6 +140,8 @@ export function TypingGame({
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", cancel);
     return () => {
+      // Invalidate a session request that outlives this board.
+      phaseRef.current = "ready";
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", cancel);
       cancel();
@@ -167,7 +172,7 @@ export function TypingGame({
   const finishGame = useCallback(() => {
     if (finishedRef.current) return;
     finishedRef.current = true;
-    phaseRef.current = "ready";
+    changePhase("ready");
     notifyPlaying(false);
 
     const durationMs = Math.max(
@@ -199,21 +204,23 @@ export function TypingGame({
       wordLogs: [...wordLogsRef.current],
       completedHints,
     });
-  }, [durationSec, mode, notifyPlaying, onComplete]);
+  }, [changePhase, durationSec, mode, notifyPlaying, onComplete]);
 
   const startGame = useCallback(async () => {
     if (words.length === 0 || phaseRef.current !== "ready") return;
     void soundEngine.prepare();
-    setPhase("starting");
+    changePhase("starting");
+    const stillStarting = () => phaseRef.current === "starting";
     try {
       if (onStartSession) {
         await onStartSession();
       }
     } catch {
-      setPhase("ready");
+      if (stillStarting()) changePhase("ready");
       return;
     }
 
+    if (!stillStarting()) return;
     finishedRef.current = false;
     correctRef.current = 0;
     missRef.current = 0;
@@ -233,17 +240,18 @@ export function TypingGame({
     setMissFlash(false);
 
     loadNextWord();
-    setPhase("playing");
+    changePhase("playing");
     notifyPlaying(true);
-  }, [loadNextWord, mode, notifyPlaying, onStartSession, words]);
+  }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, words]);
 
   const abortGame = useCallback(() => {
+    if (finishedRef.current || phaseRef.current !== "playing") return;
     finishedRef.current = true;
     soundEngine.cancelPending();
-    setPhase("ready");
+    changePhase("ready");
     setElapsedMs(0);
     notifyPlaying(false);
-  }, [notifyPlaying]);
+  }, [changePhase, notifyPlaying]);
 
   // A pending or rejected session never enters play. Timer renders must stay silent.
   useEffect(() => {

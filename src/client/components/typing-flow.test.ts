@@ -31,7 +31,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const field = () => host.querySelector("input")!;
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
+
+function press(key: string, target: EventTarget = document.activeElement!, options?: KeyboardEventInit) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+  act(() => { target.dispatchEvent(event); });
+  return event;
+}
+
+function type(text: string) {
+  for (const key of text) act(() => {
+    field().value = key;
+    field().dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: key }));
+  });
+}
 
 // jsdom lacks native modal focus management. Simulate only that browser
 // behavior and exercise the real React handlers on both sides of the dialog.
@@ -62,4 +76,36 @@ it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound se
   saved.mockReturnValue(true);
   click(`.${group} [aria-pressed="true"]`);
   expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+});
+
+it("does not start twice or notify a parent after leaving during a pending request", async () => {
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => { resolve = done; });
+  const onStartSession = vi.fn(() => pending);
+  const onPlayingChange = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onStartSession, onPlayingChange, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  press("Escape");
+  press(" ", document.body);
+  expect(host.textContent).toContain("準備中");
+  expect(onStartSession).toHaveBeenCalledOnce();
+  act(() => root.render(null));
+  await act(async () => { resolve(); await pending; });
+  expect(onPlayingChange).not.toHaveBeenCalledWith(true);
+});
+
+it("releases the field after a rejected start and accepts a retry", async () => {
+  const onStartSession = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onStartSession, onComplete: vi.fn(),
+  })));
+  const start = () => host.querySelector<HTMLButtonElement>(".exercise-start")!.click();
+  await act(async () => start());
+  expect(document.activeElement).not.toBe(field());
+  await act(async () => start());
+  expect(document.activeElement).toBe(field());
+  type("hi");
+  expect(host.querySelector(".prompt-done")?.textContent).toBe("hi");
 });
