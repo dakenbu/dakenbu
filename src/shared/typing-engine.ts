@@ -431,9 +431,10 @@ export class JapaneseTypingEngine {
 
   private readonly numbers?: ReadonlyMap<number, DigitAlternative>;
 
-  constructor(rawReading: string, numbers?: ReadonlyMap<number, DigitAlternative>) {
+  constructor(rawReading: string, numbers?: ReadonlyMap<number, DigitAlternative>, { normalized = false } = {}) {
     this.numbers = numbers;
-    this.reading = normalizeReading(rawReading);
+    // A space at a split between normalized parts is an actual keystroke.
+    this.reading = normalized ? rawReading : normalizeReading(rawReading);
     this.activeCandidates = this.candidatesAt(0);
   }
 
