@@ -131,6 +131,16 @@ describe("読みの分岐", () => {
     type({ display: "明日 早急", reading: "あした さっきゅう" }, "asu soukyuu");
   });
 
+  it.each(["がらすいた", "がらすばん"])("keeps both readings of adjacent terms after %s", glass => {
+    const prompt = { display: "ガラス板・早急", reading: glass + "さっきゅう" };
+    for (const [first, kana] of [["garasuita", "がらすいた"], ["garasuban", "がらすばん"], ["garasubann", "がらすばん"]]) {
+      expect(type(prompt, first + "sakkyuu")).toBe(kana + "さっきゅう");
+      expect(type(prompt, first + "soukyuu")).toBe(kana + "そうきゅう");
+    }
+    const wrong = createWordEngine(prompt);
+    expect([..."garasuinsakkyuu"].every(key => wrong.inputKey(key).accepted)).toBe(false);
+  });
+
   it("does not cross into homophones in katakana or punctuation", () => {
     for (const [display, reading] of [
       ["(明日)バイアスを", "(みょうにち)ばいあすを"],
@@ -138,6 +148,19 @@ describe("読みの分岐", () => {
       ["ミス明日トバイアスも", "みすみょうにちとばいあすも"],
     ]) expect(readingParts({ display, reading })).toEqual([{ display, readings: [reading] }]);
     type({ display: "(明日)アプリ", reading: "(あした)あぷり" }, "(asu)apuri");
+  });
+
+  it("keeps consecutive nasal-ending alternatives bounded even with silent separators", () => {
+    const prompt = { display: Array(24).fill("ガラス板").join("・"), reading: "がらすばん".repeat(24) };
+    const parts = readingParts(prompt);
+    expect(parts.every(part => part.readings.length <= 2)).toBe(true);
+    type(prompt, "garasubangarasuita".repeat(12));
+  });
+
+  it("keeps digraphs intact after variable nasal endings", () => {
+    const prompt = { display: "ガラス板・重複", reading: "がらすばんちょうふく" };
+    type(prompt, "garasubanchoufuku");
+    type(prompt, "garasuitajuufuku");
   });
 
   it("allows a prefix of a longer reading at time-up, even in a gap between completed lengths", () => {
