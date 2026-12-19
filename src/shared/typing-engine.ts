@@ -519,34 +519,43 @@ export class JapaneseTypingEngine {
   }
 }
 
-/**
- * Exact minimum and maximum keystrokes achievable by `JapaneseTypingEngine` for a reading.
- */
-export function estimateKeystrokeBounds(rawReading: string): { min: number; max: number } {
-  const reading = normalizeReading(rawReading);
-  const len = reading.length;
-  if (len === 0) return { min: 0, max: 0 };
-
-  const minDp = new Array<number>(len + 1).fill(Infinity);
-  const maxDp = new Array<number>(len + 1).fill(0);
-  minDp[len] = 0;
-
-  for (let pos = len - 1; pos >= 0; pos--) {
-    const cands = getCandidatesAt(reading, pos);
-    for (const cand of cands) {
-      const next = Math.min(len, pos + cand.consumeLen);
-      const nextMin = minDp[next];
-      if (Number.isFinite(nextMin)) {
-        minDp[pos] = Math.min(minDp[pos], cand.romaji.length + nextMin);
-      }
-      maxDp[pos] = Math.max(maxDp[pos], cand.romaji.length + maxDp[next]);
+// Bit k is set when the rest of the word can be finished in exactly k keys.
+// Moving a candidate in front of a suffix shifts all its lengths at once.
+// In particular きゃ is 3 or 5 keys, never 4. Min/max alone loses this gap.
+function prependReading(reading: string, suffix: bigint) {
+  const counts = new Array<bigint>(reading.length + 1).fill(0n);
+  counts[reading.length] = suffix;
+  for (let pos = reading.length - 1; pos >= 0; pos--) {
+    for (const { consumeLen, romaji } of getCandidatesAt(reading, pos)) {
+      counts[pos] |= counts[pos + consumeLen] << BigInt(romaji.length);
     }
   }
+  return counts[0];
+}
 
-  return {
-    min: Number.isFinite(minDp[0]) ? minDp[0] : 0,
-    max: maxDp[0],
-  };
+// Each part offers independent normalized readings. Work backwards once, sharing the
+// same suffix across alternatives instead of enumerating entire phrases.
+export function keystrokeRanges(parts: readonly (readonly string[])[]) {
+  let counts = 1n; // Empty suffix: zero keys.
+  for (let i = parts.length - 1; i >= 0; i--) {
+    let combined = 0n;
+    for (const reading of parts[i]) combined |= prependReading(reading, counts);
+    counts = combined;
+  }
+  const bits = counts.toString(2);
+  const ranges: { min: number; max: number }[] = [];
+  for (let n = 0; n < bits.length; n++) {
+    if (bits[bits.length - 1 - n] !== "1") continue;
+    const last = ranges.at(-1);
+    if (last && last.max === n - 1) last.max = n;
+    else ranges.push({ min: n, max: n });
+  }
+  return ranges;
+}
+
+export function estimateKeystrokeBounds(rawReading: string): { min: number; max: number } {
+  const ranges = keystrokeRanges([[normalizeReading(rawReading)]]);
+  return { min: ranges[0].min, max: ranges[ranges.length - 1].max };
 }
 
 /**
