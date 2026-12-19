@@ -197,7 +197,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
         shareOnX,
         playerToken: myPlayerToken || undefined,
         sessionId: completedSessionId,
-        durationMs: Math.min(lastSummary.durationMs, GAME_DURATION_SEC * 1000 + 5_000),
+        durationMs: lastSummary.durationMs,
         correctKeys: lastSummary.correctKeys,
         missKeys: lastSummary.missKeys,
         completedWords: lastSummary.completedWords,

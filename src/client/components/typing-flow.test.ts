@@ -237,6 +237,29 @@ it("keeps settings keys out of play, restores input, and counts elapsed time in 
   });
 });
 
+it("ends at the deadline even when returning from a throttled background tab", () => {
+  const onComplete = vi.fn();
+  const timer = vi.spyOn(window, "setInterval");
+  const cancel = vi.spyOn(window, "clearInterval");
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "腕試し", words, onComplete })));
+  click(".exercise-start");
+  type("h");
+  now.mockReturnValue(82_000);
+  type("i");
+  expect(onComplete).toHaveBeenCalledOnce();
+  expect(onComplete.mock.calls[0][0]).toMatchObject({
+    durationMs: 60_000, completedWords: 0, correctKeys: 1,
+    wordLogs: [{ wordId: "one", completedAtMs: 60_000, completed: false, correctKeys: 1 }],
+  });
+  expect(host.querySelector(".exercise-start")).toBeTruthy();
+  expect(document.activeElement).not.toBe(field());
+  expect(timer).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledWith(timer.mock.results[0].value);
+  act(() => { vi.advanceTimersByTime(90_000); });
+  expect(onComplete).toHaveBeenCalledOnce();
+});
+
 it("leaves Enter and Space on controls, links and editable fields alone", () => {
   act(() => root.render(createElement(TypingGame, { packTitle: "腕試し", words, onComplete: vi.fn() })));
   const controls = host.appendChild(document.createElement("section"));

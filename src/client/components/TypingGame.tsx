@@ -177,10 +177,11 @@ export function TypingGame({
     changePhase("ready");
     notifyPlaying(false);
 
-    const durationMs = Math.max(
-      mode === "timed" ? durationSec * 1000 : 0,
-      Math.round(performance.now() - startTimeRef.current),
-    );
+    // A background tab may not run the final timer callback until much later.
+    // Timed scores and the last unfinished log end at the same deadline.
+    const durationMs = mode === "timed"
+      ? durationSec * 1000
+      : Math.max(0, Math.round(performance.now() - startTimeRef.current));
     if (mode === "timed" && currentWordRef.current && (wordCorrectRef.current || wordMissRef.current)) {
       wordLogsRef.current.push({
         wordId: currentWordRef.current.id,
@@ -292,7 +293,8 @@ export function TypingGame({
 
   const typeKey = useCallback((key: string, code = key) => {
     if (phaseRef.current !== "playing" || finishedRef.current) return;
-    if (mode === "timed" && performance.now() - startTimeRef.current >= durationSec * 1000) {
+    const elapsed = performance.now() - startTimeRef.current;
+    if (mode === "timed" && elapsed >= durationSec * 1000) {
       finishGame();
       return;
     }
@@ -328,7 +330,7 @@ export function TypingGame({
           }
           wordLogsRef.current.push({
             wordId: currentWordRef.current.id,
-            completedAtMs: Math.max(0, Math.round(performance.now() - startTimeRef.current)),
+            completedAtMs: Math.max(0, Math.round(elapsed)),
             correctKeys: wordCorrectRef.current,
             missKeys: wordMissRef.current,
             completed: true,
