@@ -35,7 +35,10 @@ export function useTypingInput({
   };
 
   useLayoutEffect(() => {
-    if (!playing) {
+    // Stay focused while the session request is pending, but release the
+    // keyboard if it fails and the board returns to the ready state.
+    if (phase === "starting") return;
+    if (phase === "ready") {
       field.current?.blur();
       clear();
       return;
@@ -58,7 +61,7 @@ export function useTypingInput({
     const target = viewport ?? window;
     target.addEventListener("resize", position);
     return () => target.removeEventListener("resize", position);
-  }, [playing, word?.id]);
+  }, [phase, word?.id]);
 
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
