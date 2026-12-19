@@ -135,9 +135,7 @@ export function Practice({
             aria-describedby="drill-target drill-hint"
             readOnly={pause === "hidden"}
             onFocus={() => setPause(prev => prev === "hidden" ? prev : null)}
-            onBlur={e => {
-              if (!e.relatedTarget?.closest("dialog")) interrupt("blur");
-            }}
+            onBlur={() => interrupt("blur")}
             onKeyDown={type}
             onKeyUp={e => soundEngine.release(e.code || e.key)}
             onCompositionStart={() => setNotice(imeNotice)}
