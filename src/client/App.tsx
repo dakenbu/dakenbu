@@ -69,7 +69,8 @@ function Site({ path }: { path: string }) {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
     } else if (practice) {
-      document.title = practice.title + " | 打鍵部";
+      // The manuscript title is available only in the lazy-loaded PassageRun.
+      if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";
     } else if (isTrainingPath(path) || /^\/r\/[^/]+\/training$/.test(path)) {
       document.title = trainingTitle;
     } else if (path === "/login") {

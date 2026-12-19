@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { ScoreStats } from "../components/ScoreStats";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
@@ -70,6 +70,7 @@ function PassageReferences({ references }: Pick<Passage, "references">) {
 export function PassageRun({ passage }: { passage: Passage }) {
   const [result, setResult] = useState<TypingRunSummary | null>(null);
   const words = useMemo(() => passageWords(passage), [passage]);
+  useEffect(() => { document.title = passage.title + " | 打鍵部"; }, [passage.title]);
   return (
     <>
       {result
@@ -86,9 +87,14 @@ export function PassageResult({ result, onRetry }: {
 }) {
   const metrics = computeScoreMetrics(result.correctKeys, result.missKeys, result.durationMs);
   const seconds = Math.round(result.durationMs / 1000);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, []);
   return (
     <section role="status" className="border-t-[3px] border-pine bg-paper-white p-6">
-      <h2 className="text-lg font-bold">最後まで打ちました</h2>
+      <h2 ref={heading} tabIndex={-1} className="scroll-mt-24 text-lg font-bold">最後まで打ちました</h2>
       <div className="mt-5 text-xs text-ink-muted">スコア</div>
       <div className="mt-1 font-mono text-4xl font-bold">
         {metrics.score.toLocaleString("ja-JP")} <span className="text-base font-medium text-ink-muted">pt</span>

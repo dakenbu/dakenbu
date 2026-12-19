@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
 import { PassageBoard } from "../practice/PassageBoard";
+import { PassageRun } from "../practice/PracticePage";
 import { ChallengeBoard } from "./ChallengeBoard";
 import { TypingGame, type TypingRunSummary } from "./TypingGame";
 
@@ -102,6 +103,21 @@ it("finishes an ordered run just once after 60 seconds with digits, alternate re
     { wordId: "one", correctKeys: 4, missKeys: 0, completed: true, completedAtMs: 0 },
     { wordId: "tomorrow", correctKeys: 3, missKeys: 0, completed: true, completedAtMs: 75_000 },
   ]);
+});
+
+it("names the passage, focuses the result and retries from the first segment", () => {
+  act(() => root.render(createElement(PassageRun, {
+    passage: { id: "sample", title: "読みの確かめ", subject: "例", level: "教養編", segments: words },
+  })));
+  expect(document.title).toBe("読みの確かめ | 打鍵部");
+  click(".exercise-start");
+  type("1tsuasu");
+  expect(document.activeElement).toBe(host.querySelector("[role=status] h2"));
+  expect(document.activeElement?.textContent).toBe("最後まで打ちました");
+  click("[role=status] button");
+  expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ");
+  click(".exercise-start");
+  expect(document.activeElement).toBe(field());
 });
 
 it("protects completed segments on Escape and starts over only after confirmation", () => {
