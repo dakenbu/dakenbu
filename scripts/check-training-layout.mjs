@@ -41,7 +41,8 @@ function checkLayout(initialTop) {
   const tip = practice.querySelector('[role="status"]:not(.drill-cheer)');
   if (scrollY || document.documentElement.scrollWidth > innerWidth) return "スクロールが発生";
   if (document.activeElement !== field.querySelector("input")) return "入力欄からフォーカスが移動";
-  if (field.getBoundingClientRect().top !== initialTop) return "入力欄の位置が変化";
+  const top = field.getBoundingClientRect().top;
+  if (top !== initialTop) return `入力欄の位置が変化（${initialTop}px → ${top}px）`;
   for (const el of [field, hint, tip]) {
     const box = el.getBoundingClientRect();
     if (!box.height || box.top < 0 || box.bottom > innerHeight || el.scrollHeight > el.clientHeight) {
@@ -54,11 +55,21 @@ for (const cheer of [false, true]) {
   test(`320×568 で日本語練習の説明文が打鍵中も画面に収まる（応援${cheer ? "あり" : "なし"}）`, async t => {
     const page = await openTraining(cheer);
     t.after(() => page.close());
+    // Start from a scrolled list so the navbar expands during the first keystrokes.
+    const first = page.getByRole("button", { name: lessons[0].title, exact: true });
+    const expanded = await page.getByRole("banner").evaluate(el => el.getBoundingClientRect().height);
+    await first.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await page.waitForFunction(height => {
+      const header = document.querySelector("header");
+      return header.getBoundingClientRect().height < height && !header.getAnimations({ subtree: true }).length;
+    }, expanded);
     for (const { title, words } of lessons) {
       await page.getByRole("button", { name: title, exact: true }).click();
       await page.locator(".drill-practice .drill-keys").waitFor();
       await page.locator(".drill-spelling input:focus").waitFor();
       assert.equal(await page.locator(".drill-cheer").count(), Number(cheer));
+      const lessonTop = await page.locator(".drill").evaluate(el => el.getBoundingClientRect().top);
+      assert.equal(lessonTop, expanded, `${title} の上にヘッダーの高さを確保`);
       const initialTop = await page.locator(".drill-spelling").evaluate(el => el.getBoundingClientRect().top);
       for (const { target, guide } of words) {
         // The finger hint can grow to two lines in the middle of a word.
