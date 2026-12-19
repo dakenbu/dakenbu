@@ -33,3 +33,20 @@ it("includes the current dictionary, context and per-segment overrides for revie
   expect(text).toContain('"alternatives": []');
   expect(() => readingReviewPrompt({ segments: [{ display: "明日" }] })).toThrow(/reading/);
 });
+
+it("gives reviewers continuous prose and numbered sources without including private notes", () => {
+  const reference = { title: "図の説明", citation: "書誌情報", url: "https://example.org/a.pdf", page: 5, locator: "図2" };
+  const text = readingReviewPrompt({
+    title: "窓辺", subject: "例", level: "教養編", notes: "下書きのメモ",
+    references: [{ ...reference, comment: "下書きのメモ" }],
+    segments: [{ display: "窓が", reading: "まどが" }, { display: "開いた。", reading: "ひらいた。" }],
+  });
+  const payload = JSON.parse(text.split("\n原稿\n")[1]);
+  expect(payload.text).toBe("窓が開いた。");
+  expect(payload.segments.map(s => s.number)).toEqual([1, 2]);
+  expect(payload.references).toEqual([{ number: 1, ...reference }]);
+  expect(text).not.toContain("下書きのメモ");
+  expect(text).toContain("当時の解釈");
+  expect(text).toContain("未確認");
+  expect(() => readingReviewPrompt({ ...payload, references: [null] })).toThrow(/references/);
+});
