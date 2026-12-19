@@ -44,6 +44,51 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps a delayed start for the previous pack out of the current score", async () => {
+  let finish!: (value: { sessionId: string; startedAt: number }) => void;
+  vi.spyOn(api, "startSession").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ sessionId: "second", startedAt: 0 });
+  const submit = vi.spyOn(api, "submitScore").mockImplementation(() => new Promise(() => {}));
+  await click("で開始");
+  expect(host.textContent).toContain("準備中");
+  await click("乙の問題集");
+  expect(host.textContent).toContain("北");
+  await click("で開始");
+  await act(async () => { finish({ sessionId: "first", startedAt: 0 }); });
+  act(() => {
+    for (const key of "kita") window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    vi.advanceTimersByTime(60_000);
+  });
+  expect(submit).toHaveBeenCalledOnce();
+  expect(submit.mock.calls[0][1]).toMatchObject({ sessionId: "second", correctKeys: 4, completedWords: 1 });
+  expect(button("甲の問題集")?.disabled).toBe(true);
+});
+
+it("keeps the new pack ready when an old start succeeds before the next attempt", async () => {
+  let finish!: (value: { sessionId: string; startedAt: number }) => void;
+  vi.spyOn(api, "startSession").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click("で開始");
+  await click("乙の問題集");
+  await act(async () => { finish({ sessionId: "first", startedAt: 0 }); });
+  expect(button("甲の問題集")?.disabled).toBe(false);
+  expect(button("乙の問題集")?.disabled).toBe(false);
+  expect(button("で開始")?.disabled).toBe(false);
+  expect(host.textContent).toContain("北");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("ignores a delayed start error from a previous pack", async () => {
+  let fail!: (error: Error) => void;
+  vi.spyOn(api, "startSession").mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce({ sessionId: "second", startedAt: 0 });
+  await click("で開始");
+  await click("乙の問題集");
+  await click("で開始");
+  await act(async () => { fail(new Error("offline")); });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(button("終了")).toBeTruthy();
+});
+
 it("removes stale words on load failure and retries when the pack is selected again", async () => {
   vi.mocked(api.getPackWords).mockRejectedValueOnce(new Error("offline"));
   await click("乙の問題集");
@@ -53,4 +98,16 @@ it("removes stale words on load failure and retries when the pack is selected ag
   await click("乙の問題集");
   expect(host.textContent).toContain("北");
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each(["offline", "empty"])("shows a failed start and permits a fresh attempt (%s)", async failure => {
+  const start = vi.spyOn(api, "startSession");
+  if (failure === "offline") start.mockRejectedValueOnce(new Error("offline"));
+  else start.mockResolvedValueOnce({ sessionId: "", startedAt: 0 });
+  start.mockResolvedValueOnce({ sessionId: "retry", startedAt: 0 });
+  await click("で開始");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("開始できませんでした");
+  await click("で開始");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(button("終了")).toBeTruthy();
 });
