@@ -909,41 +909,30 @@ describe("room ranking API v1", () => {
     });
   }
 
-  it("rejects stale passcode saves without changing the room or invalidating a newer key", async () => {
+  it("keeps the current key across passcode setup, changes and removal, including older clients", async () => {
     const { slug } = await seedRoomAndPack();
-    const url = `/api/v1/rooms/${slug}/ranking`;
     const headers = await issue();
     const version = await activeVersion();
-    for (const payload of [{}, { rankingKeyVersion: null }]) {
-      const res = await patchRoom({ name: "古い画面", passcode: "guard", ...payload });
-      expect(res.status).toBe(409);
-      expect((await apiFetch(url, { headers })).status).toBe(200);
+    for (const payload of [{ passcode: "guard" }, { passcode: "changed", rankingKeyVersion: null }, { passcode: null }]) {
+      expect((await patchRoom(payload)).status).toBe(200);
+      expect(await activeVersion()).toBe(version);
+      expect((await apiFetch(`/api/v1/rooms/${slug}/ranking`, { headers })).status).toBe(200);
+      const row = db.sqlite.prepare("SELECT passcode_hash AS hash FROM rooms WHERE id='room-1'").get() as { hash: string | null };
+      if (payload.passcode) expect(await verifyPassword(payload.passcode, row.hash!, WEBHOOK_KEY)).toBe(true);
+      else expect(row.hash).toBeNull();
     }
-    const rotated = await changeKey("rotate", "room-1", undefined, version);
-    const fresh = await rotated.json() as { key: string; version: string };
-    expect((await patchRoom({ passcode: "guard", rankingKeyVersion: version })).status).toBe(409);
-    expect(await activeVersion()).toBe(fresh.version);
-    expect(db.sqlite.prepare("SELECT name, passcode_hash FROM rooms WHERE id='room-1'").get())
-      .toMatchObject({ name: "テスト研", passcode_hash: null });
-    expect((await patchRoom({ passcode: "guard", rankingKeyVersion: fresh.version })).status).toBe(200);
-    expect((await apiFetch(url, { headers: { Authorization: `Bearer ${fresh.key}` } })).status).toBe(401);
   });
 
-  it("lets just one operation win when initial issue and passcode setup race", async () => {
+  it("keeps both settings when key issuance and passcode setup race", async () => {
     const { slug } = await seedRoomAndPack();
-    const [save, issued] = await Promise.all([
-      patchRoom({ passcode: "guard", rankingKeyVersion: null }), changeKey("issue"),
-    ]);
-    expect(Number(save.ok) + Number(issued.ok)).toBe(1);
-    if (issued.ok) {
-      expect(save.status).toBe(409);
-      const { key } = await issued.json() as { key: string };
-      const headers = { Authorization: `Bearer ${key}` };
-      expect((await apiFetch(`/api/v1/rooms/${slug}/ranking`, { headers })).status).toBe(200);
-    } else {
-      expect([404, 409]).toContain(issued.status);
-      expect((await changeKey("issue")).status).toBe(404);
-    }
+    const [save, headers] = await Promise.all([patchRoom({ passcode: "guard" }), issue()]);
+    expect(save.status).toBe(200);
+    expect((await apiFetch(`/api/v1/rooms/${slug}/ranking`, { headers })).status).toBe(200);
+    const join = (passcode?: string) => apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", headers, body: JSON.stringify({ nickname: "部員", passcode }),
+    });
+    expect((await join()).status).toBe(403);
+    expect((await join("guard")).status).toBe(201);
   });
 
   it("keeps the active key when saving a name or notifications", async () => {
@@ -955,19 +944,22 @@ describe("room ranking API v1", () => {
     expect(await activeVersion()).toBe(version);
   });
 
-  it("setting a passcode permanently revokes the key until a new one is issued", async () => {
-    const { slug, roomId } = await seedRoomAndPack();
-    const headers = await issue();
+  it("issues, rotates and revokes keys without changing the room passcode", async () => {
+    const { slug, roomId } = await seedRoomAndPack({ passcode: "room-pass" });
     const url = `/api/v1/rooms/${slug}/ranking`;
-    for (const passcode of ["room-pass", null]) {
-      const res = await apiFetch(`/api/rooms/${roomId}`, {
-        method: "PATCH", headers: { Cookie: await adminCookie() }, body: JSON.stringify({ passcode, rankingKeyVersion: passcode ? await activeVersion() : undefined }),
-      });
-      expect(res.status).toBe(200);
-      expect((await apiFetch(url, { headers })).status).toBe(401);
-      if (passcode) expect((await changeKey("issue")).status).toBe(404);
-    }
-    expect((await apiFetch(url, { headers: await issue() })).status).toBe(200);
+    const headers = await issue();
+    expect((await apiFetch(url, { headers })).status).toBe(200);
+    expect((await apiFetch(url, { headers: { Authorization: "Bearer room-pass" } })).status).toBe(401);
+    const rotated = await changeKey("rotate", roomId, undefined, await activeVersion());
+    expect(rotated.status).toBe(200);
+    const fresh = await rotated.json() as { key: string; version: string };
+    const next = { Authorization: `Bearer ${fresh.key}` };
+    expect((await apiFetch(url, { headers })).status).toBe(401);
+    expect((await apiFetch(url, { headers: next })).status).toBe(200);
+    expect((await changeKey("revoke", roomId, undefined, fresh.version)).status).toBe(200);
+    expect((await apiFetch(url, { headers: next })).status).toBe(401);
+    const row = db.sqlite.prepare("SELECT passcode_hash AS hash FROM rooms WHERE id=?").get(roomId) as { hash: string };
+    expect(await verifyPassword("room-pass", row.hash, WEBHOOK_KEY)).toBe(true);
   });
 
   it("returns only the selected board, preserving ties, personal bests and the JST Monday boundary", async () => {
@@ -1039,7 +1031,7 @@ describe("room ranking API v1", () => {
     expect((await apiFetch("/api/v1/open/quantum/ranking")).status).toBe(404);
   });
 
-  it("does not offer protected rooms through v1 and preserves in-app viewing", async () => {
+  it("requires a dedicated key for v1 in protected rooms and preserves in-app viewing", async () => {
     const { slug } = await seedRoomAndPack({ passcode: "test-room" });
     const res = await apiFetch(`/api/v1/rooms/${slug}/ranking`);
     expect(res.status).toBe(401);

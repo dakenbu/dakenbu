@@ -164,7 +164,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             </div>
           </div>
           <p id="room-api-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
-            番付は入室前でも閲覧できます。合言葉のないルームでは、作成後に基本設定で番付APIを有効にできます。
+            番付は入室前でも閲覧できます。合言葉の有無にかかわらず、ルーム作成後に基本設定で番付APIを有効にできます。
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button

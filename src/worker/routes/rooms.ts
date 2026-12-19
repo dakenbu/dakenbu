@@ -27,7 +27,6 @@ const createRoomSchema = z.object({
 const updateRoomSchema = z.object({
   name: z.string().trim().min(1).max(50).optional(),
   passcode: z.string().trim().max(32).nullable().optional(),
-  rankingKeyVersion: z.string().length(43).nullable().optional(),
   notifyConfig: z
     .object({
       onNewLeader: z.boolean(),
@@ -287,10 +286,10 @@ roomRoutes.post("/:roomId/ranking-key", async (c) => {
   const rooms = schema.rooms;
   const owned = and(eq(rooms.id, c.req.param("roomId")), eq(rooms.ownerId, user.id));
   const room = await db.query.rooms.findFirst({
-    columns: { rankingApiKeyHash: true, passcodeHash: true }, where: owned,
+    columns: { rankingApiKeyHash: true }, where: owned,
   });
-  if (!room || room.passcodeHash) {
-    return c.json({ error: "対象のルームが見つかりません。合言葉の設定を確認してください。" }, 404);
+  if (!room) {
+    return c.json({ error: "ルームが見つかりません" }, 404);
   }
 
   const conflict = () => c.json({ error: "別の画面で設定が変更されました。最新の状態を確認してください。" }, 409);
@@ -305,10 +304,7 @@ roomRoutes.post("/:roomId/ranking-key", async (c) => {
   // Check again inside the write so two requests reading the same state cannot both win.
   const [updated] = await db.update(rooms)
     .set({ rankingApiKeyHash: hash })
-    .where(and(
-      owned, isNull(rooms.passcodeHash),
-      matchesRankingKey(current),
-    ))
+    .where(and(owned, matchesRankingKey(current)))
     .returning({ id: rooms.id });
   if (!updated) return conflict();
   return c.json({ key, version: await keyVersion(hash) });
@@ -339,27 +335,19 @@ roomRoutes.patch("/:roomId", async (c) => {
       ...parsed.data.notifyConfig,
     });
   }
-  const settingPasscode = Boolean(parsed.data.passcode);
-  const conflict = () => c.json({ error: "番付APIの設定が変更されたため、保存しませんでした。設定を確認してからもう一度保存してください。" }, 409);
-  if (settingPasscode && (parsed.data.rankingKeyVersion ?? null) !== await keyVersion(room.rankingApiKeyHash)) {
-    return conflict();
-  }
   if (parsed.data.passcode !== undefined) {
     updates.passcodeHash =
       parsed.data.passcode && parsed.data.passcode.length > 0
         ? await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env))
         : null;
-    if (updates.passcodeHash) updates.rankingApiKeyHash = null;
   }
 
   if (Object.keys(updates).length > 0) {
-    // Issuance or rotation may have completed while the passcode was being hashed.
     const [saved] = await db.update(schema.rooms).set(updates).where(and(
       eq(schema.rooms.id, roomId),
       eq(schema.rooms.ownerId, user.id),
-      settingPasscode ? matchesRankingKey(room.rankingApiKeyHash) : undefined,
     )).returning({ id: schema.rooms.id });
-    if (!saved) return conflict();
+    if (!saved) return c.json({ error: "ルームが見つかりません" }, 404);
   }
 
   return c.json({ ok: true });

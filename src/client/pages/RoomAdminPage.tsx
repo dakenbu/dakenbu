@@ -224,21 +224,16 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const saveBasicSettings = async (clearPasscode = false) => {
     if (!room || settingsBusy) return;
     const nextPasscode = clearPasscode ? null : passcode.trim() || undefined;
-    if (room.rankingApiEnabled && nextPasscode &&
-        !window.confirm("合言葉を設定すると番付APIが無効になり、現在のキーは失効します。保存しますか？")) return;
     setSettingsBusy(true);
     setSettingsError("");
     try {
       await api.updateRoom(room.id, {
         name: clearPasscode ? undefined : roomName.trim(),
         passcode: nextPasscode,
-        rankingKeyVersion: nextPasscode ? room.rankingKeyVersion : undefined,
       });
       setPasscode("");
-      // A successful passcode save invalidates the displayed key even if the refresh fails.
-      if (nextPasscode) {
-        setRoom(prev => prev?.id === room.id
-          ? { ...prev, hasPasscode: true, rankingApiEnabled: false, rankingKeyVersion: null } : prev);
+      if (nextPasscode !== undefined) {
+        setRoom(prev => prev?.id === room.id ? { ...prev, hasPasscode: Boolean(nextPasscode) } : prev);
       }
       await refreshBasicSettings();
       showMessage("ok", clearPasscode ? "合言葉の制限を解除しました" : "基本設定を保存しました");

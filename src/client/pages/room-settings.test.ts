@@ -55,42 +55,36 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("resyncs a stale passcode save and requires a new, confirmed save with the latest version", async () => {
-  vi.mocked(api.updateRoom).mockRejectedValueOnce(new ApiError("保存が競合しました", 409));
-  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v2", "別タブの名前"));
-  type(passField(), "test-pass");
-  await click("基本設定を保存");
-  expect(api.updateRoom).toHaveBeenCalledWith("lab", expect.objectContaining({ rankingKeyVersion: null }));
-  expect(nameField().value).toBe("別タブの名前");
-  expect(passField().value).toBe("test-pass");
-  expect(host.textContent).toContain("保存が競合しました");
-  expect(button("キーを再発行")).toBeDefined();
-  vi.mocked(window.confirm).mockReturnValueOnce(false);
-  await click("基本設定を保存");
-  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("失効"));
-  expect(api.updateRoom).toHaveBeenCalledTimes(1);
-  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail(null, "別タブの名前", true));
-  await click("基本設定を保存");
-  expect(api.updateRoom).toHaveBeenLastCalledWith("lab", {
-    name: "別タブの名前", passcode: "test-pass", rankingKeyVersion: "v2",
-  });
-  expect(passField().value).toBe("");
-  expect(button("合言葉を解除")).toBeDefined();
-});
-
-it("keeps a newly issued key through a rename and removes it on passcode setup and removal", async () => {
+it("keeps a newly issued key through renames and passcode changes without a revocation prompt", async () => {
   await click("有効にしてキーを発行");
   vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v1", "新名称"));
   type(nameField(), "新名称");
   await click("基本設定を保存");
   expect(keyField()?.value).toBe("example");
-  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail(null, "新名称", true));
+  for (const passcode of ["test-pass", "new-pass"]) {
+    vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v1", "新名称", true));
+    type(passField(), passcode);
+    await click("基本設定を保存");
+    expect(api.updateRoom).toHaveBeenLastCalledWith("lab", { name: "新名称", passcode });
+    expect(passField().value).toBe("");
+    expect(keyField()?.value).toBe("example");
+  }
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v1", "新名称"));
+  await click("合言葉を解除");
+  expect(button("合言葉を解除")).toBeUndefined();
+  expect(keyField()?.value).toBe("example");
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(api.changeRankingKey).toHaveBeenCalledTimes(1);
+});
+
+it("hides a key rotated in another tab while saving a passcode", async () => {
+  await click("有効にしてキーを発行");
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v2", "研究室", true));
   type(passField(), "test-pass");
   await click("基本設定を保存");
   expect(keyField()).toBeNull();
-  await click("合言葉を解除");
-  expect(keyField()).toBeNull();
-  expect(button("有効にしてキーを発行")).toBeDefined();
+  expect(button("合言葉を解除")).toBeDefined();
+  expect(button("キーを再発行")).toBeDefined();
 });
 
 it("updates the name and hides an obsolete key after a conflicting rotation", async () => {
