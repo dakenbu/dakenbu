@@ -56,11 +56,21 @@ describe("native romaji input", () => {
   });
 
   it("accepts individual full-width digits without allowing conversions or bulk input", () => {
-    expect(romanEdit("１", "insertText", false)).toEqual({ key: "1", prefix: "", warn: false });
-    expect(romanEdit("９０", "insertCompositionText", true, "9").key).toBe("0");
-    expect(romanEdit("９０", "insertText", false).key).toBe("");
-    expect(romanEdit("１", "insertFromPaste", false).key).toBe("");
-    expect(romanEdit("１つ", "insertText", false).warn).toBe(true);
+    expect(romanEdit("１", "insertText", false, "", true)).toEqual({ key: "1", prefix: "", warn: false });
+    expect(romanEdit("９０", "insertText", false, "9", true).key).toBe("0");
+    expect(romanEdit("９０", "insertText", false, "", true).key).toBe("");
+    expect(romanEdit("１", "insertFromPaste", false, "", true).key).toBe("");
+    expect(romanEdit("１つ", "insertText", false, "", true).warn).toBe(true);
+    for (const digits of [true, false]) {
+      expect(romanEdit("１", "insertCompositionText", true, "", digits)).toMatchObject({ key: "", warn: true });
+    }
+    expect(romanEdit("１", "insertText", false)).toMatchObject({ key: "", warn: true });
+    expect(romanEdit("１", "insertText", false, "１", true).key).toBe("1");
+    expect(romanEdit("１", "insertFromComposition", false, "１", true).key).toBe("1");
+    expect(romanEdit("１", "insertFromComposition", false, "", true).key).toBe("1");
+    expect(romanEdit("１１", "insertFromComposition", false, "", true).key).toBe("");
+    expect(romanEdit("１", "insertFromComposition", false, "１", false).key).toBe("");
+    expect(romanEdit("１", "insertFromComposition", false, "いち", true).key).toBe("");
   });
 
   it("forwards printable mistakes, but never counts a control character", () => {

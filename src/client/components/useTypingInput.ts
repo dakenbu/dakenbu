@@ -20,6 +20,7 @@ export function useTypingInput({
 }: TypingBoardProps) {
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
+  const endedDigit = useRef("");
   const [focused, setFocused] = useState(false);
   const [compact, setCompact] = useState(false);
   const playing = phase === "playing";
@@ -32,6 +33,7 @@ export function useTypingInput({
   };
   const clear = () => {
     prefix.current = "";
+    endedDigit.current = "";
     if (field.current) field.current.value = "";
   };
 
@@ -66,11 +68,17 @@ export function useTypingInput({
 
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
-    if (!playing) {
+    // Replacing the composing text can insert a deletion between the two
+    // commit notifications. Preserve which digit has already been counted.
+    if (endedDigit.current && (change.inputType === "deleteByComposition" || change.inputType === "deleteCompositionText")) return;
+    // WebKit can send a final input after compositionend already counted
+    // this digit. Keep accepting commits that arrive without a prefix.
+    if (!playing || (change.inputType === "insertFromComposition" && endedDigit.current &&
+        event.currentTarget.value === endedDigit.current)) {
       clear();
       return;
     }
-    const edit = romanEdit(event.currentTarget.value, change.inputType, change.isComposing, prefix.current);
+    const edit = romanEdit(event.currentTarget.value, change.inputType, change.isComposing, prefix.current, allowFullWidthDigits);
     prefix.current = edit.prefix;
     if (!change.isComposing) clear();
     if (edit.warn) onIme();
@@ -83,7 +91,18 @@ export function useTypingInput({
     tabIndex: playing ? 0 : -1,
     onFocus: () => setFocused(true),
     onBlur: () => { setFocused(false); clear(); },
-    onCompositionEnd: clear,
+    onCompositionStart: () => { endedDigit.current = ""; },
+    onCompositionEnd: e => {
+      // Some IMEs finish with compositionend alone. A prior final input
+      // event has already cleared the prefix in browsers that send both.
+      const commit = playing && allowFullWidthDigits && e.data === prefix.current && /^[０-９]$/.test(e.data);
+      clear();
+      if (commit) {
+        endedDigit.current = e.data;
+        const digit = e.data.normalize("NFKC");
+        onType(digit, keyCodeForSound(digit));
+      }
+    },
     onInput: input,
     onKeyDown: e => {
       const action = typingKey(e.nativeEvent, playing, allowFullWidthDigits);
@@ -96,6 +115,7 @@ export function useTypingInput({
         // dialog. Consume a physical key once and pair its code with keyup.
         // Software keyboards, composition and Space retain native input.
         e.preventDefault();
+        endedDigit.current = "";
         onType(e.key.toLowerCase(), e.code);
       }
     },

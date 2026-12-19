@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
 import { PassageBoard } from "../practice/PassageBoard";
 import { ChallengeBoard } from "./ChallengeBoard";
-import { TypingGame } from "./TypingGame";
+import { TypingGame, type TypingRunSummary } from "./TypingGame";
 
 const words = [
   { id: "one", display: "一つ", reading: "ひとつ" },
@@ -77,6 +77,95 @@ it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound se
   saved.mockReturnValue(true);
   click(`.${group} [aria-pressed="true"]`);
   expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+});
+
+it("finishes an ordered run just once after 60 seconds with digits, alternate readings and no extra log", () => {
+  const onComplete = vi.fn<(summary: TypingRunSummary) => void>();
+  const timer = vi.spyOn(window, "setInterval");
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete,
+  })));
+  const input = field();
+  click(".exercise-start");
+  expect(document.activeElement).toBe(input);
+  type("１tsu");
+  expect(host.querySelector(".prompt-japanese")?.textContent).toBe("明日");
+  act(() => { vi.advanceTimersByTime(75_000); });
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(timer).not.toHaveBeenCalled();
+  type("asu");
+  type("x");
+  expect(onComplete).toHaveBeenCalledOnce();
+  const [summary] = onComplete.mock.calls[0];
+  expect(summary).toMatchObject({ durationMs: 75_000, completedWords: 2, correctKeys: 7, missKeys: 0 });
+  expect(summary.wordLogs).toEqual([
+    { wordId: "one", correctKeys: 4, missKeys: 0, completed: true, completedAtMs: 0 },
+    { wordId: "tomorrow", correctKeys: 3, missKeys: 0, completed: true, completedAtMs: 75_000 },
+  ]);
+});
+
+it.each([
+  "compositionend", "input", "commit-first", "commit-last", "cancel",
+  "deleteByComposition", "deleteCompositionText", "commit-only", "delete-after-end",
+])("counts a full-width digit exactly once via %s", finish => {
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  if (finish !== "commit-only") act(() => {
+    field().value = "１";
+    field().dispatchEvent(new InputEvent("input", {
+      data: "１", bubbles: true, isComposing: true, inputType: "insertCompositionText",
+    }));
+  });
+  expect(host.querySelector(".prompt-done")?.textContent).toBe("");
+  const commit = () => act(() => {
+    field().value = "１";
+    field().dispatchEvent(new InputEvent("input", { data: "１", bubbles: true, inputType: "insertFromComposition" }));
+  });
+  if (finish === "input") type("１");
+  const remove = (inputType: string) => act(() => {
+    field().value = "";
+    field().dispatchEvent(new InputEvent("input", { data: "", bubbles: true, inputType }));
+  });
+  const deleteFirst = finish === "deleteByComposition" || finish === "deleteCompositionText";
+  if (deleteFirst) remove(finish);
+  if (finish === "commit-first" || finish === "commit-only" || deleteFirst) commit();
+  act(() => {
+    field().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: finish === "cancel" ? "" : "１" }));
+  });
+  if (finish === "delete-after-end") remove("deleteByComposition");
+  if (finish === "commit-last" || finish === "delete-after-end") commit();
+  expect(host.querySelector(".prompt-done")?.textContent).toBe(finish === "cancel" ? "" : "1");
+  expect(host.querySelector(".exercise-stats")?.textContent).toContain("100.0");
+  type(finish === "cancel" ? "hitotsu" : "tsu");
+  expect(host.querySelector(".prompt-japanese")?.textContent).toBe("明日");
+});
+
+it.each([
+  ["十一回", "じゅういっかい", "", "kai"],
+  ["一つと一つ", "ひとつとひとつ", "tuto", "tu"],
+])("accepts the same committed digit twice in %s", (display, reading, between, suffix) => {
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", onComplete,
+    words: [{ id: "one", display, reading }],
+  })));
+  click(".exercise-start");
+  for (let i = 0; i < 2; i++) act(() => {
+    if (i && between) {
+      for (const key of between) press(key, field(), { code: "Key" + key.toUpperCase() });
+    } else {
+      field().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    }
+    field().value = "１";
+    field().dispatchEvent(new InputEvent("input", {
+      data: "１", bubbles: true, isComposing: i === 0, inputType: i ? "insertFromComposition" : "insertCompositionText",
+    }));
+    field().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "１" }));
+  });
+  type(suffix);
+  expect(onComplete.mock.calls[0][0]).toMatchObject({ correctKeys: 2 + between.length + suffix.length, missKeys: 0 });
 });
 
 it("pairs physical key releases on a JIS keyboard, numpad and slash key", () => {
