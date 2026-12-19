@@ -227,15 +227,21 @@ describe("private progress", () => {
       p = finish(p, exam, null);
       expect(open()).not.toContain(next);
       expect(nextStep(p, exam)).toBe(exam);
-      p = finish(p, exam, "guided");
+      if (stage.dan) expect(finish(p, exam, "guided")).toBe(p);
+      p = finish(p, exam, stage.dan ? "solo" : "guided");
       expect(p.resume).toBe(next);
       expect(open()).toContain(next);
       p = finish(p, exam, null);
       expect(open()).toContain(next);
     }
     expect(open()).toEqual(expect.arrayContaining(["kana", "semicolon"]));
-    expect(nextStep(p, "formulas")).toBe("test1");
-    expect(finish(p, "test1", "solo").exams.test1).toEqual(["solo"]);
+    expect(nextStep(p, "formulas")).toBe("shortPhrases");
+    expect(finish(p, "test1", "solo").exams.test1).toEqual(["guided", "solo"]);
+    expect(nextStep(p, "mixedReport")).toBe("dan5");
+    p = finish(p, "dan5", "solo");
+    expect(nextStep(p, "dan5")).toBeUndefined();
+    expect(p.resume).toBe("mixedNotes");
+    expect(bestPass(finish(p, "test1", "solo").exams)?.id).toBe("dan5");
   });
   it("does not unlock a higher grade via a saved resume pointer or practice history", () => {
     const legacy = { ...fresh(), resume: "test1", completed: stages.flatMap(s => s.lessons.map(l => l.id)) };

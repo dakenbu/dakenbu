@@ -1,5 +1,6 @@
 import { parseWordListText } from "../../shared/csv-import";
 import course from "../../../data/training.json";
+import trainingExams from "virtual:training-exams";
 import { DEFAULT_NOTIFY_CONFIG, type RoomMemberInfo } from "../../shared/types";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { readFileSync } from "node:fs";
@@ -1323,6 +1324,67 @@ describe("room training milestones", () => {
     expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 0 }]);
     expect((await join(anonymousToken)).member.training.passes).toEqual([{ examId: first.id, guided: false }]);
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires 1級 then each unassisted dan pass, checks counts, and restores the highest rank", async () => {
+    const { pass, payload, join, anonymousToken, records, send } = await trainingRoom();
+    const dans = trainingExams.filter(rule => rule.dan);
+    const attempt = (i: number) => ({
+      examId: dans[i].id, correctKeys: dans[i].counts[0].min, guided: false, missKeys: 0,
+    });
+    expect(dans.map(e => e.dan)).toEqual([1, 2, 3, 4, 5]);
+    const early = await pass(attempt(0));
+    expect(early.status).toBe(409);
+    expect(await early.text()).toContain("先に1級");
+    for (const exam of exams) {
+      expect(await (await pass({ ...payload(exam), notifyTarget: undefined })).json()).toEqual({ status: "saved" });
+    }
+    const skipped = await pass(attempt(1));
+    expect(skipped.status).toBe(409);
+    expect(await skipped.text()).toContain("先に初段");
+    for (const [i, rule] of dans.entries()) {
+      const valid = attempt(i);
+      const limit = Math.floor(100 * valid.correctKeys / rule.threshold) - valid.correctKeys;
+      for (const input of [
+        { guided: true }, { correctKeys: valid.correctKeys - 1 }, { correctKeys: rule.counts.at(-1)!.max + 1 },
+        { missKeys: limit + 1 }, { dan: rule.dan }, { text: "input" },
+      ]) expect((await pass({ ...valid, ...input })).status).toBe(400);
+      expect(send).toHaveBeenCalledTimes(i);
+      const success = await pass({ ...valid, missKeys: limit });
+      expect(await success.json()).toEqual({ status: "sent" });
+      const text = String(send.mock.calls[i][1].body);
+      expect(text).toContain(["初段", "二段", "三段", "四段", "五段"][i] + "に合格");
+      expect(text).not.toMatch(/段級|undefined|ミス|ガイド|正確率|打\/秒/);
+      expect(await (await pass({ ...valid, correctKeys: rule.counts.at(-1)!.max })).json()).toEqual({ status: "known" });
+      expect(send).toHaveBeenCalledTimes(i + 1);
+      const { training } = (await join(anonymousToken)).member;
+      expect(training).toMatchObject({ bestGrade: 1, bestDan: i + 1 });
+      expect(training.passes).toContainEqual({ examId: rule.id, guided: false });
+    }
+    expect(records()).toHaveLength(exams.length + 5);
+    expect(db.sqlite.prepare("SELECT * FROM scores").all()).toEqual([]);
+    expect((await join()).member.training.bestDan).toBeUndefined();
+  });
+
+  it("saves dan without consent or after a destination change, retaining the rank on grade upgrades", async () => {
+    const { pass, payload, install, send, join, anonymousToken } = await trainingRoom();
+    for (const exam of exams) {
+      expect(await (await pass({ ...payload(exam), notifyTarget: undefined })).json()).toEqual({ status: "saved" });
+    }
+    const [one, two] = trainingExams.filter(rule => rule.dan);
+    const dan = (rule: typeof one) => ({
+      examId: rule.id, correctKeys: rule.counts[0].min, guided: false, missKeys: 0,
+    });
+    expect(await (await pass({ ...dan(one), notifyTarget: undefined })).json()).toEqual({ status: "saved" });
+    await install(slack + "new");
+    expect(await (await pass(dan(two))).json()).toEqual({ status: "skipped" });
+    expect(await (await pass({ ...payload(exams.at(-1)), guided: false })).json()).toEqual({ status: "upgraded" });
+    const { training } = (await join(anonymousToken)).member;
+    expect(training).toMatchObject({ bestGrade: 1, bestDan: 2 });
+    for (const examId of ["test1", "dan1", "dan2"]) {
+      expect(training.passes).toContainEqual({ examId, guided: false });
+    }
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("keeps the unassisted pass when two tabs complete the same grade at once", async () => {

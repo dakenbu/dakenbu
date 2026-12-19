@@ -3,8 +3,8 @@ import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "l
 import { Link } from "../lib/router";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
-import { begin, first, layoutFromShortcut, lessons, stages, result, type Lesson, type Run } from "./lessons";
-import type { Stage } from "./plan";
+import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson, type Lesson, type Run } from "./lessons";
+import { examSize, stageLabel as label, type Stage } from "./plan";
 import {
   achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy, nextStep,
   readProgress, syncHistory, type Progress, type ProgressChange,
@@ -21,7 +21,8 @@ import "./training.css";
 type Session = { id: Lesson; run: Run; done: boolean; cheer?: Cheer; opened?: string[] };
 const primary = "btn-keycap px-5 py-2.5 text-sm font-bold";
 const secondary = "btn-keycap-light px-4 py-2 text-sm font-bold";
-const label = (stage: Stage) => stage.grade ? `${stage.grade}級` : stage.label ?? stage.title;
+const basics = stages.filter(stage => !stage.dan);
+const dans = stages.filter(stage => stage.dan);
 
 function Rank({ exams }: { exams: Progress["exams"] }) {
   const best = bestPass(exams);
@@ -33,7 +34,7 @@ function Rank({ exams }: { exams: Progress["exams"] }) {
 
 type Navigation = { progress: Progress; start: (id: Lesson, guide?: boolean) => void };
 function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
-  const { grade, exam, lessons: items } = stage;
+  const { grade, dan, exam, lessons: items } = stage;
   const marks = exam && progress.exams[exam.id];
   const locked = !!lockedBy(progress, stage);
   const prerequisite = stages.slice(0, stages.indexOf(stage)).filter(s => !s.branch).at(-1);
@@ -41,7 +42,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
     <section id={`stage-${items[0].id}`} className="drill-grade scroll-mt-24" data-locked={locked || undefined}>
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="text-lg font-bold">
-          {grade && <span className="mr-3 text-pine">{label(stage)}</span>}{stage.title}
+          {(grade || dan) && <span className="mr-3 text-pine">{label(stage)}</span>}{stage.title}
         </h3>
         {items.every(item => progress.completed.includes(item.id)) && <span className="text-xs text-pine">練習済み</span>}
         {achieved(progress, stage) && <span className="inline-flex items-center gap-1 text-xs font-bold text-pine">
@@ -51,7 +52,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
           <LockKeyhole size={14} />{label(prerequisite)}{prerequisite.exam ? "の力だめしに合格すると開きます" : "を終えると開きます"}
         </p>}
       </div>
-      {stage.branch && <p className="drill-grade-info mt-2 text-sm text-ink-muted">{stage.note}</p>}
+      {(stage.branch || dan) && <p className="drill-grade-info mt-2 text-sm text-ink-muted">{stage.note}</p>}
       <div className="my-3 grid gap-x-6 sm:grid-cols-2">
         {items.map(({ id, title }) => (
           <button className="drill-item" key={id} disabled={locked} onClick={() => start(id)}>
@@ -62,7 +63,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
       </div>
       {exam && <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="drill-grade-info text-xs text-ink-muted">
-          <p>{exam.length}打・正確率 {exam.threshold}% 以上で合格</p>
+          <p>{examSize(exam)}・{dan && "ガイドなし・"}正確率 {exam.threshold}% 以上で合格</p>
           <p className={locked ? "mt-1" : "mt-1 text-pine"}>{marks?.length
             ? "合格　" + marks.map(m => m === "guided" ? "ガイドあり" : "ガイドなし").join(" ／ ")
             : marks === null ? "未受験" : "受験済み"}</p>
@@ -91,34 +92,36 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
     (advance.current ?? heading.current)?.focus({ preventScroll: true });
   }, []);
   const missed = run.reviewKey;
-  const review = missed && stages.flatMap(s => s.lessons).find(item =>
-    !item.japanese && item.words.some(w => w.guide.includes(missed)));
+  const review = missed && reviewLesson(stage, missed);
   const message = practice?.done ?? (exam ? passed ? `${label(stage)}に合格しました` : "力だめしの記録"
     : "最後まで打てました");
   return (
     <section className="drill-sheet text-center">
       <p className="text-sm font-bold text-pine">{lessons[id].title}</p>
       <h2 id="training-result" ref={heading} tabIndex={-1} aria-live="polite" className="outline-none my-4 text-xl font-bold sm:text-2xl">{message}</h2>
+      {passed && !next && stage.dan && <p className="mb-4 font-bold text-pine">基礎練習の最高段位です。お疲れさまでした！</p>}
       {cheer && <p className="font-bold text-pine">{cheer.text}</p>}
       {id !== first && <div className="my-6 flex flex-wrap justify-center gap-5 border-y border-rule py-4 text-sm">
-        <span>正確率 <strong className="font-mono">{accuracy.toFixed(1)}%</strong></span>
+        <span>正確率 <strong className="font-mono">{accuracy.toFixed(stage.dan ? 2 : 1)}%</strong></span>
         <span>ミス <strong className="font-mono">{run.misses}</strong> 回</span>
-        {exam && <span>速度 {speed === null ? "参考値なし" : speed.toFixed(2) + " 打/秒"}</span>}
+        {exam && <span>速度（参考） <strong className="font-mono">{speed === null ? "—" : speed.toFixed(2) + " 打/秒"}</strong></span>}
       </div>}
       {exam && <p className="text-sm">{run.guided ? "ガイドあり" : "ガイドなし"}　・　合格ライン {exam.threshold}%</p>}
-      {exam && !passed && missed && review && (
+      {exam && !passed && missed && (
         <p className="mt-4 text-sm">
-          {keyHint(missed, progress.layout)}　{" "}
-          <button className="drill-link" onClick={() => start(review.id)}>このキーを復習する</button>
+          {keyHint(missed, progress.layout)}
+          {review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
         </p>
       )}
-      {opened && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
+      {opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
         <LockKeyholeOpen size={18} />実績解除　{opened.length ? opened.join("と") + "が開きました" : label(stage)}
       </p>}
       {next && next === finalExam && <p className="mt-4 text-sm">
-        {lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
+        {stage.dan ? "力だめしでは、キーと指のガイドが消えます。" :
+          lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
       <div className="my-6 flex flex-wrap justify-center gap-4">
+        {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<ArrowRight size={15} /></Link>}
         {next && nextStage && (
           <button ref={advance} className={primary} aria-describedby="training-result" onClick={next === id ? repeat : () => start(next)}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
@@ -167,7 +170,8 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
   const review = !lessons[last].next &&
     id === stage.lessons[0].id && (progress.completed.includes(last) ||
       !!(stage.exam && progress.exams[stage.exam.id]?.length));
-  const examples = item.practice?.add || item.practice?.words[0].guide || item.keys;
+  // A shuffled sentence test has no first prompt until the learner starts it.
+  const examples = exam?.dan ? "fj" : item.practice?.add || item.practice?.words[0].guide || item.keys;
   return <>
     <section className="drill-sheet grid items-center gap-7 md:grid-cols-[4fr_5fr]">
       <div>
@@ -175,7 +179,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
           : `${label(stage)}　／　最初の${item.practice!.words.map(w => w.guide).join("").length}文字`}</p>
         <h2 className="mt-2 text-xl font-bold">{item.title}</h2>
         <p className="my-4 text-sm leading-7">
-          {exam ? `${exam.length}打の力だめしです。正確率 ${exam.threshold}% 以上で合格。速度は合否に関係ありません。`
+          {exam ? `${examSize(exam)}の力だめしです。${exam.dan ? "ガイドなしで" : ""}正確率 ${exam.threshold}% 以上で合格。速度は合否に関係ありません。`
             : stage.note}
         </p>
         <LayoutPicker layout={progress.layout} onLayout={layout => {
@@ -206,16 +210,25 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
     <p className="mt-4 text-sm text-ink-muted">時間制限はありません。パソコンか、外付けキーボードをつないだ端末で練習してください。</p>
     <h2 className="mt-8 text-lg font-bold">練習一覧</h2>
     <p className="my-3 text-sm text-ink-muted">
-      {label(stages[0])}を終えたら、各級の力だめしに合格して先に進みます。ガイドを使っても合格できます。
+      {label(stages[0])}を終えたら、力だめしに合格して次の級・段に進みます。1級まではガイドを使っても合格できます。
     </p>
-    <nav aria-label="練習を選ぶ" className="flex flex-wrap gap-2 border-y border-ink py-3">
-      {stages.map(s => <button key={s.lessons[0].id} className="inline-flex items-center gap-1 px-2 py-1 text-sm font-bold text-pine hover:underline"
-        onClick={() => document.getElementById(`stage-${s.lessons[0].id}`)?.scrollIntoView()}>
+    <nav aria-label="練習を選ぶ" className="divide-y divide-rule border-y border-ink">
+      {[basics, dans].filter(group => group.length).map(group => <div key={group[0].lessons[0].id} className="flex flex-wrap gap-x-2 gap-y-1 py-2">
+        {group.map(s => <button key={s.lessons[0].id} className="inline-flex items-center gap-1 px-2 py-1 text-sm font-bold text-pine hover:underline"
+          onClick={() => document.getElementById(`stage-${s.lessons[0].id}`)?.scrollIntoView()}>
           {lockedBy(progress, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
           {label(s)}
-      </button>)}
+        </button>)}
+      </div>)}
     </nav>
-    {stages.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
+    {basics.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
+    {dans.length > 0 && <>
+      <h2 className="mt-9 border-l-4 border-pine pl-3 text-lg font-bold">段位に挑戦</h2>
+      <p className="mt-3 text-sm leading-6 text-ink-muted">
+        1級に合格すると初段が開きます。ふだんの練習ではガイドを使えます。段位の力だめしでは、キーと指のガイドが消えます。
+      </p>
+    </>}
+    {dans.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
   </>;
 }
 
@@ -335,6 +348,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       </p>}
       {!session && room && <>
         <RoomNotice room={room} storageRestored={passes.storageRestored} target={progress.notifyTarget}
+          danTarget={progress.danNotifyTarget} changeDan={danNotifyTarget => store({ danNotifyTarget })}
           change={notifyTarget => store({ notifyTarget })} />
         {passes.status()}
       </>}
@@ -342,7 +356,9 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
-            <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />}
+            (lessons[session.id].exam?.dan
+              ? <TrainingOptIn room={room} dan target={progress.danNotifyTarget} change={danNotifyTarget => store({ danNotifyTarget })} />
+              : <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />)}
           cheers={cheers} cheer={progress.cheer} voice={voice} player={player}
           onCheer={(cheer, cheerVoice) => store({ cheer, cheerVoice })}
           onGuide={guide => store({ guide })}

@@ -54,6 +54,8 @@ const click = (text: string) => act(async () => {
   expect(button?.disabled, text).toBe(false);
   button!.click();
 });
+const optIn = (label: string) => Array.from(host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+  .find(input => input.closest("label")?.textContent?.includes(label))!;
 
 const legacyMarker = JSON.stringify({ generation: "000000000000", state: "legacy" });
 const cleared = JSON.stringify({ generation: "000000000001", state: "cleared" });
@@ -96,6 +98,71 @@ it("任意の日本語練習は4課題を初めて終えたときだけ結果に
   await click("練習一覧へ");
   expect(host.querySelector("#stage-kana")?.textContent).toContain("実績解除");
 });
+
+it("一覧に級と段の2行を表示し、五段合格時は最高段位と自主練へのリンクを示す", async () => {
+  saveProgress({ ...fresh(), exams: { dan4: ["solo"] } });
+  await mount();
+  expect(host.textContent).toContain("段位に挑戦");
+  const rows = host.querySelectorAll('nav[aria-label="練習を選ぶ"] > div');
+  expect(rows).toHaveLength(2);
+  expect(rows[1].textContent).toBe("初段二段三段四段五段");
+  expect(host.querySelector("#stage-mixedNotes")?.textContent).toContain("7問・ガイドなし・正確率 98%");
+  await click("五段の力だめし");
+  expect(host.querySelector(".drill-keys")).toBeNull();
+  await finish();
+  const result = host.querySelector(".drill-sheet")!;
+  expect(result.textContent).toContain("基礎練習の最高段位です");
+  expect(result.textContent).not.toContain("実績解除");
+  expect(result.querySelector('a[href="/practice"]')?.textContent).toContain("自主練へ");
+  expect(host.querySelector(".drill > header")?.textContent).toContain("腕前　五段（ガイドなし）");
+  expect(readProgress().exams.dan5).toEqual(["solo"]);
+});
+
+it("不合格時に大文字の打ち方を示し、同じ段の該当する練習を開く", async () => {
+  saveProgress({ ...fresh(), exams: { dan1: ["solo"] } });
+  await mount();
+  await click("二段の力だめし");
+  await finish("S");
+  expect(host.querySelector(".drill-sheet")?.textContent).toContain("右の小指で Shift");
+  await click("このキーを復習する");
+  expect(host.querySelector(".drill-practice h2")?.textContent).toContain("大文字で始めてピリオドで結ぶ");
+  expect(host.querySelector(".drill-keys")).not.toBeNull();
+});
+
+it.each([
+  ["test1", "初段", "chi", "T", "t"],
+  ["dan4", "五段", "shi", "I", "i"],
+  ["dan4", "五段", "Fig.", "f", "F"],
+])(
+  "%s 合格後の%sで %s を打つとき、別の綴りと英字の大小を区別して案内する", async (previous, rank, syllable, key, correction) => {
+    saveProgress({ ...fresh(), exams: { [previous]: ["solo"] } });
+    await mount();
+    await click(rank + "の力だめし");
+    const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+    const press = (key: string, shiftKey = false, caps = false) => act(() => {
+      const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true });
+      if (caps) Object.defineProperty(event, "getModifierState", { value: (name: string) => name === "CapsLock" });
+      field.dispatchEvent(event);
+    });
+    const prompt = () => host.querySelector(".drill-spelling > div")!.textContent!.replaceAll("␣", " ");
+    for (let i = 0; i < 7 && field.isConnected && !prompt().includes(syllable); i++) {
+      for (const k of prompt()) press(k);
+    }
+    expect(prompt()).toContain(syllable);
+    for (const k of prompt().slice(0, prompt().indexOf(syllable) + (key === "I" ? 1 : 0))) press(k);
+    const status = () => host.querySelector('.drill-practice [role="status"]')?.textContent;
+    const needsShift = correction === "F";
+    press(key, !needsShift);
+    expect(status()).toContain(needsShift ? "Shift を押しながら、大文字" : "Shift を離して、小文字");
+    press(key, false, true);
+    expect(status()).toContain("Caps Lock");
+    press("Q", true);
+    expect(status()).toBe("同じ文字をもう一度。");
+    press(correction, needsShift);
+    expect(status()).not.toContain("もう一度");
+    expect(host.querySelector(".drill-keys")).toBeNull();
+  },
+);
 
 it.each(["v1", "v2", "v2 同時受信"])("別タブでの消去失敗なら再送用の記録を保ち、%s の消去が確定したら破棄する", async version => {
   const r = room("test2");
@@ -194,6 +261,163 @@ it.each(["新版", "旧版"].flatMap(source => saveModes.map(mode => ({ source, 
   },
 );
 
+it.each(["移行前に旧版から消去", "旧版から消去", "新版から消去"])(
+  "旧版の保存先も作れないときは、%sした後に得た合格を次の明示的な消去まで保つ", async source => {
+    const r = room();
+    const key = "dakenbu_training_v2:" + r.member.id;
+    const oldKey = "dakenbu_training_v1:" + r.member.id;
+    const retry = "dakenbu_training_retry:" + r.member.id + ":dan1";
+    const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValue(new Error("offline"));
+    if (source.startsWith("移行前")) localStorage.setItem(oldKey, JSON.stringify(fresh()));
+    else expect(saveProgress(fresh(), r.member.id)).toBe(true);
+    await mount(r);
+    const previous = localStorage.getItem(key);
+    const legacy = localStorage.getItem(oldKey);
+    if (source.endsWith("旧版から消去")) {
+      localStorage.removeItem(oldKey);
+      await notify(oldKey, legacy, null);
+      expect(localStorage.getItem(key)).toBe(cleared);
+    } else {
+      expect(saveProgress(null, r.member.id)).toBe(true);
+      await notify(key, previous, cleared);
+    }
+    const quota = failStorageWrite(oldKey);
+    await click("初段の力だめし");
+    await finish();
+    quota.mockRestore();
+    const attempt = sessionStorage.getItem(retry);
+    expect(attempt).not.toBeNull();
+    expect(localStorage.getItem(oldKey)).toBeNull();
+    if (source === "旧版から消去") await notify(key, previous, cleared);
+    if (source === "新版から消去") await notify(oldKey, legacy, null);
+    expect(sessionStorage.getItem(retry)).toBe(attempt);
+    expect(host.textContent).toContain("もう一度保存する");
+
+    // Even though the previous clear left no v1 record, a second explicit
+    // clear from a new tab must produce an observable storage change.
+    const before = localStorage.getItem(key);
+    expect(saveProgress(null, r.member.id)).toBe(true);
+    const after = localStorage.getItem(key);
+    expect(after).not.toBe(before);
+    await notify(key, before, after);
+    expect(sessionStorage.getItem(retry)).toBeNull();
+    expect(host.textContent).not.toContain("もう一度保存する");
+    expect(save).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["開く前", "開いた後", "v2 と v1 のうち v1 が遅延", "v1 単独で遅延"])(
+  "容量不足でも新しい未送信の合格を次の消去まで保持する（前回の消去は%s）", async when => {
+    const r = room();
+    const key = "dakenbu_training_v2:" + r.member.id;
+    const oldKey = "dakenbu_training_v1:" + r.member.id;
+    const retry = "dakenbu_training_retry:" + r.member.id + ":dan1";
+    const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValue(new Error("offline"));
+    if (when === "開く前") expect(saveProgress(null, r.member.id)).toBe(true);
+    if (when.includes("遅延")) expect(saveProgress(fresh(), r.member.id)).toBe(true);
+    if (when === "v1 単独で遅延") {
+      // A previous partial save tracked v1 without enough room for the whole history.
+      localStorage.setItem(key, JSON.stringify({ generation: "000000000001", state: "linked" }));
+    }
+    const previous = localStorage.getItem(key);
+    const legacy = localStorage.getItem(oldKey);
+    await mount(r);
+    if (when === "v1 単独で遅延") localStorage.removeItem(oldKey);
+    else if (when !== "開く前") {
+      expect(saveProgress(null, r.member.id)).toBe(true);
+      await notify(key, previous, cleared);
+    }
+    const quota = failStorageWrite(key);
+    await click("初段の力だめし");
+    await finish();
+    quota.mockRestore();
+    expect(host.textContent).toContain("もう一度保存する");
+    expect(sessionStorage.getItem(retry)).not.toBeNull();
+    const oldValue = localStorage.getItem(oldKey);
+    expect(oldValue).not.toBeNull();
+    const linked = JSON.parse(localStorage.getItem(key)!);
+    expect(linked).toEqual({ state: "linked", historyId: expect.any(String),
+      generation: when === "v1 単独で遅延" ? "000000000002" : "000000000001" });
+    if (when.includes("遅延")) {
+      // The companion was re-created with identical contents before delivery.
+      expect(legacy).toBe(oldValue);
+      const attempt = sessionStorage.getItem(retry);
+      await notify(oldKey, legacy, null);
+      expect(sessionStorage.getItem(retry)).toBe(attempt);
+      expect(host.textContent).toContain("もう一度保存する");
+    }
+    // A real v1 tab removes only its own record.
+    localStorage.removeItem(oldKey);
+    await notify(oldKey, oldValue, null);
+    expect(sessionStorage.getItem(retry)).toBeNull();
+    expect(host.textContent).not.toContain("もう一度保存する");
+    expect(save).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("練習画面を離れている間に端末の保存領域を空にしたら、以前の打数を復元しない", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  await mount(r);
+  expect(host.textContent).toContain("もう一度保存する");
+  act(() => root.unmount());
+  localStorage.clear();
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  root = createRoot(host);
+  await mount(r);
+  expect(host.textContent).not.toContain("もう一度保存する");
+  expect(sessionStorage.getItem("dakenbu_training_retry:member:dan1")).toBeNull();
+  expect(readProgress(r.member).exams.dan1).toEqual(["solo"]);
+});
+
+it.each([false, true])("消去が確定した後の保存失敗と、消去自体の失敗を区別する（確定済み %s）", async committed => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  await mount(r);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, value) {
+    if (k === "dakenbu_training_v2:member" && (!committed || JSON.parse(value).state === "cleared")) {
+      throw new Error("blocked");
+    }
+    set.call(this, k, value);
+  });
+  await click("このブラウザの練習履歴を消す");
+  expect(host.textContent?.includes("もう一度保存する")).toBe(!committed);
+  expect(host.textContent?.includes("保存済みの記録を消去できませんでした。")).toBe(!committed);
+  expect(host.textContent?.includes("履歴をリセットしましたが、端末からの削除は完了していません。")).toBe(committed);
+});
+
+it.each(["再送", "再読み込み"])(
+  "別タブから消去の通知が届く前に%sしても、同じ段に合格し直す前の打数を使わない", async action => {
+    const r = room();
+    const p = fresh();
+    p.exams.dan1 = ["solo"];
+    expect(saveProgress(p, r.member.id)).toBe(true);
+    keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+    const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValue(new Error("offline"));
+    await mount(r);
+    expect(host.textContent).toContain("もう一度保存する");
+    expect(saveProgress(null, r.member.id)).toBe(true);
+    expect(saveProgress(p, r.member.id)).toBe(true);
+    if (action === "再送") await click("もう一度保存する");
+    else {
+      act(() => root.unmount());
+      root = createRoot(host);
+      await mount(r);
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("もう一度保存する");
+    expect(sessionStorage.getItem("dakenbu_training_retry:member:dan1")).toBeNull();
+  },
+);
+
 it.each(["移行前", "移行後"])("旧版から履歴を消した直後は、通知が届く前でも再送しない（%s）", async when => {
   const r = room("test2");
   const p = fresh();
@@ -211,6 +435,62 @@ it.each(["移行前", "移行後"])("旧版から履歴を消した直後は、�
   expect(sessionStorage.getItem("dakenbu_training_retry:member:test1")).toBeNull();
 });
 
+it.each(["新版で保存", "新版で容量不足", "旧版で設定変更"])(
+  "別タブが消去後に%sしてから全通知を受けても、以前の再送記録だけを捨てる", async action => {
+    const r = room();
+    const key = "dakenbu_training_v2:" + r.member.id;
+    const oldKey = "dakenbu_training_v1:" + r.member.id;
+    const retry = "dakenbu_training_retry:" + r.member.id + ":dan1";
+    const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValue(new Error("offline"));
+    expect(saveProgress({ ...fresh(), completed: ["intro"] }, r.member.id)).toBe(true);
+    await mount(r);
+    const localQuota = failStorageWrite(key);
+    await click("初段の力だめし");
+    await finish();
+    localQuota.mockRestore();
+    expect(sessionStorage.getItem(retry)).not.toBeNull();
+
+    const previous = localStorage.getItem(key);
+    const legacy = localStorage.getItem(oldKey);
+    expect(saveProgress(null, r.member.id)).toBe(true);
+    const removed = localStorage.getItem(key);
+    expect(removed).toBe(cleared);
+    if (action === "旧版で設定変更") localStorage.setItem(oldKey, JSON.stringify({ ...fresh(), layout: "us" }));
+    else {
+      const quota = failStorageWrite(action === "新版で容量不足" ? key : undefined);
+      expect(saveProgress({ ...fresh(), completed: ["middle"] }, r.member.id)).toBe(action === "新版で保存");
+      quota.mockRestore();
+    }
+    const current = localStorage.getItem(key);
+    const companion = localStorage.getItem(oldKey);
+    expect(companion).not.toBeNull();
+    expect(JSON.parse(current!).generation).toBe(JSON.parse(removed!).generation);
+    // Only now does the suspended tab receive the queued storage events.
+    await notify(oldKey, legacy, null);
+    await notify(key, previous, removed);
+    await notify(oldKey, null, companion);
+    if (current !== removed) await notify(key, removed, current);
+    expect(sessionStorage.getItem(retry)).toBeNull();
+    expect(host.textContent).not.toContain("もう一度保存する");
+    expect(host.querySelector("#training-result")).toBeNull();
+    expect(host.querySelector(".drill > header")?.textContent).toContain("腕前　1級");
+    await click("F と J から始める");
+    const saved = readProgress(r.member);
+    expect(saved.completed).toEqual(action === "新版で保存" ? ["middle"] : []);
+    expect(saved.exams.dan1).toBeNull();
+    expect(save).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["jis", "us"] as const)("四段の中断後の一覧で %s の角括弧の列を確保する", async layout => {
+  saveProgress({ ...fresh(), layout, exams: { dan3: ["solo"] } });
+  await mount();
+  await click("角括弧で要素を取り出す");
+  await click("中断して一覧へ");
+  expect(host.querySelector(".drill-sheet h2")?.textContent).toBe("角括弧で要素を取り出す");
+  expect(host.querySelector(".drill-keys[data-extended] .row-1")?.children).toHaveLength(12);
+});
+
 it.each([["jis", "_A", true], ["jis", "A", false], ["us", "_A", false]] as const)(
   "%s の %s で図の右 Shift と運指の位置を一致させる", (layout, keys, wide) => {
     const props = { active: "A", layout, keys };
@@ -221,7 +501,7 @@ it.each([["jis", "_A", true], ["jis", "A", false], ["us", "_A", false]] as const
   },
 );
 
-it.each([["test1", "test2", "1級"]])(
+it.each([["test1", "test2", "1級"], ["dan1", "test1", "初段"]])(
   "打数を失った %s の受け直しでは普段のガイドをオフにしない", async (id, previous, label) => {
     const r = room(previous);
     saveProgress({ ...fresh(), exams: { [id]: ["solo"] } }, r.member.id);
@@ -250,4 +530,44 @@ it("ガイドなしの受け直しで不合格になっても「もう一度」�
   expect(save).toHaveBeenCalledTimes(1);
   expect(save.mock.calls[0][1]).toMatchObject({ examId: "test1", guided: false });
   expect(readProgress(r.member).guide).toBe(true);
+});
+
+it.each([[true, false, false], [false, true, true], [true, true, false], [false, false, true]])(
+  "昇級の同意 %s とは別に、昇段の合格時 %s と再送時 %s の両方で同意が必要", async (grade, first, retry) => {
+    const r = room();
+    const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ status: "saved" });
+    await mount(r);
+    if (grade) await act(async () => optIn("各級").click());
+    await click("初段の力だめし");
+    expect(optIn("各段").checked).toBe(false);
+    if (first) await act(async () => optIn("各段").click());
+    await finish();
+    expect(save.mock.calls[0][1]).toMatchObject({ examId: "dan1", guided: false, notifyTarget: first ? "target" : undefined });
+    await click("練習一覧へ");
+    expect(optIn("各級").checked).toBe(grade);
+    expect(optIn("各段").checked).toBe(first);
+    if (first !== retry) await act(async () => optIn("各段").click());
+    expect(host.textContent?.includes("保存時に初合格を連携先に知らせます")).toBe(first && retry);
+    await click("もう一度保存する");
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1][1]).toEqual({ ...save.mock.calls[0][1], notifyTarget: first && retry ? "target" : undefined });
+  },
+);
+
+it("昇段のみの同意では昇級の通知を付けず、結果画面からそのまま再送できる", async () => {
+  const r = room("test2");
+  const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ status: "saved" });
+  await mount(r);
+  await act(async () => optIn("各段").click());
+  await click("1級の力だめし");
+  expect(optIn("各級").checked).toBe(false);
+  await finish();
+  expect(save.mock.calls[0][1]).toMatchObject({ examId: "test1", guided: true, notifyTarget: undefined });
+  expect(host.textContent).not.toContain("保存時に初合格を連携先に知らせます");
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+  expect(host.querySelector(".drill-sheet")?.textContent).toContain("合格をルームに記録しました");
 });

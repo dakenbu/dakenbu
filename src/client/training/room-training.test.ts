@@ -8,6 +8,7 @@ import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { createProgressWriter, fresh, listenForProgress, readProgress, saveLayout, saveProgress, syncHistory } from "./progress";
 import { coversPass, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses } from "./room-pass-retry";
 import { TrainingShare } from "./TrainingShare";
+import { begin } from "./lessons";
 import { mergePassUpdate, passMessage, RoomNotice } from "./RoomTraining";
 import TrainingPage from "./TrainingPage";
 
@@ -73,11 +74,11 @@ describe("room and private training", () => {
   it("offers local recovery instead of promising room storage when training is not yet available", () => {
     const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", returnTo: "/r/lab",
       member: { ...member, training: { ...member.training, notification: null, unavailable: true as const } } };
-    const html = renderToStaticMarkup(createElement(RoomNotice, { room, change() {} }));
+    const html = renderToStaticMarkup(createElement(RoomNotice, { room, change() {}, changeDan() {} }));
     expect(html).toContain("同じタブから保存し直せます");
     expect(html).not.toContain("このルームに記録します");
     expect(html).not.toContain('type="checkbox"');
-    const recovered = renderToStaticMarkup(createElement(RoomNotice, { room, change() {}, storageRestored: true }));
+    const recovered = renderToStaticMarkup(createElement(RoomNotice, { room, change() {}, changeDan() {}, storageRestored: true }));
     expect(recovered).not.toContain("一時休止");
     expect(recovered).toContain("このルームに記録します");
   });
@@ -167,6 +168,16 @@ describe("room and private training", () => {
     saveProgress({ ...fresh(), notifyTarget: "target-a" }, member.id);
     const optedIn = renderToStaticMarkup(createElement(TrainingPage, { room }));
     expect(optedIn.match(notification)?.[0]).toMatch(/\schecked\b/);
+    const danOptIn = /<input\b[^>]*type="checkbox"[^>]*>\s*各段の初合格を/;
+    expect(optedIn.match(danOptIn)?.[0]).toBeDefined();
+    expect(optedIn.match(danOptIn)?.[0]).not.toMatch(/\schecked\b/);
+    saveProgress({ ...fresh(), danNotifyTarget: "target-a" }, member.id);
+    const danOnly = renderToStaticMarkup(createElement(TrainingPage, { room }));
+    expect(danOnly.match(danOptIn)?.[0]).toMatch(/\schecked\b/);
+    expect(danOnly.match(notification)?.[0]).not.toMatch(/\schecked\b/);
+    const detached = { ...member, training: { ...member.training, notification: null } };
+    expect(readProgress(detached).danNotifyTarget).toBeUndefined();
+    expect(syncHistory(readProgress(member), fresh()).danNotifyTarget).toBeUndefined();
     expect(linked).toContain('href="/r/lab?packId=A"');
     expect(linked).not.toMatch(/member-secret|target-a|x.com\/intent/);
   });
@@ -375,6 +386,33 @@ describe("room and private training", () => {
     expect(readProgress(who).completed).toEqual(["intro"]);
   });
 
+  it.each(["englishWords", "semicolon"])("a v1 tab cannot erase grades or dan while resuming %s", async resume => {
+    const data = setup();
+    const key = "dakenbu_training_v1";
+    const before = { guide: true, layout: "jis", resume: "semicolon", completed: ["intro"],
+      exams: { test1: ["guided"] }, lastMisses: { intro: 2 }, cheer: true };
+    data.set(key, JSON.stringify(before));
+    expect(readProgress().resume).toBe("shortPhrases");
+    const writer = createProgressWriter();
+    await writer.update(undefined, { lesson: "dan1", pass: "solo", misses: 1 });
+    await writer.update(undefined, { resume });
+    // The old writer starts from scratch for unknown IDs. It must still
+    // see its own known resume and grades, even when v2 resumes in a dan.
+    const old = JSON.parse(data.get(key)!);
+    expect(old).toEqual(before);
+    data.set(key, JSON.stringify({ ...old, layout: "us" }));
+    saveLayout("us");
+    const after = readProgress();
+    expect(after).toMatchObject({ resume, completed: ["intro"], layout: "us", cheer: true,
+      lastMisses: { intro: 2, dan1: 1 }, exams: { test1: ["guided"], dan1: ["solo"] } });
+    await writer.update(undefined, null);
+    expect(data.has(key)).toBe(false);
+    data.set(key, JSON.stringify(before));
+    expect(readProgress()).toEqual({ ...fresh(), layout: "us" });
+    await writer.update(undefined, { guide: false });
+    expect(readProgress().exams.test1).toBeNull();
+  });
+
   it("ignores ordinary legacy writes and stale removal events after migrating personal practice", async () => {
     const data = setup();
     const writer = createProgressWriter();
@@ -396,6 +434,42 @@ describe("room and private training", () => {
     legacy(null);
     off();
     expect(sync).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("honours a v1 clear for a room and personal practice (open v2 tab: %s)", async open => {
+    const data = setup();
+    for (const who of [undefined, member]) {
+      const suffix = who ? ":" + who.id : "";
+      const key = "dakenbu_training_v1" + suffix;
+      const current = "dakenbu_training_v2" + suffix;
+      const writer = createProgressWriter();
+      // A new learner needs a record that the old UI can actually remove.
+      await writer.update(who, { lesson: "intro", pass: null, misses: 0 });
+      const progress = writer.read(who);
+      progress.exams.test1 = ["guided"];
+      expect(saveProgress(progress, who?.id)).toBe(true);
+      await writer.update(who, { lesson: "dan1", pass: "solo", misses: 0 });
+      if (who) {
+        await writer.update(who, { notifyTarget: "target-a" });
+        await writer.update(who, { danNotifyTarget: "target-a" });
+      }
+      expect(data.has(key)).toBe(true);
+      expect(readProgress(who)).toMatchObject({
+        completed: ["intro"], exams: { test1: ["guided"], dan1: ["solo"] },
+      });
+      const sync = vi.fn();
+      const off = open ? listenForProgress(who?.id, sync) : undefined;
+      data.delete(key);
+      if (open) {
+        window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue: null }));
+        expect(sync).toHaveBeenCalledWith(true);
+      }
+      expect(readProgress(who)).toEqual(fresh());
+      (off ?? listenForProgress(who?.id, sync))();
+      expect(data.get(current)).toBe(cleared);
+      data.set(key, JSON.stringify({ ...fresh(), completed: ["intro"], notifyTarget: "target-a" }));
+      expect(readProgress(who)).toEqual(fresh());
+    }
   });
 
   it.each(["v1", "v2"])("discards a queued write when a %s clear arrives before the lock", async version => {
@@ -441,6 +515,69 @@ describe("room and private training", () => {
     continueLock();
     off();
     expect(readProgress()).toEqual(newer);
+  });
+
+  it.each([false, true])("recognises a v1 clear followed by a setting change while v2 was closed (room: %s)", async inRoom => {
+    const data = setup();
+    const who = inRoom ? { ...member, training: { ...member.training,
+      bestGrade: 1, passes: [{ examId: "test1", guided: true }] } } : undefined;
+    const key = "dakenbu_training_v1" + (who ? ":" + who.id : "");
+    const before = { guide: true, layout: "jis", completed: ["intro"], resume: "semicolon", exams: { test1: ["guided"] } };
+    data.set(key, JSON.stringify(before));
+    const writer = createProgressWriter();
+    await writer.update(who, { lesson: "dan1", pass: "solo", misses: 0 });
+    // Ordinary v1 practice is additive, and must not erase the v2 pass.
+    data.set(key, JSON.stringify({ ...before, completed: ["intro", "middle"], guide: false }));
+    expect(readProgress(who).exams.dan1).toEqual(["solo"]);
+    if (who) await writer.update(who, { danNotifyTarget: "target-a" });
+    if (who) expect(readProgress(who).danNotifyTarget).toBe("target-a");
+    // No event reaches a closed tab. The old client writes a fresh record
+    // with just the room's server-backed grade when the user picks US.
+    data.delete(key);
+    data.set(key, JSON.stringify({ ...before, completed: [], layout: "us",
+      resume: who ? "semicolon" : null, exams: who ? before.exams : {} }));
+    saveLayout("us");
+    expect(readProgress(who)).toMatchObject({ layout: "us", completed: [],
+      exams: { test1: who ? ["guided"] : null, dan1: null } });
+    expect(readProgress(who).danNotifyTarget).toBeUndefined();
+    listenForProgress(who?.id, vi.fn())();
+    data.set(key, JSON.stringify(before));
+    expect(readProgress(who).exams.dan1).toBeNull();
+    expect(readProgress(who).danNotifyTarget).toBeUndefined();
+  });
+
+  it("migrates an old room separately, honours v1 revocation, and never upgrades grade opt-in to dan", async () => {
+    const data = setup();
+    const key = "dakenbu_training_v1:" + member.id;
+    const before = { guide: false, resume: "formulas", completed: ["intro", "formulas"],
+      exams: { test1: ["solo"] }, notifyTarget: "target-a" };
+    data.set(key, JSON.stringify(before));
+    const writer = createProgressWriter();
+    expect(writer.read(member)).toMatchObject({ resume: "shortPhrases", notifyTarget: "target-a", guide: false });
+    expect(writer.read(member).danNotifyTarget).toBeUndefined();
+    await writer.update(member, { lesson: "dan1", pass: "solo", misses: 0 });
+    await writer.update(member, { danNotifyTarget: "target-a" });
+    const oldValue = data.get(key)!;
+    expect(JSON.parse(oldValue)).toEqual({ ...before, v2Linked: true });
+    const sync = vi.fn();
+    const off = listenForProgress(member.id, sync);
+    const revoked = JSON.stringify({ ...before, notifyTarget: undefined });
+    data.set(key, revoked);
+    window.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue: revoked }));
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledWith(false));
+    off();
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+    expect(readProgress(member)).toMatchObject({ danNotifyTarget: "target-a", exams: { dan1: ["solo"] } });
+    await writer.update(member, { notifyTarget: "target-a" });
+    expect(JSON.parse(data.get(key)!)).toEqual({ ...before, v2Linked: true });
+    await writer.update(member, { notifyTarget: undefined });
+    expect(JSON.parse(data.get(key)!)).not.toHaveProperty("notifyTarget");
+    data.set(key, JSON.stringify(before));
+    expect(readProgress(member).notifyTarget).toBeUndefined();
+    await writer.update(member, null);
+    data.set(key, JSON.stringify(before));
+    expect(readProgress(member)).toEqual(fresh());
+    expect(readProgress()).toEqual(fresh());
   });
 
   it.each(["new", "server", "replayed"])("requires fresh dan consent after an ambiguous v1 rewrite (%s)", async state => {
@@ -538,6 +675,35 @@ describe("room and private training", () => {
     expect(JSON.parse(data.get("dakenbu_training_v1:" + member.id) ?? "{}")).not.toHaveProperty("notifyTarget");
     await writer.update(member, { cheer: true });
     expect(readProgress(member).notifyTarget).toBeUndefined();
+  });
+
+  it.each([false, true])("keeps records and consent on a failed clear (migrated: %s)", async migrated => {
+    const data = setup();
+    const old = { ...fresh(), notifyTarget: "target-a", exams: { test1: ["guided"] }, resume: "semicolon" };
+    data.set("dakenbu_training_v1:" + member.id, JSON.stringify(old));
+    const writer = createProgressWriter();
+    if (migrated) await writer.update(member, { lesson: "dan1", pass: "solo", misses: 0 });
+    const before = new Map(data);
+    const saved = readProgress(member);
+    const set = vi.spyOn(window.localStorage, "setItem").mockImplementation((key, value) => {
+      if (key === "dakenbu_training_v2:" + member.id) throw new Error("quota");
+      data.set(key, value);
+    });
+    expect(await writer.update(member, null)).toBe(false);
+    set.mockRestore();
+    expect(data).toEqual(before);
+    expect(readProgress(member)).toEqual(saved);
+    const remove = vi.spyOn(window.localStorage, "removeItem").mockImplementation(key => {
+      if (key === "dakenbu_training_v1:" + member.id) throw new Error("blocked");
+      data.delete(key);
+    });
+    expect(await writer.update(member, null)).toBe(false);
+    remove.mockRestore();
+    if (!migrated) before.set("dakenbu_training_v2:" + member.id, legacyMarker);
+    expect(data).toEqual(before);
+    expect(readProgress(member)).toEqual(saved);
+    expect(await writer.update(member, null)).toBe(true);
+    expect(readProgress(member)).toEqual(fresh());
   });
 
   it.each([false, true])("uses the committed generation when a retry is saved during removal (fails: %s)", failed => {
@@ -713,6 +879,21 @@ describe("room and private training", () => {
     expect(legacy).not.toContain("もう一度保存する");
   });
 
+  it("keeps only attempts made since the last clear and never sends the local generation", () => {
+    setup();
+    const p = fresh();
+    p.exams.dan1 = ["solo"];
+    const pass = { examId: "dan1", correctKeys: 114, missKeys: 0, guided: false };
+    for (const next of [pass, { ...pass, correctKeys: 115 }]) {
+      expect(saveProgress(null, member.id)).toBe(true);
+      expect(saveProgress(p, member.id)).toBe(true);
+      expect(unsavedPasses(member, readProgress(member)).dan1.retry).toBeUndefined();
+      keepRetry(member.id, next);
+      expect(saveProgress({ ...p, layout: "us" }, member.id)).toBe(true);
+      expect(unsavedPasses(member, readProgress(member)).dan1.retry).toEqual(next);
+    }
+  });
+
   it("does not retag a pre-clear submission if the other tab clears just before sessionStorage is written", () => {
     setup();
     const p = fresh();
@@ -755,6 +936,105 @@ describe("room and private training", () => {
     off();
   });
 
+  const ready = { ...member, training: { ...member.training, bestGrade: 1, passes: [{ examId: "test1", guided: false }] } };
+  it("keeps pending retry scores if clearing an empty store fails before the first save", async () => {
+    const data = setup();
+    const tab = createProgressWriter();
+    const off = listenForProgress(member.id, vi.fn(), tab.history);
+    const pass = { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 };
+    const full = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    keepRetry(member.id, pass, tab.history);
+    expect(await tab.update(ready, { lesson: "dan1", pass: "solo", misses: 0 })).toBe(false);
+    expect(await tab.update(ready, null)).toBe(false);
+    expect(data.size).toBe(0);
+    full.mockRestore();
+    expect(await tab.update(ready, { guide: false })).toBe(true);
+    off();
+    expect(unsavedPasses(ready, readProgress(ready)).dan1.retry).toEqual(pass);
+  });
+
+  it.each(["another tab", "another tab after reset", "unmount", "older tab", "clear", "clear after unmount"])(
+    "binds a pending score to the first saved history only if it survived the lock wait (%s)", async action => {
+      const data = setup();
+      if (action.endsWith("after reset")) expect(saveProgress(null, member.id)).toBe(true);
+      const tab = createProgressWriter();
+      const off = listenForProgress(member.id, vi.fn(), tab.history);
+      const pass = { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 };
+      keepRetry(member.id, pass, tab.history);
+      const { historyId, generation } = JSON.parse(window.sessionStorage.getItem("dakenbu_training_retry:member-a:dan1")!);
+      const unrelated = [
+        ["dakenbu_training_retry:member-a:test5", JSON.stringify({ historyId: "other", generation })],
+        ["dakenbu_training_retry:member-a:test4", JSON.stringify({ historyId, generation: "000000000042" })],
+        ["dakenbu_training_retry:member-b:dan1", JSON.stringify({ historyId, generation })],
+        ["dakenbu_training_retry:member-a:dan2", "broken"],
+      ];
+      for (const [key, value] of unrelated) window.sessionStorage.setItem(key, value);
+      let release!: () => void;
+      Object.assign(window, { navigator: { locks: {
+        request: (_: string, write: () => boolean) => new Promise<boolean>(resolve => { release = () => resolve(write()); }),
+      } } });
+      const queued = tab.update(ready, { lesson: "dan1", pass: "solo", misses: 0 });
+      if (action.includes("unmount")) off();
+      if (action.startsWith("clear")) expect(saveProgress(null, member.id)).toBe(true);
+      if (action.startsWith("another tab") || action === "older tab") {
+        data.set("dakenbu_training_v1:member-a", JSON.stringify(fresh()));
+        if (action.startsWith("another tab")) data.set("dakenbu_training_v2:member-a",
+          JSON.stringify({ ...fresh(), generation: generation ?? "000000000000", historyId: "peer" }));
+      }
+      release();
+      expect(await queued).toBe(true);
+      if (!action.includes("unmount")) off();
+      if (action.startsWith("clear")) {
+        expect(readProgress(ready).exams.dan1).toBeNull();
+        const later = fresh();
+        later.exams.dan1 = ["solo"];
+        expect(saveProgress(later, member.id)).toBe(true);
+        expect(unsavedPasses(ready, readProgress(ready)).dan1.retry).toBeUndefined();
+      } else {
+        expect(unsavedPasses(ready, readProgress(ready)).dan1.retry).toEqual(pass);
+      }
+      for (const [key, value] of unrelated) expect(window.sessionStorage.getItem(key)).toBe(value);
+    },
+  );
+
+  it.each(["none", "progress", "grade choice", "dan choice"])(
+    "keeps an offline pass when a peer recovers first and a second write fails (%s)", async failure => {
+      const data = setup();
+      const key = "dakenbu_training_v2:member-a";
+      const oldKey = "dakenbu_training_v1:member-a";
+      const tab = createProgressWriter();
+      const off = listenForProgress(ready.id, vi.fn(), tab.history);
+      const pass = { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 };
+      const retryKey = "dakenbu_training_retry:member-a:dan1";
+      let blocked: string | undefined = "all";
+      vi.spyOn(window.localStorage, "setItem").mockImplementation((k, v) => {
+        if (blocked === "all" || k === blocked) throw new Error("quota");
+        data.set(k, v);
+      });
+      keepRetry(ready.id, pass, tab.history);
+      const pending = window.sessionStorage.getItem(retryKey);
+      expect(await tab.update(ready, { lesson: "dan1", pass: "solo", misses: 0 })).toBe(false);
+      expect(data.size).toBe(0);
+      data.set(oldKey, JSON.stringify(fresh()));
+      data.set(key, JSON.stringify({ ...fresh(), generation: "000000000000", historyId: "peer" }));
+      expect(tab.checkForClear()).toBe(false);
+      blocked = failure === "none" ? undefined : failure === "progress" ? key : oldKey;
+      const field = failure === "grade choice" ? "notifyTarget" : "danNotifyTarget";
+      expect(await tab.update(ready, { [field]: "target-a" })).toBe(failure === "none");
+      if (failure === "progress") {
+        expect(readProgress(ready).exams.dan1).toBeNull();
+        expect(window.sessionStorage.getItem(retryKey)).toBe(pending);
+        blocked = undefined;
+        expect(await tab.update(ready, { guide: false })).toBe(true);
+      }
+      off();
+      const restored = readProgress(ready);
+      expect(restored[field]).toBe(failure === "none" ? "target-a" : undefined);
+      expect(restored.exams.dan1).toEqual(["solo"]);
+      expect(unsavedPasses(ready, restored).dan1.retry).toEqual(pass);
+    },
+  );
+
   it("requires a real, passing submission for the correct grade and guide mode", () => {
     setup();
     const progress = fresh();
@@ -789,11 +1069,36 @@ describe("room and private training", () => {
     known.set("test2", true);
     expect(missingPrerequisite("test1", known)).toBeUndefined();
     expect(missingPrerequisite("test2", known)).toBeUndefined();
+    expect(missingPrerequisite("dan1", known)).toBe("test1");
+    expect(missingPrerequisite("dan2", known)).toBe("dan1");
+    expect(missingPrerequisite("dan5", known)).toBe("dan4");
     for (const guided of [true, false]) {
       expect(coversPass(undefined, guided)).toBe(false);
       expect(coversPass(true, guided)).toBe(guided);
       expect(coversPass(false, guided)).toBe(true);
     }
+  });
+
+  it("restores and retries only valid solo submissions, including shorter readings in a dan exam", () => {
+    setup();
+    const earned = { ...member, training: {
+      ...member.training, bestGrade: 1, passes: [{ examId: "test1", guided: true }],
+    } };
+    const progress = readProgress(earned);
+    expect(progress.resume).toBe("shortPhrases");
+    progress.exams.dan1 = ["solo"];
+    const correctKeys = begin("dan1", false).target.replace("ashita", "asu").length;
+    const pass = { examId: "dan1", correctKeys, missKeys: 2, guided: false };
+    keepRetry(earned.id, pass);
+    expect(unsavedPasses(earned, progress).dan1.retry).toEqual(pass);
+    for (const bad of [{ guided: true }, { correctKeys: 40 }, { missKeys: 50 }, { correctKeys: correctKeys + 0.5 }]) {
+      keepRetry(earned.id, { ...pass, ...bad });
+      expect(unsavedPasses(earned, progress).dan1.retry).toBeUndefined();
+    }
+    earned.training.passes.push({ examId: "dan1", guided: false });
+    expect(unsavedPasses(earned, progress)).toEqual({});
+    expect(readProgress(earned)).toMatchObject({ exams: { dan1: ["solo"] }, resume: "englishWords" });
+    expect(readProgress().exams.dan1).toBeNull();
   });
 
   it("uses the selected physical key, Shift and legend on both layouts", () => {
@@ -819,6 +1124,12 @@ describe("room and private training", () => {
       renderToStaticMarkup(createElement(TrainingShare, { examId, guided }));
     expect(share("intro", true)).toBe("");
     expect(share("middle", true)).toBe("");
+    expect(share("dan1", true)).toBe("");
+    const fifth = new URL(share("dan5", false).match(/href="([^"]+)"/)![1]).searchParams.get("text")!;
+    expect(fifth).toContain("五段「日本語・英語・記号の総合練習」");
+    expect(fifth).toContain("ガイドなし");
+    expect(fifth).toContain("https://public.example/training");
+    expect(fifth).not.toMatch(/private|secret|\/r\/|packId|五段級/);
     for (const guided of [true, false]) {
       const html = share("test5", guided);
       expect(html).toContain('rel="noopener noreferrer"');
