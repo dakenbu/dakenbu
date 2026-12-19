@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { chromium } from "playwright-core";
+import { compileTrainingCourse } from "../src/shared/training-course.ts";
+import definition from "../data/training.json" with { type: "json" };
+
+const course = compileTrainingCourse(definition, readFileSync("data/training.csv", "utf8"));
+const lessons = course.flatMap(stage => stage.lessons).filter(lesson => lesson.japanese);
+assert.ok(lessons.length, "日本語の課題が見つかりません");
+const assets = ".cloudflare/output/v1/workers/default/assets";
+const browser = await chromium.launch({ channel: "chrome" });
+after(() => browser.close());
+
+// Exercise the built page and its real CSS without a running Worker or external requests.
+async function openTraining(cheer) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, locale: "ja-JP", serviceWorkers: "block" });
+  await page.route("**/*", route => {
+    const { origin, pathname } = new URL(route.request().url());
+    if (origin !== "http://localhost") return route.abort();
+    if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
+    if (pathname === "/training") return route.fulfill({ path: join(assets, "index.html") });
+    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
+    return route.abort();
+  });
+  await page.addInitScript(cheer => {
+    const progress = { guide: true, cheer, completed: [], resume: null, exams: { dan4: ["solo"] } };
+    localStorage.setItem("dakenbu_training_v1", JSON.stringify(progress));
+    localStorage.setItem("dakenbu_training_v2", JSON.stringify(progress));
+    localStorage.setItem("dakenbu_sound_enabled", "false");
+  }, cheer);
+  await page.goto("http://localhost/training");
+  return page;
+}
+
+function checkLayout(initialTop) {
+  const practice = document.querySelector(".drill-practice");
+  const field = practice.querySelector(".drill-spelling");
+  const hint = practice.querySelector("#drill-hint");
+  const tip = practice.querySelector('[role="status"]:not(.drill-cheer)');
+  if (scrollY || document.documentElement.scrollWidth > innerWidth) return "スクロールが発生";
+  if (document.activeElement !== field.querySelector("input")) return "入力欄からフォーカスが移動";
+  if (field.getBoundingClientRect().top !== initialTop) return "入力欄の位置が変化";
+  for (const el of [field, hint, tip]) {
+    const box = el.getBoundingClientRect();
+    if (!box.height || box.top < 0 || box.bottom > innerHeight || el.scrollHeight > el.clientHeight) {
+      return `${el.textContent} 下端 ${box.bottom}px`;
+    }
+  }
+}
+
+for (const cheer of [false, true]) {
+  test(`320×568 で日本語練習の説明文が打鍵中も画面に収まる（応援${cheer ? "あり" : "なし"}）`, async t => {
+    const page = await openTraining(cheer);
+    t.after(() => page.close());
+    for (const { title, words } of lessons) {
+      await page.getByRole("button", { name: title, exact: true }).click();
+      await page.locator(".drill-practice .drill-keys").waitFor();
+      await page.locator(".drill-spelling input:focus").waitFor();
+      assert.equal(await page.locator(".drill-cheer").count(), Number(cheer));
+      const initialTop = await page.locator(".drill-spelling").evaluate(el => el.getBoundingClientRect().top);
+      for (const { target, guide } of words) {
+        // The finger hint can grow to two lines in the middle of a word.
+        for (const key of guide) {
+          const problem = await page.evaluate(checkLayout, initialTop);
+          assert.equal(problem, undefined, `${title}「${target}」${key} の入力前　${problem}`);
+          await page.keyboard.type(key);
+        }
+      }
+      await page.getByRole("button", { name: "練習一覧へ" }).click();
+    }
+  });
+}
