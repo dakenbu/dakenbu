@@ -66,7 +66,7 @@ describe("読みの分岐", () => {
     const engine = createWordEngine(prompt);
     const other = new JapaneseTypingEngine(unwanted).getDisplayState().remainingRomaji;
     expect([...other].every(key => engine.inputKey(key).accepted)).toBe(false);
-    expect(wordKeystrokeRanges(prompt)).toEqual([estimateKeystrokeBounds(reading)]);
+    expect(wordKeystrokeRanges(prompt)).toEqual(wordKeystrokeRanges({ ...prompt, alternatives: [] }));
   });
 
   it("reserves みょうにち and さくじつ for the author's explicit readings", () => {
@@ -136,6 +136,19 @@ describe("読みの分岐", () => {
     expect(isValidWordKeyCount(word, { correctKeys: max, completed: false })).toBe(false);
   });
 
+  it("rejects impossible lengths inside one reading, including after a branch", () => {
+    const guest = { display: "客", reading: "きゃく" };
+    for (const spelling of ["kyaku", "kilyaku"]) type(guest, spelling);
+    expect(wordKeystrokeRanges(guest)).toEqual([{ min: 5, max: 5 }, { min: 7, max: 7 }]);
+    expect(isValidWordKeyCount(guest, { completed: true, correctKeys: 6 })).toBe(false);
+    expect(isValidWordKeyCount(guest, { completed: false, correctKeys: 6 })).toBe(true);
+    const prompt = { display: "客は明日", reading: "きゃくはあした" };
+    type(prompt, "kyakuhaasu");
+    type(prompt, "kilyakuhaashita");
+    expect(isValidWordKeyCount(prompt, { completed: true, correctKeys: 11 })).toBe(false);
+    expect(isValidWordKeyCount(prompt, { completed: true, correctKeys: 12 })).toBe(true);
+  });
+
   it("keeps adjacent n, sokuon and number shortcuts working across branches", () => {
     expect(type({ display: "たぶん早急に", reading: "たぶんさっきゅうに" }, "tabunsoukyuuni")).toBe("たぶんそうきゅうに");
     type({ display: "あっ重複", reading: "あっちょうふく" }, "ajjuufuku");
@@ -157,7 +170,9 @@ describe("読みの分岐", () => {
       expect(current.getDisplayState(), word.display).toEqual(original);
       const oldBounds = estimateKeystrokeBounds(word.reading);
       const next = wordKeystrokeRanges(word);
-      expect(next.some(range => range.min <= oldBounds.min && range.max >= oldBounds.max)).toBe(true);
+      for (const length of [oldBounds.min, oldBounds.max, original.remainingRomaji.length]) {
+        expect(next.some(range => range.min <= length && range.max >= length), word.display).toBe(true);
+      }
       for (const key of original.remainingRomaji) current.inputKey(key);
       expect(current.isCompleted(), word.display).toBe(true);
     }

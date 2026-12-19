@@ -258,9 +258,12 @@ describe("Score anti-cheat validation", () => {
     return { anonymousToken, sessionId };
   }
 
-  it("uses server-side reading variants for room scores and rejects gaps between readings", async () => {
+  it.each([
+    ["明日", "あした", "asu", 4],
+    ["客", "きゃく", "kilyaku", 6],
+  ] as const)("checks gaps between valid spellings of %s for room scores", async (display, reading, valid, gap) => {
     const { slug, packId } = await seedRoomAndPack();
-    db.sqlite.prepare("UPDATE words SET display = ?, reading = ? WHERE id = 'w-1'").run("明日", "あした");
+    db.sqlite.prepare("UPDATE words SET display = ?, reading = ? WHERE id = 'w-1'").run(display, reading);
     const session = await startPlaySession(slug, packId);
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
     const submit = (correctKeys: number) => apiFetch(`/api/r/${slug}/scores`, {
@@ -270,9 +273,9 @@ describe("Score anti-cheat validation", () => {
       }),
     });
     expect((await submit(2)).status).toBe(400);
-    expect((await submit(4)).status).toBe(400);
+    expect((await submit(gap)).status).toBe(400);
     expect((await submit("myounichi".length)).status).toBe(400);
-    expect((await submit(3)).status).toBe(200);
+    expect((await submit(valid.length)).status).toBe(200);
   });
 
   it("rejects early submissions even with small keystroke counts", async () => {

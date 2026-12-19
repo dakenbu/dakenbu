@@ -1,7 +1,7 @@
 import { numberReadings } from "./number-readings";
 import { readingParts, type ReadingPart, type ReadingPrompt } from "./reading-variants";
 import type { WordPlayLog } from "./types";
-import { JapaneseTypingEngine, estimateKeystrokeBounds, type KeyInputResult, type TypingDisplayState } from "./typing-engine";
+import { JapaneseTypingEngine, keystrokeRanges, type KeyInputResult, type TypingDisplayState } from "./typing-engine";
 
 export type WordEngine = Pick<JapaneseTypingEngine, "inputKey" | "getDisplayState" | "isCompleted">;
 
@@ -76,23 +76,8 @@ class ReadingEngine implements WordEngine {
 }
 
 // Ranked games allow reading variants but do not use numeric shortcuts.
-// Merge overlapping ranges after each part so we neither enumerate entire
-// phrases nor accept gaps (e.g. "asu" is 3 keys, "asita" is 5, neither is 4).
 export function wordKeystrokeRanges(prompt: ReadingPrompt) {
-  let ranges = [{ min: 0, max: 0 }];
-  for (const part of readingParts(prompt)) {
-    const bounds = part.readings.map(estimateKeystrokeBounds);
-    const sums = ranges.flatMap(range => bounds.map(bound => ({
-      min: range.min + bound.min, max: range.max + bound.max,
-    })));
-    ranges = [];
-    for (const range of sums.sort((a, b) => a.min - b.min)) {
-      const last = ranges.at(-1);
-      if (last && range.min <= last.max + 1) last.max = Math.max(last.max, range.max);
-      else ranges.push(range);
-    }
-  }
-  return ranges;
+  return keystrokeRanges(readingParts(prompt).map(part => part.readings));
 }
 
 export function isValidWordKeyCount(prompt: ReadingPrompt, log: Pick<WordPlayLog, "correctKeys" | "completed">) {

@@ -165,6 +165,26 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     expect((await submit(original.max)).status).toBe(200);
   });
 
+  it("checks the gap between cho and tilyo only when a prompt is complete", async () => {
+    const word = CHALLENGE_WORDS.physics.find(item => item.display === "チョークが折れた")!;
+    const { sessionId } = await (await apiFetch("/api/open/physics/sessions", {
+      method: "POST", body: "{}",
+    })).json() as { sessionId: string };
+    currentNow += 60_000;
+    const submit = (completed: boolean) => apiFetch("/api/open/physics/scores", {
+      method: "POST", body: JSON.stringify({
+        sessionId, nickname: "テスト", durationMs: 60_000, correctKeys: 27, missKeys: 0,
+        completedWords: completed ? 2 : 1,
+        wordLogs: [
+          { wordId: word.id, completedAtMs: 3000, correctKeys: 13, missKeys: 0, completed: true },
+          { wordId: word.id, completedAtMs: 60_000, correctKeys: 14, missKeys: 0, completed },
+        ],
+      }),
+    });
+    expect((await submit(true)).status).toBe(400);
+    expect((await submit(false)).status).toBe(200);
+  });
+
   it("returns 404 for unknown topics", async () => {
     const r1 = await apiFetch("/api/open/unknown/ranking");
     expect(r1.status).toBe(404);
