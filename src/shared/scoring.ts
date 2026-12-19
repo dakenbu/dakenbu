@@ -57,6 +57,8 @@ export function getRankGrade(score: number): RankGrade {
 export function getJstWeekKey(date: Date = new Date()): string {
   const jstMs = date.getTime() + 9 * 60 * 60 * 1000;
   const d = new Date(jstMs);
+  // Compute whole calendar days so the time cannot advance the week number.
+  d.setUTCHours(0, 0, 0, 0);
   // Set to nearest Thursday (ISO week rule) in UTC coordinates of shifted date
   const dayNum = d.getUTCDay() || 7;
   d.setUTCDate(d.getUTCDate() + 4 - dayNum);
