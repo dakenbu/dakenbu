@@ -5,7 +5,7 @@ import { api, ApiError } from "../lib/api";
 import { Link } from "../lib/router";
 import { lessons, type Run } from "./lessons";
 import { stageLabel } from "./plan";
-import type { Progress } from "./progress";
+import type { Progress, ProgressHistory } from "./progress";
 import { coversPass, examIds, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses, type UnsavedPass } from "./room-pass-retry";
 
 export interface TrainingRoom {
@@ -94,8 +94,9 @@ export function passMessage(record: RecordState) {
   return record.notice && record.status !== record.notice ? message + firstNotice[record.notice] : message;
 }
 
-export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress, start: (examId: string, guide?: boolean) => void) {
-  const target = progress.notifyTarget;
+export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress,
+  start: (examId: string, guide?: boolean) => void, history: ProgressHistory) {
+  const targetFor = (id: string) => lessons[id].exam?.dan ? progress.danNotifyTarget : progress.notifyTarget;
   const known = useRef(new Map(room?.member.training.passes.map(p => [p.examId, p.guided])));
   const [records, setRecords] = useState<Record<string, RecordState>>(() => room ? unsavedPasses(room.member, progress) : {});
   const [retried, setRetried] = useState<string>();
@@ -104,10 +105,14 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   // A keepalive request may have reached the server just as the page reloaded.
   useEffect(() => {
     if (!room) return;
-    for (const id of examIds) if (!records[id]) forgetRetry(room.member.id, id);
+    for (const id of examIds) {
+      const record = records[id];
+      if (record?.status !== "error" || !record.retry) forgetRetry(room.member.id, id);
+    }
   }, []);
 
   function willNotify(pass: TrainingPass) {
+    const target = targetFor(pass.examId);
     return !known.current.has(pass.examId) && !!target && target === pass.notifyTarget;
   }
 
@@ -131,7 +136,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       update({ status: "known" });
       return;
     }
-    keepRetry(room.member.id, pass);
+    keepRetry(room.member.id, pass, history);
     if (blockingPrerequisite(examId)) {
       update({ status: "error", retry: pass });
       return;
@@ -143,7 +148,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       const { status } = await api.saveTrainingPass(room.slug, {
         ...pass, anonymousToken: room.anonymousToken,
         // A retry must never add a notification that was not originally requested.
-        notifyTarget: willNotify(pass) ? target : undefined,
+        notifyTarget: willNotify(pass) ? pass.notifyTarget : undefined,
       });
       if (requests !== pending.current) return;
       const superseded = requests.get(examId) !== pass;
@@ -168,7 +173,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     const previous = records[examId];
     // A guided review cannot replace a pending unassisted result.
     if (run.guided && previous?.status === "error" && progress.exams[examId]?.includes("solo")) return;
-    void submit({ examId, guided: run.guided, correctKeys: run.correct, missKeys: run.misses, notifyTarget: target });
+    void submit({ examId, guided: run.guided, correctKeys: run.correct, missKeys: run.misses, notifyTarget: targetFor(examId) });
   }
 
   function status(id?: string) {
@@ -191,6 +196,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
           {required ? `先に${stageLabel(lessons[required].stage)}の合格を保存してください。` : retry ? <>
             {willNotify(retry) && "保存時に初合格を連携先に知らせます。"}{" "}
             <button className="drill-link" onClick={() => {
+              if (history.check?.()) return;
               setRetried(examId);
               void submit(retry);
             }}>もう一度保存する</button>

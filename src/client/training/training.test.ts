@@ -266,13 +266,13 @@ describe("private progress", () => {
     expect(finish(after3, "test2", "solo").resume).toBe("kana");
   });
   it("upgrades a 4級 save, preserves a later manual review, and clears only training data", () => {
-    const storage = "dakenbu_training_v1";
+    const storage = "dakenbu_training_v2";
     const data = new Map([["member", "kept"]]);
     vi.stubGlobal("window", { localStorage: {
       setItem: (k: string, v: string) => data.set(k, v), getItem: (k: string) => data.get(k),
       removeItem: (k: string) => data.delete(k),
     } });
-    data.set(storage, JSON.stringify({ guide: false, completed: ["intro", "mix"], resume: "mix",
+    data.set("dakenbu_training_v1", JSON.stringify({ guide: false, completed: ["intro", "mix"], resume: "mix",
       exams: { test4: ["solo"], test5: null } }));
     const p = readProgress();
     expect(p).toMatchObject({ guide: false, layout: "jis", resume: "ei", exams: {test4: ["solo"], test1: null} });
@@ -285,7 +285,8 @@ describe("private progress", () => {
       expect(readProgress()).toEqual(fresh());
     }
     expect(saveProgress(null)).toBe(true);
-    expect([...data.keys()]).toEqual(["member"]);
+    expect(data).toEqual(new Map([["member", "kept"], [storage, JSON.stringify({ generation: "000000000001", state: "cleared" })]]));
+    expect(readProgress()).toEqual(fresh());
   });
   it("can run without storage", () => {
     vi.stubGlobal("window", { get localStorage() { throw new Error("unavailable"); } });

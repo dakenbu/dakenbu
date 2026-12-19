@@ -223,7 +223,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   const [cheers] = useState(() => createCheers());
   const [player] = useState(createCheerPlayer);
   const voice = voices.find(item => item.id === progress.cheerVoice);
-  const passes = useRoomPasses(room, progress, start);
+  const passes = useRoomPasses(room, progress, start, writer.history);
   const [warning, setWarning] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -251,7 +251,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     const saved = writer.read(room?.member);
     setProgress(prev => syncHistory(prev, saved));
   });
-  useEffect(() => listenForProgress(room?.member.id, onStorage), [room?.member.id]);
+  useEffect(() => listenForProgress(room?.member.id, onStorage, writer.history), [room?.member.id, writer]);
   useEffect(() => {
     if (!session) startButton.current?.focus({ preventScroll: true });
   }, [session]);
@@ -274,13 +274,14 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     });
   }
 
-  function start(id: Lesson, guide = progress.guide) {
-    if (lockedBy(progress, lessons[id].stage)) return;
+  function start(id: Lesson, guide?: boolean) {
+    const current = writer.checkForClear() ? restoredProgress() : progress;
+    if (lockedBy(current, lessons[id].stage)) return;
     void soundEngine.prepare();
-    store(guide === progress.guide ? { resume: id } : { guide, resume: id });
+    store(guide === undefined || guide === current.guide ? { resume: id } : { guide, resume: id });
     player.stop();
     cheers.resetRun();
-    setSession({ id, run: begin(id, guide), done: false });
+    setSession({ id, run: begin(id, guide ?? current.guide), done: false });
     window.scrollTo(0, 0);
   }
   function exit() {
@@ -288,22 +289,28 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     setSession(null);
     window.scrollTo(0, 0);
   }
+  function restoredProgress() {
+    return readProgress(room && {
+      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
+    });
+  }
   function resetHistory() {
     player.stop();
     setSession(null);
     writer.discard();
     passes.clearRetries();
-    setProgress(readProgress(room && {
-      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
-    }));
+    setProgress(restoredProgress());
     setWarning("");
   }
   async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
     if (!window.confirm(message)) return;
+    const before = writer.history.clears;
     if (await writer.update(room?.member, null)) resetHistory();
-    else setWarning("保存済みの記録を消去できませんでした。");
+    else if (writer.history.clears !== before) {
+      setWarning("履歴をリセットしましたが、端末からの削除は完了していません。保存できる状態でもう一度消去してください。");
+    } else setWarning("保存済みの記録を消去できませんでした。");
   }
 
   return (
@@ -339,6 +346,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
           onLayout={layout => store({ layout })}
           onExit={exit}
           onDone={run => {
+            if (writer.checkForClear()) return;
             const { passed } = result(session.id, run);
             if (passed) passes.report(session.id, run);
             const change: ProgressChange = {
