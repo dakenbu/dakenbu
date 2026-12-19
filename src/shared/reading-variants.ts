@@ -15,6 +15,17 @@ export interface ReadingPart {
   readings: string[];
 }
 
+// Compare kana, spaces and symbols at the edge of a known reading. A
+// neighboring kanji has no fixed pronunciation. The caller decides whether
+// adjacent kanji are allowed (counters) or make a compound (dictionary).
+export function matchesReadingEdge(written: string | undefined, spoken: string | undefined) {
+  if (!written || !spoken) return written === spoken;
+  if (/\p{Script=Han}/u.test(written)) return true;
+  if (/\s/.test(written)) return spoken === " ";
+  const symbol = (ch: string) => ch.toLowerCase().replace("、", ",").replace("。", ".").replace("・", "/");
+  return symbol(normalizeReading(written)) === symbol(spoken);
+}
+
 // The first reading in each part is always the author's guide. An explicit
 // list (including []) overrides automatic expansion for the entire prompt.
 export function readingParts({ display, reading, alternatives }: ReadingPrompt): ReadingPart[] {
@@ -41,8 +52,9 @@ export function readingParts({ display, reading, alternatives }: ReadingPrompt):
       const previous = display[written - 1];
       const next = display[written + term.length];
       if (/\p{Script=Han}/u.test((previous ?? "") + (next ?? ""))) continue;
-      if (previous && /[ぁ-ゖ]/.test(previous) && previous !== primary[start - 1]) continue;
-      if (next && /[ぁ-ゖ]/.test(next) && next !== primary[start + hit[0].length]) continue;
+      const silentDot = (ch: string | undefined) => ch === "・" && !/[・/]/.test(primary);
+      if (!silentDot(previous) && !matchesReadingEdge(previous, primary[start - 1])) continue;
+      if (!silentDot(next) && !matchesReadingEdge(next, primary[start + hit[0].length])) continue;
       matches.push({ written, start, original: hit[0], options });
     }
   }
@@ -55,8 +67,6 @@ export function readingParts({ display, reading, alternatives }: ReadingPrompt):
     if (start < from) return [{ display, readings: [primary] }];
     // A preceding ん or っ needs the first kana of the following branch.
     const prefix = primary.slice(from, start);
-    // Each engine trims its reading. Never split off an intentional space.
-    if (/\s[んっ]*$/.test(prefix)) continue;
     const before = readings.map(value => value + prefix);
     const carry = before[0].match(/[んっ]+$/)?.[0] ?? "";
     if (before[0].length > carry.length) {

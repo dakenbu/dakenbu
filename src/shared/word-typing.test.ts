@@ -124,7 +124,20 @@ describe("読みの分岐", () => {
   });
 
   it("preserves spaces in mixed input and still accepts independent readings", () => {
-    type({ display: "A 明日と早急", reading: "a あしたとさっきゅう" }, "a ashitatosoukyuu");
+    const prompt = { display: "A 明日と早急", reading: "a あしたとさっきゅう" };
+    type(prompt, "a ashitatosoukyuu");
+    type(prompt, "a asutosoukyuu");
+    expect(createWordEngine(prompt).getDisplayState().remainingRomaji).toBe("a ashitatosakkyuu");
+    type({ display: "明日 早急", reading: "あした さっきゅう" }, "asu soukyuu");
+  });
+
+  it("does not cross into homophones in katakana or punctuation", () => {
+    for (const [display, reading] of [
+      ["(明日)バイアスを", "(みょうにち)ばいあすを"],
+      ["「明日」のバイアスを", "「みょうにち」のばいあすを"],
+      ["ミス明日トバイアスも", "みすみょうにちとばいあすも"],
+    ]) expect(readingParts({ display, reading })).toEqual([{ display, readings: [reading] }]);
+    type({ display: "(明日)アプリ", reading: "(あした)あぷり" }, "(asu)apuri");
   });
 
   it("allows a prefix of a longer reading at time-up, even in a gap between completed lengths", () => {

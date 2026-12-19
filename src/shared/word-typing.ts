@@ -7,7 +7,7 @@ export type WordEngine = Pick<JapaneseTypingEngine, "inputKey" | "getDisplayStat
 
 function engines(part: ReadingPart, digits: boolean) {
   return part.readings.map(reading => new JapaneseTypingEngine(reading,
-    digits ? numberReadings({ display: part.display, reading }) : undefined));
+    digits ? numberReadings({ display: part.display, reading }) : undefined, { normalized: true }));
 }
 
 export function createWordEngine(prompt: ReadingPrompt, { digits = false } = {}): WordEngine {
@@ -33,7 +33,8 @@ class ReadingEngine implements WordEngine {
     this.parts = parts;
     this.active = active;
     this.digits = digits;
-    this.guides = parts.map(part => new JapaneseTypingEngine(part.readings[0]).getDisplayState().remainingRomaji);
+    this.guides = parts.map(part => new JapaneseTypingEngine(part.readings[0], undefined, { normalized: true })
+      .getDisplayState().remainingRomaji);
   }
 
   isCompleted() {
