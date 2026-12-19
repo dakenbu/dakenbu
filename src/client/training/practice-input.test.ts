@@ -17,7 +17,7 @@ vi.mock("./cheer-voices", async importOriginal => ({
 function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId?: string) {
   const initial = [...typed].reduce((run, key, i) => strike(run, key, i), begin(id, guide));
   return renderToStaticMarkup(createElement(Practice, {
-    id, initial, guide, cheer, voice: voices.find(item => item.id === voiceId), cheers: createCheers(),
+    id, initial, cheer, voice: voices.find(item => item.id === voiceId), cheers: createCheers(),
     player: createCheerPlayer(), onCheer() {}, layout: "jis",
     onLayout() {}, onGuide() {}, onDone() {}, onExit() {},
   }));

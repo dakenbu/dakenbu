@@ -206,6 +206,20 @@
   content: "";
   @apply absolute bottom-[-4px] left-5 size-[7px] rotate-45 border-b border-r border-pine bg-pine-tint;
 }
+.drill-practice[data-dan] .drill-spelling {
+  font-variant-ligatures: none;
+  line-height: 1.4;
+}
+.drill-practice[data-dan] .drill-spelling > div {
+  text-wrap: balance;
+  word-break: break-all;
+}
+.drill-practice[data-dan] .drill-prompt { container-type: inline-size; overflow-wrap: anywhere; }
+.drill-practice progress { appearance: none; background: var(--color-rule); }
+.drill-practice progress::-webkit-progress-bar { background: var(--color-rule); }
+.drill-practice progress::-webkit-progress-value { background: var(--color-pine); }
+.drill-practice progress::-moz-progress-bar { background: var(--color-pine); }
+.drill-practice[data-dan] .drill-cheer { position: static; margin-top: .25rem; }
 @media (prefers-reduced-motion: no-preference) {
   .drill-cheer span { animation: drill-cheer 1.5s ease both; }
   @keyframes drill-cheer {

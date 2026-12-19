@@ -5,6 +5,7 @@ import { Hands } from "./Hands";
 import { KeyboardDiagram, displayKeys, keyHint, missFeedback, type Feedback } from "./KeyboardDiagram";
 import { soundEngine } from "../lib/sound";
 import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
+import { stageLabel } from "./plan";
 import type { Cheer, createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
@@ -13,7 +14,7 @@ function isMissCheer(cue: Cheer) {
   return cue.kind === "easy" || cue.kind === "close";
 }
 
-interface Props extends TrainingSettingsProps {
+interface Props extends Omit<TrainingSettingsProps, "guide"> {
   id: Lesson;
   initial: Run;
   cheers: ReturnType<typeof createCheers>;
@@ -23,7 +24,7 @@ interface Props extends TrainingSettingsProps {
 }
 
 export function Practice({
-  id, initial, guide, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit, storageError,
+  id, initial, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit, storageError,
 }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
@@ -37,12 +38,17 @@ export function Practice({
   }, [cue]);
   const key = run.target[run.correct];
   const { stage, title, exam, practice } = lessons[id];
+  // run.guided records any use of the guide, even if it was later hidden.
+  const [guide, setGuide] = useState(initial.guided);
   const { index, at, word } = position(run);
-  const term = run.terms?.[index];
+  const term = run.terms?.[index]?.reading ? run.terms[index] : undefined;
+  const byQuestion = !!(stage.dan || term);
   const next = run.terms?.[index + 1]?.target ?? run.groups[index + 1];
-  const keys = exam?.keys ?? initial.target;
-  const chooseLayout = /[+=]/.test(keys);
-  const instruction = term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください";
+  const keys = exam?.length ? exam.keys : initial.target;
+  const allowRestart = stage.dan || /[+=]/.test(keys);
+  const instruction = term?.parts ? "日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。"
+    : term && run.lowercaseRomaji ? "半角英数のまま、小文字のローマ字で入力してください"
+    : term ? "半角英数でローマ字を入力してください" : "半角英数でお題を打ってください";
 
   function interrupt(reason: "hidden" | "blur") {
     setNotice(null);
@@ -93,7 +99,7 @@ export function Practice({
       }
     }
     setRun(nextRun);
-    setNotice(hit ? null : missFeedback(key, layout, guide ? keys : null, e.nativeEvent));
+    setNotice(hit ? null : missFeedback(nextRun.caseCorrection ?? key, layout, guide ? keys : null, e.nativeEvent));
   }
 
   const toggleProps = {
@@ -103,27 +109,28 @@ export function Practice({
     },
   };
   return (
-    <section className="drill-sheet drill-practice" data-japanese={!!term || undefined}>
+    <section className="drill-sheet drill-practice" data-japanese={!!term || undefined} data-dan={stage.dan}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">
-          {exam ? title : `${stage.grade ? stage.grade + "級" : stage.label ?? stage.title}　${title}`}
+          {exam ? title : `${stageLabel(stage)}　${title}`}
         </h2>
         {exam && examNotice && <div className="order-last w-full text-xs sm:order-none sm:w-auto">{examNotice}</div>}
-        <span className="text-sm font-mono">{term
-          ? `${index + 1} / ${run.groups.length} 語` : `${run.correct} / ${run.target.length} 打`}</span>
+        <span className="text-sm font-mono">{byQuestion
+          ? `${index + 1} / ${run.groups.length} ${stage.dan ? "問" : "語"}` : `${run.correct} / ${run.target.length} 打`}</span>
       </div>
-      <progress className="mt-3 block h-1.5 w-full accent-pine" aria-label={term ? "単語の進み具合" : "正しく打った文字数"}
-        max={term ? run.groups.length : run.target.length} value={term ? index + at / word.length : run.correct} />
+      <progress className="mt-3 block h-1.5 w-full accent-pine" aria-label={byQuestion ? "お題の進み具合" : "正しく打った文字数"}
+        max={byQuestion ? run.groups.length : run.target.length} value={byQuestion ? index + at / word.length : run.correct} />
       <div className="drill-prompt my-5 text-center">
         <p className="text-xs text-ink-muted">
-          {exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}　・　<span className="relative">ミス {run.misses} 回
+          {exam?.dan && "ガイドなし　・　"}{exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}　・　<span className="relative">ミス {run.misses} 回
             {notice?.outside && <kbd className="drill-missed-key" aria-hidden="true">{notice.outside}</kbd>}
           </span>
         </p>
         {term && <p className="text-lg font-bold">{term.target}
-          {term.target !== term.reading && <span className="ml-3 text-sm font-normal text-ink-muted">{run.activeReading ?? term.reading}</span>}
+          {term.target !== term.reading && <span className="block text-sm font-normal text-ink-muted sm:ml-3 sm:inline">{run.activeReading ?? term.reading}</span>}
         </p>}
-        <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl">
+        <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl"
+          style={stage.dan ? { fontSize: `clamp(1rem, calc((100cqw - 20px) / ${word.length * 0.64}), 2.375rem)` } : undefined}>
           <div aria-hidden="true" className="pointer-events-none">
             <span className="text-pine">{displayKeys(word.slice(0, at))}</span>
             <span className={`drill-cursor ${notice && !guide ? "wrong" : ""}`}>{displayKeys(key)}</span>
@@ -156,7 +163,7 @@ export function Practice({
         </KeyboardDiagram>
       )}
       <p className="mt-4 text-center font-bold text-pine" id="drill-hint">
-        {guide ? keyHint(key, layout) : key === " " ? "␣ は空白です" : "ガイドなし"}
+        {guide ? keyHint(key, layout) : key === " " ? "␣ は空白です" : exam?.dan ? "時間制限なし" : "ガイドなし"}
       </p>
       <p className="sr-only" id="drill-target">お題 {word} の {at + 1} 文字目、{key === " " ? "空白" : key}</p>
       <div className="mx-auto max-w-md text-center">
@@ -170,9 +177,10 @@ export function Practice({
         }}>再開</button>}
       </div>
       <div className="drill-controls mt-4 border-t border-rule pt-4">
-        <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} cheer={cheer}
+        <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} guideLocked={!!exam?.dan} cheer={cheer}
           layout={layout} voice={voice} player={player} storageError={storageError}
           onGuide={show => {
+            setGuide(show);
             if (show) setRun(prev => ({ ...prev, guided: true }));
             setNotice(null);
             onGuide(show);
@@ -183,7 +191,7 @@ export function Practice({
             onCheer(enabled, voiceId);
           }}
           onLayout={mode => { onLayout(mode); setNotice(null); }} />
-        {chooseLayout && <button {...toggleProps} onClick={() => {
+        {allowRestart && <button {...toggleProps} onClick={() => {
           soundEngine.cancelPending();
           player.stop();
           setCue(undefined);
