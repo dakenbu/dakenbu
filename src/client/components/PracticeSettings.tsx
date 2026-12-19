@@ -36,12 +36,16 @@ interface Props {
   stopVoice?: () => void;
 }
 
+function readSelection() {
+  return { keyboard: soundEngine.getKeyboard(), miss: soundEngine.getMissSound() };
+}
+
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
   "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice,
 }: Props) {
-  const [keyboard, setKeyboard] = useState(() => soundEngine.getKeyboard());
-  const [miss, setMiss] = useState(() => soundEngine.getMissSound());
+  // Even a repeat click can fail to save. Refresh the status on every selection.
+  const [{ keyboard, miss }, setSelection] = useState(readSelection);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
@@ -84,8 +88,8 @@ export const PracticeSettings = memo(function PracticeSettings({
             {(Object.keys(keyboards) as KeyboardSound[]).map(type => (
               <button key={type} type="button" aria-pressed={keyboard === type} onClick={() => {
                 stopVoice?.();
-                setKeyboard(type);
                 void soundEngine.selectKeyboard(type);
+                setSelection(readSelection());
               }}>
                 {keyboard === type && <Check size={14} aria-hidden />}
                 {keyboards[type][0]}<small>{keyboards[type][1]}</small>
@@ -98,8 +102,8 @@ export const PracticeSettings = memo(function PracticeSettings({
               {missSounds.map(type => (
                 <button key={type} type="button" aria-pressed={miss === type} onClick={() => {
                   stopVoice?.();
-                  setMiss(type);
                   void soundEngine.selectMissSound(type);
+                  setSelection(readSelection());
                 }}>{misses[type]}</button>
               ))}
             </div>
