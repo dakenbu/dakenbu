@@ -42,6 +42,13 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
   - Never hijack `Enter` or `Space` when focus is on links, buttons, inputs, or switches.
   - Keep copy concrete and natural Japanese (avoid generic SaaS buzzwords and avoid surfacing internal crypto specs on public LP copy).
 
+## Long-text typing manuscripts
+
+- For 「長文打ち」 topics, additions and revisions, follow [the manuscript workflow](data/practice/README.md). Start with the reader, the question each passage answers and sources for the key claims.
+- Choose one to three suitable levels per topic from 教養編, 学部編 and 専門編, unless the user specifies the audience. Each passage stands alone and answers a distinct question. Any single level is valid.
+- Keep drafts and review notes in `data/practice-drafts/`. Every JSON file directly under `data/practice/` enters the public catalog and supplies a page title. Preserve published IDs.
+- Check drafts with `npm run practice:check -- <file>...` and generate each review prompt with `npm run --silent practice:review -- <file>`. Verify the sources, Japanese, readings and typing experience separately. Report any checks still outstanding. A generated prompt alone does not constitute a review.
+
 ## Security & Operations Rules
 - **Secrets**: `.dev.vars` is gitignored. Never commit, log, or print secret values.
 - **Production encryption key**: Never overwrite or rotate `WEBHOOK_ENCRYPTION_KEY` in Cloudflare Secrets. It encrypts stored webhook URLs and is also the server-side pepper for new password and room passcode hashes. Rotation requires webhook migration and password/passcode resets. When adding new OAuth secrets, upload only the new keys.
