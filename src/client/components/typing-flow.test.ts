@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
+import { PassageBoard } from "../practice/PassageBoard";
 import { ChallengeBoard } from "./ChallengeBoard";
 import { TypingGame } from "./TypingGame";
 
@@ -76,6 +77,46 @@ it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound se
   saved.mockReturnValue(true);
   click(`.${group} [aria-pressed="true"]`);
   expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+});
+
+it("pairs physical key releases on a JIS keyboard, numpad and slash key", () => {
+  const down = vi.spyOn(soundEngine, "press");
+  const up = vi.spyOn(soundEngine, "release");
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  for (const [key, code] of [["1", "Numpad1"], ["'", "Digit7"], ["/", "Slash"]]) {
+    const event = press(key, field(), { code });
+    expect(event.defaultPrevented).toBe(true);
+    field().dispatchEvent(new KeyboardEvent("keyup", { key, code, bubbles: true }));
+    expect(down).toHaveBeenLastCalledWith(code, key, expect.any(String));
+    expect(up).toHaveBeenLastCalledWith(code);
+  }
+  type("/");
+  expect(down).toHaveBeenLastCalledWith("Slash", "/", "miss");
+});
+
+it("accepts hardware keydown alone after a dialog and leaves software input and IME to the field", () => {
+  const down = vi.spyOn(soundEngine, "press");
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  const dialog = openSettings();
+  act(() => dialog.close());
+  expect(document.activeElement).toBe(field());
+  for (const options of [{ isComposing: true }, { ctrlKey: true }, { keyCode: 229 }, { cancelable: false }]) {
+    expect(press("h", field(), { code: "KeyH", ...options }).defaultPrevented).toBe(false);
+  }
+  expect(press(" ", field(), { code: "Space" }).defaultPrevented).toBe(false);
+  expect(press("Enter", field(), { code: "Enter" }).defaultPrevented).toBe(false);
+  expect(down).not.toHaveBeenCalled();
+  expect(press("H", field(), { code: "KeyH", shiftKey: true }).defaultPrevented).toBe(true);
+  expect(press("i", field(), { code: "" }).defaultPrevented).toBe(false);
+  type("i");
+  expect(host.querySelector(".prompt-done")?.textContent).toBe("hi");
+  expect(down).toHaveBeenCalledTimes(2);
 });
 
 it("keeps settings keys out of play, restores input, and counts elapsed time in a timed run", () => {

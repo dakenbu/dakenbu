@@ -9,6 +9,7 @@ function keyCodeForSound(key: string) {
   if (key === ".") return "Period";
   if (key === "-") return "Minus";
   if (key === "'") return "Quote";
+  if (key === "/") return "Slash";
   if (key === " ") return "Space";
   if (/^[0-9]$/.test(key)) return "Digit" + key;
   return "Key" + key.toUpperCase();
@@ -89,6 +90,13 @@ export function useTypingInput({
       if (playing && action === "abort") {
         e.preventDefault();
         onAbort();
+      } else if (playing && action === "type" && e.cancelable && e.code && e.code !== "Unidentified"
+        && !prefix.current && /^[!-~]$/.test(e.key)) {
+        // WebKit can restore focus without resuming text insertion after a
+        // dialog. Consume a physical key once and pair its code with keyup.
+        // Software keyboards, composition and Space retain native input.
+        e.preventDefault();
+        onType(e.key.toLowerCase(), e.code);
       }
     },
   };
