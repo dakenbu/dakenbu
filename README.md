@@ -119,6 +119,7 @@ npm run dev
 npm run typecheck       # TypeScript の型チェック
 npm test                # 入力判定・採点・問題集の取り込み・Worker API などのテスト
 npm run build           # クライアントと Worker の本番ビルド
+npm run test:training-layout  # ビルド後にローカルの Chrome で基礎練習の小画面表示を確認
 npm run deploy:dry-run  # デプロイせずにビルドとパッケージングを確認
 ```
 

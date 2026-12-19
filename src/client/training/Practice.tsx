@@ -111,11 +111,11 @@ export function Practice({
   return (
     <section className="drill-sheet drill-practice" data-japanese={!!term || undefined} data-dan={stage.dan}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-bold">
+        <h2 className="drill-title font-bold max-sm:flex-1">
           {exam ? title : `${stageLabel(stage)}　${title}`}
         </h2>
         {exam && examNotice && <div className="order-last w-full text-xs sm:order-none sm:w-auto">{examNotice}</div>}
-        <span className="text-sm font-mono">{byQuestion
+        <span className="text-sm font-mono max-sm:shrink-0">{byQuestion
           ? `${index + 1} / ${run.groups.length} ${stage.dan ? "問" : "語"}` : `${run.correct} / ${run.target.length} 打`}</span>
       </div>
       <progress className="mt-3 block h-1.5 w-full accent-pine" aria-label={byQuestion ? "お題の進み具合" : "正しく打った文字数"}
@@ -126,8 +126,8 @@ export function Practice({
             {notice?.outside && <kbd className="drill-missed-key" aria-hidden="true">{notice.outside}</kbd>}
           </span>
         </p>
-        {term && <p className="text-lg font-bold">{term.target}
-          {term.target !== term.reading && <span className="block text-sm font-normal text-ink-muted sm:ml-3 sm:inline">{run.activeReading ?? term.reading}</span>}
+        {term && <p className="flex flex-wrap items-baseline justify-center gap-x-3 text-lg font-bold">{term.target}
+          {term.target !== term.reading && <span className="drill-reading text-sm font-normal text-ink-muted">{run.activeReading ?? term.reading}</span>}
         </p>}
         <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl"
           style={stage.dan ? { fontSize: `clamp(1rem, calc((100cqw - 20px) / ${word.length * 0.64}), 2.375rem)` } : undefined}>

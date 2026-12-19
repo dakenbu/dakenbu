@@ -173,6 +173,8 @@
 }
 @media (max-width: 639px) {
   .drill-spelling { font-size: clamp(1.5rem, 8vw, 3rem); }
+  /* Keep the input at the same height as short and long sentences alternate. */
+  .drill-practice[data-dan] .drill-reading { flex-basis: 100%; }
 }
 
 @media (max-height: 1100px) {
@@ -191,6 +193,19 @@
   .drill-practice .drill-keys { --reserved: 465px; }
   .drill-practice .drill-prompt > div { font-size: 3rem; }
   .drill:has(.drill-practice) { padding-top: .5rem; }
+}
+/* Leave room for a two-line finger hint and the lesson tip, even with cheers on. */
+@media (max-height: 639px) {
+  .drill .drill-practice { padding-top: .5rem; }
+  .drill-practice progress { margin-top: .5rem; }
+  .drill-practice .drill-prompt { margin-block: .25rem; }
+  .drill-practice .drill-prompt > * + *,
+  .drill-practice #drill-hint { margin-top: .25rem; }
+  .drill-practice .drill-title,
+  .drill-practice #drill-hint { line-height: 1.25; text-wrap: balance; }
+  .drill-practice[data-japanese]:has(.drill-cheer) .drill-keys {
+    width: min(70%, clamp(180px, calc((100svh - var(--reserved)) / var(--hand-height)), 290px));
+  }
 }
 
 .drill-cheer {
