@@ -66,7 +66,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       setName("");
       setPasscode("");
       setShowCreate(false);
-      navigate(`/dashboard/rooms/${res.room.id}?tab=webhook`);
+      navigate(`/dashboard/rooms/${res.room.id}?setup=invite`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "ルーム作成に失敗しました");
     } finally {
@@ -175,7 +175,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               disabled={creating}
               className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
             >
-              {creating ? "作成中…" : "作成して設定画面へ"}
+              {creating ? "作成中…" : "作成してメンバーを招待"}
             </button>
           </div>
         </form>

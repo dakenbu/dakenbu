@@ -807,11 +807,11 @@ describe("Stored password and public read regressions", () => {
 });
 
 describe("OAuth webhook connection boundaries", () => {
-  async function beginConnection(provider: "slack" | "discord", roomId: string, userId = "user-1") {
+  async function beginConnection(provider: "slack" | "discord", roomId: string, userId = "user-1", setup = false) {
     const session = await signSessionToken(
       { uid: userId, exp: BASE_TIME + 60_000 }, SESSION_SECRET,
     );
-    const response = await apiFetch(`/api/integrations/${provider}/connect?roomId=${roomId}`, {
+    const response = await apiFetch(`/api/integrations/${provider}/connect?roomId=${roomId}${setup ? "&setup=notify" : ""}`, {
       headers: { Cookie: `dakenbu_session=${session}` },
     });
     const location = response.headers.get("location") ?? "";
@@ -838,7 +838,7 @@ describe("OAuth webhook connection boundaries", () => {
       `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(state)}`,
       { headers: { Cookie: `dakenbu_session=${session}` } },
     );
-    expect(withoutNonce.headers.get("location")).toContain("integration_error=invalid_state");
+    expect(withoutNonce.headers.get("location")).toContain("?tab=webhook&integration_error=invalid_state");
 
     db.sqlite.prepare(`INSERT INTO users (id, email, name, plan, created_at)
       VALUES ('other-owner', 'other@example.com', 'Other', 'free', ?)`)
@@ -883,7 +883,7 @@ describe("OAuth webhook connection boundaries", () => {
     expect(rejected.headers.get("location")).toContain("integration_error=invalid_webhook_url");
     expect(db.sqlite.prepare("SELECT id FROM room_webhooks WHERE room_id = ?").get(roomId)).toBeUndefined();
 
-    const next = await beginConnection(provider, roomId);
+    const next = await beginConnection(provider, roomId, "user-1", true);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(
       JSON.stringify(provider === "slack"
         ? { ok: true, incoming_webhook: { url: webhookUrl, channel: "#lab" }, team: { name: "Lab" } }
@@ -894,7 +894,7 @@ describe("OAuth webhook connection boundaries", () => {
       `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(next.state)}`,
       { headers: { Cookie: `dakenbu_session=${next.session}; ${next.nonceCookie}` } },
     );
-    expect(connected.headers.get("location")).toContain(`connected=${provider}`);
+    expect(connected.headers.get("location")).toBe(`/dashboard/rooms/${roomId}?setup=notify&connected=${provider}`);
     const row = db.sqlite.prepare("SELECT provider, encrypted_url FROM room_webhooks WHERE room_id = ?")
       .get(roomId) as { provider: string; encrypted_url: string };
     expect(row.provider).toBe(provider);

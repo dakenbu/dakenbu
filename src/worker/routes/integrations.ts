@@ -43,11 +43,16 @@ const NONCE_COOKIE_NAME = "dakenbu_integration_nonce";
 const STATE_TTL_MS = 1000 * 60 * 10; // 10 minutes
 
 interface IntegrationState extends Record<string, unknown> {
+  setup?: boolean;
   nonce: string;
   roomId: string;
   userId: string;
   provider: WebhookProvider;
   exp: number;
+}
+
+function roomNotificationPath(roomId: string, setup = false) {
+  return `/dashboard/rooms/${encodeURIComponent(roomId)}?${setup ? "setup=notify" : "tab=webhook"}`;
 }
 
 async function saveOAuthWebhook(params: {
@@ -114,7 +119,7 @@ integrationRoutes.get("/slack/connect", async (c) => {
 
   if (!roomId) return c.redirect("/dashboard");
   if (!clientId || !clientSecret) {
-    return c.redirect(`/dashboard/rooms/${roomId}?tab=webhook&integration_error=slack_unconfigured`);
+    return c.redirect(`${roomNotificationPath(roomId, c.req.query("setup") === "notify")}&integration_error=slack_unconfigured`);
   }
 
   const user = await getAuthenticatedUser(c);
@@ -130,6 +135,7 @@ integrationRoutes.get("/slack/connect", async (c) => {
   const state = await signSessionToken(
     {
       nonce,
+      setup: c.req.query("setup") === "notify",
       roomId: room.id,
       userId: user.id,
       provider: "slack",
@@ -172,7 +178,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
     : null;
 
   const fallbackRoomPath = state?.roomId
-    ? `/dashboard/rooms/${state.roomId}?tab=webhook`
+    ? roomNotificationPath(state.roomId, state.setup)
     : "/dashboard";
 
   if (oauthError) {
@@ -245,7 +251,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
     return c.redirect(`${fallbackRoomPath}&integration_error=${saved.error ?? "save_failed"}`);
   }
 
-  return c.redirect(`/dashboard/rooms/${room.id}?tab=webhook&connected=slack`);
+  return c.redirect(`${fallbackRoomPath}&connected=slack`);
 });
 
 // ---------- DISCORD APP OAUTH (webhook.incoming) ----------
@@ -258,7 +264,7 @@ integrationRoutes.get("/discord/connect", async (c) => {
   if (!roomId) return c.redirect("/dashboard");
   if (!clientId || !clientSecret) {
     return c.redirect(
-      `/dashboard/rooms/${roomId}?tab=webhook&integration_error=discord_unconfigured`,
+      `${roomNotificationPath(roomId, c.req.query("setup") === "notify")}&integration_error=discord_unconfigured`,
     );
   }
 
@@ -275,6 +281,7 @@ integrationRoutes.get("/discord/connect", async (c) => {
   const state = await signSessionToken(
     {
       nonce,
+      setup: c.req.query("setup") === "notify",
       roomId: room.id,
       userId: user.id,
       provider: "discord",
@@ -318,7 +325,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
     : null;
 
   const fallbackRoomPath = state?.roomId
-    ? `/dashboard/rooms/${state.roomId}?tab=webhook`
+    ? roomNotificationPath(state.roomId, state.setup)
     : "/dashboard";
 
   if (oauthError) {
@@ -396,7 +403,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
     return c.redirect(`${fallbackRoomPath}&integration_error=${saved.error ?? "save_failed"}`);
   }
 
-  return c.redirect(`/dashboard/rooms/${room.id}?tab=webhook&connected=discord`);
+  return c.redirect(`${fallbackRoomPath}&connected=discord`);
 });
 
 // ---------- MICROSOFT TEAMS BOT APP (Bot Framework Activity Endpoint) ----------

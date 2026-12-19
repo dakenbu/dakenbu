@@ -10,6 +10,7 @@ import {
 import { ROOM_PACK_LIMITS, type WordDraft } from "../../shared/csv-import";
 import { AiImportModal } from "../components/AiImportModal";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
+import { RoomSetup, setupStep } from "../components/RoomSetup";
 import { RoomLinks } from "../components/RoomLinks";
 import { TeamsSetupModal } from "../components/TeamsSetup";
 import { ApiError, api } from "../lib/api";
@@ -23,6 +24,7 @@ interface RoomAdminPageProps {
 
 export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const { search } = useLocation();
+  const setup = setupStep(search);
   const initialTab = (() => {
     const q = new URLSearchParams(search).get("tab");
     return q === "packs" || q === "settings" ? q : "webhook";
@@ -136,7 +138,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           enabled: webhookEnabled,
         });
       }
-      await api.updateRoom(room.id, { notifyConfig });
+      if (!setup) await api.updateRoom(room.id, { notifyConfig });
       setWebhookUrl("");
       showMessage("ok", "Webhook・通知設定を保存しました");
       await loadDetail();
@@ -351,37 +353,41 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const inviteUrl = `${siteOrigin()}/r/${room.slug}`;
 
   return (
-    <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
+    <div className={`mx-auto px-5 py-8 sm:px-6 ${setup ? "max-w-2xl" : "max-w-5xl"}`}>
       <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
         ← 管理ルーム一覧へ
       </Link>
 
-      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-            <input
-              type="text"
-              readOnly
-              aria-label="招待URL"
-              value={inviteUrl}
-              onFocus={(e) => e.currentTarget.select()}
-              className="w-64 border border-[#D6D3C7] bg-[#FCFBF7] px-2 py-0.5 font-mono text-xs text-[#58605A] focus:border-[#176448] focus:outline-none sm:w-80"
-            />
-            <button
-              type="button"
-              onClick={() => void copyInviteUrl()}
-              className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2.5 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
-            >
-              {copiedUrl ? "コピー済み" : "招待URLをコピー"}
-            </button>
+      {setup ? (
+        <RoomSetup step={setup} room={room} inviteUrl={inviteUrl} />
+      ) : (
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
+          <div>
+            <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="text"
+                readOnly
+                aria-label="招待URL"
+                value={inviteUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-64 border border-[#D6D3C7] bg-[#FCFBF7] px-2 py-0.5 font-mono text-xs text-[#58605A] focus:border-[#176448] focus:outline-none sm:w-80"
+              />
+              <button
+                type="button"
+                onClick={() => void copyInviteUrl()}
+                className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2.5 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
+              >
+                {copiedUrl ? "コピー済み" : "招待URLをコピー"}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <RoomLinks slug={room.slug} rankingLabel="今週の番付" />
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <RoomLinks slug={room.slug} rankingLabel="今週の番付" />
-        </div>
-      </div>
+      )}
 
       {toast && (
         <div
@@ -396,43 +402,45 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       )}
 
       {/* Classic folder-style section tabs with clean continuous base line */}
-      <div
-        role="tablist"
-        aria-label="ルーム設定メニュー"
-        className="mt-7 flex flex-wrap items-end gap-1.5 border-b-2 border-[#176448]"
-      >
-        {(
-          [
-            { id: "webhook", label: "通知設定" },
-            {
-              id: "packs",
-              label: `問題集（専用 ${customPacks.length} ／ 標準 ${presetPacks.length}）`,
-            },
-            { id: "settings", label: "基本設定" },
-          ] as const
-        ).map((item) => {
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(item.id)}
-              className={`rounded-t-[5px] px-4 text-sm font-bold transition sm:px-5 sm:text-base cursor-pointer ${
-                active
-                  ? "-mb-[2px] border-x-2 border-t-2 border-[#176448] bg-[#176448] py-2.5 text-[#F7F6F0]"
-                  : "border-x border-t border-[#B8B4A4] bg-[#EFECE2] py-2 text-[#202622] hover:bg-[#FCFBF7]"
-              }`}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+      {!setup && (
+        <div
+          role="tablist"
+          aria-label="ルーム設定メニュー"
+          className="mt-7 flex flex-wrap items-end gap-1.5 border-b-2 border-[#176448]"
+        >
+          {(
+            [
+              { id: "webhook", label: "通知設定" },
+              {
+                id: "packs",
+                label: `問題集（専用 ${customPacks.length} ／ 標準 ${presetPacks.length}）`,
+              },
+              { id: "settings", label: "基本設定" },
+            ] as const
+          ).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
+                className={`rounded-t-[5px] px-4 text-sm font-bold transition sm:px-5 sm:text-base cursor-pointer ${
+                  active
+                    ? "-mb-[2px] border-x-2 border-t-2 border-[#176448] bg-[#176448] py-2.5 text-[#F7F6F0]"
+                    : "border-x border-t border-[#B8B4A4] bg-[#EFECE2] py-2 text-[#202622] hover:bg-[#FCFBF7]"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* TAB 1: PACKS */}
-      {tab === "packs" && (
+      {!setup && tab === "packs" && (
         <div className="mt-6 space-y-8">
           {editingPackId ? (
             <form
@@ -701,7 +709,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       )}
 
       {/* TAB 2: WEBHOOK */}
-      {tab === "webhook" && (
+      {(setup === "notify" || (!setup && tab === "webhook")) && (
         <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
           <div className="border-b border-[#D6D3C7] pb-6">
             <h2 className="text-base font-bold text-[#202622]">
@@ -760,12 +768,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {integrations.slack ? (
                 <a
-                  href={`/api/integrations/slack/connect?roomId=${encodeURIComponent(room.id)}`}
+                  href={`/api/integrations/slack/connect?roomId=${encodeURIComponent(room.id)}${setup ? "&setup=notify" : ""}`}
                   className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
                 >
                   {room.webhookProvider === "slack" ? "Slack 連携先を変更" : "Slack に追加"}
                 </a>
-              ) : (
+              ) : !setup && (
                 <button
                   type="button"
                   disabled
@@ -778,12 +786,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
               {integrations.discord ? (
                 <a
-                  href={`/api/integrations/discord/connect?roomId=${encodeURIComponent(room.id)}`}
+                  href={`/api/integrations/discord/connect?roomId=${encodeURIComponent(room.id)}${setup ? "&setup=notify" : ""}`}
                   className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
                 >
                   {room.webhookProvider === "discord" ? "Discord 連携先を変更" : "Discord に追加"}
                 </a>
-              ) : (
+              ) : !setup && (
                 <button
                   type="button"
                   disabled
@@ -813,7 +821,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               </button>
             </div>
 
-            {(!integrations.slack || !integrations.discord) && (
+            {!setup && (!integrations.slack || !integrations.discord) && (
               <p className="mt-2 text-[11px] text-[#7E857F]">
                 ※ Slack / Discord のワンクリック追加を有効にするには、サーバー環境変数に各アプリの Client ID・Secret を設定してください（手動 Webhook URL は下の欄からすぐ使えます）。
               </p>
@@ -859,109 +867,119 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   ）。
                 </p>
               </div>
+              {setup && (
+                <button type="submit" disabled={savingWebhook || !webhookUrl.trim()}
+                  className="btn-keycap mt-4 px-5 py-2 text-sm font-bold">
+                  {savingWebhook ? "保存中…" : "通知先を保存"}
+                </button>
+              )}
             </details>
 
-            <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
-              <button
-                type="button"
-                role="switch"
-                aria-label="Webhook 通知を有効にする"
-                aria-checked={webhookEnabled}
-                data-checked={webhookEnabled}
-                onClick={() => setWebhookEnabled((v) => !v)}
-                className="toggle-switch"
-              >
-                <span className="toggle-switch-thumb" />
-              </button>
-              <span className="font-bold">Webhook 通知を有効にする</span>
-            </div>
+            {!setup && (
+              <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Webhook 通知を有効にする"
+                  aria-checked={webhookEnabled}
+                  data-checked={webhookEnabled}
+                  onClick={() => setWebhookEnabled((v) => !v)}
+                  className="toggle-switch"
+                >
+                  <span className="toggle-switch-thumb" />
+                </button>
+                <span className="font-bold">Webhook 通知を有効にする</span>
+              </div>
+            )}
           </div>
 
-          <div>
-            <h2 className="text-base font-bold text-[#202622]">通知するイベント</h2>
-            <div className="mt-3 divide-y divide-[#D6D3C7] border-y border-[#D6D3C7]">
-              {(
-                [
-                  {
-                    key: "onNewLeader",
-                    label: "王座交代（今週の1位更新）",
-                    desc: "別のメンバーが問題集の今週1位を更新したとき",
-                  },
-                  {
-                    key: "onPersonalBest",
-                    label: "自己ベスト更新",
-                    desc: "初記録、または前回ベストから5%以上更新したとき（1人1日1回まで）",
-                  },
-                  {
-                    key: "onTrainingPass",
-                    label: "基礎練習の昇級・昇段",
-                    desc: "本人が選んだ級・段位の初合格を、ニックネームとともに各1回だけ通知",
-                  },
-                  {
-                    key: "onNewPack",
-                    label: "新しい問題集の追加",
-                    desc: "管理者がカスタム問題集を追加したとき",
-                  },
-                  {
-                    key: "onWeeklyDigest",
-                    label: "週次まとめ（毎週金曜 17:00 JST）",
-                    desc: "今週TOP3・伸び幅賞・最多プレイ・ルーム累計打鍵数を自動投稿",
-                  },
-                  {
-                    key: "onEveryPlay",
-                    label: "全プレイ結果を毎回通知",
-                    desc: "動作確認や少人数イベント時のみオン推奨",
-                  },
-                ] as const
-              ).map((item) => (
-                <div
-                  key={item.key}
-                  onClick={() =>
-                    setNotifyConfig((prev) =>
-                      prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
-                    )
-                  }
-                  className="flex items-center justify-between gap-4 py-3.5 cursor-pointer"
-                >
-                  <div>
-                    <div className="text-sm font-bold text-[#202622]">{item.label}</div>
-                    <div className="text-xs text-[#58605A]">{item.desc}</div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label={item.label}
-                    aria-checked={notifyConfig[item.key]}
-                    data-checked={notifyConfig[item.key]}
-                    onClick={(e) => {
-                      e.stopPropagation();
+          {!setup && (
+            <div>
+              <h2 className="text-base font-bold text-[#202622]">通知するイベント</h2>
+              <div className="mt-3 divide-y divide-[#D6D3C7] border-y border-[#D6D3C7]">
+                {(
+                  [
+                    {
+                      key: "onNewLeader",
+                      label: "王座交代（今週の1位更新）",
+                      desc: "別のメンバーが問題集の今週1位を更新したとき",
+                    },
+                    {
+                      key: "onPersonalBest",
+                      label: "自己ベスト更新",
+                      desc: "初記録、または前回ベストから5%以上更新したとき（1人1日1回まで）",
+                    },
+                    {
+                      key: "onTrainingPass",
+                      label: "基礎練習の昇級・昇段",
+                      desc: "本人が選んだ級・段位の初合格を、ニックネームとともに各1回だけ通知",
+                    },
+                    {
+                      key: "onNewPack",
+                      label: "新しい問題集の追加",
+                      desc: "管理者がカスタム問題集を追加したとき",
+                    },
+                    {
+                      key: "onWeeklyDigest",
+                      label: "週次まとめ（毎週金曜 17:00 JST）",
+                      desc: "今週TOP3・伸び幅賞・最多プレイ・ルーム累計打鍵数を自動投稿",
+                    },
+                    {
+                      key: "onEveryPlay",
+                      label: "全プレイ結果を毎回通知",
+                      desc: "動作確認や少人数イベント時のみオン推奨",
+                    },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.key}
+                    onClick={() =>
                       setNotifyConfig((prev) =>
                         prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
-                      );
-                    }}
-                    className="toggle-switch"
+                      )
+                    }
+                    className="flex items-center justify-between gap-4 py-3.5 cursor-pointer"
                   >
-                    <span className="toggle-switch-thumb" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#202622]">{item.label}</div>
+                      <div className="text-xs text-[#58605A]">{item.desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label={item.label}
+                      aria-checked={notifyConfig[item.key]}
+                      data-checked={notifyConfig[item.key]}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNotifyConfig((prev) =>
+                          prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
+                        );
+                      }}
+                      className="toggle-switch"
+                    >
+                      <span className="toggle-switch-thumb" />
+                    </button>
+                  </div>
+                ))}
+              </div>
 
-            <div className="mt-5">
-              <button
-                type="submit"
-                disabled={savingWebhook}
-                className="btn-keycap px-6 py-2.5 text-sm font-bold"
-              >
-                {savingWebhook ? "保存中…" : "通知設定を保存"}
-              </button>
+              <div className="mt-5">
+                <button
+                  type="submit"
+                  disabled={savingWebhook}
+                  className="btn-keycap px-6 py-2.5 text-sm font-bold"
+                >
+                  {savingWebhook ? "保存中…" : "通知設定を保存"}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </form>
       )}
 
       {/* TAB 3: SETTINGS */}
-      {tab === "settings" && (
+      {!setup && tab === "settings" && (
         <div className="mt-6 space-y-8">
           <form onSubmit={(e) => void handleSaveBasicSettings(e)} className="space-y-4 border-b border-[#D6D3C7] pb-8">
             <h2 className="text-base font-bold text-[#202622]">ルーム基本設定</h2>
