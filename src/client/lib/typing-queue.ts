@@ -11,14 +11,16 @@ function shuffle(words: WordItem[]) {
   return copy;
 }
 
-function* items(words: WordItem[], mode: PlayMode) {
+function* items(words: WordItem[], mode: PlayMode, openingWord?: WordItem) {
   if (mode === "ordered" || !words.length) {
     yield* words;
     return;
   }
 
-  // The ready screen always previews the first item.
-  let batch = [words[0], ...shuffle(words.slice(1))];
+  // Only the first batch includes the optional room greeting.
+  let batch = openingWord
+    ? [openingWord, ...shuffle(words)]
+    : [words[0], ...shuffle(words.slice(1))];
   while (true) {
     yield* batch;
     const last = batch[batch.length - 1];
@@ -30,8 +32,8 @@ function* items(words: WordItem[], mode: PlayMode) {
 }
 
 // Hold the preview across batch boundaries so it becomes the actual next prompt.
-export function* typingQueue(words: WordItem[], mode: PlayMode) {
-  const stream = items(words, mode);
+export function* typingQueue(words: WordItem[], mode: PlayMode, openingWord?: WordItem) {
+  const stream = items(words, mode, openingWord);
   let current = stream.next();
   while (!current.done) {
     const next = stream.next();

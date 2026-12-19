@@ -68,14 +68,15 @@ type TypingGameProps = {
   onPlayingChange?: (isPlaying: boolean) => void;
   onComplete: (summary: TypingRunSummary) => void;
 } & (
-  | { mode?: "timed"; board?: ComponentType<GameBoardProps>; durationSec?: number }
-  | { mode: "ordered"; board: ComponentType<TypingBoardProps>; durationSec?: never }
+  | { mode?: "timed"; openingWord?: WordItem; board?: ComponentType<GameBoardProps>; durationSec?: number }
+  | { mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never }
 );
 
 export function TypingGame({
   mode = "timed",
   board: Board,
   words,
+  openingWord,
   onStartSession,
   onPlayingChange,
   onComplete,
@@ -117,7 +118,7 @@ export function TypingGame({
   const imeTimerRef = useRef<number | null>(null);
 
   // Preview word is always guaranteed to be Question #1 when the game starts
-  const previewWord = words[0] ?? null;
+  const previewWord = openingWord ?? words[0] ?? null;
   const previewRomaji = useMemo(() => previewWord
     ? createWordEngine(previewWord).getDisplayState().remainingRomaji
     : "", [previewWord]);
@@ -233,7 +234,7 @@ export function TypingGame({
     missKeyCountsRef.current = {};
     wordLogsRef.current = [];
     completedHintsRef.current = new Map();
-    queueRef.current = typingQueue(words, mode);
+    queueRef.current = typingQueue(words, mode, openingWord);
     startTimeRef.current = performance.now();
 
     setCorrectKeys(0);
@@ -245,7 +246,7 @@ export function TypingGame({
     loadNextWord();
     changePhase("playing");
     notifyPlaying(true);
-  }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, words]);
+  }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, openingWord, words]);
 
   const abortGame = useCallback(() => {
     if (finishedRef.current || phaseRef.current !== "playing") return;
@@ -443,7 +444,7 @@ export function TypingGame({
           </button>
 
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#7E857F]">
-            <span>制限時間 {durationSec}秒 · 全{words.length}問</span>
+            <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
             <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} />
           </div>
           <p className="text-[11px] text-[#7E857F]">

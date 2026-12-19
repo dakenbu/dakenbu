@@ -11,6 +11,7 @@ import {
   getJstWeekKey,
   getRankGrade,
 } from "../../shared/scoring";
+import { openingGreetingById } from "../../shared/room-greeting";
 import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
 import type {
   GrowthEntry,
@@ -559,7 +560,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
 
   for (let i = 0; i < parsed.data.wordLogs.length; i++) {
     const log = parsed.data.wordLogs[i];
-    const word = wordMap.get(log.wordId);
+    const word = wordMap.get(log.wordId) ?? (i === 0 ? openingGreetingById(log.wordId) : undefined);
     if (!word) {
       return c.json({ error: "不正なお題IDが含まれています" }, 400);
     }

@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../index";
 import { decryptSecret, encryptSecret, hashPassword, signSessionToken, verifyPassword } from "../lib/crypto";
+import { roomGreeting } from "../../shared/room-greeting";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
@@ -257,6 +258,24 @@ describe("Score anti-cheat validation", () => {
     const { sessionId } = (await sessRes.json()) as { sessionId: string };
     return { anonymousToken, sessionId };
   }
+
+  it("checks the greeting key count and only accepts it as the first room prompt", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const session = await startPlaySession(slug, packId);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    const greeting = { wordId: roomGreeting(BASE_TIME).id, correctKeys: "ohayougozaimasu".length };
+    const packWord = { wordId: "w-2", correctKeys: 6 };
+    const submit = (words: typeof greeting[]) => apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST", body: JSON.stringify({
+        ...session, durationMs: 60_000, correctKeys: words.reduce((n, w) => n + w.correctKeys, 0),
+        missKeys: 0, completedWords: words.length,
+        wordLogs: words.map((word, i) => ({ ...word, completedAtMs: (i + 1) * 5000, missKeys: 0, completed: true })),
+      }),
+    });
+    expect((await submit([{ ...greeting, correctKeys: 1 }])).status).toBe(400);
+    expect((await submit([packWord, greeting])).status).toBe(400);
+    expect((await submit([greeting, packWord])).status).toBe(200);
+  });
 
   it.each([
     ["明日", "あした", "asu", 4],
