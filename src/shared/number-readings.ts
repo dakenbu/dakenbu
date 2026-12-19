@@ -1,3 +1,4 @@
+import { matchesReadingEdge } from "./reading-variants";
 import { normalizeReading, type DigitAlternative } from "./typing-engine";
 import type { WordItem } from "./types";
 
@@ -7,7 +8,7 @@ const numeralReadings: Record<string, string> = {
   〇: "ぜろ|れい|まる", 零: "れい|ぜろ", 一: "いち|いっ|ひと", 二: "に|ふた",
   三: "さん|みっ", 四: "よん|し|よっ|よ", 五: "ご|いつ", 六: "ろく|ろっ|むっ",
   七: "なな|しち", 八: "はち|はっ|やっ", 九: "きゅう|く|ここの",
-  十: "じゅう|じゅっ|じっ", 百: "ひゃく|びゃく|ぴゃく|ひゃっ|ぴゃっ",
+  十: "じゅう|じゅっ|じっ", 百: "ひゃく|びゃく|ぴゃく|ひゃっ|びゃっ|ぴゃっ",
   千: "せん|ぜん", 万: "まん", 億: "おく", 兆: "ちょう",
 };
 const counterReadings: Record<string, string> = {
@@ -21,9 +22,12 @@ const smallUnits: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 const largeUnits: Record<string, number> = { 万: 1e4, 億: 1e8, 兆: 1e12 };
 
 // Positional notation (二〇二六) and descending units (二千二十六).
-function decimal(text: string): string | undefined {
+function decimal(text: string, year: boolean): string | undefined {
   const source = text.replaceAll("零", "〇");
   if (/^[〇一二三四五六七八九]+$/.test(source)) {
+    // 二三回 can mean two or three times. A zero or a four-digit year
+    // distinguishes ordinary positional notation from an approximate count.
+    if (source.length > 1 && !source.includes("〇") && !(year && source.length === 4)) return;
     return Array.from(source, ch => digits.indexOf(ch)).join("");
   }
   let total = 0;
@@ -59,16 +63,23 @@ export function numberReadings(word: Pick<WordItem, "display" | "reading">) {
   const groups: { hits: RegExpExecArray[]; digits: string }[] = [];
   for (const match of word.display.matchAll(/[〇零一二三四五六七八九十百千万億兆0-9０-９]+/g)) {
     const written = match[0];
-    const value = decimal(written);
-    if (!value) continue;
     const rest = word.display.slice(match.index + written.length);
+    const value = decimal(written, rest.startsWith("年"));
+    if (!value) continue;
     const counter = Object.keys(counterReadings).find(key => rest.startsWith(key));
+    const before = word.display.slice(0, match.index);
     // A numeral in a compound such as 一緒 or 一般 is not a count.
     if (!counter && written !== word.display) continue;
     const kana = Array.from(written, ch => "(?:" + numeralReadings[ch] + ")").join("");
-    const suffix = counter ? "(?=(?:" + counterReadings[counter] + "))" : "$";
-    const pattern = new RegExp((counter ? "" : "^") + kana + suffix, "g");
-    const hits = [...reading.matchAll(pattern)];
+    const suffix = counter ? "(?=(" + counterReadings[counter] + "))" : "";
+    const candidates = [...reading.matchAll(new RegExp(kana + suffix, "g"))];
+    const hits = candidates.filter(hit => {
+      const spoken = hit[0] + (hit[1] ?? "");
+      // Avoid guessing when the same count is also written out in kana.
+      if (candidates.length > 1 && word.display.includes(spoken)) return false;
+      return matchesReadingEdge(before.at(-1), reading[hit.index - 1])
+        && matchesReadingEdge(rest[counter?.length ?? 0], reading[hit.index + spoken.length]);
+    });
     if (!hits.length) continue;
     groups.push({ hits, digits: value });
   }
