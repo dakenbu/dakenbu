@@ -1,4 +1,5 @@
 import { challengeActions, podiumLines } from "./leaderboard";
+import { rankName } from "../../shared/training-rank";
 import type { WebhookEventPayload } from "./webhook";
 
 // Strict allowlist for Google Chat Incoming Webhooks.
@@ -40,7 +41,7 @@ function buildContent(event: WebhookEventPayload): {
       return {
         title: "基礎練習",
         subtitle: room,
-        lines: [`<b>${escapeHtml(event.nickname)}</b> さんが${event.grade}級に合格しました！`],
+        lines: [`<b>${escapeHtml(event.nickname)}</b> さんが${rankName(event)}に合格しました！`],
         buttonLabel: "基礎練習を開く",
       };
     case "test":

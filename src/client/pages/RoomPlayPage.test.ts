@@ -61,12 +61,16 @@ describe("shared room entry", () => {
   });
 
   it("keeps the best grade and guide setting when saves finish after switching views", () => {
-    const first = withSavedPass({ bestGrade: null, passes: [], notification: null }, 5, { examId: "test5", guided: true });
-    const higher = withSavedPass(first, 4, { examId: "test4", guided: true });
-    const solo = withSavedPass(higher, 5, { examId: "test5", guided: false });
+    const first = withSavedPass({ bestGrade: null, passes: [], notification: null }, { grade: 5 }, { examId: "test5", guided: true });
+    const higher = withSavedPass(first, { grade: 4 }, { examId: "test4", guided: true });
+    const solo = withSavedPass(higher, { grade: 5 }, { examId: "test5", guided: false });
     expect(solo.bestGrade).toBe(4);
     expect(solo.passes).toHaveLength(2);
     expect(solo.passes).toContainEqual({ examId: "test5", guided: false });
-    expect(withSavedPass(solo, 5, { examId: "test5", guided: true })).toBe(solo);
+    expect(withSavedPass(solo, { grade: 5 }, { examId: "test5", guided: true })).toBe(solo);
+    const dan = withSavedPass(solo, { dan: 2 }, { examId: "dan2", guided: false });
+    const older = withSavedPass(dan, { dan: 1 }, { examId: "dan1", guided: false });
+    const updated = withSavedPass(older, { grade: 1 }, { examId: "test1", guided: false });
+    expect(updated).toMatchObject({ bestGrade: 1, bestDan: 2 });
   });
 });

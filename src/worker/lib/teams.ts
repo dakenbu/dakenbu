@@ -1,4 +1,5 @@
 import { challengeActions, podiumLines } from "./leaderboard";
+import { rankName } from "../../shared/training-rank";
 import type { WebhookEventPayload } from "./webhook";
 
 // Only signed Power Automate workflow triggers in Microsoft's public cloud.
@@ -23,7 +24,7 @@ function lines(event: WebhookEventPayload): string[] {
   const room = literal(event.roomName);
   switch (event.type) {
     case "training_pass":
-      return [`基礎練習｜${room}`, `${literal(event.nickname)} さんが${event.grade}級に合格しました！`];
+      return [`基礎練習｜${room}`, `${literal(event.nickname)} さんが${rankName(event)}に合格しました！`];
     case "test":
       return ["打鍵部｜接続テスト", `「${room}」の通知がこのチャネルに届きました。`];
     case "new_pack":

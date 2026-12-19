@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { providerDisplayName, type RoomMemberInfo, type TrainingPass, type TrainingReceipt } from "../../shared/types";
+import type { TrainingRank } from "../../shared/training-rank";
 import { api, ApiError } from "../lib/api";
 import { Link } from "../lib/router";
 import { lessons, type Run } from "./lessons";
+import { stageLabel } from "./plan";
 import type { Progress } from "./progress";
 import { coversPass, examIds, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses, type UnsavedPass } from "./room-pass-retry";
 
@@ -12,7 +14,7 @@ export interface TrainingRoom {
   member: RoomMemberInfo;
   anonymousToken: string;
   returnTo: string;
-  onPassSaved?: (grade: number, pass: Pick<TrainingPass, "examId" | "guided">) => void;
+  onPassSaved?: (rank: TrainingRank, pass: Pick<TrainingPass, "examId" | "guided">) => void;
 }
 
 type NoticeProps = {
@@ -64,7 +66,7 @@ const messages = {
   saving: "合格をルームに記録しています…",
   saved: "合格をルームに記録しました。",
   upgraded: "ルームの合格記録をガイドなしに更新しました。",
-  known: "ルームに記録済みの級です。",
+  known: "この合格はルームに記録済みです。",
   sent: "合格をルームに記録し、連携先に通知しました。",
   skipped: "合格を記録しました。通知設定が変わったため送信していません。再入室して設定をご確認ください。",
   failed: "合格を記録しました。連携先への通知は確認できませんでした。",
@@ -147,8 +149,7 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
       const superseded = requests.get(examId) !== pass;
       if (!coversPass(known.current.get(examId), pass.guided)) {
         known.current.set(examId, pass.guided);
-        const grade = lessons[examId].stage.grade;
-        if (grade) room.onPassSaved?.(grade, { examId, guided: pass.guided });
+        room.onPassSaved?.(lessons[examId].stage, { examId, guided: pass.guided });
       }
       if (!superseded) forgetRetry(room.member.id, examId);
       update({ status }, superseded);
@@ -176,26 +177,26 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     const record = shown && records[shown];
     return <div className="text-sm text-pine" role="status">
       {record && record.status !== "error" && <p className="my-3">
-        {retried && retried !== id && `${lessons[retried].stage.grade}級　`}{passMessage(record)}
+        {retried && retried !== id && `${stageLabel(lessons[retried].stage)}　`}{passMessage(record)}
       </p>}
       {examIds.map(examId => {
         const r = records[examId];
         if (r?.status !== "error") return null;
         const { retry } = r;
         const required = blockingPrerequisite(examId);
-        const grade = lessons[examId].stage.grade;
+        const rank = stageLabel(lessons[examId].stage);
         const solo = progress.exams[examId]?.includes("solo");
         return <p key={examId} className="my-3 text-shu">
-          {grade}級{solo && "（ガイドなし）"}の合格をまだルームに保存できていません。{r.error}{passMessage(r)}
-          {required ? `先に${lessons[required].stage.grade}級の合格を保存してください。` : retry ? <>
+          {rank}{solo && "（ガイドなし）"}の合格をまだルームに保存できていません。{r.error}{passMessage(r)}
+          {required ? `先に${stageLabel(lessons[required].stage)}の合格を保存してください。` : retry ? <>
             {willNotify(retry) && "保存時に初合格を連携先に知らせます。"}{" "}
             <button className="drill-link" onClick={() => {
               setRetried(examId);
               void submit(retry);
             }}>もう一度保存する</button>
           </> : <>再送に必要な打数が残っていません。{" "}
-            <button className="drill-link" onClick={() => start(examId, solo ? false : progress.guide)}>
-              {grade}級の力だめしを{solo && "ガイドなしで"}受け直す
+            <button className="drill-link" onClick={() => start(examId, solo && !lessons[examId].exam?.dan ? false : progress.guide)}>
+              {rank}の力だめしを{solo && "ガイドなしで"}受け直す
             </button>
           </>}
         </p>;

@@ -11,6 +11,7 @@ import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { ApiError, api } from "../lib/api";
 import { roomRound } from "../../shared/room-greeting";
+import { includeRank, rankName, type TrainingRank } from "../../shared/training-rank";
 import { initialPackId, packLinks } from "../../shared/pack-links";
 import { Link, navigate, useLocation } from "../lib/router";
 
@@ -40,13 +41,13 @@ function readStoredMember(slug: string): StoredMember | undefined {
   } catch { /* The room can still be used without persistent storage. */ }
 }
 
-// A save can finish after switching views. Merge just its grade into the current membership.
-export function withSavedPass(training: RoomTraining, grade: number, pass: RoomTraining["passes"][number]): RoomTraining {
+// A save can finish after switching views. Merge just its rank into the current membership.
+export function withSavedPass(training: RoomTraining, rank: TrainingRank, pass: RoomTraining["passes"][number]): RoomTraining {
   const previous = training.passes.find(p => p.examId === pass.examId);
   if (previous && (!previous.guided || pass.guided)) return training;
   return {
     ...training,
-    bestGrade: Math.min(training.bestGrade ?? grade, grade),
+    ...includeRank(training, rank),
     passes: [...training.passes.filter(p => p.examId !== pass.examId), pass],
   };
 }
@@ -167,8 +168,8 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     return <Suspense fallback={<p className="p-10 text-center text-sm text-ink-muted">基礎練習を読み込み中…</p>}>
       <TrainingPage key={member.id} room={{
         slug, name: room.name, member, anonymousToken, returnTo: links.play,
-        onPassSaved: (grade, pass) => setMember(current => current?.id === member.id ? {
-          ...current, training: withSavedPass(current.training, grade, pass),
+        onPassSaved: (rank, pass) => setMember(current => current?.id === member.id ? {
+          ...current, training: withSavedPass(current.training, rank, pass),
         } : current),
       }} />
     </Suspense>;
@@ -231,7 +232,7 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
               </button>
               {destination === "training" && (
                 <p id="room-training-hint" className="mt-3 text-center text-xs text-ink-muted">
-                  合格した級をこのルームに記録します。
+                  合格した級・段位をこのルームに記録します。
                 </p>
               )}
             </div>
@@ -388,7 +389,8 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
 
           <div className="flex flex-wrap items-center gap-3">
             <Link to={trainingPath} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
-              基礎練習へ{member.training.bestGrade && `　腕前 ${member.training.bestGrade}級`} <PageLinkIcon />
+              基礎練習へ{(member.training.bestDan || member.training.bestGrade) &&
+                `　腕前 ${rankName({ grade: member.training.bestGrade ?? undefined, dan: member.training.bestDan })}`} <PageLinkIcon />
             </Link>
             <Link
               to={packLinks(`/r/${slug}`, selectedPackId).ranking}
