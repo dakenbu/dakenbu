@@ -17,6 +17,7 @@
     "deploy": "npm run build && cf deploy --prebuilt",
     "deploy:dry-run": "npm run build && cf deploy --prebuilt --dry-run",
     "teams:pack": "node scripts/pack-teams-app.mjs",
+    "practice:check": "node scripts/check-practice.mjs",
     "practice:review": "node scripts/review-readings.mjs",
     "cheers:generate": "node scripts/generate-cheers.mjs"
   },
