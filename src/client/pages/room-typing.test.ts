@@ -20,6 +20,7 @@ const click = (label: string) => act(async () => { button(label)!.click(); });
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-19T10:59:59+09:00"));
   localStorage.setItem("dakenbu_member_lab", JSON.stringify({ anonymousToken: "member", nickname: "部員" }));
   vi.spyOn(api, "getRoomPublic").mockResolvedValue({ room: {
     id: "lab", slug: "lab", name: "研究室", hasPasscode: false, packs, weeklyTotalKeys: 0, memberCount: 1,
@@ -32,7 +33,7 @@ beforeEach(async () => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => { root.render(createElement(RoomPlayPage, { slug: "lab" })); });
-  expect(host.textContent).toContain("南");
+  expect(host.textContent).toContain("おはようございます");
 });
 
 afterEach(() => {
@@ -44,6 +45,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps the preview across the JST boundary and shows the selected pack next", async () => {
+  vi.spyOn(api, "startSession").mockResolvedValue({ sessionId: "first", startedAt: 0 });
+  vi.advanceTimersByTime(1000);
+  await click("で開始");
+  expect(host.textContent).toContain("おはようございます");
+  expect(host.textContent).toContain("南");
+});
+
 it("keeps a delayed start for the previous pack out of the current score", async () => {
   let finish!: (value: { sessionId: string; startedAt: number }) => void;
   vi.spyOn(api, "startSession").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
@@ -52,15 +61,16 @@ it("keeps a delayed start for the previous pack out of the current score", async
   await click("で開始");
   expect(host.textContent).toContain("準備中");
   await click("乙の問題集");
-  expect(host.textContent).toContain("北");
+  expect(host.textContent).toContain("おはようございます");
   await click("で開始");
   await act(async () => { finish({ sessionId: "first", startedAt: 0 }); });
   act(() => {
-    for (const key of "kita") window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+    for (const key of "ohayougozaimasukita") window.dispatchEvent(new KeyboardEvent("keydown", { key }));
     vi.advanceTimersByTime(60_000);
   });
   expect(submit).toHaveBeenCalledOnce();
-  expect(submit.mock.calls[0][1]).toMatchObject({ sessionId: "second", correctKeys: 4, completedWords: 1 });
+  expect(submit.mock.calls[0][1]).toMatchObject({ sessionId: "second", correctKeys: "ohayougozaimasukita".length,
+    completedWords: 2, wordLogs: [{ wordId: "room-greeting:morning" }, { wordId: "乙" }] });
   expect(button("甲の問題集")?.disabled).toBe(true);
 });
 
@@ -73,7 +83,7 @@ it("keeps the new pack ready when an old start succeeds before the next attempt"
   expect(button("甲の問題集")?.disabled).toBe(false);
   expect(button("乙の問題集")?.disabled).toBe(false);
   expect(button("で開始")?.disabled).toBe(false);
-  expect(host.textContent).toContain("北");
+  expect(host.textContent).toContain("おはようございます");
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -91,12 +101,13 @@ it("ignores a delayed start error from a previous pack", async () => {
 
 it("removes stale words on load failure and retries when the pack is selected again", async () => {
   vi.mocked(api.getPackWords).mockRejectedValueOnce(new Error("offline"));
+  vi.advanceTimersByTime(1000);
   await click("乙の問題集");
-  expect(host.textContent).not.toContain("南");
+  expect(host.textContent).not.toContain("おはようございます");
   expect(button("で開始")).toBeUndefined();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("読み込めませんでした");
   await click("乙の問題集");
-  expect(host.textContent).toContain("北");
+  expect(host.textContent).toContain("こんにちは");
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 

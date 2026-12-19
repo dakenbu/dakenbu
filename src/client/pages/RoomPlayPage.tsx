@@ -10,6 +10,7 @@ import { PageLinkIcon } from "../components/PageLinkIcon";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { ApiError, api } from "../lib/api";
+import { roomRound } from "../../shared/room-greeting";
 import { initialPackId, packLinks } from "../../shared/pack-links";
 import { Link, navigate, useLocation } from "../lib/router";
 
@@ -463,9 +464,10 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
         ) : loadingWords ? (
           <div className="py-16 text-center text-sm text-[#7E857F]">お題を読み込み中…</div>
         ) : selectedPack && packWords.length > 0 ? (
-          <TypingGame
+          <RoomGame
             key={`${selectedPack.id}-${runKey}`}
             packTitle={selectedPack.title}
+            packId={selectedPack.id}
             words={packWords}
             onStartSession={handleStartSession}
             onPlayingChange={setIsPlaying}
@@ -475,4 +477,12 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
       </div>
     </div>
   );
+}
+
+type RoomGameProps = Extract<React.ComponentProps<typeof TypingGame>, { mode?: "timed" }> & { packId: string };
+
+function RoomGame({ packId, words, ...props }: RoomGameProps) {
+  // Freeze the preview until the next pack selection or retry.
+  const [round] = useState(() => roomRound(packId, words, Date.now()));
+  return <TypingGame {...props} {...round} />;
 }
