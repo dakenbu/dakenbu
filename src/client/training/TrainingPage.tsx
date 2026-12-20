@@ -376,7 +376,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             const opened = !achieved(progress, stage) && achieved(next, stage)
               ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
             const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id]) : undefined;
-            player.play(cheer && voice?.clips.get(cheer.id));
+            player.play(cheer && voice?.clips.get(cheer.id), { kind: "result" });
             store(change);
             setSession({ ...session, run, done: true, opened, cheer });
             window.scrollTo(0, 0);

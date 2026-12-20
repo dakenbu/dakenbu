@@ -17,43 +17,81 @@ export function previewClip(voice: CheerVoice) {
   return sample ?? clips.values().next().value;
 }
 
-type Playback = "praise" | "miss" | "preview";
+type Playback = "praise" | "miss" | "preview" | "result";
+type Cue = { src: string; kind: Playback; onError?: () => void };
+type Playing = { clip: HTMLAudioElement; kind: Playback; started: boolean; result?: Cue };
 
 export function createCheerPlayer() {
-  let current: { clip: HTMLAudioElement; kind: Playback } | undefined;
+  let current: Playing | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
-  function stop() {
+  function clearDeadline() {
     clearTimeout(deadline);
+    deadline = undefined;
+  }
+
+  function release() {
     if (!current) return;
+    clearDeadline();
     const { clip } = current;
     current = undefined;
     clip.onended = null;
+    clip.onerror = null;
+    clip.onwaiting = null;
+    clip.onplaying = null;
+    return clip;
+  }
+
+  function stop() {
+    const clip = release();
+    if (!clip) return;
     clip.pause();
     clip.removeAttribute("src");
     clip.load();
   }
 
   function play(src?: string, { kind = "praise", onError }: { kind?: Playback; onError?: () => void } = {}) {
+    const cue = src ? { src, kind, onError } : undefined;
+    // Finish an audible cue, but don't start a late practice cue on the result screen.
+    if (kind === "result" && current?.started && (current.kind === "praise" || current.kind === "miss")) {
+      current.result = cue;
+      return;
+    }
     stop();
-    if (!src) return;
+    if (cue) start(cue);
+  }
+
+  function start({ src, kind, onError }: Cue, previous?: HTMLAudioElement) {
     try {
-      const clip = new Audio(src);
-      current = { clip, kind };
-      clip.onended = () => {
-        if (current?.clip !== clip) return;
-        clearTimeout(deadline);
-        current = undefined;
+      // Reuse the element that was started by a keystroke. Each play still has its own callbacks.
+      const clip = previous ?? new Audio(src);
+      if (previous) clip.src = src;
+      const playing: Playing = { clip, kind, started: false };
+      current = playing;
+      const finish = (failed: boolean) => {
+        if (current !== playing) return;
+        if (failed) stop();
+        else release();
+        if (playing.result) start(playing.result, clip);
+        if (failed) onError?.();
       };
-      const failed = () => {
-        if (current?.clip !== clip) return;
-        stop();
-        onError?.();
+      const failed = () => finish(true);
+      clip.onended = () => finish(false);
+      clip.onerror = failed;
+      // Bound loading and buffering, never the length of the spoken line.
+      const waiting = () => {
+        if (current === playing) deadline ??= setTimeout(failed, 1500);
       };
-      // A late start would describe a different part of the exercise.
-      deadline = setTimeout(failed, 1500);
+      const started = () => {
+        if (current !== playing) return;
+        playing.started = true;
+        clearDeadline();
+      };
+      clip.onwaiting = waiting;
+      clip.onplaying = started;
+      waiting();
       void clip.play().then(() => {
-        if (current?.clip === clip) clearTimeout(deadline);
+        if (!playing.started) started();
       }, failed);
     } catch {
       stop();
