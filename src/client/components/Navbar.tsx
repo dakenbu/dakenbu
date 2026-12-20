@@ -32,7 +32,7 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-[#D6D3C7] bg-[#F7F6F0]/95 backdrop-blur-sm">
       <div
-        className={`mx-auto flex max-w-5xl items-center justify-between px-5 transition-[height] duration-200 sm:px-6 ${
+        className={`mx-auto flex max-w-5xl items-center justify-between px-5 transition-[height] duration-200 min-[20rem]:whitespace-nowrap max-[22.5rem]:px-3 sm:px-6 ${
           scrolled ? "h-13" : "h-20"
         }`}
       >
@@ -44,7 +44,7 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
           <Wordmark scrolled={scrolled} />
         </Link>
 
-        <nav className="flex items-center gap-5 text-sm">
+        <nav className="flex items-center gap-5 text-sm max-[22.5rem]:gap-2 max-[22.5rem]:text-xs">
           {user ? (
             <>
               <Link
