@@ -46,3 +46,10 @@ describe("home practice navigation", () => {
     expect(html).toContain(user ? 'href="/dashboard?next=webhook"' : 'href="/login?mode=register&amp;next=webhook"');
   });
 });
+
+it.each([null, member])("keeps the introductory link next to the final room action (case %#)", user => {
+  const html = renderToStaticMarkup(createElement(HomePage, { user }));
+  const links = [...html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)].slice(-2);
+  expect(links.map(match => match[1])).toEqual([user ? "/dashboard" : "/login?mode=register", "/guide/start"]);
+  expect(links[1][2]).toContain("もっと詳しく");
+});
