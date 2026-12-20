@@ -1,11 +1,13 @@
 import { ArrowUpRight } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { CopyResult } from "../components/CopyResult";
 import { ScoreStats } from "../components/ScoreStats";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { practiceMetrics } from "../lib/practice";
 import { Link } from "../lib/router";
+import { siteOrigin } from "../lib/site";
 import { passages, passageWords, type Passage } from "./catalog";
-import { longTextPath, practiceMenus, type practiceRoute } from "./routes";
+import { longTextPath, practiceMenus, previewOnly, type practiceRoute } from "./routes";
 import { PassageBoard } from "./PassageBoard";
 import "./passage.css";
 
@@ -75,19 +77,29 @@ export function PassageRun({ passage }: { passage: Passage }) {
   return (
     <>
       {result
-        ? <PassageResult result={result} onRetry={() => setResult(null)} />
+        ? <PassageResult passage={passage} result={result} onRetry={() => setResult(null)} />
         : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words} onComplete={setResult} />}
       <PassageReferences references={passage.references} />
     </>
   );
 }
 
-export function PassageResult({ result, onRetry }: {
+export function PassageResult({ passage, result, onRetry }: {
+  passage: Pick<Passage, "id" | "title" | "level">;
   result: Pick<TypingRunSummary, "correctKeys" | "missKeys" | "durationMs">;
   onRetry: () => void;
 }) {
   const metrics = practiceMetrics(result.correctKeys, result.missKeys, result.durationMs);
   const seconds = Math.round(result.durationMs / 1000);
+  const duration = `${Math.floor(seconds / 60)}分${seconds % 60}秒`;
+  const score = metrics.score.toLocaleString("ja-JP");
+  const origin = siteOrigin();
+  const shareText = [
+    `打鍵部の長文打ちで「${passage.title}」（${passage.level}）を最後まで打ちました！`,
+    `${duration}｜${score} pt｜正確率 ${metrics.accuracy}%`,
+    "#打鍵部",
+    ...(origin && !previewOnly ? [`${origin}${longTextPath}/${passage.id}`] : []),
+  ].join("\n");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -98,17 +110,20 @@ export function PassageResult({ result, onRetry }: {
       <h2 ref={heading} tabIndex={-1} className="scroll-mt-24 text-lg font-bold">最後まで打ちました</h2>
       <div className="mt-5 text-xs text-ink-muted">スコア</div>
       <div className="mt-1 font-mono text-4xl font-bold">
-        {metrics.score.toLocaleString("ja-JP")} <span className="text-base font-medium text-ink-muted">pt</span>
+        {score} <span className="text-base font-medium text-ink-muted">pt</span>
       </div>
       <ScoreStats showSpeed={false} result={{ ...metrics, correctKeys: result.correctKeys, missKeys: result.missKeys }}>
         <div>
           <dt className="text-[11px] text-ink-faint">所要時間</dt>
-          <dd className="mt-0.5 font-mono text-lg font-bold">{Math.floor(seconds / 60)}分{seconds % 60}秒</dd>
+          <dd className="mt-0.5 font-mono text-lg font-bold">{duration}</dd>
         </div>
       </ScoreStats>
       <div className="mt-6 flex flex-wrap items-center gap-5">
         <button type="button" className="btn-keycap px-5 py-3" onClick={onRetry}>もう一度打つ</button>
         <Link to={longTextPath} className="font-bold text-pine">別の文章を選ぶ</Link>
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <CopyResult text={shareText} online={!previewOnly} />
       </div>
     </section>
   );

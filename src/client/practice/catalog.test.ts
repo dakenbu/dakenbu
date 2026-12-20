@@ -139,6 +139,7 @@ describe("自主練", () => {
 
   it("長文打ちの結果は速度を表示せず、スコアと正確率、打鍵数、所要時間を残す", () => {
     const html = renderToStaticMarkup(createElement(PassageResult, {
+      passage: sample,
       result: { correctKeys: 240, missKeys: 10, durationMs: 74_000 },
       onRetry: vi.fn(),
     }));
@@ -148,6 +149,31 @@ describe("自主練", () => {
     expect(text).toContain("正確率96%");
     expect(text).toContain("正打 ／ ミス240/10");
     expect(text).toContain("所要時間1分14秒");
+  });
+
+  it("長文打ちの完走後だけ、結果と同じ文章の公開URLをXの投稿案に入れる", () => {
+    vi.stubEnv("APP_URL", "https://typing.example.org");
+    vi.stubGlobal("location", new URL("https://local.example.org/practice/long-text/sample?invite=private#memo"));
+    try {
+      const passage = { ...sample, title: "A & B の違い" };
+      expect(renderToStaticMarkup(createElement(PassageRun, { passage }))).not.toContain("Xで共有");
+      const html = renderToStaticMarkup(createElement(PassageResult, {
+        passage, result: { correctKeys: 240, missKeys: 10, durationMs: 74_000 }, onRetry: vi.fn(),
+      }));
+      expect(html).toContain("Xで共有");
+      expect(html).toContain("結果をコピー");
+      const intent = new URL(html.match(/href="(https:\/\/x\.com[^"]+)"/)![1]);
+      expect(intent.origin + intent.pathname).toBe("https://x.com/intent/tweet");
+      expect([...intent.searchParams]).toEqual([["text", [
+        "打鍵部の長文打ちで「A & B の違い」（学部編）を最後まで打ちました！",
+        "1分14秒｜2,212 pt｜正確率 96%",
+        "#打鍵部",
+        "https://typing.example.org/practice/long-text/sample",
+      ].join("\n")]]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("requires unique IDs, valid levels and fully typeable readings for all published manuscripts", () => {
