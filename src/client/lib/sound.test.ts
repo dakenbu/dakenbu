@@ -32,9 +32,8 @@ async function setup(enabled = true, keyboard?: string, storageBlocked = false, 
     destination = node();
     createGain = () => ({ ...node(), gain: { ...param(), exponentialRampToValueAtTime: decay } });
     createBiquadFilter = () => ({ ...node(), frequency: param(), Q: param(), gain: param() });
-    createDynamicsCompressor = () => ({
-      ...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(),
-    });
+    limiter = { ...node(), curve: new Float32Array(), oversample: "" };
+    createWaveShaper = () => this.limiter;
     createConvolver = node;
     decodeAudioData = async (bytes: ArrayBuffer) => ({ path: new TextDecoder().decode(bytes) });
     createOscillator() {

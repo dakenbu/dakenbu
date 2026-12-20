@@ -68,12 +68,15 @@ function filter(ctx: AudioContext, type: "lowpass" | "highshelf", hz: number, ga
 
 function createOutput(ctx: AudioContext) {
   const master = ctx.createGain();
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -8;
-  limiter.knee.value = 10;
-  limiter.ratio.value = 3.5;
-  limiter.attack.value = 0.001;
-  limiter.release.value = 0.045;
+  // DynamicsCompressorNode buffers 6 ms. Limit only overlapping peaks,
+  // sample by sample, without look-ahead or oversampling filters.
+  const limiter = ctx.createWaveShaper();
+  limiter.oversample = "none";
+  limiter.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+    const x = i / 1024 - 1;
+    const excess = Math.abs(x) - 0.6;
+    return excess <= 0 ? x : Math.sign(x) * (0.6 + 0.4 * Math.tanh(excess / 0.4));
+  });
   master.connect(limiter).connect(ctx.destination);
 
   const keys = ctx.createGain();
