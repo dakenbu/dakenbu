@@ -19,6 +19,7 @@ export const pageCards = new Map<string, Card>([
   ["/practice", "practice"],
   ["/practice/long-text", "long-text"],
   ["/practice/endurance", "endurance"],
+  ["/guide/room", "settings"],
   ["/guide/teams", "teams"],
   ["/guide/google-chat", "google-chat"],
   ["/terms", "terms"],
@@ -48,7 +49,14 @@ export function pageOgp(pathname: string): OgpMeta | null {
   if (topic) return OPEN_CHALLENGE_OGP[topic];
   const path = pathname.replace(/\/$/, "");
   const card = pageCards.get(path);
-  if (card) return pageMeta(path, card);
+  if (card) {
+    const meta = pageMeta(path, card);
+    if (path === "/guide/room") {
+      meta.title = "ルーム設定ガイド｜打鍵部";
+      meta.description = "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
+    }
+    return meta;
+  }
 
   const passage = path.match(/^\/practice\/long-text\/([^/]+)$/);
   if (passage) {

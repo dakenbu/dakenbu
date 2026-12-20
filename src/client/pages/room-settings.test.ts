@@ -117,3 +117,7 @@ it("explains when the latest state cannot be retrieved", async () => {
   expect(host.textContent).toContain("画面を再読み込み");
   expect(api.changeRankingKey).toHaveBeenCalledTimes(1);
 });
+
+it("opens the room guide separately while editing settings", () => {
+  expect(host.querySelector('a[href="/guide/room"]')?.getAttribute("target")).toBe("_blank");
+});

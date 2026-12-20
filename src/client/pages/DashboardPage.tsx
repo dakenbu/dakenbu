@@ -5,6 +5,7 @@ import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
+import { RoomGuideLink } from "./RoomGuidePage";
 
 interface DashboardPageProps {
   user: AuthUser;
@@ -134,7 +135,10 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           onSubmit={(e) => void handleCreate(e)}
           className="mt-6 border border-[#B8B4A4] bg-[#FCFBF7] p-6"
         >
-          <h2 className="text-base font-bold text-[#202622]">新しいルームを作成</h2>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-bold text-[#202622]">新しいルームを作成</h2>
+            <RoomGuideLink />
+          </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-bold text-[#202622]">
@@ -158,13 +162,13 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="例：lab2026"
-                aria-describedby="room-api-notice"
+                aria-describedby="room-ranking-notice"
                 className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
               />
             </div>
           </div>
-          <p id="room-api-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
-            番付は入室前でも閲覧できます。合言葉の有無にかかわらず、ルーム作成後に基本設定で番付APIを有効にできます。
+          <p id="room-ranking-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
+            番付は入室前でも閲覧できます。
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button

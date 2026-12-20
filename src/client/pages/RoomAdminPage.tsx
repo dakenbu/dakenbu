@@ -18,6 +18,7 @@ import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
+import { RoomGuideLink } from "./RoomGuidePage";
 
 interface RoomAdminPageProps {
   roomId: string;
@@ -371,9 +372,12 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   return (
     <div className={`mx-auto px-5 py-8 sm:px-6 ${setup ? "max-w-2xl" : "max-w-5xl"}`}>
-      <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
-        ← 管理ルーム一覧へ
-      </Link>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
+          ← 管理ルーム一覧へ
+        </Link>
+        <RoomGuideLink />
+      </div>
 
       {setup ? (
         <RoomSetup step={setup} room={room} inviteUrl={inviteUrl} />

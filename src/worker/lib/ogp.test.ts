@@ -124,6 +124,7 @@ describe("Slack link previews", () => {
     ["/practice/endurance", "耐久練習", "endurance"],
     ["/practice/long-text", "長文打ち", "long-text"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text"],
+    ["/guide/room", "ルーム設定ガイド", "settings"],
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
     ["/guide/google-chat", "Google Chat 連携ガイド", "google-chat"],
     ["/terms", "利用規約", "terms"],

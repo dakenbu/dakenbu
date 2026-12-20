@@ -12,6 +12,7 @@ import {
   getRankGrade,
 } from "../../shared/scoring";
 import { openingGreetingById } from "../../shared/room-greeting";
+import { ROOM_IP_RATE } from "../../shared/room-limits";
 import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
 import type {
   GrowthEntry,
@@ -252,8 +253,7 @@ playRoutes.get("/r/:slug", async (c) => {
 playRoutes.post("/r/:slug/join", async (c) => {
   const joinRl = checkRateLimit({
     key: `join-ip:${getClientIp(c)}`,
-    limit: 60,
-    windowMs: 60_000,
+    ...ROOM_IP_RATE,
   });
   if (!joinRl.allowed) {
     c.header("Retry-After", String(joinRl.retryAfterSec));
@@ -410,8 +410,7 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
 playRoutes.post("/r/:slug/sessions", async (c) => {
   const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `sessions-ip:${getClientIp(c)}`,
-    limit: 60,
-    windowMs: 60_000,
+    ...ROOM_IP_RATE,
   });
   if (!ipRl.allowed) {
     c.header("Retry-After", String(ipRl.retryAfterSec));
@@ -473,8 +472,7 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
 playRoutes.post("/r/:slug/scores", async (c) => {
   const ipRl = await checkSharedRateLimit(c.env.DB, {
     key: `scores-ip:${getClientIp(c)}`,
-    limit: 60,
-    windowMs: 60_000,
+    ...ROOM_IP_RATE,
   });
   if (!ipRl.allowed) {
     c.header("Retry-After", String(ipRl.retryAfterSec));
