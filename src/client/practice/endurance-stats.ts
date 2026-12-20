@@ -1,5 +1,5 @@
-import { computeScoreMetrics } from "../../shared/scoring";
 import type { KeyInputResult } from "../../shared/typing-engine";
+import { formatAccuracy, practiceMetrics } from "../lib/practice";
 
 export const minuteMs = 60_000;
 export interface Counts {
@@ -100,12 +100,12 @@ export function totalCounts(intervals: Counts[]): Counts {
 }
 
 export function accuracy({ correct, misses }: Counts) {
-  return correct + misses ? computeScoreMetrics(correct, misses).accuracy : null;
+  return correct + misses ? practiceMetrics(correct, misses).accuracy : null;
 }
 
 export function accuracyLabel(interval: Counts) {
   const value = accuracy(interval);
-  return value === null ? "—" : value.toFixed(1) + "%";
+  return value === null ? "—" : formatAccuracy(value) + "%";
 }
 
 export function timeLabel(seconds: number) {
@@ -120,5 +120,5 @@ export function changeOverRun(intervals: Counts[]) {
   const end = accuracy(last);
   if (start === null || end === null) return null;
   // Compare the same rounded numbers as the graph.
-  return { correct: last.correct - first.correct, points: Number((end - start).toFixed(1)) };
+  return { correct: last.correct - first.correct, points: Number((end - start).toFixed(2)) };
 }

@@ -1,8 +1,8 @@
 import { ArrowUpRight } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
-import { computeScoreMetrics } from "../../shared/scoring";
 import { ScoreStats } from "../components/ScoreStats";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
+import { practiceMetrics } from "../lib/practice";
 import { Link } from "../lib/router";
 import { passages, passageWords, type Passage } from "./catalog";
 import { longTextPath, practiceMenus, type practiceRoute } from "./routes";
@@ -86,7 +86,7 @@ export function PassageResult({ result, onRetry }: {
   result: Pick<TypingRunSummary, "correctKeys" | "missKeys" | "durationMs">;
   onRetry: () => void;
 }) {
-  const metrics = computeScoreMetrics(result.correctKeys, result.missKeys, result.durationMs);
+  const metrics = practiceMetrics(result.correctKeys, result.missKeys, result.durationMs);
   const seconds = Math.round(result.durationMs / 1000);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

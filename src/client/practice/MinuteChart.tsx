@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { formatAccuracy } from "../lib/practice";
 import { accuracy, accuracyLabel, type Counts } from "./endurance-stats";
 
 function chartTicks(values: number[], percent: boolean) {
@@ -40,7 +41,7 @@ function Trend({ intervals, percent }: { intervals: Counts[]; percent: boolean }
   const values = intervals.map(row => percent ? accuracy(row) : row.correct);
   const numbers = values.filter((v): v is number => v !== null);
   const ticks = chartTicks(numbers.length ? numbers : [0, 100], percent);
-  const label = (v: number) => percent ? v.toFixed(1) + "%" : v.toString();
+  const label = (v: number) => percent ? formatAccuracy(v) + "%" : v.toString();
   // Reserve room for the y-axis ticks and the first/last value labels (100.0%).
   const span = Math.max(1, width - 92);
   const x = (i: number) => 64 + span * i / (values.length - 1);

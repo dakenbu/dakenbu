@@ -309,6 +309,26 @@ it.each([false, true])("clears a failed selection notice only when the condition
   clearRecord("keys");
 });
 
+it("shows the same non-perfect accuracy during endurance, on the record and in the minute chart", () => {
+  const { key } = startEndurance("a");
+  act(() => {
+    key("b", 0);
+    for (let i = 1; i <= 1999; i++) key("a", i * 25);
+  });
+  expect(host.querySelector(".exercise-stats")?.textContent).toContain("99.95 %");
+  act(() => { vi.advanceTimersByTime(300_000); });
+  expect(readEndurance().records["5:all"][0]).toEqual({ correct: 1999, misses: 1 });
+  expect(host.querySelector(".endurance-stats")?.textContent).toContain("99.95%");
+  click(".endurance-switch button:last-child");
+  const chart = host.querySelector(".endurance-trend")!;
+  expect(chart.getAttribute("aria-label")).toContain("1分目 99.95%");
+  expect(chart.querySelector(".trend-value")?.textContent).toBe("99.95%");
+  expect(chart.querySelector("title")?.textContent).toContain("99.95%");
+  expect(host.querySelector(".endurance-minutes tbody td:last-child")?.textContent).toBe("99.95%");
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
 it("retains the last visible chart width when the endurance chart is hidden", () => {
   let resize!: () => void;
   vi.stubGlobal("ResizeObserver", class {

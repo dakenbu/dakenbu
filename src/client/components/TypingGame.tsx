@@ -1,8 +1,9 @@
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { computeScoreMetrics, GAME_DURATION_SEC } from "../../shared/scoring";
+import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
 import { createWordEngine, type WordEngine } from "../../shared/word-typing";
+import { formatAccuracy, practiceMetrics } from "../lib/practice";
 import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
 import { typingQueue } from "../lib/typing-queue";
@@ -423,8 +424,8 @@ export function TypingGame({
   const timeLeftMs = Math.max(0, durationSec * 1000 - elapsedMs);
   const elapsedSec = Math.max(0.5, elapsedMs / 1000);
   const liveKps = mode === "timed" && phase === "playing" ? (correctKeys / elapsedSec).toFixed(1) : "0.0";
-  const metrics = computeScoreMetrics(correctKeys, missKeys, elapsedMs);
-  const liveAcc = correctKeys + missKeys > 0 ? metrics.accuracy.toFixed(1) : "100.0";
+  const metrics = practiceMetrics(correctKeys, missKeys, elapsedMs);
+  const liveAcc = correctKeys + missKeys > 0 ? formatAccuracy(metrics.accuracy) : "100.0";
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / (durationSec * 1000)) * 100));
 
   if (Board) {
