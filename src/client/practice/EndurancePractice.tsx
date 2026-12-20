@@ -1,5 +1,5 @@
 import { Timer } from "lucide-react";
-import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { shuffle } from "../lib/typing-queue";
@@ -8,11 +8,26 @@ import {
   clearRecord, durations, finishEndurance, packs, readEndurance, saveEndurance, type Conditions, type EnduranceReport,
 } from "./endurance-storage";
 import { EnduranceResult } from "./EnduranceResult";
+import { useEnduranceCheers } from "./EnduranceCheers";
+import { createEnduranceCheers } from "./endurance-cheers";
 import "./endurance.css";
+
+type Cheers = ReturnType<typeof useEnduranceCheers>;
+const CheerContext = createContext<{
+  cheers: Cheers;
+  schedule: ReturnType<typeof createEnduranceCheers>;
+} | null>(null);
 
 export function EnduranceBoard(props: GameBoardProps) {
   const { phase, completed, timeLeftMs, durationSec, accuracy } = props;
   const seconds = Math.ceil(timeLeftMs / 1000);
+  const context = useContext(CheerContext);
+  const cheers = context?.cheers;
+  useEffect(() => {
+    if (phase !== "playing" || !context) return;
+    const { schedule, cheers } = context;
+    cheers.show(schedule.tick(seconds, cheers.options), seconds);
+  }, [context, phase, seconds]);
   const board = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (phase === "playing") board.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -22,6 +37,7 @@ export function EnduranceBoard(props: GameBoardProps) {
     <div ref={board} className="endurance-board scroll-mt-24">
       <TypingExercise
         board={props}
+        settings={cheers?.settings}
         number={phase === "playing" ? `Q.${String(completed + 1).padStart(2, "0")}` : "Q.01"}
         nextLabel="次"
         abortLabel="終了"
@@ -35,6 +51,11 @@ export function EnduranceBoard(props: GameBoardProps) {
               <span><Timer size={17} aria-hidden />残り <b>{timeLabel(seconds)}</b></span>
               <span>正確率 <b>{accuracy}</b> %</span>
             </div>
+            {cheers && (cheers.options.cheer || cheers.options.time) && (
+              <div className="min-h-5 text-center text-sm font-bold text-pine" role="status">
+                {cheers.cue && seconds > cheers.cue.until && cheers.cue.text}
+              </div>
+            )}
           </div>
         }
       />
@@ -42,7 +63,8 @@ export function EnduranceBoard(props: GameBoardProps) {
   );
 }
 
-function EnduranceRun({ conditions, onResult }: {
+function EnduranceRun({ conditions, cheers, onResult }: {
+  cheers: Cheers;
   conditions: Conditions;
   onResult: (report: EnduranceReport) => void;
 }) {
@@ -52,21 +74,37 @@ function EnduranceRun({ conditions, onResult }: {
   const [words] = useState(() => shuffle(selected.words));
   const [log] = useState(() => enduranceLog(minutes));
 
+  const [schedule] = useState(() => createEnduranceCheers(minutes * 60));
+
   return (
-    <TypingGame
-      packTitle={selected.title} board={EnduranceBoard} words={words} durationSec={minutes * 60}
-      onKeyJudged={log.record}
-      onInputBreak={log.interrupt}
-      onComplete={() => onResult(finishEndurance(conditions, log))}
-      onAbort={elapsed => onResult(finishEndurance(conditions, log, elapsed))}
-    />
+    <CheerContext value={{ cheers, schedule }}>
+      <TypingGame
+        packTitle={selected.title} board={EnduranceBoard} words={words} durationSec={minutes * 60}
+        onKeyJudged={(...args) => {
+          log.record(...args);
+          const [, result, elapsed] = args;
+          cheers.player.onStrike(result.accepted);
+          cheers.show(schedule.strike(result.accepted, elapsed, cheers.options), minutes * 60 - Math.floor(elapsed / 1000));
+        }}
+        onInputBreak={log.interrupt}
+        onComplete={({ correctKeys, missKeys }) => {
+          cheers.finish(schedule.finish(correctKeys, missKeys, cheers.options));
+          onResult(finishEndurance(conditions, log));
+        }}
+        onAbort={elapsed => {
+          cheers.reset();
+          onResult(finishEndurance(conditions, log, elapsed));
+        }}
+      />
+    </CheerContext>
   );
 }
 
 function RecordSettings({ onReset }: { onReset: () => void }) {
   const [message, setMessage] = useState("");
+  const enduranceLabel = "練習条件・完走記録・応援と残り時間のお知らせの設定";
   function erase(which: "endurance" | "keys") {
-    const label = which === "endurance" ? "耐久練習の条件と完走記録" : "キー別の集計";
+    const label = which === "endurance" ? enduranceLabel : "キー別の集計";
     if (!window.confirm(`このブラウザの${label}を消しますか？`)) return;
     if (!clearRecord(which)) {
       setMessage("記録を消せませんでした。");
@@ -78,11 +116,11 @@ function RecordSettings({ onReset }: { onReset: () => void }) {
   return (
     <details className="endurance-records">
       <summary>このブラウザに保存する記録</summary>
-      <p>選んだ条件と、条件ごとの前回の完走記録を保存します。同じブラウザを使う人と記録を共有します。</p>
+      <p>選んだ条件、応援と残り時間のお知らせの設定、条件ごとの前回の完走記録を保存します。同じブラウザを使う人と記録を共有します。</p>
       <p>完走時には、キーの並びごとに正打数と最初に押し間違えたキーの回数も保存します。</p>
       <p>正打が続いたときの打鍵間隔は<span className="whitespace-nowrap">{gapBinMs}ミリ秒刻み</span>で集計します。入力した文章や1打ごとの時刻は保存しません。</p>
       <div className="flex flex-wrap gap-x-5">
-        <button type="button" onClick={() => erase("endurance")}>条件と完走記録を消す</button>
+        <button type="button" onClick={() => erase("endurance")}>{enduranceLabel}を消す</button>
         <button type="button" onClick={() => erase("keys")}>キー別の集計を消す</button>
       </div>
       <p role="status">{message}</p>
@@ -91,6 +129,7 @@ function RecordSettings({ onReset }: { onReset: () => void }) {
 }
 
 export default function EndurancePractice() {
+  const cheers = useEnduranceCheers();
   const [conditions, setConditions] = useState(() => readEndurance().conditions);
   const [storageError, setStorageError] = useState(false);
   const [report, setReport] = useState<EnduranceReport | null>(null);
@@ -101,6 +140,7 @@ export default function EndurancePractice() {
   const pack = packs.find(item => item.id === conditions.pack)!;
 
   function retry(edit: boolean) {
+    cheers.reset();
     restoreFocus.current = true;
     // Finishing saves the conditions again, independently of the key history.
     if (report?.conditionsSaved) setStorageError(false);
@@ -127,7 +167,7 @@ export default function EndurancePractice() {
   }
 
   if (report) {
-    return <EnduranceResult report={report} packTitle={pack.title} onRetry={retry} />;
+    return <EnduranceResult cheer={cheers.resultText} report={report} packTitle={pack.title} onRetry={retry} />;
   }
 
   return (
@@ -167,9 +207,10 @@ export default function EndurancePractice() {
         <p role="status" className="text-sm text-shu">{storageError && "条件を保存できませんでした。このまま練習できます。"}</p>
       </div>
       <div ref={board}>
-        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} onResult={setReport} />
+        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} cheers={cheers} onResult={setReport} />
       </div>
       <RecordSettings onReset={() => {
+        cheers.reset(true);
         setConditions(readEndurance().conditions);
         setStorageError(false);
         setQuickRetry(false);

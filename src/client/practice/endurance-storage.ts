@@ -29,6 +29,7 @@ export interface Conditions {
 }
 
 const enduranceKey = "dakenbu_endurance_v1";
+const cheerKey = "dakenbu_endurance_cheers_v1";
 const keyHistory = "dakenbu_weakness_v1";
 
 function load(key: string) {
@@ -48,8 +49,23 @@ function store(key: string, data: unknown) {
   }
 }
 
+export function readEnduranceCheers() {
+  const data = load(cheerKey);
+  const voiceId: unknown = data?.voiceId;
+  return {
+    cheer: data?.cheer === true,
+    time: data?.time === true,
+    voiceId: typeof voiceId === "string" ? voiceId : null,
+  };
+}
+
+export function saveEnduranceCheers(settings: ReturnType<typeof readEnduranceCheers>) {
+  return store(cheerKey, settings);
+}
+
 export function clearRecord(which: "endurance" | "keys") {
   try {
+    if (which === "endurance") window.localStorage.removeItem(cheerKey);
     window.localStorage.removeItem(which === "endurance" ? enduranceKey : keyHistory);
     return true;
   } catch {

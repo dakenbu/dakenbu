@@ -70,7 +70,8 @@ function RetriedPairs({ rows }: { rows: EnduranceReport["corrections"] }) {
   );
 }
 
-export function EnduranceResult({ report, packTitle, onRetry }: {
+export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
+  cheer?: string;
   report: EnduranceReport;
   packTitle: string;
   onRetry: (edit: boolean) => void;
@@ -107,6 +108,7 @@ export function EnduranceResult({ report, packTitle, onRetry }: {
         </h2>
         <span className="font-mono text-sm"><b className="text-xl">{score.toLocaleString("ja-JP")}</b> pt</span>
       </div>
+      {cheer && <p role="status" className="mb-3 font-bold text-pine">{cheer}</p>}
       {completed && currentAccuracy !== null && <TrendSummary intervals={intervals} />}
       {!completed && <p className="text-sm text-ink-muted">途中終了のため、完走記録は更新していません。</p>}
       {completed && currentAccuracy === null && <p className="text-sm text-ink-muted">打鍵がなかったため、完走記録は更新していません。</p>}

@@ -3,14 +3,9 @@ import type { Cheer } from "../../shared/training-cheers";
 
 export { lines, type Cheer };
 
-export function createCheers(random = Math.random) {
+export function createCheerPicker(random = Math.random) {
   const recent: string[] = [];
   const shown = new Map<string, number>();
-  let lastAt = -Infinity;
-  let hits = 0;
-  let misses = 0;
-  let recovering = false;
-
   function pick(...kinds: Cheer["kind"][]): Cheer | undefined {
     const options = lines.filter(line => kinds.includes(line.kind) && !recent.includes(line.id));
     if (!options.length) return;
@@ -24,6 +19,16 @@ export function createCheers(random = Math.random) {
     if (recent.length > 20) recent.shift();
     return cue;
   }
+
+  return pick;
+}
+
+export function createCheers(random = Math.random) {
+  const pick = createCheerPicker(random);
+  let lastAt = -Infinity;
+  let hits = 0;
+  let misses = 0;
+  let recovering = false;
 
   function resetRun() {
     hits = misses = 0;
