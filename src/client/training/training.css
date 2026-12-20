@@ -213,14 +213,30 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
   }
 }
 
+/* Reserve the bubble's column between cues so the next prompt never jumps. */
+.drill-next p { overflow-wrap: anywhere; }
+.drill-next:has(.drill-cheer) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(50%, 13rem);
+  align-items: center;
+  column-gap: .5rem;
+}
 .drill-cheer {
-  @apply pointer-events-none flex h-8 items-center justify-center text-sm font-bold text-pine;
+  @apply pointer-events-none flex min-h-8 items-center justify-end text-sm font-bold text-pine;
 }
 @media (min-width: 768px) {
-  .drill-cheer { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+  /* Balance the right column to keep the preview under the input. */
+  .drill-next:has(.drill-cheer) { grid-template-columns: 13rem minmax(0, 1fr) 13rem; }
+  .drill-next:has(.drill-cheer) p { grid-column: 2; }
+}
+@media (max-width: 479px) {
+  .drill-cheer { min-height: 2.75rem; font-size: .8125rem; line-height: 1.0625rem; }
+  .drill-next .drill-cheer span { padding-inline: .375rem; }
 }
 .drill-cheer span {
   @apply relative rounded-lg border border-pine bg-pine-tint px-3 py-1;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .drill-cheer span::after {
   content: "";
@@ -239,7 +255,6 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 .drill-practice progress::-webkit-progress-bar { background: var(--color-rule); }
 .drill-practice progress::-webkit-progress-value { background: var(--color-pine); }
 .drill-practice progress::-moz-progress-bar { background: var(--color-pine); }
-.drill-practice[data-dan] .drill-cheer { position: static; margin-top: .25rem; }
 @media (prefers-reduced-motion: no-preference) {
   .drill-cheer span { animation: drill-cheer 1.5s ease both; }
   @keyframes drill-cheer {

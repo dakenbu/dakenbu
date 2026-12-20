@@ -83,3 +83,34 @@ for (const cheer of [false, true]) {
     }
   });
 }
+
+for (const stage of [course[0], course.find(stage => stage.dan === 5)]) {
+  test(`${stage.dan ? "段" : "級"}の応援は長い次題の右に収まり、表示時に次題を動かさない`, async t => {
+    const page = await openTraining(true);
+    t.after(() => page.close());
+    await page.getByRole("button", { name: stage.lessons[0].title, exact: true }).click();
+    await page.locator(".drill-cheer").waitFor();
+    for (const width of [320, 480, 767, 768, 1024]) {
+      await page.setViewportSize({ width, height: 720 });
+      // Force a long unbroken preview and a full bubble without waiting for a random cue.
+      const result = await page.locator(".drill-next").evaluate(row => {
+        const prompt = row.querySelector("p");
+        prompt.querySelector("span").textContent = "measurement_value_2026".repeat(3);
+        const before = prompt.getBoundingClientRect();
+        const bubble = document.createElement("span");
+        bubble.textContent = "キーボードも照れてます。";
+        row.querySelector(".drill-cheer").append(bubble);
+        const after = prompt.getBoundingClientRect();
+        const box = bubble.getBoundingClientRect();
+        const bounds = row.getBoundingClientRect();
+        const ok = after.left === before.left && after.top === before.top && after.width === before.width
+          && prompt.scrollWidth <= prompt.clientWidth && after.right < box.left
+          && Math.abs(box.right - bounds.right) < 1 && bubble.scrollWidth <= bubble.clientWidth
+          && document.documentElement.scrollWidth <= innerWidth;
+        bubble.remove();
+        return ok;
+      });
+      assert.ok(result, `画面幅 ${width}px`);
+    }
+  });
+}

@@ -150,7 +150,7 @@ export function Practice({
             onInput={e => { if (!(e.nativeEvent as InputEvent).isComposing) e.currentTarget.value = ""; }}
           />
         </div>
-        <div className="relative mt-3">
+        <div className="drill-next mt-3">
           <p className="text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
           {cheer && <div className="drill-cheer" role="status">
             {cue && <span key={cue.id}>{cue.text}</span>}
