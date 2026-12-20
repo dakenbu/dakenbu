@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCheers, lines } from "./cheers";
+import { createCheers, lines, type Cheer } from "./cheers";
 
 describe("基礎練習の応援", () => {
   it("連続正解で勢いが増し、3秒以内には重ねない", () => {
@@ -8,7 +8,7 @@ describe("基礎練習の応援", () => {
     expect(keys(5, 0)).toEqual([undefined, undefined, undefined, undefined, "good"]);
     expect(keys(5, 2999).filter(Boolean)).toEqual([]);
     expect(keys(5, 3000).at(-1)).toBe("great");
-    expect(keys(5, 6000).at(-1)).toBe("amazing");
+    expect(["great", "amazing"]).toContain(keys(5, 6000).at(-1));
     coach.resetRun();
     expect(keys(5, 9000).at(-1)).toBe("good");
     expect(coach.strike(true, 3, 12000)?.kind).toBe("last");
@@ -23,10 +23,12 @@ describe("基礎練習の応援", () => {
     expect(createCheers(() => 0).strike(false, 9, 0)?.kind).toBe("close");
   });
 
-  it("レアな声は10連続以上でだけ出す", () => {
-    const coach = createCheers(() => 0);
-    const cues = Array.from({ length: 10 }, (_, i) => coach.strike(true, 20 - i, i * 1000));
-    expect(cues.filter(Boolean).map(c => c?.kind)).toEqual(["good", "rare"]);
+  it.each([0.039, 0.04])("10連続以降のレア抽選は4％（乱数 %s）", random => {
+    const coach = createCheers(() => random);
+    const cues = Array.from({ length: 20 }, (_, i) => coach.strike(true, 40 - i, i * 1000)).filter(Boolean);
+    expect(cues.map(cue => cue?.kind)).toEqual(random < 0.04
+      ? ["good", "rare", "rare", "rare"]
+      : ["good", "great", "great", expect.stringMatching(/^(great|amazing)$/)]);
   });
 
   it("完走時はノーミスと前回からの改善を区別する", () => {
@@ -52,6 +54,43 @@ describe("基礎練習の応援", () => {
       }
       expect(new Set(history.slice(-perfect.length))).toEqual(new Set(perfect.map(line => line.id)));
     }
+  });
+
+  it("40打を毎秒4打で25回完走すると、レアなしでも100件すべて異なる", () => {
+    const coach = createCheers(() => 0.5);
+    const history: Cheer[] = [];
+    for (let round = 0; round < 25; round++) {
+      coach.resetRun();
+      // 5, 20 and 35 can fire. The cooldown skips both 10 and 15.
+      for (let key = 1; key < 40; key++) {
+        const cue = coach.strike(true, 40 - key, round * 12000 + key * 250);
+        if (cue) history.push(cue);
+      }
+      history.push(coach.finish(0, 0)!);
+    }
+    expect(history).toHaveLength(100);
+    expect(new Set(history.map(line => line.id)).size).toBe(100);
+    expect(new Set(history.map(line => line.kind))).toEqual(new Set(["good", "great", "amazing", "perfect"]));
+  });
+
+  it("10連続で出た台詞は20連続の候補に入っても使用済みとして扱う", () => {
+    const coach = createCheers(() => 0.04);
+    let now = 0;
+    function fiveHits() {
+      now += 3000;
+      for (let i = 0; i < 4; i++) coach.strike(true, 50, now);
+      return coach.strike(true, 50, now);
+    }
+
+    const great = lines.filter(line => line.kind === "great");
+    const history = great.map(() => {
+      coach.resetRun();
+      fiveHits();
+      return fiveHits()?.id;
+    });
+    expect(new Set(history)).toEqual(new Set(great.map(line => line.id)));
+    expect(fiveHits()?.kind).toBe("great"); // 15
+    expect(fiveHits()?.kind).toBe("amazing"); // 20
   });
 
   it("改善の台詞がすべて直近20件にあれば通常の完走でねぎらう", () => {

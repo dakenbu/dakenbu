@@ -11,9 +11,10 @@ export function createCheers(random = Math.random) {
   let misses = 0;
   let recovering = false;
 
-  function pick(kind: Cheer["kind"]): Cheer | undefined {
-    const options = lines.filter(line => line.kind === kind && !recent.includes(line.id));
+  function pick(...kinds: Cheer["kind"][]): Cheer | undefined {
+    const options = lines.filter(line => kinds.includes(line.kind) && !recent.includes(line.id));
     if (!options.length) return;
+    // Count each line across lessons, including when two streak ranges share it.
     const count = (line: Cheer) => shown.get(line.id) ?? 0;
     const least = Math.min(...options.map(count));
     const choices = options.filter(line => count(line) === least);
@@ -46,7 +47,10 @@ export function createCheers(random = Math.random) {
       cue = pick("last");
     } else if (hits % 5 === 0) {
       if (hits >= 10 && random() < 0.04) cue = pick("rare");
-      cue ??= pick(hits >= 20 ? "amazing" : hits >= 10 ? "great" : "good") ?? pick("good");
+      // Fast runs can skip the 10 and 15 hit cues during the cooldown.
+      if (hits >= 20) cue ??= pick("great", "amazing");
+      else if (hits >= 10) cue ??= pick("great");
+      cue ??= pick("good");
     }
     if (cue) lastAt = now;
     return cue;
