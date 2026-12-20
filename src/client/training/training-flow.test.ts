@@ -3,10 +3,13 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import * as cheerAudio from "./cheer-voices";
+import { lines } from "./cheers";
 import { handFrame } from "./hand-frames";
 import * as canvas from "./hand-canvas";
 import { Hands } from "./Hands";
 import { KeyboardDiagram } from "./KeyboardDiagram";
+import { begin } from "./lessons";
 import { fresh, readProgress, saveProgress } from "./progress";
 import { keepRetry } from "./room-pass-retry";
 import type { TrainingRoom } from "./RoomTraining";
@@ -85,6 +88,43 @@ async function finish(miss?: string) {
   await act(async () => {});
   expect(host.querySelector("#training-result")).not.toBeNull();
 }
+
+it.each(["最後まで聞く", "もう一度", "タブを隠す"])("応援中でも結果をすぐ表示する（%s）", async action => {
+  const clips = new Map(lines.map(line => [line.id, line.id + ".mp3"]));
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
+  saveProgress({ ...fresh(), cheer: true, cheerVoice: "test" });
+  const played: { clip: HTMLMediaElement; src: string }[] = [];
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+    played.push({ clip: this, src: this.getAttribute("src")! });
+  });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  await mount();
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  for (const key of begin("intro", true).target) {
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+  }
+  const line = lines.find(l => l.text === host.querySelector("#training-result + p")?.textContent);
+  expect(line?.kind).toBe("perfect");
+  expect(played).toHaveLength(1);
+  expect(played[0].src).toMatch(/^good-/);
+  expect(pause).not.toHaveBeenCalled();
+  if (action === "もう一度") await click("もう一度");
+  if (action === "タブを隠す") {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  played[0].clip.dispatchEvent(new Event("ended"));
+  if (action === "最後まで聞く") {
+    expect(played).toHaveLength(2);
+    expect(played[1].src).toBe(clips.get(line!.id));
+    expect(pause).not.toHaveBeenCalled();
+  } else {
+    expect(pause).toHaveBeenCalledOnce();
+    expect(played).toHaveLength(1);
+  }
+});
 
 it("任意の日本語練習は4課題を初めて終えたときだけ結果に実績を表示する", async () => {
   saveProgress({ ...fresh(), completed: ["kana", "long", "sounds"], exams: { test2: ["guided"] } });
