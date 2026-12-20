@@ -34,6 +34,38 @@ async function openTraining(cheer) {
   return page;
 }
 
+test("幅320pxでも共通ヘッダーのロゴと操作ボタンが縮小前後で折り返さない", async t => {
+  const page = await openTraining(false);
+  t.after(() => page.close());
+  const banner = page.getByRole("banner");
+  await page.locator(".drill-item").first().waitFor();
+  const expanded = await banner.evaluate(header => header.getBoundingClientRect().height);
+  for (const width of [320, 330, 359, 360, 375]) {
+    await page.setViewportSize({ width, height: 568 });
+    for (const y of [100, 0]) {
+      await page.evaluate(top => window.scrollTo({ top, behavior: "instant" }), y);
+      await page.waitForFunction(({ top, expanded }) => {
+        const header = document.querySelector("header");
+        const height = header.getBoundingClientRect().height;
+        return (top ? height < expanded : height === expanded) && !header.getAnimations({ subtree: true }).length;
+      }, { top: y, expanded });
+      const singleRow = await banner.evaluate(header => {
+        const brand = header.querySelector("a");
+        const nav = header.querySelector("nav");
+        const title = brand.querySelector(".font-black");
+        return brand.getBoundingClientRect().right <= nav.getBoundingClientRect().left &&
+          nav.getBoundingClientRect().right <= innerWidth &&
+          [title, ...nav.children].every(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length === 1;
+          });
+      });
+      assert.ok(singleRow, `幅${width}px、スクロール位置${y}px`);
+    }
+  }
+});
+
 function checkLayout(initialTop) {
   const practice = document.querySelector(".drill-practice");
   const field = practice.querySelector(".drill-spelling");

@@ -132,10 +132,6 @@ header:has(+ main .endurance-board .exercise[data-playing=true]) {
   .endurance-page .practice-tools, .endurance-page .exercise-buttons { gap: 8px; font-size: 12px }
   .endurance-page .practice-tools button, .endurance-page .exercise-buttons > button { gap: 3px }
 }
-@media (width < 360px) {
-  header:has(+ main .endurance-page) > div { padding-inline: .75rem }
-  header:has(+ main .endurance-page) nav { gap: .5rem; font-size: .75rem; line-height: 1rem }
-}
 @container (max-width: 480px) {
   .endurance-stats { grid-template-columns: 1fr 1.2fr }
   .endurance-switch button { padding: 6px 9px }
