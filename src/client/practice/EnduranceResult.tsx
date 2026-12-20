@@ -1,7 +1,10 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
+import { CopyResult } from "../components/CopyResult";
 import { formatAccuracy } from "../lib/practice";
 import { Link } from "../lib/router";
+import { siteOrigin } from "../lib/site";
+import { endurancePath } from "./routes";
 import { MinuteChart } from "./MinuteChart";
 import {
   accuracy, accuracyLabel, changeOverRun, minuteMs, timeLabel, totalCounts, type Counts,
@@ -95,10 +98,21 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
   const before = completed && previous ? totalCounts(previous) : null;
   const previousAccuracy = before && accuracy(before);
   const { score, keysPerSec } = computeScoreMetrics(total.correct, total.misses, durationMs);
+  const pack = packTitle === "すべて" ? "すべての問題集" : packTitle;
+  const points = score.toLocaleString("ja-JP");
+  const correct = total.correct.toLocaleString("ja-JP");
+  const accuracyText = accuracyLabel(total);
+  const origin = siteOrigin();
+  const shareText = completed && currentAccuracy !== null ? [
+    `打鍵部の耐久練習「${pack}」を${full}分完走しました！`,
+    `${points} pt｜正打数 ${correct}打｜正確率 ${accuracyText}`,
+    "#打鍵部",
+    ...(origin ? [origin + endurancePath] : []),
+  ].join("\n") : null;
   return (
     <article className="endurance-result">
       <header className="text-xs font-bold text-ink-muted">
-        耐久練習の記録票　<span className="font-medium">{packTitle === "すべて" ? "すべての問題集" : packTitle}</span>
+        耐久練習の記録票　<span className="font-medium">{pack}</span>
       </header>
       <div className="mb-3 mt-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 ref={heading} tabIndex={-1} aria-describedby={report.storageError ? storageNotice : undefined}
@@ -106,7 +120,7 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
           {completed ? <><b className="text-3xl">{full}</b>分完走</>
             : <>途中終了 <b>{seconds ? timeLabel(seconds) : "1秒未満"}</b></>}
         </h2>
-        <span className="font-mono text-sm"><b className="text-xl">{score.toLocaleString("ja-JP")}</b> pt</span>
+        <span className="font-mono text-sm"><b className="text-xl">{points}</b> pt</span>
       </div>
       {cheer && <p role="status" className="mb-3 font-bold text-pine">{cheer}</p>}
       {completed && currentAccuracy !== null && <TrendSummary intervals={intervals} />}
@@ -114,11 +128,11 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
       {completed && currentAccuracy === null && <p className="text-sm text-ink-muted">打鍵がなかったため、完走記録は更新していません。</p>}
       <dl className="endurance-stats">
         <div>
-          <dt>正打数</dt><dd><b>{total.correct.toLocaleString("ja-JP")}</b> 打</dd>
+          <dt>正打数</dt><dd><b>{correct}</b> 打</dd>
           {before && <Difference value={total.correct - before.correct} unit="打" />}
         </div>
         <div>
-          <dt>正確率</dt><dd><b>{accuracyLabel(total)}</b></dd>
+          <dt>正確率</dt><dd><b>{accuracyText}</b></dd>
           {previousAccuracy !== null && currentAccuracy !== null &&
             <Difference value={currentAccuracy - previousAccuracy} unit="ポイント" />}
         </div>
@@ -133,6 +147,11 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
         <button type="button" onClick={() => onRetry(true)} className="cursor-pointer text-pine hover:underline">条件を変える</button>
         <Link to="/practice" className="text-ink-muted hover:underline">自主練に戻る</Link>
       </div>
+      {shareText && (
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <CopyResult text={shareText} online />
+        </div>
+      )}
     </article>
   );
 }

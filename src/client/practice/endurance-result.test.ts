@@ -72,6 +72,26 @@ describe("耐久練習の表示", () => {
     expect(compared).toContain("前回比 ＋0.9ポイント");
   });
 
+  it("完走後の投稿案には今回の記録と耐久練習の公開URLだけを含める", () => {
+    vi.stubEnv("APP_URL", "https://typing.example.org");
+    vi.stubGlobal("location", new URL("https://local.example.org/practice/endurance?invite=private#memo"));
+    try {
+      const html = result({ previous: sample });
+      expect(plain(html)).toContain("自主練に戻るXで共有結果をコピー");
+      const intent = new URL(html.match(/href="(https:\/\/x\.com[^"]+)"/)![1]);
+      expect(intent.origin + intent.pathname).toBe("https://x.com/intent/tweet");
+      expect([...intent.searchParams]).toEqual([["text", [
+        "打鍵部の耐久練習「すべての問題集」を5分完走しました！",
+        "8,544 pt｜正打数 895打｜正確率 97.7%",
+        "#打鍵部",
+        "https://typing.example.org/practice/endurance",
+      ].join("\n")]]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("長い練習の正確率と前回比では小さな差を残し、スコアは実際の打鍵数で計算する", () => {
     const intervals = [
       { correct: 1364, misses: 3 }, ...[1366, 1368, 1384, 1383, 1375, 1366, 1363, 1357, 1281]
@@ -101,6 +121,7 @@ describe("耐久練習の表示", () => {
   it("途中終了では最後の端数を分ごとのグラフや完走比較から分ける", () => {
     const html = result({ completed: false, durationMs: 75_960, intervals: sample.slice(0, 2), previous: sample });
     expect(plain(html)).toContain("途中終了 01:15");
+    expect(html).not.toMatch(/Xで共有|結果をコピー|x\.com\/intent/);
     expect(html).toContain("時間ごとの内訳");
     expect(html).toContain("最後の15秒</th><td>188</td><td>5</td><td>97.4%");
     expect(html).not.toMatch(/2分目|前回比|最初の1分|グラフの表示項目/);
@@ -123,6 +144,6 @@ describe("耐久練習の表示", () => {
     const idle = plain(result({ intervals: Array(5).fill(empty) }));
     expect(idle).toContain("正確率—");
     expect(idle).toContain("打鍵がなかったため");
-    expect(idle).not.toContain("1分ごとの推移");
+    expect(idle).not.toMatch(/1分ごとの推移|Xで共有|結果をコピー/);
   });
 });
