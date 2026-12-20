@@ -1,15 +1,16 @@
 import { Keyboard, X } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import { type ComponentProps, type ReactNode, useId } from "react";
 import { PracticeSettings } from "./PracticeSettings";
 import { soundButtonProps, type TypingBoardProps } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
 import { useTypingInput } from "./useTypingInput";
 import "./typing-exercise.css";
 
-export function TypingExercise({ board, number, status, nextLabel, abortLabel = "中断" }: {
+export function TypingExercise({ board, number, status, settings, nextLabel, abortLabel = "中断" }: {
   board: TypingBoardProps;
   number: ReactNode;
   status: ReactNode;
+  settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError">;
   nextLabel: string;
   abortLabel?: string;
 }) {
@@ -25,7 +26,7 @@ export function TypingExercise({ board, number, status, nextLabel, abortLabel = 
       <div className="exercise-controls">
         <span className="exercise-number">{number}</span>
         <div className="exercise-buttons">
-          <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={playing} />
+          <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={playing} {...settings} />
           {playing && <button type="button" onClick={onAbort}><X size={16} aria-hidden />{abortLabel}</button>}
         </div>
       </div>

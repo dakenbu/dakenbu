@@ -33,7 +33,7 @@ describe("耐久練習の表示", () => {
     expect(html).toContain("全928問をランダムに出題します。一巡するまで同じお題は出ません。");
     expect(html).toContain("Q.01");
     expect(html).toContain("スタート");
-    expect(html).toContain("条件と完走記録を消す");
+    expect(html).toContain("練習条件・完走記録・応援と残り時間のお知らせの設定を消す");
     expect(html).toContain("キー別の集計を消す");
     expect(plain(html)).toContain("打鍵間隔は10ミリ秒刻みで集計します");
     expect(html).toContain("入力した文章や1打ごとの時刻は保存しません");

@@ -105,3 +105,104 @@ async function checkControls(page, available) {
   const guide = await page.locator(".prompt-guide").boundingBox();
   assert.ok(guide.y >= 0 && guide.y + guide.height <= available);
 }
+
+test("耐久練習は応援と時間案内を別々に保存し、練習を続けながら声を切り替えられる", async t => {
+  const browser = await chromium.launch({ channel: "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "ja-JP", serviceWorkers: "block" });
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", route => {
+    const { origin, pathname } = new URL(route.request().url());
+    if (origin !== "http://localhost") return route.abort();
+    if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
+    if (pathname === "/practice/endurance") return route.fulfill({ body: index, contentType: "text/html" });
+    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("dakenbu_sound_enabled", "false");
+    const now = performance.now.bind(performance);
+    // Freeze only the game's elapsed time. Leave browser timers and audio running.
+    performance.now = () => window.gameMs ?? now();
+    window.played = [];
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      this.addEventListener("playing", () => window.played.push(this.src), { once: true });
+      return play.call(this);
+    };
+  });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const toggle = name => page.getByRole("switch", { name, exact: true });
+  const setElapsed = seconds => page.evaluate(seconds => {
+    window.gameMs = window.gameStart + seconds * 1000;
+  }, seconds);
+  await page.goto("http://localhost/practice/endurance");
+  await button("3分").click();
+  await button("練習設定").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "false");
+  assert.equal(await toggle("残り時間のお知らせ").getAttribute("aria-checked"), "false");
+  await toggle("残り時間のお知らせ").click();
+  assert.equal(await button("文字のみ").getAttribute("aria-pressed"), "true");
+  await button("女性A").click();
+  await button("完了").click();
+  await page.reload();
+  await button("練習設定").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "false");
+  assert.equal(await button("女性A").getAttribute("aria-pressed"), "true");
+  await button("完了").click();
+  const word = await page.locator(".prompt-japanese").textContent();
+  await page.evaluate(() => { window.gameStart = window.gameMs = performance.now(); });
+  await page.locator(".exercise-start").click();
+  await page.locator(".exercise[data-playing=true]").waitFor();
+  assert.equal(await page.locator(".prompt-japanese").textContent(), word);
+  await page.keyboard.press(await page.locator(".prompt-cursor").textContent());
+  await setElapsed(60);
+  await page.getByText("あと2分です！", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.played.some(url => url.includes("time-120-")));
+  await button("練習設定").click();
+  await toggle("応援").click();
+  await button("文字のみ").click();
+  await button("完了").click();
+  await setElapsed(90);
+  await page.getByText("折り返しです！", { exact: true }).waitFor();
+  await setElapsed(150);
+  await page.getByText("あと30秒です！", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.played.length), 1);
+  await button("練習設定").click();
+  await button("女性A").click();
+  // Leave the settings open at the deadline.
+  await setElapsed(180);
+  await page.locator(".endurance-result").waitFor();
+  assert.match(await page.locator(".endurance-result").textContent(), /3分完走/);
+  const result = page.locator(".endurance-result [role=status]");
+  const message = await result.textContent();
+  assert.ok(message);
+  await page.waitForFunction(() => window.played.some(url => url.includes("perfect-")));
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(await result.textContent(), message);
+  assert.equal(await page.evaluate(() => window.played.length), 2);
+  await button("もう一度").click();
+  await page.locator(".exercise-start").click();
+  await button("終了").click();
+  assert.match(await page.locator(".endurance-result").textContent(), /途中終了/);
+  assert.equal(await page.locator(".endurance-result [role=status]").count(), 0);
+  await button("条件を変える").click();
+  await page.locator(".endurance-records summary").click();
+  const confirmation = page.waitForEvent("dialog");
+  const erase = button("練習条件・完走記録・応援と残り時間のお知らせの設定を消す").click();
+  const dialog = await confirmation;
+  const question = dialog.message();
+  await dialog.accept();
+  await erase;
+  assert.match(question, /応援と残り時間のお知らせの設定/);
+  await button("練習設定").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "false");
+  assert.equal(await toggle("残り時間のお知らせ").getAttribute("aria-checked"), "false");
+});

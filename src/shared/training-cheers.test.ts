@@ -3,9 +3,10 @@ import script from "../../data/training-cheers.csv?raw";
 import { compileCheers } from "./training-cheers";
 
 describe("応援の台本", () => {
-  it("300種類の台詞をそれぞれ固有の収録IDで引ける", () => {
+  it("応援と残り時間の台詞をそれぞれ固有の収録IDで引ける", () => {
     const lines = compileCheers(script);
-    expect(lines).toHaveLength(300);
+    expect(lines.filter(line => line.kind !== "time")).toHaveLength(300);
+    expect(lines.filter(line => line.kind === "time")).toHaveLength(11);
     expect(new Set(lines.map(line => line.id)).size).toBe(lines.length);
     expect(new Set(lines.map(line => line.text)).size).toBe(lines.length);
   });

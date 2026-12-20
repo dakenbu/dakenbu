@@ -17,7 +17,7 @@ export function previewClip(voice: CheerVoice) {
   return sample ?? clips.values().next().value;
 }
 
-type Playback = "praise" | "miss" | "preview" | "result";
+type Playback = "praise" | "time" | "miss" | "preview" | "result";
 type Cue = { src: string; kind: Playback; onError?: () => void };
 type Playing = { clip: HTMLAudioElement; kind: Playback; started: boolean; result?: Cue };
 
