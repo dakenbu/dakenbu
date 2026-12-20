@@ -72,6 +72,19 @@ describe("耐久練習の表示", () => {
     expect(compared).toContain("前回比 ＋0.9ポイント");
   });
 
+  it("長い練習の正確率と前回比では小さな差を残し、スコアは実際の打鍵数で計算する", () => {
+    const intervals = [
+      { correct: 1364, misses: 3 }, ...[1366, 1368, 1384, 1383, 1375, 1366, 1363, 1357, 1281]
+        .map(correct => ({ correct, misses: 0 })),
+    ];
+    const previous = intervals.map(({ correct }) => ({ correct, misses: 0 }));
+    const text = plain(result({ durationMs: 10 * minuteMs, intervals, previous }));
+    expect(text).toContain("136,010 pt");
+    expect(text).toContain("正確率99.98%前回比 −0.02ポイントミス3 回");
+    const improved = plain(result({ durationMs: 10 * minuteMs, intervals: previous, previous: intervals }));
+    expect(improved).toContain("正確率100.0%前回比 ＋0.02ポイントミス0 回");
+  });
+
   it("打ち直しの回数と最初の誤打を同じ表に出し、該当キーがなければダッシュにする", () => {
     const html = result({ corrections: corrections({
       ki: { count: 12, firstMiss: { o: 2, u: 1 } },

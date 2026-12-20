@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
+import { formatAccuracy } from "../lib/practice";
 import { Link } from "../lib/router";
 import { MinuteChart } from "./MinuteChart";
 import {
@@ -21,18 +22,17 @@ function TrendSummary({ intervals }: { intervals: Counts[] }) {
         正打が<strong>{Math.abs(correct)}打</strong>{correct > 0 ? "増え" : "減り"}
       </>}、
       {points === 0 ? "正確率は同じでした。" : <>
-        正確率は<strong>{Math.abs(points).toFixed(1)}ポイント</strong>{points > 0 ? "上がりました。" : "下がりました。"}
+        正確率は<strong>{formatAccuracy(Math.abs(points))}ポイント</strong>{points > 0 ? "上がりました。" : "下がりました。"}
       </>}
     </p>
   );
 }
 
 function Difference({ value, unit }: { value: number; unit: "打" | "ポイント" }) {
-  const difference = Number(value.toFixed(unit === "打" ? 0 : 1));
-  const sign = difference < 0 ? "−" : difference > 0 ? "＋" : "±";
+  const sign = value < 0 ? "−" : value > 0 ? "＋" : "±";
   return (
-    <dd className={difference > 0 ? "text-pine" : "text-ink-muted"}>
-      前回比 {sign}{Math.abs(difference).toFixed(unit === "打" ? 0 : 1)}{unit}
+    <dd className={value > 0 ? "text-pine" : "text-ink-muted"}>
+      前回比 {sign}{unit === "打" ? Math.abs(value) : formatAccuracy(Math.abs(value))}{unit}
     </dd>
   );
 }

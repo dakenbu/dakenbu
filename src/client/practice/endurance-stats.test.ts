@@ -77,6 +77,18 @@ describe("耐久練習の打鍵集計", () => {
     for (const rows of [[first], [first, empty], [empty, last]]) expect(changeOverRun(rows)).toBeNull();
     expect([0, 59, 60, 600].map(timeLabel)).toEqual(["00:00", "00:59", "01:00", "10:00"]);
   });
+
+  it("小数1桁でミスが隠れるときだけ桁を増やし、100%はミスなしに限る", () => {
+    const perfect = { correct: 13_607, misses: 0 };
+    const run = { correct: 13_607, misses: 3 };
+    expect(accuracyLabel(perfect)).toBe("100.0%");
+    expect(accuracyLabel({ correct: 1998, misses: 1 })).toBe("99.9%");
+    expect(accuracyLabel({ correct: 1999, misses: 1 })).toBe("99.95%");
+    expect(accuracyLabel(run)).toBe("99.98%");
+    expect(accuracyLabel({ correct: 29_999, misses: 1 })).toBe("99.99%");
+    expect(changeOverRun([run, perfect])).toEqual({ correct: 0, points: 0.02 });
+    expect(changeOverRun([perfect, run])).toEqual({ correct: 0, points: -0.02 });
+  });
 });
 
 describe("耐久練習の打鍵間隔", () => {
