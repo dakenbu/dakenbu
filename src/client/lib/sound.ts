@@ -157,6 +157,10 @@ class SoundEngine {
   private startCue: GainNode | null = null;
   private reflections = audioFile(REFLECTIONS);
   private retryKeysAt = 0;
+  private lastAudioTime = -1;
+  private awaitingResume = false;
+  private lastProgressAt = 0;
+  private nextRecoveryAt = 0;
   private readonly held = new Map<string, HeldKey>();
   private enabled = true;
   private storageError = false;
@@ -284,21 +288,50 @@ class SoundEngine {
     void this.reflections.preload();
   }
 
+  // WebKit can report "running" while its render clock is frozen after
+  // backgrounding. Sample on user actions so idle tabs need no polling.
+  private checkOutput() {
+    if (!this.output) return;
+    const { ctx, master } = this.output;
+    if (ctx.state !== "closed") {
+      const now = performance.now();
+      const needsResume = ctx.state !== "running";
+      const firstResume = needsResume && !this.awaitingResume;
+      this.awaitingResume = needsResume;
+      if (firstResume || ctx.currentTime !== this.lastAudioTime) {
+        this.lastAudioTime = ctx.currentTime;
+        this.lastProgressAt = now;
+        return;
+      }
+      // Give resume() time to work and bound retries on a broken device.
+      if (now - this.lastProgressAt < 500 || now < this.nextRecoveryAt) return;
+      this.nextRecoveryAt = now + 5000;
+      try {
+        master.gain.value = 0;
+        void ctx.close().catch(() => {});
+      } catch {
+        // An unavailable device must not prevent opening its replacement.
+      }
+    }
+    this.cancelPending();
+    this.output = null;
+    this.retryKeysAt = 0;
+    // Reconnect the convolver at the new output device's sample rate.
+    this.reflections = audioFile(REFLECTIONS);
+  }
+
   private prepareOutput() {
     if (!this.enabled || typeof window === "undefined") return;
     try {
-      if (this.output?.ctx.state === "closed") {
-        this.cancelPending();
-        this.output = null;
-        this.retryKeysAt = 0; // The replacement context starts its clock at zero.
-        // Reconnect the convolver at the new output device's sample rate.
-        this.reflections = audioFile(REFLECTIONS);
-      }
+      this.checkOutput();
       if (!this.output) {
         const AudioCtx = window.AudioContext ||
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
         this.output = createOutput(new AudioCtx({ latencyHint: "interactive" }));
+        this.awaitingResume = this.output.ctx.state !== "running";
+        this.lastAudioTime = this.output.ctx.currentTime;
+        this.lastProgressAt = performance.now();
       }
       const output = this.output;
       const { ctx } = output;
@@ -371,7 +404,8 @@ class SoundEngine {
   private playKey(code: string, key: string, kind: KeySound) {
     // A real keydown is also a user gesture. The context may have been lost
     // since the start button, e.g. when switching audio devices or tabs.
-    if (!this.output || this.output.ctx.state === "closed") void this.prepare();
+    this.checkOutput();
+    if (!this.output) void this.prepare();
     if (!this.output) return;
     const { ctx, keys, miss } = this.output;
     if (ctx.state !== "running") void ctx.resume().catch(() => {});

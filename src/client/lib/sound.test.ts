@@ -27,6 +27,7 @@ async function setup(enabled = true, keyboard?: string, storageBlocked = false, 
     currentTime = 1;
     sampleRate = 48000;
     state = "running";
+    close = vi.fn(async () => { this.state = "closed"; });
     resume = vi.fn(async () => { this.state = "running"; });
     destination = node();
     createGain = () => ({ ...node(), gain: { ...param(), exponentialRampToValueAtTime: decay } });
@@ -515,6 +516,48 @@ describe("keyboard playback", () => {
     sound.press("KeyJ", "j", "hit");
     expect(taps).toHaveLength(1);
     expect(tone).toHaveBeenCalledTimes(1);
+  });
+
+  it("running のまま時計が止まったら次の打鍵を新しい出力で鳴らす", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    sound.press("KeyF", "f", "hit");
+    vi.advanceTimersByTime(60_000);
+    const play = vi.spyOn(contexts[0], "createBufferSource");
+    sound.press("KeyJ", "j", "hit");
+    sound.release("KeyJ");
+    expect(contexts[0].close).toHaveBeenCalledOnce();
+    expect(contexts).toHaveLength(2);
+    expect(play).not.toHaveBeenCalled();
+    expect(taps).toHaveLength(4);
+    expect(taps[2].path).toContain("mechanical-keys");
+  });
+
+  it("長い休止後も時計が進んでいれば出力を維持する", async () => {
+    const { sound, contexts } = await setup();
+    await sound.prepare();
+    vi.advanceTimersByTime(60_000);
+    contexts[0].currentTime += 1;
+    sound.press("KeyF", "f", "hit");
+    vi.advanceTimersByTime(100);
+    sound.press("KeyJ", "j", "hit");
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0].close).not.toHaveBeenCalled();
+  });
+
+  it("再開できない出力を連打のたびに作り直さない", async () => {
+    const { sound, contexts } = await setup();
+    await sound.prepare();
+    vi.advanceTimersByTime(60_000);
+    contexts[0].state = "interrupted";
+    contexts[0].resume.mockImplementation(() => new Promise<void>(() => {}));
+    sound.press("KeyF", "f", "hit");
+    expect(contexts[0].resume).toHaveBeenCalledOnce();
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(100);
+      sound.press("KeyJ", "j", "hit");
+    }
+    expect(contexts).toHaveLength(2);
   });
 
   it("resumes an interrupted device and rebuilds a closed output on the next press", async () => {
