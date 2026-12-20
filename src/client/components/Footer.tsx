@@ -1,5 +1,6 @@
 import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
+import { roomGuidePath, roomGuideTitle } from "../pages/RoomGuidePage";
 
 export function Footer() {
   const xAccount = officialXAccount();
@@ -15,6 +16,7 @@ export function Footer() {
 
         <nav className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-5">
           <Link to="/docs/api" className="transition hover:text-[#202622]">番付API</Link>
+          <Link to={roomGuidePath} className="transition hover:text-[#202622]">{roomGuideTitle}</Link>
           <Link to="/terms" className="transition hover:text-[#202622]">
             利用規約
           </Link>
