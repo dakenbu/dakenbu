@@ -3,6 +3,13 @@ import script from "../../data/training-cheers.csv?raw";
 import { compileCheers } from "./training-cheers";
 
 describe("応援の台本", () => {
+  it("300種類の台詞をそれぞれ固有の収録IDで引ける", () => {
+    const lines = compileCheers(script);
+    expect(lines).toHaveLength(300);
+    expect(new Set(lines.map(line => line.id)).size).toBe(lines.length);
+    expect(new Set(lines.map(line => line.text)).size).toBe(lines.length);
+  });
+
   it("行を並べ替えても収録ファイルとの対応を維持する", () => {
     const [header, ...rows] = script.trim().split(/\r?\n/);
     const shuffled = compileCheers([header, ...rows.reverse()].join("\r\n"));
