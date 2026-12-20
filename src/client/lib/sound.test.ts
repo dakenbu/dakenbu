@@ -74,6 +74,19 @@ afterEach(() => {
 });
 
 describe("打鍵音の種類と試聴", () => {
+  it("先読みなしで通常の音量を保ち、重なった音のピークを対称に抑える", async () => {
+    const { sound, contexts } = await setup();
+    await sound.prepare();
+    const { curve, oversample } = contexts[0].limiter;
+    expect(oversample).toBe("none");
+    const mid = (curve.length - 1) / 2;
+    expect(curve[mid]).toBe(0);
+    expect(curve[mid * 1.5]).toBe(0.5);
+    expect(curve[mid * 2]).toBeLessThan(1);
+    expect(curve[0]).toBe(-curve[mid * 2]);
+    expect(curve.every((v, i) => i === 0 || v > curve[i - 1])).toBe(true);
+  });
+
   it.each(["mechanical", "pantograph", "capacitive"])("保存した %s の音だけを準備し、押下と解放の両方に使う", async keyboard => {
     const { sound, fetchFile, taps } = await setup(true, keyboard);
     expect(sound.getKeyboard()).toBe(keyboard);
