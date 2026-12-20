@@ -14,6 +14,7 @@ import { PrivacyPage } from "./pages/PrivacyPage";
 import { RankingApiPage } from "./pages/RankingApiPage";
 import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomGuidePage, roomGuidePath, roomGuideTitle } from "./pages/RoomGuidePage";
+import { RoomIntroPage, roomIntroTitle } from "./pages/RoomIntroPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { TeamsGuidePage } from "./pages/TeamsGuidePage";
@@ -52,6 +53,7 @@ export function App() {
 
 function Site({ path }: { path: string }) {
   const practice = practiceRoute(path);
+  const isRoomIntro = path === "/guide/start" || path === "/guide/start/";
   const isRoomGuide = path === roomGuidePath || path === roomGuidePath + "/";
   const isApiGuide = path === "/docs/api" || path === "/docs/api/";
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -91,6 +93,8 @@ function Site({ path }: { path: string }) {
       document.title = "ルームプレイ | 打鍵部";
     } else if (path === "/terms") {
       document.title = "利用規約 | 打鍵部";
+    } else if (isRoomIntro) {
+      document.title = roomIntroTitle + " | 打鍵部";
     } else if (isRoomGuide) {
       document.title = roomGuideTitle + " | 打鍵部";
     } else if (isApiGuide) {
@@ -138,6 +142,7 @@ function Site({ path }: { path: string }) {
       return <TermsPage />;
     }
 
+    if (isRoomIntro) return <RoomIntroPage user={user} />;
     if (isRoomGuide) return <RoomGuidePage />;
     if (isApiGuide) return <RankingApiPage />;
 

@@ -414,13 +414,19 @@ export function HomePage({ user }: HomePageProps) {
             <div className="text-sm text-[#58605A]">
               参加するメンバーのアカウント登録は不要です。招待URLを貼るだけで始められます。
             </div>
-            <Link
-              to={user ? "/dashboard" : "/login?mode=register"}
-              className="btn-keycap ml-auto shrink-0 px-6 py-3 text-sm font-bold"
-            >
-              {user ? "管理画面を開く" : "ルームを作る"}
-              <PageLinkIcon />
-            </Link>
+            <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:[&_svg]:hidden">
+              <Link
+                to={user ? "/dashboard" : "/login?mode=register"}
+                className="btn-keycap px-3 py-3 text-sm font-bold sm:px-6"
+              >
+                {user ? "管理画面を開く" : "ルームを作る"}
+                <PageLinkIcon />
+              </Link>
+              <Link to="/guide/start" className="btn-keycap-light px-3 py-3 text-sm font-bold sm:px-5">
+                もっと詳しく
+                <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </>
       )}

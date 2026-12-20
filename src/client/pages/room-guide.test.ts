@@ -60,3 +60,39 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     unmount();
   }
 });
+
+it.each([false, true])("links the introduction to examples, settings and the right account action (signed in: %s)", async signedIn => {
+  const user = signedIn ? { id: "a", name: "管理者", email: "a@example.org", plan: "free" as const } : null;
+  vi.spyOn(api, "getMe").mockResolvedValue({ user, googleEnabled: false });
+  const { host, unmount } = await renderAt(signedIn ? "/guide/start/" : "/guide/start");
+  try {
+    const article = host.querySelector("article")!;
+    expect(document.title).toContain("研究室・チームで打鍵部を始める");
+    const controls = article.querySelectorAll("button");
+    expect(controls.length).toBe(3);
+    for (const [i, word] of ["先行研究の調査", "お疲れ様でした", "過学習"].entries()) {
+      act(() => controls[i].click());
+      expect(article.querySelectorAll('[aria-pressed="true"]')).toHaveLength(1);
+      expect(article.querySelector("figure")?.textContent).toContain(word);
+    }
+    expect(article.querySelectorAll("details")).toHaveLength(4);
+    const capacity = article.querySelector('details a[href="/guide/room#large-groups"]')!.closest("details")!;
+    expect(capacity.textContent).toContain("定員はありません");
+    expect(capacity.textContent).toContain("60秒間に60回");
+    expect(capacity.textContent).toContain("入室・プレイ開始・スコア送信");
+    const demo = article.querySelector('a[href="/demo"]')!;
+    expect(demo.textContent).toContain("登録せずに60秒試す");
+    expect(demo.compareDocumentPosition(controls[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const intro = article.querySelector("ul")!;
+    expect(intro.textContent).toContain("5ルームまで無料");
+    expect(intro.textContent).toContain("メンバーは登録不要");
+    expect(article.querySelector("section > ol")?.textContent).toContain("入室前でも番付");
+    expect(Array.from(article.querySelectorAll("h2"), el => el.textContent))
+      .toEqual(["ルームの活用例", "最初のプレイまで", "よくある質問"]);
+    expect(article.querySelector('a[href="/guide/room"]')?.textContent).toContain("ルーム設定ガイド");
+    expect(article.querySelector(".btn-keycap")?.getAttribute("href"))
+      .toBe(signedIn ? "/dashboard" : "/login?mode=register");
+  } finally {
+    unmount();
+  }
+});

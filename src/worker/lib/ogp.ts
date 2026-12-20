@@ -19,6 +19,7 @@ export const pageCards = new Map<string, Card>([
   ["/practice", "practice"],
   ["/practice/long-text", "long-text"],
   ["/practice/endurance", "endurance"],
+  ["/guide/start", "room"],
   ["/guide/room", "settings"],
   ["/guide/teams", "teams"],
   ["/guide/google-chat", "google-chat"],
@@ -51,7 +52,10 @@ export function pageOgp(pathname: string): OgpMeta | null {
   const card = pageCards.get(path);
   if (card) {
     const meta = pageMeta(path, card);
-    if (path === "/guide/room") {
+    if (path === "/guide/start") {
+      meta.title = "研究室・チームで打鍵部を始める｜打鍵部";
+      meta.description = "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。";
+    } else if (path === "/guide/room") {
       meta.title = "ルーム設定ガイド｜打鍵部";
       meta.description = "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
     }

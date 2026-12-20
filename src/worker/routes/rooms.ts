@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
+import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { normalizeReading } from "../../shared/typing-engine";
 import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary, type WordPackDetail } from "../../shared/types";
 import * as schema from "../db/schema";
@@ -15,9 +16,6 @@ import { generateTeamsLinkCode } from "../lib/teams-bot";
 import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
 
 const roomRoutes = new Hono<{ Bindings: AppBindings }>();
-
-const FREE_MAX_ROOMS = 5;
-const FREE_MAX_CUSTOM_PACKS = 30;
 
 const createRoomSchema = z.object({
   name: z.string().trim().min(1, "ルーム名を入力してください").max(50),
