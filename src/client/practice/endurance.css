@@ -1,0 +1,149 @@
+.endurance-page:has(.exercise[data-playing=true]) { padding-top: 16px }
+.endurance-page:has(.exercise[data-playing=true]) > :is(nav, p, .endurance-options, .endurance-records) { display: none }
+.endurance-page:has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
+/* Keep the controls clear as the keyboard opens and closes. Reserve the
+   expanded navbar height (h-20 plus border) throughout the timed run. */
+header:has(+ main .endurance-board .exercise[data-playing=true]) {
+  position: static;
+  min-height: calc(20 * var(--spacing) + 1px);
+}
+.endurance-page .next-prompt { overflow-wrap: anywhere }
+.endurance-page .exercise-bottom { min-height: 42px }
+.endurance-page .exercise-number { letter-spacing: .02em }
+.endurance-page .exercise-stats b { font-variant-numeric: tabular-nums }
+.endurance-page button:focus-visible, .endurance-page summary:focus-visible { outline: 2px solid var(--color-pine); outline-offset: 3px }
+
+.endurance-options { margin-bottom: 22px }
+.endurance-options fieldset + fieldset { margin-top: 16px }
+.endurance-options legend, .endurance-result h3 { font-size: 15px; font-weight: 700 }
+.endurance-options legend { margin-bottom: 7px }
+.endurance-times, .endurance-packs { display: grid; gap: 8px }
+.endurance-times { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.endurance-packs { grid-template-columns: repeat(4,minmax(0,1fr)) }
+.endurance-options fieldset button {
+  cursor: pointer;
+  min-height: 42px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: 4px;
+  background: var(--color-paper-white);
+  font-size: 14px;
+  font-weight: 600;
+}
+.endurance-options fieldset button:hover { background: var(--color-paper-sub) }
+.endurance-options fieldset button[aria-pressed=true] {
+  border-color: var(--color-pine);
+  box-shadow: inset 0 0 0 1px var(--color-pine);
+  background: var(--color-pine-tint);
+  color: var(--color-pine);
+  font-weight: 700;
+}
+.endurance-page details { font-size: 12px; line-height: 1.8; color: var(--color-ink-muted) }
+.endurance-page summary { cursor: pointer; width: fit-content; padding: 8px 0 }
+.endurance-records { margin-top: 14px }
+.endurance-records button { cursor: pointer; padding: 9px 0; text-decoration: underline; text-underline-offset: 3px }
+
+@media (min-width: 601px) {
+  .endurance-options legend { float: left; min-width: 84px; line-height: 42px; margin-bottom: 0 }
+}
+@media (max-height: 900px), (max-width: 600px) {
+  .endurance-page { padding-top: 18px }
+  .endurance-page > nav { margin-bottom: 8px }
+  .endurance-page > p { margin-block: 4px 14px }
+  .endurance-options { margin-bottom: 14px }
+  .endurance-options fieldset + fieldset { margin-top: 10px }
+  .endurance-page .exercise[data-playing=false] .prompt { padding-top: 12px }
+  .endurance-page .exercise-ready { margin-top: 20px }
+  .endurance-page .keyboard-tip { margin-top: 16px }
+}
+
+.endurance-result {
+  border-block: 2px solid var(--color-ink);
+  background: var(--color-paper-white);
+  padding: 20px clamp(14px, 4vw, 28px) 28px;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.endurance-result b { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-weight: 700 }
+.endurance-finding {
+  line-height: 1.8;
+  color: var(--color-pine-dark);
+  background: var(--color-pine-tint);
+  border-left: 3px solid var(--color-pine);
+  padding: 8px 12px;
+  text-wrap: pretty;
+}
+.endurance-finding strong { color: var(--color-pine); white-space: nowrap }
+.endurance-stats {
+  display: grid;
+  grid-template-columns: 1.1fr 1.5fr .85fr 1fr;
+  gap: 10px 8px;
+  padding: 14px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--color-rule);
+}
+.endurance-stats dt { color: var(--color-ink-muted) }
+.endurance-stats dd b { font-size: 20px; line-height: 1.5 }
+.endurance-stats dd + dd { font-weight: 600 }
+.endurance-minutes { margin-top: 14px }
+.endurance-switch {
+  display: flex;
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: 5px;
+  padding: 2px;
+}
+.endurance-switch button { cursor: pointer; padding: 6px 12px; font-size: 12px; color: var(--color-ink-muted); border-radius: 3px }
+.endurance-switch button[aria-pressed=true] { font-weight: 700; background: var(--color-pine); color: var(--color-paper) }
+.endurance-trend { margin-top: 8px; overflow: visible }
+.endurance-trend text { font-size: 11px; fill: var(--color-ink-muted); font-family: "JetBrains Mono", ui-monospace, Menlo, monospace }
+.endurance-trend .trend-value {
+  font-weight: 700; font-size: 12px; fill: var(--color-ink);
+  paint-order: stroke; stroke: var(--color-paper-white); stroke-width: 3px;
+}
+.endurance-trend .trend-minute { font-family: inherit; font-size: 12px }
+.endurance-retries { border-top: 1px solid var(--color-rule); padding-top: 14px; margin-top: 6px }
+.endurance-result table { table-layout: fixed; width: 100%; margin: 6px 0 3px; font-size: 13px; color: var(--color-ink) }
+.endurance-result :is(td, th) {
+  padding: 7px 0;
+  line-height: 1.55;
+  text-align: center;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--color-rule);
+  font-weight: 500;
+}
+.endurance-result thead th { font-size: 12px; color: var(--color-ink-muted) }
+.endurance-minutes > table thead th:first-child { width: 34% }
+.endurance-retries tbody :is(th, td) > span {
+  display: inline-flex; gap: 2px 4px; align-items: center; justify-content: center;
+  vertical-align: middle; flex-wrap: wrap; white-space: nowrap;
+}
+.endurance-retries td b { font-size: 15px; line-height: 1 }
+.endurance-retries kbd { min-width: 23px; padding: 3px 4px; margin-bottom: 2px }
+
+@media (max-width: 600px) {
+  .endurance-packs { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .endurance-times { gap: 5px }
+  .endurance-options fieldset button { font-size: 13px }
+}
+@media (max-width: 385px) {
+  .endurance-page .exercise-number { font-size: 13px }
+  .endurance-page .practice-tools, .endurance-page .exercise-buttons { gap: 8px; font-size: 12px }
+  .endurance-page .practice-tools button, .endurance-page .exercise-buttons > button { gap: 3px }
+}
+@media (width < 360px) {
+  header:has(+ main .endurance-page) > div { padding-inline: .75rem }
+  header:has(+ main .endurance-page) nav { gap: .5rem; font-size: .75rem; line-height: 1rem }
+}
+@container (max-width: 480px) {
+  .endurance-stats { grid-template-columns: 1fr 1.2fr }
+  .endurance-switch button { padding: 6px 9px }
+  .endurance-finding { font-size: 13px }
+  .endurance-result h3 { font-size: 14px }
+  .endurance-trend .trend-value { font-size: 11px }
+  .endurance-retries tbody :is(th, td) > span { column-gap: 3px }
+}
+@media (pointer: coarse) {
+  .endurance-switch button, .endurance-page summary, .endurance-options fieldset button { min-height: 44px }
+}

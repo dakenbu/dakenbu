@@ -3,7 +3,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
-import { hasPractice } from "../practice/routes";
 import { HomePage } from "./HomePage";
 
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
@@ -25,11 +24,9 @@ describe("home practice navigation", () => {
   it("自主練の入口では個別の練習名を使わず、メニューに案内する", () => {
     const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
     const card = html.match(/<a\b[^>]*id="practice-guide"[^>]*>.*?<\/a>/s)?.[0] ?? "";
-    if (!hasPractice) {
-      expect(html).not.toContain('href="/practice"');
-      expect(card).toBe("");
-      return;
-    }
+    const section = html.match(/<section\b[^>]*aria-labelledby="training"[^>]*>.*?<\/section>/s)?.[0] ?? "";
+    expect(section).toContain("ログイン不要 · 番付なし");
+    expect(section).not.toContain("時間制限なし");
     expect(card).toContain('href="/practice"');
     expect(card).toMatch(/<h3\b[^>]*>自主練<\/h3>/);
     const intro = card.match(/<p\b[^>]*id="practice-intro"[^>]*>(.*?)<\/p>/s)?.[1] ?? "";

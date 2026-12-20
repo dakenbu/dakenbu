@@ -21,15 +21,36 @@ const sample: Passage = {
 };
 
 describe("自主練", () => {
+  it("本番の自主練メニューから耐久練習を開ける", async () => {
+    vi.stubEnv("DEV", false);
+    vi.resetModules();
+    try {
+      const { practiceRoute, practiceMenus } = await import("./routes");
+      expect(practiceRoute("/practice/endurance")?.page).toBe("endurance");
+      expect(practiceMenus.map(item => item.path)).toContain("/practice/endurance");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it("keeps menu, list and manuscript routes separate", () => {
     expect(practiceRoute("/practice/")?.page).toBe("menu");
+    expect(practiceRoute("/practice/endurance/")?.page).toBe("endurance");
+    expect(practiceRoute("/practice/endurance/unknown")).toBeNull();
     expect(practiceRoute("/practice/long-text")?.page).toBe("list");
     expect(practiceRoute("/practice/long-text/unknown/path")).toBeNull();
     expect(practiceRoute("/training")).toBeNull();
     const menu = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice")! }));
     expect(menu).toContain('href="/practice/long-text"');
     expect(menu).toContain("長文打ち");
+    expect(menu).toContain('href="/practice/endurance"');
+    expect(menu).toContain("耐久練習");
+    expect(menu).toContain("3分・5分・10分");
+    expect(menu).not.toMatch(/15分|30分/);
+    expect(menu).not.toContain("時間制限なし");
     const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
+    expect(list).toContain("時間制限なし");
     expect(list).not.toContain("参考文献");
     if (!published.length) expect(list).toContain("原稿を準備");
     for (const item of published) {

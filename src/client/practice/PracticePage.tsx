@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { ScoreStats } from "../components/ScoreStats";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
@@ -9,6 +9,7 @@ import { longTextPath, practiceMenus, type practiceRoute } from "./routes";
 import { PassageBoard } from "./PassageBoard";
 import "./passage.css";
 
+const EndurancePractice = lazy(() => import("./EndurancePractice"));
 const row = "block border-b border-rule bg-paper-white p-5 hover:bg-pine-tint focus-visible:outline-pine";
 
 function PassageList() {
@@ -115,8 +116,9 @@ export function PassageResult({ result, onRetry }: {
 
 export default function PracticePage({ route }: { route: NonNullable<ReturnType<typeof practiceRoute>> }) {
   const passage = route.page === "passage" ? passages.find(item => item.id === route.id) : undefined;
+  const endurance = route.page === "endurance";
   return (
-    <div className={`mx-auto px-5 py-8 sm:py-12 ${passage ? "max-w-[908px] passage-page" : "max-w-3xl"}`}>
+    <div className={`mx-auto px-5 py-8 sm:py-12 ${passage ? "max-w-[908px] passage-page" : "max-w-3xl"}${endurance ? " endurance-page" : ""}`}>
       <nav aria-label="現在の位置" className="mb-4 flex gap-2 text-sm font-bold text-pine">
         <Link to="/">打鍵部</Link>
         {route.page !== "menu" && <> / <Link to="/practice">自主練</Link></>}
@@ -125,7 +127,8 @@ export default function PracticePage({ route }: { route: NonNullable<ReturnType<
       <h1 className="text-2xl font-bold">{passage?.title ?? route.title}</h1>
       <p className="mb-6 mt-2 text-sm text-ink-muted">
         {passage && <span className="mr-4 inline-block">{passage.subject} · {passage.level}</span>}
-        <span className="inline-block">ログイン不要 · 時間制限なし · 番付なし</span>
+        <span className="inline-block">{route.page === "list" || passage
+          ? "ログイン不要 · 時間制限なし · 番付なし" : "ログイン不要 · 番付なし"}</span>
       </p>
       {route.page === "menu" && practiceMenus.map(menu => (
         <Link key={menu.path} to={menu.path} className={row}>
@@ -135,6 +138,7 @@ export default function PracticePage({ route }: { route: NonNullable<ReturnType<
       ))}
       {route.page === "list" && <PassageList />}
       {passage && <PassageRun key={passage.id} passage={passage} />}
+      {endurance && <EndurancePractice />}
     </div>
   );
 }

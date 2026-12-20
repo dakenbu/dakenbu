@@ -11,7 +11,6 @@ import { CHALLENGES, CHALLENGE_IDS, challengeNumber } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
-import { hasPractice } from "../practice/routes";
 import { TrainingPreview } from "../training/TrainingPreview";
 
 interface HomePageProps {
@@ -215,7 +214,7 @@ export function HomePage({ user }: HomePageProps) {
         <>
           <section className="mt-10 pt-2" aria-labelledby="training">
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 時間制限なし · 番付なし" />
+            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 番付なし" />
             <PracticeEntry
               id="training"
               title="はじめてのタイピング"
@@ -228,16 +227,14 @@ export function HomePage({ user }: HomePageProps) {
               action="基礎練習を始める"
               to="/training"
             />
-            {hasPractice && (
-              <PracticeEntry
-                id="practice"
-                title="自主練"
-                intro={<>好きなお題を、自分のペースで。<br />練習後にスコアと正確率を確認。</>}
-                preview={<PassagePreview />}
-                action="自主練メニューを見る"
-                to="/practice"
-              />
-            )}
+            <PracticeEntry
+              id="practice"
+              title="自主練"
+              intro={<>好きなお題を、自分のペースで。<br />練習後にスコアと正確率を確認。</>}
+              preview={<PassagePreview />}
+              action="自主練メニューを見る"
+              to="/practice"
+            />
           </section>
           <section className="mt-12 pt-2" aria-labelledby="special-typing">
             <div aria-hidden="true" className="wavy-divider mb-10" />
