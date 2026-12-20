@@ -37,15 +37,27 @@ describe("基礎練習の応援", () => {
     expect(coach.finish(2, undefined)?.kind).toBe("done");
   });
 
-  it("100種類以上あり、課題をまたいでも直近20件と重複しない", () => {
-    expect(new Set(lines.map(line => line.text)).size).toBeGreaterThanOrEqual(100);
-    const coach = createCheers(() => 0);
+  it("課題をまたいで未登場の台詞を優先し、二巡目も直近20件を避ける", () => {
+    const perfect = lines.filter(line => line.kind === "perfect");
+    let random = 0;
+    const coach = createCheers(() => random);
     const history: string[] = [];
-    for (let i = 0; i < 70; i++) {
-      coach.resetRun();
-      const cue = coach.finish(0, 0)!;
-      expect(history.slice(-20)).not.toContain(cue.text);
-      history.push(cue.text);
+    for (const draw of [0, 0.999]) {
+      random = draw;
+      for (let i = 0; i < perfect.length; i++) {
+        coach.resetRun();
+        const cue = coach.finish(0, 0)!;
+        expect(history.slice(-20)).not.toContain(cue.id);
+        history.push(cue.id);
+      }
+      expect(new Set(history.slice(-perfect.length))).toEqual(new Set(perfect.map(line => line.id)));
     }
+  });
+
+  it("改善の台詞がすべて直近20件にあれば通常の完走でねぎらう", () => {
+    const coach = createCheers(() => 0);
+    const improved = lines.filter(line => line.kind === "improved");
+    for (let i = 0; i < improved.length; i++) expect(coach.finish(1, 2)?.kind).toBe("improved");
+    expect(coach.finish(1, 2)?.kind).toBe("done");
   });
 });

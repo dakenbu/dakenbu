@@ -5,6 +5,7 @@ export { lines, type Cheer };
 
 export function createCheers(random = Math.random) {
   const recent: string[] = [];
+  const shown = new Map<string, number>();
   let lastAt = -Infinity;
   let hits = 0;
   let misses = 0;
@@ -13,7 +14,11 @@ export function createCheers(random = Math.random) {
   function pick(kind: Cheer["kind"]): Cheer | undefined {
     const options = lines.filter(line => line.kind === kind && !recent.includes(line.id));
     if (!options.length) return;
-    const cue = options[Math.floor(random() * options.length)];
+    const count = (line: Cheer) => shown.get(line.id) ?? 0;
+    const least = Math.min(...options.map(count));
+    const choices = options.filter(line => count(line) === least);
+    const cue = choices[Math.floor(random() * choices.length)];
+    shown.set(cue.id, least + 1);
     recent.push(cue.id);
     if (recent.length > 20) recent.shift();
     return cue;
