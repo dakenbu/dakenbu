@@ -30,9 +30,9 @@ afterEach(() => {
 it("generates the entire script once and resumes without duplicate calls", async () => {
   await generateCheers(args, directory);
   await generateCheers(args, directory);
-  expect(request).toHaveBeenCalledTimes(105);
+  expect(request).toHaveBeenCalledTimes(lines.length);
   expect(readFileSync(join(folder, "name.txt"), "utf8")).toBe("あおい\n");
-  expect(readdirSync(folder)).toHaveLength(106);
+  expect(readdirSync(folder)).toHaveLength(lines.length + 1);
   for (const [i, { id, text }] of lines.entries()) {
     const [url, init] = request.mock.calls[i];
     expect(url).toBe("https://api.fish.audio/v1/tts");
@@ -46,7 +46,7 @@ it("generates the entire script once and resumes without duplicate calls", async
 it("previews without a key or side effects, and requires a key for generation", async () => {
   vi.stubEnv("FISH_API_KEY", undefined);
   await generateCheers([...args, "--dry-run"], directory);
-  expect(console.log).toHaveBeenCalledWith(expect.stringContaining("105件"));
+  expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`生成予定 ${lines.length}件`));
   await expect(generateCheers(args, directory)).rejects.toThrow("FISH_API_KEY");
   expect(request).not.toHaveBeenCalled();
   expect(readdirSync(directory)).toEqual([]);
@@ -67,8 +67,11 @@ it("keeps partial results on API failure and skips WAV even with --force", async
   await expect(generateCheers([...args, "--force"], directory)).rejects.toThrow(/good-2.*401/);
   expect(request).toHaveBeenCalledTimes(2);
   expect(readdirSync(folder)).toEqual(["good-0.wav", "good-1.mp3", "name.txt"]);
+  request.mockClear();
   await generateCheers(args, directory);
-  expect(request).toHaveBeenCalledTimes(2 + 103);
+  // The WAV and the first successful MP3 are both skipped on resume.
+  expect(request).toHaveBeenCalledTimes(lines.length - 2);
+  expect(JSON.parse(request.mock.calls[0][1].body).text).toBe(lines[2].text);
 });
 
 it("rejects invalid responses before replacing an existing recording", async () => {
