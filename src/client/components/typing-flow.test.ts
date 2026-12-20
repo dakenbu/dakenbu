@@ -3,6 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
+import * as typingQueue from "../lib/typing-queue";
+import EndurancePractice from "../practice/EndurancePractice";
+import { MinuteChart } from "../practice/MinuteChart";
+import type { KeyCounts } from "../practice/endurance-stats";
+import { clearRecord, readEndurance } from "../practice/endurance-storage";
 import { PassageBoard } from "../practice/PassageBoard";
 import { PassageRun } from "../practice/PracticePage";
 import { createCheerPlayer } from "../training/cheer-voices";
@@ -127,6 +132,277 @@ it("names the passage, focuses the result and retries from the first segment", (
   expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ");
   click(".exercise-start");
   expect(document.activeElement).toBe(field());
+});
+
+it("keeps the endurance previews and saves all ten minutes only at the selected deadline", () => {
+  act(() => root.render(createElement(EndurancePractice)));
+  for (const label of ["10分", "日常"]) {
+    const button = Array.from(host.querySelectorAll<HTMLButtonElement>("fieldset button"))
+      .find(el => el.textContent === label)!;
+    act(() => button.click());
+  }
+  expect(host.textContent).toContain("全312問");
+  const prompt = () => host.querySelector(".prompt-japanese")!.textContent;
+  const preview = prompt();
+  click(".exercise-start");
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("10:00");
+  expect(prompt()).toBe(preview);
+  const next = host.querySelector(".next-prompt")!.textContent!.slice(1);
+  const guide = host.querySelector(".prompt-guide")!.textContent!;
+  type(guide);
+  expect(prompt()).toBe(next);
+  act(() => { vi.advanceTimersByTime(599_950); });
+  expect(readEndurance().records).toEqual({});
+  type(host.querySelector(".prompt-cursor")!.textContent!);
+  act(() => { vi.advanceTimersByTime(50); });
+  expect(host.querySelector("h2")?.textContent).toBe("10分完走");
+  const records = readEndurance().records["10:preset-ja-daily"];
+  expect(records).toHaveLength(10);
+  expect(records[0]).toEqual({ correct: guide.length, misses: 0 });
+  expect(records[9]).toEqual({ correct: 1, misses: 0 });
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
+function startEndurance(reading: string) {
+  vi.spyOn(typingQueue, "shuffle").mockReturnValue([{ id: "test", display: reading, reading }]);
+  clearRecord("endurance");
+  clearRecord("keys");
+  act(() => root.render(createElement(EndurancePractice)));
+  click(".exercise-start");
+  // Give the events a clock independent of the fake timer that ends the run.
+  function send(target: EventTarget, event: Event, ms: number) {
+    Object.defineProperty(event, "timeStamp", { value: ms });
+    act(() => { target.dispatchEvent(event); });
+  }
+  return {
+    key(key: string, ms: number, repeat = false) {
+      send(document.activeElement!, new KeyboardEvent("keydown", {
+        key, code: "Key" + key.toUpperCase(), bubbles: true, cancelable: true, repeat,
+      }), ms);
+    },
+    input(key: string, ms: number, composing = false) {
+      field().value = key;
+      send(field(), new InputEvent("input", {
+        data: key, inputType: composing ? "insertCompositionText" : "insertText", isComposing: composing, bubbles: true,
+      }), ms);
+    },
+    finish(correct: number) {
+      const name = "dakenbu_weakness_v1";
+      expect(window.localStorage.getItem(name)).toBeNull();
+      act(() => { vi.advanceTimersByTime(300_000); });
+      expect(readEndurance().records["5:all"][0]).toEqual({ correct, misses: 0 });
+      const [run]: KeyCounts[] = JSON.parse(window.localStorage.getItem(name)!).runs;
+      clearRecord("endurance");
+      clearRecord("keys");
+      return run;
+    },
+  };
+}
+
+it.each([299_999, 300_000, 300_001])("judges Escape at %d ms before the next endurance timer tick", elapsed => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const { key } = startEndurance("abc");
+  key("a", 100);
+  now.mockReturnValue(elapsed);
+  press("Escape");
+  const complete = elapsed >= 300_000;
+  expect(host.querySelector(".endurance-result h2")?.textContent).toContain(complete ? "5分完走" : "途中終了");
+  expect(!!readEndurance().records["5:all"]).toBe(complete);
+  expect(!!localStorage.getItem("dakenbu_weakness_v1")).toBe(complete);
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
+it("keeps both endurance records on Escape and focuses the next action on retry or edit", () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const { key } = startEndurance("abc");
+  key("a", 100);
+  act(() => { vi.advanceTimersByTime(300_000); });
+  const previous = () => ["dakenbu_endurance_v1", "dakenbu_weakness_v1"].map(k => localStorage.getItem(k));
+  const saved = previous();
+  expect(saved.every(Boolean)).toBe(true);
+  const retry = () => click(".endurance-result .btn-keycap");
+  retry();
+  expect(document.activeElement).toBe(host.querySelector(".exercise-start"));
+  expect(press(" ").defaultPrevented).toBe(false);
+  click(".exercise-start");
+  key("a", 200);
+  key("b", 300);
+  press("Escape");
+  expect(host.querySelector(".endurance-result h2")?.textContent).toContain("途中終了");
+  expect(previous()).toEqual(saved);
+  retry();
+  click(".exercise-start");
+  type("ab");
+  act(() => { vi.advanceTimersByTime(300_000); });
+  expect(host.querySelector(".endurance-stats")?.textContent).toContain("前回比 ＋1打");
+  retry();
+  click(".endurance-options button");
+  const selected = () => host.querySelector(".endurance-times [aria-pressed=true]");
+  expect(document.activeElement).toBe(selected());
+  expect(press("Enter").defaultPrevented).toBe(false);
+  click(".exercise-start");
+  press("Escape");
+  click(".endurance-result button:not(.btn-keycap)");
+  expect(document.activeElement).toBe(selected());
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
+it("updates the existing endurance status when a change cannot be saved", () => {
+  clearRecord("endurance");
+  clearRecord("keys");
+  act(() => root.render(createElement(EndurancePractice)));
+  const status = host.querySelector(".endurance-options [role=status]");
+  expect(status?.textContent).toBe("");
+  const blocked = () => { throw new Error("blocked"); };
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(blocked);
+  click(".endurance-times button");
+  expect(status?.textContent).toContain("条件を保存できませんでした");
+  click(".endurance-times button");
+  expect(status?.textContent).toBe("");
+  save.mockImplementation(blocked);
+  click(".exercise-start");
+  type(host.querySelector(".prompt-cursor")!.textContent!);
+  act(() => { vi.advanceTimersByTime(180_000); });
+  const heading = host.querySelector(".endurance-result h2")!;
+  expect(document.activeElement).toBe(heading);
+  const notice = document.getElementById(heading.getAttribute("aria-describedby")!);
+  expect(notice?.textContent).toContain("保存できませんでした");
+  save.mockRestore();
+  clearRecord("endurance");
+});
+
+it.each([false, true])("clears a failed selection notice only when the conditions are saved (key history blocked: %s)", blockKeys => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  clearRecord("endurance");
+  clearRecord("keys");
+  act(() => root.render(createElement(EndurancePractice)));
+  const setItem = Storage.prototype.setItem;
+  let recovered = false;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (!recovered || (blockKeys && key === "dakenbu_weakness_v1")) throw new Error("blocked");
+    setItem.call(this, key, value);
+  });
+  const notice = () => host.querySelector(".endurance-options [role=status]")?.textContent;
+  const retry = () => click(".endurance-result .btn-keycap");
+  click(".endurance-times button");
+  expect(notice()).toContain("条件を保存できませんでした");
+  recovered = true;
+  click(".exercise-start");
+  press("Escape");
+  retry();
+  expect(notice()).toContain("条件を保存できませんでした");
+  click(".exercise-start");
+  act(() => { vi.advanceTimersByTime(180_000); });
+  retry();
+  expect(notice()).toContain("条件を保存できませんでした");
+  click(".exercise-start");
+  type(host.querySelector(".prompt-cursor")!.textContent!);
+  act(() => { vi.advanceTimersByTime(180_000); });
+  expect(readEndurance().conditions.minutes).toBe(3);
+  expect(!!host.querySelector(".endurance-result [role=status]")).toBe(blockKeys);
+  retry();
+  expect(notice()).toBe("");
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
+it("retains the last visible chart width when the endurance chart is hidden", () => {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const rows = [{ correct: 10, misses: 1 }, { correct: 20, misses: 2 }];
+  act(() => root.render(createElement(MinuteChart, { intervals: rows })));
+  const svg = host.querySelector("svg")!;
+  const end = () => Number(svg.querySelector("line")!.getAttribute("x2"));
+  expect(end()).toBeGreaterThan(0);
+  const bounds = vi.spyOn(svg, "getBoundingClientRect");
+  for (const [width, expected] of [[320, 318], [0, 318], [410, 408]]) {
+    bounds.mockReturnValue(new DOMRect(0, 0, width, 154));
+    act(() => resize());
+    expect(end()).toBe(expected);
+  }
+});
+
+it("times focused, page and software keys by event time and saves only on completion", () => {
+  const { key, input, finish } = startEndurance("さっきのてんき");
+  key("s", 100);
+  key("a", 210);
+  key("k", 315);
+  key("k", 448);
+  key("i", 690);
+  act(() => field().blur());
+  key("n", 800);
+  key("o", 925);
+  act(() => field().focus());
+  input("t", 1100);
+  input("e", 1268);
+  input("n", 1380);
+  input("k", 1500);
+  input("i", 1695);
+  const run = finish(12);
+  expect(run.kk.timing).toEqual({ plain: { 130: 1 } });
+  expect(run.ki.timing).toEqual({ afterRepeat: { 240: 1 }, afterN: { 190: 1 } });
+  expect(run.no.timing).toEqual({ plain: { 120: 1 } });
+  expect(run.te.timing).toEqual({ plain: { 160: 1 } });
+  expect(run.in.timing).toBeUndefined();
+  expect(run.ot.timing).toBeUndefined();
+});
+
+it("keeps scores but excludes auto-repeat, IME and short interruptions from endurance timings", () => {
+  const { key, input, finish } = startEndurance("abbcdefghijklmnop");
+  key("a", 100);
+  key("b", 200);
+  key("b", 300, true);
+  key("c", 400);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  key("d", 500);
+  act(() => { field().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  input("e", 600, true);
+  act(() => { field().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+  input("f", 700);
+  press("g", field(), { repeat: true });
+  input("g", 800);
+  input("h", 900);
+  act(() => { window.dispatchEvent(new Event("blur")); });
+  key("i", 1000);
+  act(() => field().blur());
+  key("j", 1100);
+  press("Process", document.body);
+  key("k", 1200);
+  key("l", 1300, true);
+  key("m", 1400);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  key("n", 1500);
+  hidden.mockRestore();
+  key("o", 1600);
+  key("p", 1700);
+  const run = finish(17);
+  expect(run.ab.timing).toEqual({ plain: { 100: 1 } });
+  expect(run.op.timing).toEqual({ plain: { 100: 1 } });
+  for (const pair of ["bb", "bc", "cd", "de", "ef", "fg", "gh", "hi", "ij", "jk", "kl", "lm", "mn", "no"]) {
+    expect(run[pair], pair).toEqual({ count: 1, firstMiss: {} });
+  }
+});
+
+it("breaks focused endurance timings on IME keys even without composition events", () => {
+  const { key, input, finish } = startEndurance("abcdef");
+  key("a", 100);
+  expect(press("Process", field()).defaultPrevented).toBe(false);
+  key("b", 200);
+  key("c", 300);
+  expect(press("Unidentified", field(), { keyCode: 229 }).defaultPrevented).toBe(false);
+  input("d", 400);
+  key("e", 500);
+  key("f", 600);
+  const run = finish(6);
+  for (const pair of ["ab", "cd", "de"]) expect(run[pair].timing, pair).toBeUndefined();
+  for (const pair of ["bc", "ef"]) expect(run[pair].timing, pair).toEqual({ plain: { 100: 1 } });
 });
 
 it("returns to the start immediately on Escape before completing the first segment", () => {

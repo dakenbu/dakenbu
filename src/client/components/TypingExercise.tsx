@@ -6,11 +6,12 @@ import { TypingInput } from "./TypingInput";
 import { useTypingInput } from "./useTypingInput";
 import "./typing-exercise.css";
 
-export function TypingExercise({ board, number, status, nextLabel }: {
+export function TypingExercise({ board, number, status, nextLabel, abortLabel = "中断" }: {
   board: TypingBoardProps;
   number: ReactNode;
   status: ReactNode;
   nextLabel: string;
+  abortLabel?: string;
 }) {
   const {
     phase, word, nextWord, reading, typed, remaining, missFlash, imeWarning, soundOn, onToggleSound, onAbort,
@@ -25,7 +26,7 @@ export function TypingExercise({ board, number, status, nextLabel }: {
         <span className="exercise-number">{number}</span>
         <div className="exercise-buttons">
           <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={playing} />
-          {playing && <button type="button" onClick={onAbort}><X size={16} aria-hidden />中断</button>}
+          {playing && <button type="button" onClick={onAbort}><X size={16} aria-hidden />{abortLabel}</button>}
         </div>
       </div>
       {playing && status}
@@ -65,7 +66,7 @@ export function TypingExercise({ board, number, status, nextLabel }: {
           </button>
           <p className="keyboard-tip">
             <Keyboard size={16} aria-hidden />
-            <span className="desktop-tip">半角英字で入力　·　Esc で中断</span>
+            <span className="desktop-tip">半角英字で入力　·　Esc で{abortLabel}</span>
             <span className="phone-tip">端末の英字キーボードで入力</span>
           </p>
         </div>

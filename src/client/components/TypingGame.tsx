@@ -1,6 +1,6 @@
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeScoreMetrics, GAME_DURATION_SEC } from "../../shared/scoring";
-import type { TypingDisplayState } from "../../shared/typing-engine";
+import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
 import { createWordEngine, type WordEngine } from "../../shared/word-typing";
 import { typingKey } from "../lib/roman-input";
@@ -37,8 +37,9 @@ export interface TypingBoardProps {
   onToggleSound: () => void;
   onStart: () => void;
   onAbort: () => void;
-  onType: (key: string, code?: string) => void;
+  onType: (key: string, code?: string, inputMs?: number | null) => void;
   onIme: () => void;
+  onInputBreak?: () => void;
 }
 
 export interface GameBoardProps extends TypingBoardProps {
@@ -68,8 +69,19 @@ type TypingGameProps = {
   onPlayingChange?: (isPlaying: boolean) => void;
   onComplete: (summary: TypingRunSummary) => void;
 } & (
-  | { mode?: "timed"; openingWord?: WordItem; board?: ComponentType<GameBoardProps>; durationSec?: number }
-  | { mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never }
+  | {
+      mode?: "timed";
+      openingWord?: WordItem;
+      board?: ComponentType<GameBoardProps>;
+      durationSec?: number;
+      onKeyJudged?: (key: string, result: KeyInputResult, elapsedMs: number, inputMs: number | null) => void;
+      onInputBreak?: () => void;
+      onAbort?: (elapsedMs: number) => void;
+    }
+  | {
+      mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never;
+      onKeyJudged?: never; onInputBreak?: never; onAbort?: never;
+    }
 );
 
 export function TypingGame({
@@ -80,6 +92,9 @@ export function TypingGame({
   onStartSession,
   onPlayingChange,
   onComplete,
+  onKeyJudged,
+  onInputBreak,
+  onAbort,
   durationSec = GAME_DURATION_SEC,
 }: TypingGameProps) {
   const [phase, setPhase] = useState<"ready" | "starting" | "playing">("ready");
@@ -251,12 +266,18 @@ export function TypingGame({
 
   const resetGame = useCallback(() => {
     if (finishedRef.current || phaseRef.current !== "playing") return;
+    const elapsed = performance.now() - startTimeRef.current;
+    if (onAbort && elapsed >= durationSec * 1000) {
+      finishGame();
+      return;
+    }
     finishedRef.current = true;
     soundEngine.cancelPending();
     changePhase("ready");
     setElapsedMs(0);
     notifyPlaying(false);
-  }, [changePhase, notifyPlaying]);
+    onAbort?.(elapsed);
+  }, [changePhase, durationSec, finishGame, notifyPlaying, onAbort]);
 
   const abortGame = useCallback(() => {
     if (mode === "ordered" && completedWordsRef.current > 0) {
@@ -288,20 +309,31 @@ export function TypingGame({
   }, [durationSec, finishGame, mode, phase]);
 
   const warnIme = useCallback(() => {
+    onInputBreak?.();
     setImeWarning(true);
     if (imeTimerRef.current) window.clearTimeout(imeTimerRef.current);
     imeTimerRef.current = window.setTimeout(() => {
       imeTimerRef.current = null;
       setImeWarning(false);
     }, 3000);
-  }, []);
+  }, [onInputBreak]);
+
+  useEffect(() => {
+    if (phase !== "playing" || !onInputBreak) return;
+    // Break the interval even when focus or visibility returns within one second.
+    const events = ["blur", "focus", "visibilitychange", "compositionstart", "compositionend", "paste", "drop"];
+    for (const event of events) window.addEventListener(event, onInputBreak, true);
+    return () => {
+      for (const event of events) window.removeEventListener(event, onInputBreak, true);
+    };
+  }, [onInputBreak, phase]);
 
   useEffect(() => () => {
     if (imeTimerRef.current) window.clearTimeout(imeTimerRef.current);
     if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
   }, []);
 
-  const typeKey = useCallback((key: string, code = key) => {
+  const typeKey = useCallback((key: string, code = key, inputMs: number | null = null) => {
     if (phaseRef.current !== "playing" || finishedRef.current) return;
     const elapsed = performance.now() - startTimeRef.current;
     if (mode === "timed" && elapsed >= durationSec * 1000) {
@@ -312,6 +344,9 @@ export function TypingGame({
     if (!eng) return;
 
     const res = eng.inputKey(key);
+    // Event time excludes handler delays. The game clock still controls the deadline.
+    // Neither timestamp goes into the shared (potentially ranked) summary per key.
+    onKeyJudged?.(key, res, elapsed, document.hidden ? null : inputMs);
     const sound = !res.accepted ? "miss" : res.wordCompleted ? "clear" : "hit";
     soundEngine.press(code, key, sound);
     if (res.accepted) {
@@ -360,7 +395,7 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [durationSec, finishGame, loadNextWord, mode]);
+  }, [durationSec, finishGame, loadNextWord, mode, onKeyJudged]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -378,7 +413,7 @@ export function TypingGame({
       e.preventDefault();
       if (action === "start") void startGame();
       else if (action === "abort") abortGame();
-      else typeKey(e.key, e.code || e.key);
+      else typeKey(e.key, e.code || e.key, e.repeat ? null : e.timeStamp);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -418,6 +453,7 @@ export function TypingGame({
         onAbort={abortGame}
         onType={typeKey}
         onIme={warnIme}
+        onInputBreak={onInputBreak}
       />
     );
     if (mode !== "ordered") return board;

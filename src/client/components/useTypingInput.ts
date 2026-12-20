@@ -16,11 +16,12 @@ function keyCodeForSound(key: string) {
 }
 
 export function useTypingInput({
-  phase, word, onStart, onAbort, onType, onIme, allowFullWidthDigits,
+  phase, word, onStart, onAbort, onType, onIme, onInputBreak, allowFullWidthDigits,
 }: TypingBoardProps) {
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
+  const skipTiming = useRef(false);
   const endedDigit = useRef("");
   const [focused, setFocused] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -34,6 +35,7 @@ export function useTypingInput({
   };
   const clear = () => {
     prefix.current = "";
+    skipTiming.current = false;
     endedDigit.current = "";
     if (field.current) field.current.value = "";
   };
@@ -93,11 +95,13 @@ export function useTypingInput({
       clear();
       return;
     }
+    const direct = !skipTiming.current && !change.isComposing && !prefix.current &&
+      (!change.inputType || change.inputType === "insertText");
     const edit = romanEdit(event.currentTarget.value, change.inputType, change.isComposing, prefix.current, allowFullWidthDigits);
     prefix.current = edit.prefix;
     if (!change.isComposing) clear();
     if (edit.warn) onIme();
-    if (edit.key) onType(edit.key, keyCodeForSound(edit.key));
+    if (edit.key) onType(edit.key, keyCodeForSound(edit.key), direct ? change.timeStamp : null);
   };
 
   const inputProps: ComponentPropsWithRef<"input"> = {
@@ -119,9 +123,15 @@ export function useTypingInput({
       }
     },
     onInput: input,
+    onKeyUp: () => { skipTiming.current = false; },
     onKeyDown: e => {
       const action = typingKey(e.nativeEvent, playing, allowFullWidthDigits);
-      if (playing && action === "abort") {
+      skipTiming.current = e.repeat || action === "ime";
+      if (action === "ime") {
+        // Some keyboards emit Process/229 without compositionstart, even
+        // for Latin input. Break timing without blocking or warning on it.
+        onInputBreak?.();
+      } else if (playing && action === "abort") {
         e.preventDefault();
         onAbort();
       } else if (playing && action === "type" && e.cancelable && e.code && e.code !== "Unidentified"
@@ -131,7 +141,7 @@ export function useTypingInput({
         // Software keyboards, composition and Space retain native input.
         e.preventDefault();
         endedDigit.current = "";
-        onType(e.key.toLowerCase(), e.code);
+        onType(e.key.toLowerCase(), e.code, e.repeat ? null : e.nativeEvent.timeStamp);
       }
     },
   };

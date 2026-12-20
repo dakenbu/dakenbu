@@ -1,0 +1,179 @@
+import { Timer } from "lucide-react";
+import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { TypingExercise } from "../components/TypingExercise";
+import { TypingGame, type GameBoardProps } from "../components/TypingGame";
+import { shuffle } from "../lib/typing-queue";
+import { enduranceLog, gapBinMs, timeLabel } from "./endurance-stats";
+import {
+  clearRecord, durations, finishEndurance, packs, readEndurance, saveEndurance, type Conditions, type EnduranceReport,
+} from "./endurance-storage";
+import { EnduranceResult } from "./EnduranceResult";
+import "./endurance.css";
+
+export function EnduranceBoard(props: GameBoardProps) {
+  const { phase, completed, timeLeftMs, durationSec, accuracy } = props;
+  const seconds = Math.ceil(timeLeftMs / 1000);
+  const board = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (phase === "playing") board.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [phase]);
+
+  return (
+    <div ref={board} className="endurance-board scroll-mt-24">
+      <TypingExercise
+        board={props}
+        number={phase === "playing" ? `Q.${String(completed + 1).padStart(2, "0")}` : "Q.01"}
+        nextLabel="次"
+        abortLabel="終了"
+        status={
+          <div className="exercise-status">
+            <div className="exercise-track" role="progressbar" aria-label="残り時間"
+              aria-valuemin={0} aria-valuemax={durationSec} aria-valuenow={seconds} aria-valuetext={timeLabel(seconds)}>
+              <div style={{ width: 100 * timeLeftMs / (durationSec * 1000) + "%" }} data-ending={timeLeftMs <= 10_000} />
+            </div>
+            <div className="exercise-stats">
+              <span><Timer size={17} aria-hidden />残り <b>{timeLabel(seconds)}</b></span>
+              <span>正確率 <b>{accuracy}</b> %</span>
+            </div>
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
+function EnduranceRun({ conditions, onResult }: {
+  conditions: Conditions;
+  onResult: (report: EnduranceReport) => void;
+}) {
+  const { minutes, pack } = conditions;
+  const selected = packs.find(item => item.id === pack)!;
+  // Choose Q1 once. The shared timed queue keeps the preview when play begins.
+  const [words] = useState(() => shuffle(selected.words));
+  const [log] = useState(() => enduranceLog(minutes));
+
+  return (
+    <TypingGame
+      packTitle={selected.title} board={EnduranceBoard} words={words} durationSec={minutes * 60}
+      onKeyJudged={log.record}
+      onInputBreak={log.interrupt}
+      onComplete={() => onResult(finishEndurance(conditions, log))}
+      onAbort={elapsed => onResult(finishEndurance(conditions, log, elapsed))}
+    />
+  );
+}
+
+function RecordSettings({ onReset }: { onReset: () => void }) {
+  const [message, setMessage] = useState("");
+  function erase(which: "endurance" | "keys") {
+    const label = which === "endurance" ? "耐久練習の条件と完走記録" : "キー別の集計";
+    if (!window.confirm(`このブラウザの${label}を消しますか？`)) return;
+    if (!clearRecord(which)) {
+      setMessage("記録を消せませんでした。");
+      return;
+    }
+    if (which === "endurance") onReset();
+    setMessage(label + "を消しました。");
+  }
+  return (
+    <details className="endurance-records">
+      <summary>このブラウザに保存する記録</summary>
+      <p>選んだ条件と、条件ごとの前回の完走記録を保存します。同じブラウザを使う人と記録を共有します。</p>
+      <p>完走時には、キーの並びごとに正打数と最初に押し間違えたキーの回数も保存します。</p>
+      <p>正打が続いたときの打鍵間隔は<span className="whitespace-nowrap">{gapBinMs}ミリ秒刻み</span>で集計します。入力した文章や1打ごとの時刻は保存しません。</p>
+      <div className="flex flex-wrap gap-x-5">
+        <button type="button" onClick={() => erase("endurance")}>条件と完走記録を消す</button>
+        <button type="button" onClick={() => erase("keys")}>キー別の集計を消す</button>
+      </div>
+      <p role="status">{message}</p>
+    </details>
+  );
+}
+
+export default function EndurancePractice() {
+  const [conditions, setConditions] = useState(() => readEndurance().conditions);
+  const [storageError, setStorageError] = useState(false);
+  const [report, setReport] = useState<EnduranceReport | null>(null);
+  const [quickRetry, setQuickRetry] = useState(false);
+  const board = useRef<HTMLDivElement>(null);
+  const selectedTime = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const pack = packs.find(item => item.id === conditions.pack)!;
+
+  function retry(edit: boolean) {
+    restoreFocus.current = true;
+    // Finishing saves the conditions again, independently of the key history.
+    if (report?.conditionsSaved) setStorageError(false);
+    setQuickRetry(!edit);
+    setReport(null);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  useLayoutEffect(() => {
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    const target = quickRetry ? board.current?.querySelector<HTMLButtonElement>(".exercise-start") : selectedTime.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [quickRetry, report]);
+
+  function choose(event: MouseEvent<HTMLButtonElement>, change: Partial<Conditions>) {
+    // Leave Space available to start after a pointer click. Keyboard users
+    // keep their focus on the chosen button for further navigation.
+    if (event.detail > 0 && !event.currentTarget.matches(":focus-visible")) event.currentTarget.blur();
+    const next = { ...conditions, ...change };
+    setConditions(next);
+    setStorageError(!saveEndurance(next).saved);
+  }
+
+  if (report) {
+    return <EnduranceResult report={report} packTitle={pack.title} onRetry={retry} />;
+  }
+
+  return (
+    <>
+      <div className="endurance-options">
+        {quickRetry ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <strong>{conditions.minutes}分 · {pack.title}</strong>
+            <button type="button" className="cursor-pointer font-bold text-pine underline" onClick={() => retry(true)}>
+              条件を変える
+            </button>
+          </div>
+        ) : (
+          <>
+            <fieldset>
+              <legend>練習時間</legend>
+              <div className="endurance-times">
+                {durations.map(minutes => (
+                  <button type="button" key={minutes} aria-pressed={minutes === conditions.minutes}
+                    ref={minutes === conditions.minutes ? selectedTime : null}
+                    onClick={e => choose(e, { minutes })}>{minutes}分</button>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>問題集</legend>
+              <div className="endurance-packs">
+                {packs.map(item => (
+                  <button type="button" key={item.id} aria-pressed={item.id === conditions.pack}
+                    onClick={e => choose(e, { pack: item.id })}>{item.title}</button>
+                ))}
+              </div>
+            </fieldset>
+          </>
+        )}
+        <p className="mt-3 text-balance text-sm text-ink-muted">全{pack.words.length}問をランダムに出題します。一巡するまで同じお題は出ません。</p>
+        <p role="status" className="text-sm text-shu">{storageError && "条件を保存できませんでした。このまま練習できます。"}</p>
+      </div>
+      <div ref={board}>
+        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} onResult={setReport} />
+      </div>
+      <RecordSettings onReset={() => {
+        setConditions(readEndurance().conditions);
+        setStorageError(false);
+        setQuickRetry(false);
+      }} />
+    </>
+  );
+}

@@ -8,6 +8,7 @@ export function passageId(filename: string) {
 }
 
 export const longTextPath = "/practice/long-text";
+export const endurancePath = "/practice/endurance";
 export const practiceMenus = [
   {
     path: longTextPath,
@@ -15,13 +16,18 @@ export const practiceMenus = [
     description: "好きな文章を選んで、自分のペースで最後まで打ちます。",
     available: ids.length > 0,
   },
+  {
+    path: endurancePath,
+    title: "耐久練習",
+    description: "練習時間は3分・5分・10分から選べます。終わったら、ペースと正確率の変化を確認できます。",
+    available: true,
+  },
 ];
-
-export const hasPractice = practiceMenus.some(menu => menu.available);
 
 export function practiceRoute(path: string) {
   const clean = path.replace(/\/$/, "");
   if (clean === "/practice") return { title: "自主練", page: "menu" } as const;
+  if (clean === endurancePath) return { title: "耐久練習", page: "endurance" } as const;
   if (clean === longTextPath) return { title: "長文打ち", page: "list" } as const;
   if (!clean.startsWith(longTextPath + "/")) return null;
   const id = clean.slice(longTextPath.length + 1);

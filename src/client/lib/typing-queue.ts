@@ -2,7 +2,7 @@ import type { WordItem } from "../../shared/types";
 
 export type PlayMode = "timed" | "ordered";
 
-function shuffle(words: WordItem[]) {
+export function shuffle(words: WordItem[]) {
   const copy = [...words];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
