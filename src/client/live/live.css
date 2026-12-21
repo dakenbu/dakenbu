@@ -1,0 +1,26 @@
+.live-sheet {
+  background: var(--color-paper-white);
+  border: 1px solid var(--color-rule);
+  border-top: 2px solid var(--color-ink);
+  border-radius: 0 0 7px 7px;
+}
+.live-sheet input:focus-visible,
+.live-sheet select:focus-visible {
+  outline: 2px solid var(--color-pine);
+  outline-offset: 2px;
+}
+.live-ranking :is(td, th) {
+  height: 2.5rem;
+  padding: .5rem clamp(.25rem, 1.4vw, 1rem);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.live-ranking th:nth-child(2) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.live-ranking tr > :first-child { text-align: center; }
+.live-page [aria-label="全体練習の打鍵画面"] { overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .live-ranking :is(td, th) { padding-inline: .15rem; }
+}

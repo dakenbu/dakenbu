@@ -1,0 +1,137 @@
+import { useEffect, useId, useState } from "react";
+import type { LiveGame, LiveResult } from "../../shared/room-live";
+import { TypingGame } from "../components/TypingGame";
+import type { Attempt, LiveSession } from "./session";
+
+function Total({ game }: { game: LiveGame }) {
+  if (game.count === 2) return <>2人で挑戦中</>;
+  if (game.total === undefined) return null;
+  return <>みんなで 約<span className="font-mono">{game.total.toLocaleString()}</span>打（速報）</>;
+}
+
+export function Outcome({ attempt, previous = false }: { attempt?: Attempt; previous?: boolean }) {
+  if (!attempt) return null;
+  const round = previous ? "この回" : "今回";
+  const messages = {
+    checking: "送信を確認中…",
+    unconfirmed: "記録が届いたか確認できませんでした。",
+    late: `${round}の集計には入りませんでした。`,
+    empty: previous ? "正打がなかったため、この回は番付に載りませんでした。" : "正打がなかったため、今回は番付に載りません。",
+    missed: "開始に間に合いませんでした。次の回をお待ちください。",
+    withdrawn: `${round}は棄権しました。`,
+    accepted: "記録が届きました。",
+  };
+  return <p role="status" className="mt-3 text-sm text-ink-muted">
+    {previous && attempt.number && <strong>第{attempt.number}回　</strong>}{messages[attempt.outcome]}
+    {(previous || ["checking", "unconfirmed", "late"].includes(attempt.outcome)) && attempt.score !== undefined &&
+      <span className="ml-1 inline-block">手元の記録　{attempt.score.toLocaleString()}点・{attempt.correctKeys}打</span>}
+  </p>;
+}
+
+export function Results({ result, attempt, past = false }: { result: LiveResult; attempt?: Attempt; past?: boolean }) {
+  const unique = useId();
+  const id = past ? unique : "live-results";
+  const tableId = past ? unique + "-ranking" : "live-ranking";
+  const received = result.rows.length;
+  const own = !past && attempt?.id === result.id ? attempt : undefined;
+  const [expanded, setExpanded] = useState(false);
+  const mine = result.rows.find(row => row.me);
+  const outcome = own ?? (result.receipt ? { id: result.id, outcome: result.receipt } : undefined);
+  return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id}>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+      <h2 id={id} className="text-lg font-bold">{past ? "この回の番付" : "今回の番付"}</h2>
+      <span className="break-all text-sm text-ink-muted">第{result.number}回　{result.title}</span>
+    </div>
+    <div className="my-5 text-center" role="status">
+      {received ? <>
+        <p className="text-2xl font-bold text-pine sm:text-3xl">{received}人で
+          <strong className="mx-1.5 font-mono text-4xl sm:text-5xl">{result.total.toLocaleString()}</strong>打
+        </p>
+        {received !== result.count && <p className="mt-3 text-sm text-ink-muted">
+          参加{result.count}人のうち{received}人の記録で集計しました。速報と異なる場合があります。
+        </p>}
+      </> : <p className="font-bold">{past ? "この回は集計できる記録がありませんでした" : "今回は集計できる記録がありません"}</p>}
+      {result.participant && (outcome?.outcome !== "accepted" ?
+        <Outcome previous={past} attempt={outcome ?? { id: result.id, outcome: "late" }} /> : null)}
+    </div>
+    {received > 5 && <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1 text-xs sm:text-sm">
+      {mine && <p className="font-bold text-pine">自分は{mine.rank}位・{mine.score.toLocaleString()}点</p>}
+      <button className="ml-auto cursor-pointer font-bold text-ink-muted underline underline-offset-4"
+        aria-expanded={expanded} aria-controls={tableId} onClick={() => setExpanded(!expanded)}>
+        {expanded ? "番付をたたむ" : `${received}人の番付を広げる`}
+      </button>
+    </div>}
+    {!!received && <div id={tableId} className={received > 5 && !expanded ? "max-h-60 overflow-y-auto" : ""}>
+    <table className="live-ranking w-full text-right text-xs sm:text-sm">
+      <thead className="sticky top-0 border-y border-rule-strong bg-paper-sub">
+        <tr><th scope="col">順位</th><th scope="col" className="w-full text-left">名前</th><th scope="col">得点</th>
+          <th scope="col">正打数</th><th scope="col">正確率</th></tr>
+      </thead>
+      <tbody>
+        {result.rows.map((row, i) => <tr key={i} className={`border-b border-rule ${row.me ? "bg-pine-tint text-pine-dark" : ""}`}>
+          <td className="font-mono font-bold">{row.rank}</td>
+          <th scope="row" className="text-left font-medium">{row.name}
+            {row.me && <span className="ml-2 inline-block text-xs font-bold text-pine">自分</span>}
+          </th>
+          <td className="font-mono font-bold">{row.score.toLocaleString()}</td>
+          <td className="font-mono">{row.correctKeys.toLocaleString()}</td>
+          <td className="font-mono">{row.accuracy.toFixed(1)}%</td>
+        </tr>)}
+      </tbody>
+    </table></div>}
+  </section>;
+}
+
+function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
+  const { view, attempt } = session.snapshot();
+  const [now, setNow] = useState(session.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(session.now()), 100);
+    return () => window.clearInterval(timer);
+  }, [session]);
+  const own = attempt?.id === game.id ? attempt : game.receipt ? { id: game.id, outcome: game.receipt } : undefined;
+  const involved = game.participant || view?.owner;
+  const ended = now >= game.endsAt || game.received !== undefined;
+  const seconds = Math.ceil((Math.min(game.endsAt, Math.max(now, game.startsAt)) - game.startsAt) / 1000);
+  const countdown = Math.ceil((game.startsAt - now) / 1000);
+  return <section className="live-sheet px-4 py-12 text-center sm:py-16">
+    <p className="break-all font-bold text-ink-muted">第{game.number}回　{game.title}</p>
+    {ended ? <div role="status">
+      <h2 className="mt-6 text-3xl font-bold text-pine">{involved ? "そこまで！" : "練習が終わりました"}</h2>
+      <p className="mt-4 text-xl font-bold">集計中{involved && `　${game.received ?? 0}人／${game.count}人`}</p>
+    </div> : <>
+      <h2 className="mt-6 text-xl font-bold">{countdown > 0 ? `${game.count}人で始めます` : "練習中"}</h2>
+      <p className={`my-6 font-mono text-6xl font-bold text-pine sm:text-8xl ${countdown > 3 ? "invisible" : ""}`}>
+        {countdown > 0 ? countdown : Math.ceil((game.endsAt - now) / 1000)}
+        <span className="ml-2 text-lg">秒</span>
+      </p>
+      {involved && countdown <= 0 && <p className="text-lg font-bold"><Total game={game} /></p>}
+      <div className="mx-auto mt-7 h-1 max-w-sm bg-rule" aria-hidden>
+        <div className="h-full bg-pine" style={{ width: `${100 * (1 - seconds * 1000 / (game.endsAt - game.startsAt))}%` }} />
+      </div>
+    </>}
+    {!involved ? <p className="mt-5 text-sm text-ink-muted">次の回をお待ちください。</p> :
+      own ? <Outcome attempt={own} /> :
+      !view?.owner && game.participant && !game.canPlay && !game.receipt &&
+        <p className="mt-5 text-sm text-ink-muted">参加したタブでのみ打てます。ここでは発表をお待ちください。</p>}
+  </section>;
+}
+
+export function RoundView({ game, session }: { game: LiveGame; session: LiveSession }) {
+  const { run, status } = session.snapshot();
+  useEffect(() => {
+    if (run) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [run]);
+  if (!run) return <Watch game={game} session={session} />;
+  return <section className="live-sheet px-4 pb-5 sm:px-8" aria-label="全体練習の打鍵画面">
+    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule py-3 text-sm font-bold">
+      <h2 className="break-all">第{game.number}回　{run.title}</h2>
+      <p className="text-pine"><Total game={game} /></p>
+    </div>
+    {status !== "online" && <p className="mt-3 text-center text-sm font-bold text-shu" role="status">
+      通信が切れています。そのまま打ち続けてください。
+    </p>}
+    <TypingGame words={run.words} scheduled={run} packTitle={run.title}
+      onPlayingChange={session.playing} onKeyJudged={session.judge} onComplete={session.finish} onAbort={session.abort} />
+  </section>;
+}

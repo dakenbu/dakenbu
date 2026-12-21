@@ -1,0 +1,661 @@
+import {
+  LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
+} from "../../shared/room-live";
+import { computeScoreMetrics } from "../../shared/scoring";
+import type { KeyInputResult } from "../../shared/typing-engine";
+import type { WordItem } from "../../shared/types";
+import type { ScheduledStart, TypingRunSummary } from "../components/TypingGame";
+import { api, ApiError } from "../lib/api";
+import { storeMember } from "../lib/room-member";
+import { soundEngine } from "../lib/sound";
+import { LiveConnection, randomLiveId, type LinkState, type Snapshot } from "./connection";
+
+interface Run extends ScheduledStart {
+  id: string;
+  words: WordItem[];
+  title: string;
+}
+
+export interface Attempt {
+  id: string;
+  outcome: LiveReceipt | "checking" | "missed" | "late" | "unconfirmed";
+  number?: number;
+  expiresAt?: number;
+  confirmedUntil?: number;
+  score?: number;
+  correctKeys?: number;
+}
+
+// A start accepted in the last millisecond can reach this page after the
+// scheduled close. Hide the old standings until we learn what happened.
+function needsDeadlineCheck(view: LiveView, now: number) {
+  if (view.temporary?.closesAt === undefined) return false;
+  return view.round?.kind === "lobby" ? now > view.round.expiresAt : now >= view.temporary.closesAt;
+}
+
+function withoutStandings(view: LiveView): LiveView {
+  const { expiresAt, closesAt } = view.temporary!;
+  return { ...view, result: undefined, temporary: { expiresAt, closesAt, hasHistory: false } };
+}
+
+// A receipt alone is not proof that the player saw the standings. Once the
+// result arrives, remember its deadline even if a countdown hides it. Never
+// redisplay that confirmed record under a different round's standings.
+function updateRecord(record: Attempt | undefined, { round, result }: LiveView): Attempt | undefined {
+  // A temporary submission has no local score, but its receipt can still
+  // arrive through the live state after the HTTP response was lost.
+  if (!record || record.outcome === "missed" || record.outcome === "withdrawn") return record;
+  if (result?.id === record.id) {
+    const outcome = result.receipt ?? "late";
+    const confirmed = outcome === "accepted" || outcome === "empty";
+    return { ...record, outcome, confirmedUntil: confirmed ? result.revealedAt + LIVE_RETENTION : undefined };
+  }
+  if (result && record.confirmedUntil !== undefined) return undefined;
+  if (round?.kind === "game" && round.id === record.id) {
+    return round.receipt ? { ...record, outcome: round.receipt } : record;
+  }
+  return record.outcome === "checking" ? { ...record, outcome: "unconfirmed" } : record;
+}
+
+function expiredRecord(record: Attempt | undefined, roomTime: number, localTime: number) {
+  return record && ((record.expiresAt !== undefined && localTime >= record.expiresAt) ||
+    (record.confirmedUntil !== undefined && roomTime >= record.confirmedUntil));
+}
+
+interface Screen {
+  status: LinkState;
+  view?: LiveView;
+  result?: LiveResult;
+  historyRevision?: string;
+  run?: Run;
+  paused: boolean;
+  busy: boolean;
+  issue?: string;
+  attempt?: Attempt;
+  previous?: Attempt;
+  hidden?: boolean;
+}
+
+// One instance per mounted room page. The tab secret, locked schedule and any
+// unsent submission deliberately have no storage or cross-tab fallback.
+export class LiveSession {
+  private screen: Screen = { status: "connecting", paused: false, busy: false };
+  private listeners = new Set<() => void>();
+  private link: LiveConnection;
+  private pack?: Extract<LiveServerMessage, { type: "pack" }>;
+  private order?: Extract<LiveServerMessage, { type: "order" }>;
+  private entry?: { nickname: string; key: string };
+  private requestedSeat?: string;
+  private leaving?: { id: string; seatVersion: number };
+  private leaveSent = false;
+  private readySent = false;
+  private lastSnapshotAt = 0;
+  private retentionTime = 0;
+  private stopped = false;
+  private seq = 0;
+  private correct = 0;
+  private misses = 0;
+  private started = false;
+  private nextProgress = 0;
+  private nextStatus = 0;
+  private refreshing?: AbortController;
+  private needsValidation = false;
+  private visibilityEpoch = 0;
+  private identity = 0;
+
+  constructor(slug: string, temporary = false) {
+    this.link = new LiveConnection(slug, status => {
+      if (status !== "online") this.readySent = this.leaveSent = false;
+      if (status === "deleted" || status === "missing" || status === "entry" || status === "signed-out") {
+        this.cancelRefresh();
+        this.identity++;
+        this.pack = this.order = undefined;
+        this.entry = undefined;
+        this.requestedSeat = this.leaving = undefined;
+        this.lastSnapshotAt = 0;
+        return this.patch({ status, view: undefined, result: undefined, run: undefined, attempt: undefined, previous: undefined,
+          historyRevision: undefined, issue: undefined, paused: false });
+      }
+      if (temporary && status !== "online") this.hideTemporaryResults();
+      this.patch({ status });
+    }, msg => this.message(msg), temporary);
+  }
+
+  get canReload() { return this.link.access?.canReload ?? true; }
+
+  private cancelRefresh() {
+    this.refreshing?.abort();
+    this.refreshing = undefined;
+  }
+
+  private hideTemporaryResults(validate = false) {
+    if (!this.link.access) return;
+    this.visibilityEpoch++;
+    this.cancelRefresh();
+    this.nextStatus = 0;
+    if (validate) this.needsValidation = true;
+    const { view } = this.screen;
+    if (!view?.temporary) return;
+    this.patch({
+      hidden: true, result: undefined, previous: undefined,
+      view: withoutStandings(view),
+    });
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  };
+  snapshot = () => this.screen;
+  now = () => this.link.clock.now();
+
+  private patch(changes: Partial<Screen>) {
+    this.screen = { ...this.screen, ...changes };
+    this.listeners.forEach(notify => notify());
+  }
+
+  mount = () => {
+    this.stopped = false;
+    void this.link.connect();
+    const timer = window.setInterval(() => this.tick(), 100);
+    const pagehide = (event: PageTransitionEvent) => {
+      if (!event.persisted && this.screen.status === "online" && this.screen.view?.owner) this.link.access?.leavingPage();
+      this.hideTemporaryResults(true);
+      this.link.close();
+    };
+    const pageshow = (event: PageTransitionEvent) => {
+      if (event.persisted && this.screen.status !== "host-active") this.reconnect();
+    };
+    const logout = (event: StorageEvent) => {
+      const view = this.screen.view;
+      if (!this.link.access && event.key === "dakenbu_logout" && (view?.owner || view?.signedIn)) this.link.end("signed-out");
+    };
+    document.addEventListener("visibilitychange", this.visibility);
+    window.addEventListener("pagehide", pagehide);
+    window.addEventListener("pageshow", pageshow);
+    window.addEventListener("storage", logout);
+    return () => {
+      this.stopped = true;
+      this.cancelRefresh();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", this.visibility);
+      window.removeEventListener("pagehide", pagehide);
+      window.removeEventListener("pageshow", pageshow);
+      window.removeEventListener("storage", logout);
+      this.link.close();
+    };
+  };
+
+  reconnect = () => { void this.link.connect(); };
+  markMissing = () => this.link.end("missing");
+
+  private visibility = () => {
+    if (this.link.access) {
+      if (document.hidden) this.hideTemporaryResults(true);
+      else if (this.screen.hidden && this.screen.view) void this.refresh();
+    }
+    const round = this.screen.view?.round;
+    if (document.hidden && !this.screen.paused && round?.kind === "lobby" && round.seat === "here") {
+      this.readySent = false;
+      this.patch({ paused: true });
+      this.link.send({ type: "away", id: round.id });
+    }
+  };
+
+  resume = () => {
+    this.patch({ paused: false, issue: undefined });
+    this.readySent = false;
+    this.prepare();
+  };
+
+  private prepare() {
+    const { view, status, paused } = this.screen;
+    const lobby = view?.round;
+    if (status !== "online" || paused || lobby?.kind !== "lobby" || lobby.seat !== "here" || this.leaving?.id === lobby.id ||
+        this.readySent || lobby.ready || this.pack?.id !== lobby.id || !this.link.clock.ready) return;
+    if (document.hidden) return this.visibility();
+    this.readySent = this.link.send({ type: "ready", id: lobby.id });
+  }
+
+  // HTTP can deliver a newer snapshot before the WebSocket delivers the pack
+  // or order. Recheck immediately on each independent prerequisite.
+  private synchronize() {
+    const round = this.screen.view?.round;
+    if (round?.kind === "game") this.lock(round);
+    else this.prepare();
+  }
+
+  private message(msg: LiveServerMessage) {
+    switch (msg.type) {
+      case "pack":
+      case "order": {
+        const view = this.screen.view;
+        if (view && view.round?.id !== msg.id && msg.version <= view.version) return;
+        if (msg.type === "pack") this.pack = msg;
+        else this.order = msg;
+        this.synchronize();
+        break;
+      }
+      case "state": this.receive(msg, "socket"); break;
+      case "pong": this.synchronize(); break;
+      case "error": {
+        const view = this.screen.view;
+        const round = view?.round;
+        if (!view || !round || msg.id !== round.id || msg.phase !== round.kind || msg.version < view.version) return;
+        if (msg.op === "join" && round.kind === "lobby" && round.seat) return;
+        if (msg.op === "leave" && (round.kind === "lobby" ? round.seat !== "here" :
+            this.screen.attempt?.id === round.id || !round.canPlay || this.now() >= round.endsAt)) return;
+        if (msg.op === "ready") {
+          if (round.kind !== "lobby" || round.seat !== "here" || round.ready || this.screen.paused) return;
+          this.readySent = false;
+        }
+        this.patch({ issue: msg.message });
+        break;
+      }
+      case "total": {
+        const view = this.screen.view;
+        const game = view?.round;
+        if (view && game?.kind === "game" && msg.id === game.id && msg.at >= this.lastSnapshotAt &&
+            game.total !== undefined && msg.total > game.total) {
+          this.patch({ view: { ...view, round: { ...game, total: msg.total } } });
+        }
+        break;
+      }
+    }
+  }
+
+  private receive({ view, now }: Snapshot, source: "socket" | "status" | "action") {
+    const old = this.screen.view;
+    if (this.stopped || ["entry", "missing", "deleted", "signed-out"].includes(this.screen.status)) return;
+    if (old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt))) return "stale";
+    if (!this.link.access && ((old?.owner && !view.owner) || (old?.signedIn && !view.signedIn))) {
+      return this.link.end("signed-out");
+    }
+    // The server may have expired the host socket before the browser gets
+    // its close event. Only a fresh socket handshake can settle the role.
+    if (this.link.access && old?.owner && !view.owner && source !== "socket") {
+      if (this.screen.status === "online") this.reconnect();
+      return;
+    }
+    this.lastSnapshotAt = now;
+    const local = performance.now();
+    this.link.clock.estimate(now, local);
+    // Never revive expired standings when a delayed state arrives with a
+    // newer version, even if a clock recalibration moved slightly backwards.
+    this.retentionTime = Math.max(this.retentionTime, now, this.now());
+    if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
+    if (view.result && this.retentionTime >= view.result.revealedAt + LIVE_RETENTION) {
+      view = { ...view, result: undefined };
+    }
+    const changes: Partial<Screen> = {};
+    if (view.temporary) {
+      this.link.access?.limit(view.temporary.expiresAt, now);
+      // A queued socket event or action response can predate the most
+      // recent return to this tab. Only its own status check can unhide it.
+      if (document.hidden) this.needsValidation = true;
+      else if (source === "status") this.needsValidation = false;
+      changes.hidden = this.needsValidation || this.screen.status !== "online" || needsDeadlineCheck(view, this.retentionTime);
+      changes.result = undefined;
+      if (changes.hidden) view = withoutStandings(view);
+    }
+    const { round, result } = view;
+    if (round?.kind === "game" && old?.round?.kind === "game" && round.id === old.round.id &&
+        round.total !== undefined && old.round.total !== undefined) round.total = Math.max(round.total, old.round.total);
+    changes.view = view;
+    // Closing recruitment or expiring the public reveal does not change
+    // the saved rounds, nor should it reset the reader's current page.
+    if (result && (result.saveHistory || view.temporary)) changes.historyRevision = result.id;
+    if (!round || round.id !== this.leaving?.id || round.seatVersion !== this.leaving.seatVersion ||
+        (round.kind === "lobby" ? round.seat !== "here" : !round.canPlay)) {
+      if (this.leaving) changes.issue = undefined;
+      this.leaving = undefined;
+      this.leaveSent = false;
+    }
+    if (result && !changes.hidden) changes.result = result;
+    else if (this.screen.result && this.retentionTime >= this.screen.result.revealedAt + LIVE_RETENTION) {
+      changes.result = undefined;
+    }
+    if (round?.id !== old?.round?.id || round?.kind !== old?.round?.kind) {
+      changes.issue = undefined;
+      changes.paused = false;
+      this.nextStatus = 0;
+    }
+    if (view.temporary && old?.owner && !view.owner) {
+      changes.issue = "進行は別のタブに移りました。このタブでは参加者として続けられます。";
+    }
+    const keep = (data: { id: string; version: number }) => data.version > view.version ||
+      (data.id === round?.id && (round.kind === "lobby" ? round.seat === "here" : round.canPlay));
+    if (this.pack && !keep(this.pack)) this.pack = undefined;
+    if (this.order && !keep(this.order)) this.order = undefined;
+    const run = this.screen.run;
+    let attempt = this.screen.attempt;
+    if (round?.kind !== "game" || !round.canPlay || run?.id !== round.id) {
+      changes.run = undefined;
+      // A suspended page can receive the reveal before the game timer gets
+      // another turn. Preserve the typed counts locally, never submit late.
+      const prior = old?.round;
+      if (!view.temporary && run && this.started && prior?.kind === "game" && prior.id === run.id && now >= prior.endsAt) {
+        const remaining = prior.endsAt + LIVE_GRACE + LIVE_RETENTION - now;
+        if (remaining > 0) {
+          attempt = {
+            id: run.id, number: prior.number, outcome: "late", correctKeys: this.correct,
+            score: computeScoreMetrics(this.correct, this.misses).score, expiresAt: performance.now() + remaining,
+          };
+        }
+      }
+    }
+    changes.attempt = updateRecord(attempt, view);
+    changes.previous = updateRecord(this.screen.previous, view);
+    if (expiredRecord(changes.attempt, this.retentionTime, local)) changes.attempt = undefined;
+    if (expiredRecord(changes.previous, this.retentionTime, local)) changes.previous = undefined;
+    this.patch(changes);
+    if (round?.kind === "lobby") {
+      if (round.seat !== "here" || round.ready) this.readySent = false;
+      if (this.leaving?.id === round.id && round.seat === "here") {
+        if (!this.leaveSent && this.screen.status === "online") {
+          this.leaveSent = this.link.send({ type: "leave", ...this.leaving });
+        }
+        return;
+      }
+      if (this.requestedSeat && view.nickname && this.screen.status === "online") {
+        if (this.requestedSeat === round.id && !round.seat) this.link.send({ type: "join", id: round.id });
+        this.requestedSeat = undefined;
+      }
+      this.prepare();
+    } else if (round) {
+      if (this.leaving?.id === round.id && round.canPlay) {
+        // Start won the race with a cancellation. Do not arm the keyboard,
+        // even if the transport that carried the cancellation disappeared.
+        this.skip(round.id, attempt?.id === round.id && attempt.outcome === "missed" ? "missed" : "withdrawn");
+      } else this.lock(round);
+    }
+  }
+
+  private lock(game: LiveGame) {
+    if (!game.canPlay || this.leaving?.id === game.id || this.screen.run?.id === game.id || this.screen.attempt?.id === game.id ||
+        !this.link.clock.ready || this.pack?.id !== game.id || this.order?.id !== game.id) return;
+    const startMs = this.link.clock.local(game.startsAt);
+    if (performance.now() >= startMs) return this.skip(game.id);
+    const prompts = this.pack.words;
+    const words = this.order.order.map(index => prompts[index]);
+    this.seq = this.correct = this.misses = 0;
+    this.started = false;
+    this.nextProgress = startMs + 1000;
+    this.patch({
+      run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id) },
+      previous: this.lastRecord(game.id), attempt: undefined, result: undefined, paused: false,
+    });
+  }
+
+  private lastRecord(id: string) {
+    const { attempt, previous } = this.screen;
+    return attempt?.score !== undefined && attempt.id !== id ? attempt : previous;
+  }
+
+  // Locking the roster only starts the countdown. Someone whose tab misses
+  // the signal never enters the typing phase and can still read their score.
+  playing = (started: boolean) => {
+    if (started) this.started = true;
+    if (started && this.screen.previous) this.patch({ previous: undefined });
+  };
+
+  private tick() {
+    const { view, result, run, attempt, previous, status } = this.screen;
+    const now = this.now();
+    const local = performance.now();
+    this.retentionTime = Math.max(this.retentionTime, now);
+    if (view?.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
+    if (view?.temporary && !this.screen.hidden && needsDeadlineCheck(view, this.retentionTime)) {
+      this.hideTemporaryResults(false);
+    }
+    if (view?.temporary && status === "online" && this.screen.hidden && !document.hidden && now >= this.nextStatus) {
+      void this.refresh();
+    }
+    const expired = result && this.retentionTime >= result.revealedAt + LIVE_RETENTION;
+    const removeAttempt = expiredRecord(attempt, this.retentionTime, local);
+    const removePrevious = expiredRecord(previous, this.retentionTime, local);
+    if (expired || removeAttempt || removePrevious) {
+      this.patch({
+        attempt: removeAttempt ? undefined : attempt,
+        previous: removePrevious ? undefined : previous,
+        ...(expired ? { result: undefined, view: view && { ...view, result: undefined } } : {}),
+      });
+    }
+    const game = view?.round;
+    if (game?.kind !== "game") return;
+    if (run && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
+      this.nextProgress = local + 1000;
+      this.link.send({ type: "progress", id: game.id, seq: ++this.seq, correctKeys: this.correct });
+    }
+    // Repair lost collection/reveal notifications over the authenticated HTTP
+    // path. No alternate timer, play session or submission window is created.
+    const watching = !game.participant && !view?.owner;
+    const expected = watching && status === "online" ? game.endsAt + LIVE_GRACE + 1000 :
+      game.revealAt ?? (game.received === undefined ? game.endsAt : game.endsAt + LIVE_GRACE);
+    if (now >= expected + 100 && now >= this.nextStatus && !this.refreshing) {
+      this.nextStatus = now + (now > game.endsAt + LIVE_GRACE + 2000 ? 10_000 : 1000);
+      void this.refresh();
+    }
+  }
+
+  private async refresh(retryStale = true) {
+    if (this.refreshing || (this.link.access && (this.screen.status !== "online" || document.hidden))) return;
+    if (this.link.access && this.screen.hidden) this.nextStatus = this.now() + 3000;
+    const control = this.refreshing = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (this.refreshing === control) this.cancelRefresh();
+    }, 2500);
+    const identity = this.identity;
+    let retry = false;
+    try {
+      const snapshot = await this.link.post<Snapshot>("status", {}, control.signal);
+      if (this.identity !== identity || control.signal.aborted || this.refreshing !== control) return;
+      // A newer socket update can overtake the visibility check. Keep scores
+      // hidden and repeat it once, then fall back to the regular interval.
+      const outcome = this.receive(snapshot, "status");
+      retry = outcome === "stale" && this.needsValidation && retryStale;
+    } catch { /* Socket recovery and the next deadline check also fetch state. */ }
+    finally {
+      window.clearTimeout(timer);
+      if (this.refreshing === control) this.refreshing = undefined;
+    }
+    if (retry) void this.refresh(false);
+  }
+
+  private async task(fn: (signal: AbortSignal) => Promise<void>, cancelling = false) {
+    if (this.screen.busy) return;
+    const { round } = this.screen.view ?? {};
+    const identity = this.identity;
+    const epoch = this.visibilityEpoch;
+    const control = new AbortController();
+    let timer: number | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => {
+        control.abort();
+        reject(new Error("timeout"));
+      }, 8000);
+    });
+    this.patch({ busy: true, issue: undefined });
+    try {
+      await Promise.race([fn(control.signal), timeout]);
+    } catch (err) {
+      if (this.stopped || identity !== this.identity || epoch !== this.visibilityEpoch) return;
+      // A host action can reach the server after the socket expired but
+      // before the browser was notified. Recheck the role, never replay
+      // the action or assert that the host has lost permission.
+      if (this.link.access && this.screen.view?.owner && !cancelling && err instanceof ApiError && err.status === 403) {
+        this.patch({ issue: "操作を完了できませんでした。再接続後にもう一度お試しください。" });
+        this.reconnect();
+        return;
+      }
+      if (this.screen.view && identity === this.identity) {
+        if (control.signal.aborted) void this.refresh();
+        else await Promise.race([this.refresh(), timeout]).catch(() => {});
+      }
+      const current = this.screen.view?.round;
+      if (this.stopped || identity !== this.identity || epoch !== this.visibilityEpoch ||
+          round?.kind !== current?.kind || round?.id !== current?.id) return;
+      if (cancelling && (current?.kind !== "lobby" || current.seat !== "here" || current.seatVersion !== round?.seatVersion)) return;
+      this.patch({ issue: err instanceof ApiError ? err.message : "通信に失敗しました。接続を確認してやり直してください。" });
+    } finally {
+      window.clearTimeout(timer);
+      this.patch({ busy: false });
+    }
+  }
+
+  enter = (nickname: string, passcode?: string, joinId?: string) => this.task(async signal => {
+    if (joinId) void soundEngine.prepare();
+    if (this.link.access) {
+      if (!joinId || !this.link.send({ type: "join", id: joinId, nickname })) throw new Error("offline");
+      return;
+    }
+    const identity = this.identity;
+    // Keep a request key only while this form has an unresolved entry. A
+    // retry can then recover the membership even if the first response died.
+    if (this.entry?.nickname !== nickname) this.entry = { nickname, key: randomLiveId() };
+    const request = this.entry;
+    const { member, anonymousToken } = await api.joinRoom(this.link.slug, {
+      nickname, passcode, joinRequest: request.key,
+    }, signal).catch(err => {
+      if (!signal.aborted && !this.stopped && this.entry === request && err instanceof ApiError) {
+        if (err.status === 409) this.entry = undefined;
+        if (err.status === 401 && err.code === "signed-out") this.link.end("signed-out");
+        if (err.status === 404) this.markMissing();
+      }
+      throw err;
+    });
+    if (signal.aborted || this.stopped || identity !== this.identity) return;
+    this.entry = undefined;
+    storeMember(this.link.slug, { nickname: member.nickname, anonymousToken });
+    this.requestedSeat = joinId;
+    void this.link.connect(anonymousToken);
+  });
+
+  async history(before: number | undefined, signal: AbortSignal) {
+    const epoch = this.visibilityEpoch;
+    try {
+      return await this.link.post<LiveHistory>("history", { before }, signal);
+    } catch (err) {
+      // Reopening the history panel after authentication fetches a new
+      // list. A response for a panel that has since closed must do nothing.
+      if (!signal.aborted && !this.stopped && epoch === this.visibilityEpoch && this.link.access &&
+          this.screen.status === "online" && this.screen.view?.owner &&
+          err instanceof ApiError && err.status === 403 && err.code === "host-recheck") this.reconnect();
+      throw err;
+    }
+  }
+
+  manage = (op: "create" | "start" | "close" | "pack" | "remove",
+    options: { packId?: string; saveHistory?: boolean; seatVersion?: number } = {}) => this.task(async signal => {
+    const view = this.screen.view;
+    if (!view?.owner) return;
+    const identity = this.identity;
+    const epoch = this.visibilityEpoch;
+    const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {
+      version: view.version, id: view.round?.id, ...options,
+    }, signal);
+    if (signal.aborted || identity !== this.identity) return;
+    if ("closed" in snapshot) this.link.end("deleted");
+    else if (epoch === this.visibilityEpoch) this.receive(snapshot, "action");
+  });
+
+  join = () => {
+    const round = this.screen.view?.round;
+    if (round?.kind !== "lobby") return;
+    void soundEngine.prepare();
+    this.patch({ paused: false, issue: undefined });
+    this.link.send({ type: round.seat === "elsewhere" ? "transfer" : "join", id: round.id });
+  };
+
+  leave = () => {
+    const lobby = this.screen.view?.round;
+    if (lobby?.kind !== "lobby" || lobby.seat !== "here" || lobby.seatVersion === undefined || this.leaveSent) return;
+    this.readySent = false;
+    const target = this.leaving = { id: lobby.id, seatVersion: lobby.seatVersion };
+    this.patch({ paused: false, issue: undefined });
+    this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...target });
+    if (!this.leaveSent) {
+      const identity = this.identity;
+      const epoch = this.visibilityEpoch;
+      void this.task(async signal => {
+        const snapshot = await this.link.post<Snapshot>("leave", target, signal);
+        if (!signal.aborted && identity === this.identity && epoch === this.visibilityEpoch) this.receive(snapshot, "action");
+      }, true);
+    }
+  };
+
+  private skip(id: string, outcome: "missed" | "withdrawn" = "missed") {
+    const game = this.screen.view?.round;
+    if (game?.kind !== "game" || game.id !== id) return;
+    this.patch({ run: undefined, previous: this.lastRecord(id), attempt: { id, outcome } });
+    if (game.seatVersion === undefined || this.now() >= game.endsAt || this.leaveSent) return;
+    this.leaving = { id, seatVersion: game.seatVersion };
+    this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...this.leaving });
+    if (!this.leaveSent) void this.link.post("leave", this.leaving, AbortSignal.timeout(8000)).catch(() => {});
+  }
+
+  abort = () => {
+    const run = this.screen.run;
+    if (run) this.skip(run.id, "withdrawn");
+  };
+
+  judge = (_key: string, result: KeyInputResult) => {
+    if (result.accepted) this.correct++;
+    else this.misses++;
+  };
+
+  finish = (summary: TypingRunSummary) => {
+    const run = this.screen.run;
+    if (!run) return;
+    const { correctKeys, missKeys, wordLogs, durationMs } = summary;
+    const { score } = computeScoreMetrics(correctKeys, missKeys);
+    const local = performance.now();
+    const game = this.screen.view?.round;
+    const deadline = Math.min(run.startMs + durationMs + LIVE_GRACE,
+      game?.kind === "game" ? local + (game.endsAt + LIVE_GRACE - this.lastSnapshotAt) : Infinity);
+    const expiresAt = deadline + LIVE_RETENTION;
+    if (local >= expiresAt) return this.patch({ run: undefined, attempt: undefined });
+    const attempt: Attempt = { id: run.id, number: game?.number, outcome: local >= deadline ? "late" : "checking",
+      ...(!this.link.access && { score, correctKeys }), expiresAt };
+    this.patch({ run: undefined, attempt });
+    if (attempt.outcome === "checking") void this.submit(attempt, wordLogs, deadline);
+  };
+
+  private async submit(pending: Attempt, wordLogs: TypingRunSummary["wordLogs"], deadline: number) {
+    let delay = 100;
+    let sent = false;
+    const active = () => !this.stopped && this.screen.attempt === pending;
+    const send = async () => {
+      const remaining = Math.ceil(deadline - performance.now());
+      if (!active() || remaining <= 0) return;
+      try {
+        sent = true;
+        const { receipt } = await this.link.post<{ receipt: LiveReceipt }>("scores",
+          { id: pending.id, wordLogs }, AbortSignal.timeout(remaining));
+        if (active()) this.patch({ attempt: { ...pending, outcome: receipt } });
+      } catch (err) {
+        if (err instanceof ApiError && [400, 401, 403, 404, 410, 413].includes(err.status)) {
+          const outcome = [400, 410, 413].includes(err.status) ? "late" : "unconfirmed";
+          if (active()) this.patch({ attempt: { ...pending, outcome } });
+        }
+      }
+    };
+    // Keep a slow upload alive until the actual deadline. If it stalls, make
+    // one idempotent second attempt while there is still time to reach the room.
+    const backup = window.setTimeout(() => void send(), LIVE_GRACE / 2);
+    try {
+      while (active() && performance.now() < deadline) {
+        await send();
+        if (!active()) return;
+        await new Promise(resolve => window.setTimeout(resolve, delay));
+        delay = Math.min(600, delay * 2);
+      }
+    } finally {
+      window.clearTimeout(backup);
+    }
+    if (active()) {
+      this.patch({ attempt: { ...pending, outcome: sent ? "unconfirmed" : "late" } });
+      await this.refresh();
+    }
+  }
+}
