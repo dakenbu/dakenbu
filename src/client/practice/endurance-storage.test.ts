@@ -37,7 +37,7 @@ describe("耐久練習の問題集", () => {
 
   it("標準問題とそのIDを保ち、耐久練習だけ分野別のお題を追加する", () => {
     expect(Object.fromEntries(packs.map(p => [p.id, p.words.length]))).toEqual({
-      "preset-ja-daily": 512, "preset-ja-academic": 316, "preset-ja-it-ai": 300, all: 1128,
+      "preset-ja-daily": 512, "preset-ja-academic": 516, "preset-ja-it-ai": 500, all: 1528,
     });
     for (const { id, words } of PRESET_PACKS) {
       const pack = packs.find(p => p.id === id)!;
@@ -78,23 +78,23 @@ describe("耐久練習の問題集", () => {
 
   it("全問のガイドが重複なく打てて、英字とハイフンの連続した正打を一組ずつ集計する", () => {
     const log = enduranceLog(10);
-    const guides = new Set<string>();
+    const guides = all.map(word => createWordEngine(word).getDisplayState().remainingRomaji);
+    expect(new Set(guides).size).toBe(all.length);
+    // Fit a full pass into ten minutes while keeping the input clock at 20 ms per key.
+    const elapsedPerKey = 10 * minuteMs / guides.reduce((sum, guide) => sum + guide.length, 0);
     let correct = 0;
     let eligible = 0;
-    for (const word of all) {
+    for (const [i, word] of all.entries()) {
       const engine = createWordEngine(word);
-      const guide = engine.getDisplayState().remainingRomaji;
+      const guide = guides[i];
       expect(guide, word.display).toMatch(/^[ -~]+$/);
-      guides.add(guide);
-      // Compress a full pass through the guides into the ten-minute test run.
       for (const key of guide) {
-        log.record(key, engine.inputKey(key), correct * 20);
+        log.record(key, engine.inputKey(key), correct * elapsedPerKey, correct * 20);
         correct++;
         if (/^[a-z-]$/i.test(key)) eligible++;
       }
       expect(engine.isCompleted(), word.display).toBe(true);
     }
-    expect(guides.size).toBe(all.length);
     const report = finishEndurance({ minutes: 10, pack: "all" }, log);
     expect(report.intervals.every(row => row.correct > 0)).toBe(true);
     expect(totalCounts(report.intervals)).toEqual({ correct, misses: 0 });
@@ -110,8 +110,8 @@ describe("耐久練習の問題集", () => {
       totals.afterRepeat += afterRepeat;
       totals.afterN += afterN;
     }
-    expect(totals).toEqual({ plain: 26_736, afterRepeat: 255, afterN: 755 });
-    expect(stored.ki.timing).toEqual({ plain: { 20: 295 }, afterRepeat: { 20: 6 }, afterN: { 20: 10 } });
+    expect(totals).toEqual({ plain: 34_752, afterRepeat: 325, afterN: 987 });
+    expect(stored.ki.timing).toEqual({ plain: { 20: 377 }, afterRepeat: { 20: 7 }, afterN: { 20: 11 } });
   });
 });
 
