@@ -48,15 +48,22 @@ afterEach(() => {
 describe("room and private training", () => {
   it("keeps cheers off for old saves and separates settings and previous misses by member", () => {
     const data = setup();
-    expect(fresh().cheer).toBe(false);
-    data.set("dakenbu_training_v1", JSON.stringify({ ...fresh(), cheer: undefined, lastMisses: undefined }));
+    expect(fresh()).toMatchObject({ cheer: false, cheerStyle: "normal" });
+    data.set("dakenbu_training_v1", JSON.stringify({ ...fresh(), cheer: undefined, cheerStyle: undefined, lastMisses: undefined }));
     expect(readProgress()).toEqual(fresh());
-    saveProgress({ ...fresh(), cheer: true, lastMisses: { intro: 2, middle: -1 } }, member.id);
-    expect(readProgress(member)).toMatchObject({ cheer: true, lastMisses: { intro: 2 } });
+    saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle", lastMisses: { intro: 2, middle: -1 } }, member.id);
+    expect(readProgress(member)).toMatchObject({ cheer: true, cheerStyle: "heckle", lastMisses: { intro: 2 } });
+    expect(readProgress({ ...member, id: "member-b" }).cheerStyle).toBe("normal");
     expect(readProgress(member).lastMisses.middle).toBeUndefined();
     expect(readProgress()).toEqual(fresh());
     saveProgress(null, member.id);
     expect(readProgress(member)).toEqual(fresh());
+  });
+
+  it.each([undefined, "yes", true])("応援オンの保存済み設定でも不明なスタイル %s ならふつうに戻す", cheerStyle => {
+    const data = setup();
+    data.set("dakenbu_training_v1", JSON.stringify({ ...fresh(), cheer: true, cheerStyle }));
+    expect(readProgress()).toMatchObject({ cheer: true, cheerStyle: "normal" });
   });
 
   it("restores only a known speaker for the current member and falls back to text after removal", () => {
