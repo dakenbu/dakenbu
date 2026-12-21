@@ -23,7 +23,8 @@ import type {
   WordPackSummary,
 } from "../../shared/types";
 import * as schema from "../db/schema";
-import { getAuthenticatedUser } from "../lib/auth";
+import { getAuthenticatedSession } from "../lib/auth";
+import { isLiveLoginRevoked } from "../live/logins";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
@@ -142,6 +143,7 @@ export async function pruneRoomSessions(db: D1Database, now = Date.now()): Promi
 const joinSchema = z.object({
   nickname: z.string().trim().min(1, "ニックネームを入力してください").max(24),
   anonymousToken: z.string().trim().min(8).max(128).optional(),
+  joinRequest: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   passcode: z.string().trim().max(32).optional(),
 });
 
@@ -271,7 +273,11 @@ playRoutes.post("/r/:slug/join", async (c) => {
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const authUser = await getAuthenticatedUser(c);
+  const auth = await getAuthenticatedSession(c);
+  const authUser = auth?.user;
+  if (parsed.data.joinRequest && auth && await isLiveLoginRevoked(c.env.DB, await auth.liveSession())) {
+    return c.json({ error: "ログインが終了しました。", code: "signed-out" }, 401);
+  }
 
   // Check existing member by token or logged-in userId
   let existing = parsed.data.anonymousToken
@@ -343,30 +349,47 @@ playRoutes.post("/r/:slug/join", async (c) => {
     });
   }
 
-  const memberId = crypto.randomUUID();
+  // A live form can time out after the INSERT committed. Scope its random
+  // request key to this room and identity. Concurrent retries then contend
+  // on the same primary key, without storing or publishing the request key.
+  const { joinRequest, nickname } = parsed.data;
+  const userId = authUser?.id ?? null;
+  const memberId = joinRequest
+    ? await sha256Base64Url(JSON.stringify(["live-entry", room.id, userId, nickname, joinRequest]))
+    : crypto.randomUUID();
   // Always mint a fresh server-generated token for new memberships.
-  const anonymousToken = crypto.randomUUID();
-
-  await db.insert(schema.roomMembers).values({
-    id: memberId,
-    roomId: room.id,
-    userId: authUser?.id ?? null,
-    anonymousToken,
-    nickname: parsed.data.nickname,
-    createdAt: Date.now(),
+  let anonymousToken: string = crypto.randomUUID();
+  const insert = db.insert(schema.roomMembers).values({
+    id: memberId, roomId: room.id, userId, anonymousToken, nickname, createdAt: Date.now(),
   });
+  let created = true;
+  if (joinRequest) {
+    const rows = await insert.onConflictDoNothing({ target: schema.roomMembers.id })
+      .returning({ id: schema.roomMembers.id });
+    if (!rows.length) {
+      // The normal passcode check above also applies on a retry. Never
+      // recover another identity's token or accept a long-expired request.
+      const prior = await db.query.roomMembers.findFirst({ where: eq(schema.roomMembers.id, memberId) });
+      if (!prior || prior.roomId !== room.id || prior.userId !== userId || prior.nickname !== nickname ||
+          Date.now() >= prior.createdAt + 10 * 60_000) {
+        return c.json({ error: "前回の入室を確認できませんでした。もう一度入室してください。" }, 409);
+      }
+      anonymousToken = prior.anonymousToken;
+      created = false;
+    }
+  } else await insert;
 
   return c.json(
     {
       member: {
         id: memberId,
-        nickname: parsed.data.nickname,
-        linkedUserId: authUser?.id ?? null,
-        training: await memberTraining(db, room, memberId, parsed.data.nickname),
+        nickname,
+        linkedUserId: userId,
+        training: await memberTraining(db, room, memberId, nickname),
       },
       anonymousToken,
     },
-    201,
+    created ? 201 : 200,
   );
 });
 

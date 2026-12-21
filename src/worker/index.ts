@@ -7,9 +7,11 @@ import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { pageCards, pageOgp, rewriteHtmlOgp } from "./lib/ogp";
+import { pruneLiveLogins } from "./live/logins";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { integrationRoutes } from "./routes/integrations";
+import { liveRoutes } from "./routes/live";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes, pruneRoomSessions } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
@@ -26,7 +28,7 @@ function maxApiBodyBytes(path: string): number | null {
   if (path === "/api/visits" || path === "/api/visits/") return null;
   if (path.startsWith("/api/auth/")) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/(?:join|sessions|training\/passes)$/.test(path)) return 16 * 1024;
-  if (/^\/api\/r\/[^/]+\/scores$/.test(path)) return 256 * 1024;
+  if (/^\/api\/r\/[^/]+\/(?:live\/)?scores$/.test(path)) return 256 * 1024;
   if (path.startsWith("/api/open/")) return 256 * 1024;
   if (/^\/api\/rooms\/[^/]+\/packs(?:\/[^/]+)?$/.test(path)) return 256 * 1024;
   if (path.startsWith("/api/integrations/")) return 128 * 1024;
@@ -34,6 +36,10 @@ function maxApiBodyBytes(path: string): number | null {
 }
 
 app.use("/api/*", async (c, next) => {
+  // Raw Durable Object responses replace Hono's prepared headers. Apply
+  // the policy to the final HTTP response, leaving socket upgrades intact.
+  await next();
+  if (c.res.status === 101) return;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -41,7 +47,9 @@ app.use("/api/*", async (c, next) => {
   if (new URL(c.req.url).protocol === "https:") {
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   }
+});
 
+app.use("/api/*", async (c, next) => {
   if (STATE_CHANGING_METHODS.has(c.req.method) && !CSRF_EXEMPT_PATHS.has(c.req.path)) {
     const secFetchSite = c.req.header("Sec-Fetch-Site");
     if (secFetchSite && secFetchSite !== "same-origin") {
@@ -101,6 +109,7 @@ app.route("/api/integrations", integrationRoutes);
 app.route("/api/rooms", roomRoutes);
 app.route("/api/visits", trafficRoutes);
 app.route("/api/open", openRoutes);
+app.route("/api", liveRoutes);
 app.route("/api", playRoutes);
 app.route("/api", trainingRoutes);
 
@@ -173,6 +182,7 @@ export default {
         .catch(() => console.error("pending_registration_cleanup_failed"));
       await pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed"));
       await pruneRoomSessions(env.DB).catch(() => console.error("room_session_cleanup_failed"));
+      await pruneLiveLogins(env.DB).catch(() => console.error("live_login_cleanup_failed"));
       await pruneRateLimits(env.DB).catch(() => console.error("rate_limit_cleanup_failed"));
     })());
   },

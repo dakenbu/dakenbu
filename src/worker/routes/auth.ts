@@ -20,6 +20,8 @@ import {
 } from "../lib/crypto";
 import { sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
+import { deleteAccountAndRooms } from "../live/logins";
+import { deleteWithLiveRooms, notifyRevoked, revokeLiveSession } from "./live";
 import {
   checkSharedRateLimit,
   getClientIp,
@@ -337,7 +339,15 @@ authRoutes.post("/login", async (c) => {
   });
 });
 
-authRoutes.post("/logout", (c) => {
+authRoutes.post("/logout", async (c) => {
+  // A ticket request may race the very first logout, even for a login with
+  // no known live rooms. Keep the cookie available for a retry on failure.
+  try {
+    await revokeLiveSession(c);
+  } catch {
+    return c.json({ error: "ログアウトを確認できませんでした。少し待って、もう一度ログアウトしてください。",
+      code: "logout-unconfirmed" }, 503);
+  }
   clearAdminSessionCookie(c);
   return c.json({ ok: true });
 });
@@ -369,8 +379,12 @@ authRoutes.delete("/account", async (c) => {
   }
 
   // Delete owned rooms explicitly first (safe regardless of SQLite foreign_keys pragma)
-  await db.delete(schema.rooms).where(eq(schema.rooms.ownerId, authUser.id));
-  await db.delete(schema.users).where(eq(schema.users.id, authUser.id));
+  const owned = await db.select({ id: schema.rooms.id }).from(schema.rooms).where(eq(schema.rooms.ownerId, authUser.id));
+  const roomIds = owned.map(room => room.id);
+  const deletion = await deleteWithLiveRooms(c.executionCtx, roomIds,
+    () => deleteAccountAndRooms(c.env.DB, authUser.id, roomIds));
+  if (!deletion.ok) return c.json({ error: deletion.error }, deletion.status);
+  await notifyRevoked(c, deletion.value);
   clearAdminSessionCookie(c);
 
   return c.json({ ok: true });
