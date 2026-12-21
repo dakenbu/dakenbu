@@ -200,6 +200,7 @@ describe("temporary room API", () => {
   });
 
   it("sends only a keyed network identifier to the quota object", async () => {
+    env.observeLive = vi.fn(async () => {});
     const buckets: string[] = [];
     const reserve = async (_url: string, init: RequestInit) => {
       buckets.push(JSON.parse(String(init.body)).bucket);
@@ -214,6 +215,9 @@ describe("temporary room API", () => {
       expectLiveHeaders(response);
     }
     await limited("192.0.2.1");
+    expect(env.observeLive).toHaveBeenCalledWith("temporary", [
+      { type: "quality", day: Math.floor((BASE_TIME + 32_400_000) / 86_400_000), reason: "creation", count: 1 },
+    ]);
     await limited("::ffff:192.0.2.1");
     await limited("::ffff:192.0.2.2");
     env.SESSION_SECRET = crypto.randomUUID();
@@ -224,12 +228,21 @@ describe("temporary room API", () => {
     expect(buckets[0]).not.toBe(await sha256Base64Url("192.0.2.1"));
     expect(buckets[0]).not.toBe(buckets[2]);
     expect(buckets[0]).not.toBe(buckets[3]);
+    // The next control request flushes the other three refusals after 10s,
+    // independently of whether the new request is valid.
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 10_000);
+    expect((await post("create", {})).status).toBe(400);
+    expect(env.observeLive).toHaveBeenCalledTimes(2);
+    expect(env.observeLive).toHaveBeenLastCalledWith("temporary", [
+      { type: "quality", day: Math.floor((BASE_TIME + 32_400_000) / 86_400_000), reason: "creation", count: 3 },
+    ]);
   });
 
   it("never dispatches malformed invitations, an unlisted pack or a second creation command", async () => {
     expect((await post("create", { packId: "private-pack" })).status).toBe(400);
     expect((await post(id + "/create", { ...credentials, packId: "preset-ja-daily" })).status).toBe(400);
     expect((await post(id + "/cancel", { ...credentials, lease: crypto.randomUUID() })).status).toBe(400);
+    expect((await post(id + "/confirmed", { ...credentials, lease: crypto.randomUUID() })).status).toBe(400);
     expect((await post("short/history", credentials)).status).toBe(400);
     expect((await post(id + "/history", { nickname: "部員", owner: true })).status).toBe(400);
     expect((await post(id + "/ticket", { ...credentials, guest: "x" })).status).toBe(400);
@@ -266,13 +279,45 @@ describe("temporary room API", () => {
     expect(await response.json()).toEqual({ results: [] });
   });
 
+  it("confirms a creation even when it outlives the browser deadline and the observer is still pending", async () => {
+    const confirmations: { op: string; openedAt: number }[] = [];
+    const tasks: Promise<unknown>[] = [];
+    let resolve!: () => void;
+    const pending = new Promise<void>(r => { resolve = r; });
+    env.observeLive = vi.fn(() => pending);
+    const expiresAt = BASE_TIME + 62 * 60000;
+    const dispatch = async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body.op === "create") {
+        vi.mocked(Date.now).mockReturnValue(BASE_TIME + 12_001);
+        return Response.json({ host: crypto.randomUUID() });
+      }
+      confirmations.push({ op: body.op, openedAt: body.openedAt });
+      return Response.json({ ok: true });
+    };
+    execCtx = { ...execCtx, waitUntil: (p: Promise<unknown>) => tasks.push(p), exports: {
+      TemporaryLive: { getByName: () => ({ fetch: dispatch }) },
+      TemporaryQuota: { getByName: () => ({ fetch: async () => Response.json({ ok: true, expiresAt }) }) },
+    } } as unknown as ExecutionContext;
+    const created = await post("create", { packId: "preset-ja-daily" });
+    expect(created.status).toBe(201);
+    expect(env.observeLive).toHaveBeenCalledWith("temporary", [
+      { type: "open", day: Math.floor((BASE_TIME + 12_001 + 32_400_000) / 86_400_000), save: false },
+    ]);
+    expect(confirmations).toEqual([{ op: "confirmed", openedAt: BASE_TIME + 12_001 }]);
+    resolve();
+    await Promise.all(tasks);
+    expect(env.observeLive).toHaveBeenCalledOnce();
+  });
+
   it("never forwards account fields, client authority or an arbitrary lifetime to the room", async () => {
+    env.observeLive = vi.fn(async () => {});
     const expiresAt = BASE_TIME + 62 * 60000;
     const reserve = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true, expiresAt }));
     const host = crypto.randomUUID();
     const dispatch = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
-      return Response.json(body.op === "create" ? { host } : body);
+      return Response.json(body.op === "create" ? { host, openedAt: BASE_TIME - 1 } : body);
     });
     execCtx = { ...execCtx, exports: {
       TemporaryLive: { getByName: () => ({ fetch: dispatch }) },
@@ -283,8 +328,13 @@ describe("temporary room API", () => {
     const created = await post("create", { ...extras, packId });
     expect(created.status).toBe(201);
     expect(await created.json()).toEqual({ id: expect.any(String), host, expiresAt, now: BASE_TIME });
+    expect(env.observeLive).toHaveBeenCalledOnce();
+    expect(env.observeLive).toHaveBeenCalledWith("temporary", [
+      { type: "open", day: Math.floor((BASE_TIME + 32_400_000) / 86_400_000), save: false },
+    ]);
     const lease = JSON.parse(String(reserve.mock.calls[0][1].body)).id;
     expect(JSON.parse(String(dispatch.mock.calls[0][1].body))).toEqual({ op: "create", lease, packId, expiresAt });
+    expect(JSON.parse(String(dispatch.mock.calls[1][1].body))).toEqual({ op: "confirmed", lease, openedAt: BASE_TIME });
     expect(JSON.parse(String(reserve.mock.calls[0][1].body))).toEqual({ id: expect.any(String), bucket: expect.any(String) });
     // The room confirms this lease before it returns a host credential.
     const response = await post(id + "/history", { ...extras, ...credentials, op: "create" });
@@ -297,6 +347,7 @@ describe("temporary room API", () => {
 
   it.each(["reserve", "invalid expiry", "rejected", "exception", "invalid JSON", "missing host",
     "lost cancellation"] as const)("handles failed room creation (%s)", async failure => {
+    env.observeLive = vi.fn(async () => {});
     const events: string[] = [];
     const tasks: Promise<unknown>[] = [];
     const ids = new Set<string>();
@@ -332,6 +383,7 @@ describe("temporary room API", () => {
     } } as unknown as ExecutionContext;
     const response = await post("create", { packId: "preset-ja-daily" });
     await Promise.all(tasks);
+    expect(env.observeLive).not.toHaveBeenCalled();
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: expect.any(String) });
     expect(ids.size).toBe(1);
@@ -2037,8 +2089,20 @@ describe("live room boundary", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it("counts refused creation once without dispatching the regular-room request", async () => {
+    const { roomId, packId, post, dispatch } = await setup();
+    env.observeLive = vi.fn(async () => {});
+    for (let i = 0; i < 30; i++) recordRateLimitHit({ key: `live-owner:${roomId}`, windowMs: 60_000 });
+    expect((await post("create", { packId, version: 0 }, true)).status).toBe(429);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(env.observeLive).toHaveBeenCalledWith("regular", [
+      expect.objectContaining({ type: "quality", reason: "creation", count: 1 }),
+    ]);
+  });
+
   it("does not issue new tickets for a saturated socket route, without blocking other room operations", async () => {
     const { slug, anonymousToken, dispatch } = await setup();
+    env.observeLive = vi.fn(async () => {});
     const path = `/api/r/${slug}/live/`;
     const ip = "192.0.2.7";
     const send = (op: string, source = ip) => apiFetch(path + op, {
@@ -2059,6 +2123,12 @@ describe("live room boundary", () => {
     expect((await send("ticket")).status).toBe(429);
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
     expect((await send("ticket")).status).toBe(200);
+    expect(env.observeLive).toHaveBeenCalledTimes(2);
+    for (const count of [1, 2]) {
+      expect(env.observeLive).toHaveBeenNthCalledWith(count, "regular", [
+        expect.objectContaining({ type: "quality", reason: "network", count }),
+      ]);
+    }
   });
 
   it("never treats another room's token, the room URL or a ranking key as membership", async () => {

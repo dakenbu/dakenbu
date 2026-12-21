@@ -3,7 +3,8 @@ import { z } from "zod";
 import { generateOpaqueToken, temporaryNetworkKey } from "../lib/crypto";
 import { getSessionSecret, type AppBindings } from "../lib/env";
 import { getClientIp } from "../lib/rate-limit";
-import { presetChoice, quotaRequest, statusOnly, temporaryCommand, type TempCancel, type TempCommand, type TempCreate } from "../live/protocol";
+import { observeHttp } from "../live/metrics";
+import { presetChoice, quotaRequest, statusOnly, temporaryCommand, type TempCancel, type TempCommand, type TempConfirmed, type TempCreate } from "../live/protocol";
 
 export const temporaryRoutes = new Hono<{ Bindings: AppBindings }>();
 const invalid = () => Response.json({ error: "送信内容を確認してください。" }, { status: 400 });
@@ -28,7 +29,7 @@ export function networkBucket(address: string) {
   } catch { return "unknown"; }
 }
 
-function send(exports: Cloudflare.Exports, id: string, command: TempCommand | TempCreate | TempCancel) {
+function send(exports: Cloudflare.Exports, id: string, command: TempCommand | TempCreate | TempCancel | TempConfirmed) {
   return exports.TemporaryLive.getByName(id).fetch("https://temporary.internal/command", {
     method: "POST", body: JSON.stringify(command),
   });
@@ -50,7 +51,10 @@ temporaryRoutes.post("/create", async c => {
   let id: string | undefined;
   try {
     const reservation = await quotaRequest(exports, lease, { bucket });
-    if (!reservation.ok) return reservation;
+    if (!reservation.ok) {
+      if (reservation.status === 429 && c.env.observeLive) observeHttp(c.executionCtx, c.env.observeLive, "temporary", "creation");
+      return reservation;
+    }
     const { expiresAt } = z.object({ expiresAt: z.number().int().gt(Date.now()) }).parse(await reservation.json());
     id = generateOpaqueToken(16);
     const created = await send(exports, id, { op: "create", lease, packId: pack.data.packId, expiresAt });
@@ -58,8 +62,21 @@ temporaryRoutes.post("/create", async c => {
       c.executionCtx.waitUntil(abandon(exports, lease).catch(() => undefined));
       return created;
     }
+    // Count only after the public API has validated a successful creation.
+    // Share this instant with the first wait, independent of the lease clock.
     const { host } = z.object({ host: z.uuid() }).parse(await created.json());
-    return c.json({ id, host, expiresAt, now: Date.now() }, 201);
+    const now = Date.now();
+    if (c.env.observeLive) {
+      observeHttp(c.executionCtx, c.env.observeLive, "temporary", "open", now);
+      // An orphaned lease must not become a confirmed, unplayed invite.
+      // This one-way receipt is independent of delivering the invitation.
+      const roomId = id;
+      try {
+        c.executionCtx.waitUntil(Promise.resolve().then(() =>
+          send(exports, roomId, { op: "confirmed", lease, openedAt: now }).then(statusOnly)).catch(() => {}));
+      } catch { /* An unconfirmed room may still be used by its host. */ }
+    }
+    return c.json({ id, host, expiresAt, now }, 201);
   } catch {
     c.executionCtx.waitUntil(abandon(exports, lease, id).catch(() => undefined));
     return c.json({ error: "一時ルームを作れませんでした。少し待ってからもう一度お試しください。" }, 503);

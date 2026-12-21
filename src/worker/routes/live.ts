@@ -5,6 +5,7 @@ import { getAuthenticatedSession } from "../lib/auth";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit } from "../lib/rate-limit";
 import { checkLiveLogin, retireLiveLogin, type RevokedLogin } from "../live/logins";
+import { observeHttp } from "../live/metrics";
 import { liveWordLogs, statusOnly } from "../live/protocol";
 import { temporaryRoutes } from "./temporary";
 import { readPack } from "../live/pack";
@@ -168,6 +169,10 @@ async function liveGuard(c: Context<Bindings>, next: () => Promise<void>) {
   const scope = c.req.path.startsWith("/api/live/") ? "temp" : "live";
   if ((path === "ticket" && !peekRateLimit({ key: `${scope}-socket:${ip}`, ...policy }).allowed) ||
       !checkRateLimit({ key: `${scope}-${bucket}:${ip}`, ...policy }).allowed) {
+    if (c.env.observeLive && (path === "ticket" || path === "socket" || path === "create")) {
+      observeHttp(c.executionCtx, c.env.observeLive, scope === "temp" ? "temporary" : "regular",
+        path === "create" ? "creation" : "network");
+    }
     // A limit can still be reached between the ticket and the upgrade.
     // Browsers hide the HTTP status of a failed WebSocket handshake. Send
     // only a close code, without looking up the room or opening a DO socket.
@@ -180,6 +185,7 @@ async function liveGuard(c: Context<Bindings>, next: () => Promise<void>) {
     }
     return c.json({ error: "少し待ってから接続し直してください。" }, 429);
   }
+  if (c.env.observeLive) observeHttp(c.executionCtx, c.env.observeLive, scope === "temp" ? "temporary" : "regular");
   await next();
   // A raw response returned by a Durable Object replaces Hono's prepared
   // headers. Set this on the final HTTP response as well, never on upgrades.
@@ -224,6 +230,7 @@ liveRoutes.post("/r/:slug/live/:operation", async c => {
   }
   if (!viewer.owner) return c.json({ error: "管理者だけが操作できます。" }, 403);
   if (!checkRateLimit({ key: `live-owner:${room.id}`, limit: 30, windowMs: 60_000 }).allowed) {
+    if (op === "create" && c.env.observeLive) observeHttp(c.executionCtx, c.env.observeLive, "regular", "creation");
     return c.json({ error: "しばらく待ってから操作してください。" }, 429);
   }
   if (op === "create") {
