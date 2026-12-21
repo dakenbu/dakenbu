@@ -154,7 +154,7 @@ export function HomePage({ user }: HomePageProps) {
           </h1>
           <div className="mt-2 flex flex-wrap items-end justify-between gap-2 text-sm sm:mt-3 sm:gap-3 sm:text-base">
             <ul className="list-disc space-y-0.5 pl-5 text-ink-muted marker:text-pine sm:space-y-1">
-              <li>招待リンクから登録なしでルームに参加</li>
+              <li>登録はルームを作る人だけ。<span className="inline-block">参加者は招待リンクから参加</span></li>
               <li>同じ問題集で仲間と<span className="inline-block">今週のベストスコアを競う</span></li>
               <li>自己ベストの更新をチャットに自動通知</li>
               <li>ひとりでもタッチタイピングを<span className="inline-block">基礎から練習</span></li>

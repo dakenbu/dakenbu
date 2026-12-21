@@ -30,6 +30,7 @@ describe("home practice navigation", () => {
     expect(header).not.toContain('href="#training-guide"');
     expect(header).toContain('href="#room-guide"');
     const items = Array.from(header.matchAll(/<li>(.*?)<\/li>/gs), match => match[1].replace(/<[^>]+>/g, ""));
+    expect(items[0]).toBe("登録はルームを作る人だけ。参加者は招待リンクから参加");
     expect(items[3]).toContain("タッチタイピング");
     expect(items[4]).toBe("「あとは自明である」など、物理あるあるで公開番付に挑戦");
   });
