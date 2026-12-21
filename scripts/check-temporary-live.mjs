@@ -90,7 +90,7 @@ try {
     await button(page, "参加して待機").click();
     await page.getByText("準備OK・開始待ち").waitFor();
   };
-  await guest.getByText(/ルームが閉じると成績/).waitFor();
+  await guest.getByText(/一時ルームが終了すると成績/).waitFor();
   await capture(guest, "temporary-guest");
   const releaseJoin = recovery && await holdFirstJoin(guest, button);
   await host.getByRole("combobox", { name: "問題集" }).selectOption("preset-ja-academic");
