@@ -29,6 +29,7 @@ function maxApiBodyBytes(path: string): number | null {
   if (path.startsWith("/api/auth/")) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/(?:join|sessions|training\/passes)$/.test(path)) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/(?:live\/)?scores$/.test(path)) return 256 * 1024;
+  if (/^\/api\/live\/[\w-]{22}\/scores$/.test(path)) return 256 * 1024;
   if (path.startsWith("/api/open/")) return 256 * 1024;
   if (/^\/api\/rooms\/[^/]+\/packs(?:\/[^/]+)?$/.test(path)) return 256 * 1024;
   if (path.startsWith("/api/integrations/")) return 128 * 1024;
@@ -92,9 +93,9 @@ app.onError((err, c) => {
     JSON.stringify({
       level: "error",
       msg: "unhandled_worker_error",
-      path: c.req.path,
+      path: c.req.path.startsWith("/api/live/") ? "/api/live" : c.req.path,
       method: c.req.method,
-      error: err.message,
+      error: c.req.path.startsWith("/api/live/") ? "temporary_room_error" : err.message,
     }),
   );
   return c.json({ error: "サーバー内部エラーが発生しました" }, 500);
@@ -127,6 +128,14 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     return c.notFound();
   }
 
+  if (path === "/live" || path.startsWith("/live/")) {
+    const page = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), { headers: { Accept: "text/html" } }));
+    const headers = new Headers(page.headers);
+    headers.set("Cache-Control", "no-store");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("X-Robots-Tag", "noindex");
+    return new Response(page.body, { status: page.status, headers });
+  }
   const meta = pageOgp(path);
   if (meta) {
     const indexUrl = new URL("/", c.req.url);
@@ -153,6 +162,8 @@ for (const route of [
   ...Array.from(pageCards.keys()).flatMap(path => [path, path + "/"]),
   "/practice/long-text/*",
   "/dashboard/rooms/*",
+  "/live",
+  "/live/*",
   "/r/*",
   "/quantum",
   "/quantum/",

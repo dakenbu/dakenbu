@@ -6,6 +6,7 @@ import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit } from "../lib/rate-limit";
 import { checkLiveLogin, retireLiveLogin, type RevokedLogin } from "../live/logins";
 import { liveWordLogs, statusOnly } from "../live/protocol";
+import { temporaryRoutes } from "./temporary";
 import { readPack } from "../live/pack";
 import type { LiveCommand } from "../live/object";
 import type { Viewer } from "../live/round";
@@ -148,6 +149,7 @@ export async function deleteWithLiveRooms<T>(ctx: Context<Bindings>["executionCt
 
 liveRoutes.use("/r/:slug/live/*", liveGuard);
 liveRoutes.use("/live/*", liveGuard);
+liveRoutes.route("/live", temporaryRoutes);
 
 async function liveGuard(c: Context<Bindings>, next: () => Promise<void>) {
   c.header("Cache-Control", "no-store");
