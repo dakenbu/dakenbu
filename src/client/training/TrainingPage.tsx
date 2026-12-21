@@ -341,8 +341,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         {!active && <div className="ml-auto flex flex-wrap items-center gap-4">
           <Rank exams={progress.exams} />
           {!session && <TrainingSettings settingsOnly storageError={!!warning} guide={progress.guide} layout={progress.layout}
-            cheer={progress.cheer} voice={voice} player={player}
-            onCheer={(cheer, cheerVoice) => store({ cheer, cheerVoice })}
+            cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
             onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />}
         </div>}
       </header>
@@ -364,8 +363,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             (lessons[session.id].exam?.dan
               ? <TrainingOptIn room={room} dan target={progress.danNotifyTarget} change={danNotifyTarget => store({ danNotifyTarget })} />
               : <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />)}
-          cheers={cheers} cheer={progress.cheer} voice={voice} player={player}
-          onCheer={(cheer, cheerVoice) => store({ cheer, cheerVoice })}
+          cheers={cheers} cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
           onGuide={guide => store({ guide })}
           onLayout={layout => store({ layout })}
           onExit={exit}
@@ -382,7 +380,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             const stage = lessons[session.id].stage;
             const opened = !achieved(progress, stage) && achieved(next, stage)
               ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
-            const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id]) : undefined;
+            const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id], progress.cheerStyle) : undefined;
             player.play(cheer && voice?.clips.get(cheer.id), { kind: "result" });
             store(change);
             setSession({ ...session, run, done: true, opened, cheer });

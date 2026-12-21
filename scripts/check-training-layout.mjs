@@ -14,7 +14,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 after(() => browser.close());
 
 // Exercise the built page and its real CSS without a running Worker or external requests.
-async function openTraining(cheer) {
+async function openTraining(cheer, firstLine = false) {
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, locale: "ja-JP", serviceWorkers: "block" });
   await page.route("**/*", route => {
     const { origin, pathname } = new URL(route.request().url());
@@ -24,15 +24,45 @@ async function openTraining(cheer) {
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
-  await page.addInitScript(cheer => {
+  await page.addInitScript(({ cheer, firstLine }) => {
+    if (firstLine) Math.random = () => 0;
     const progress = { guide: true, cheer, completed: [], resume: null, exams: { dan4: ["solo"] } };
     localStorage.setItem("dakenbu_training_v1", JSON.stringify(progress));
     localStorage.setItem("dakenbu_training_v2", JSON.stringify(progress));
     localStorage.setItem("dakenbu_sound_enabled", "false");
-  }, cheer);
+  }, { cheer, firstLine });
   await page.goto("http://localhost/training");
   return page;
 }
+
+test("ヤジありの長い台詞が出ても次のお題とキーボードの位置が変わらない", async t => {
+  const page = await openTraining(true, true);
+  t.after(() => page.close());
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("練習設定").click();
+  assert.equal(await button("ふつう").getAttribute("aria-pressed"), "true");
+  await button("ヤジあり").click();
+  await button("完了").click();
+  const lesson = course.flatMap(stage => stage.lessons).find(item => item.id === "middle");
+  const keys = lesson.words.map(word => word.guide).join("");
+  await button(lesson.title).click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  await page.setViewportSize({ width: 480, height: 720 });
+  const position = () => page.locator(".drill-next p, .drill-practice .drill-keys").evaluateAll(
+    elements => elements.map(el => el.getBoundingClientRect().top));
+  await page.evaluate(() => { performance.now = () => 1000; });
+  await page.keyboard.type("zzz");
+  const bubble = page.locator(".drill-cheer");
+  assert.equal(await bubble.textContent(), "ヘイヘイヘイヘーイ！");
+  await page.evaluate(() => { performance.now = () => 4000; });
+  await page.keyboard.type(keys.slice(0, 9));
+  assert.equal(await bubble.textContent(), "おっ、やるじゃん！");
+  const before = await position();
+  await page.evaluate(() => { performance.now = () => 7000; });
+  await page.keyboard.type(keys[9]);
+  assert.equal(await bubble.textContent(), "ちょっと待って、うまくない？");
+  assert.deepEqual(await position(), before);
+});
 
 test("幅320pxでも共通ヘッダーのロゴと操作ボタンが縮小前後で折り返さない", async t => {
   const page = await openTraining(false);

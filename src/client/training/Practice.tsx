@@ -6,13 +6,9 @@ import { KeyboardDiagram, displayKeys, keyHint, missFeedback, type Feedback } fr
 import { soundEngine } from "../lib/sound";
 import { begin, classifyKey, lessons, position, strike, type Lesson, type Run } from "./lessons";
 import { stageLabel } from "./plan";
-import type { Cheer, createCheers } from "./cheers";
+import { isMissCheer, playbackKind, type Cheer, type createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
-
-function isMissCheer(cue: Cheer) {
-  return cue.kind === "easy" || cue.kind === "close";
-}
 
 interface Props extends Omit<TrainingSettingsProps, "guide"> {
   id: Lesson;
@@ -25,7 +21,7 @@ interface Props extends Omit<TrainingSettingsProps, "guide"> {
 }
 
 export function Practice({
-  id, initial, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onStart, onDone, onExit, storageError,
+  id, initial, cheer, cheerStyle, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onStart, onDone, onExit, storageError,
 }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
@@ -92,10 +88,10 @@ export function Practice({
       return;
     }
     if (cheer) {
-      const message = cheers.strike(hit, nextRun.target.length - nextRun.correct, nextRun.end);
+      const message = cheers.strike(hit, nextRun.target.length - nextRun.correct, nextRun.end, cheerStyle);
       if (message) {
         setCue(message);
-        player.play(voice?.clips.get(message.id), { kind: isMissCheer(message) ? "miss" : "praise" });
+        player.play(voice?.clips.get(message.id), { kind: playbackKind(message) });
       } else if (!hit && cue && !isMissCheer(cue)) {
         setCue(undefined);
       }
@@ -155,7 +151,7 @@ export function Practice({
         <div className="drill-next mt-3">
           <p className="text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
           {cheer && <div className="drill-cheer" role="status">
-            {cue && <span key={cue.id}>{cue.text}</span>}
+            {cue && <span key={cue.id} data-long={cue.text.length > 12 || undefined}>{cue.text}</span>}
           </div>}
         </div>
       </div>
@@ -180,17 +176,17 @@ export function Practice({
       </div>
       <div className="drill-controls mt-4 border-t border-rule pt-4">
         <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} guideLocked={!!exam?.dan} cheer={cheer}
-          layout={layout} voice={voice} player={player} storageError={storageError}
+          layout={layout} cheerStyle={cheerStyle} voice={voice} player={player} storageError={storageError}
           onGuide={show => {
             setGuide(show);
             if (show) setRun(prev => ({ ...prev, guided: true }));
             setNotice(null);
             onGuide(show);
           }}
-          onCheer={(enabled, voiceId) => {
+          onCheer={change => {
             setCue(undefined);
-            if (enabled !== cheer) cheers.resetRun();
-            onCheer(enabled, voiceId);
+            if ("cheer" in change || ("cheerStyle" in change && change.cheerStyle !== cheerStyle)) cheers.resetRun();
+            onCheer(change);
           }}
           onLayout={mode => { onLayout(mode); setNotice(null); }} />
         {allowRestart && <button {...toggleProps} onClick={() => {
