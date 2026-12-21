@@ -1,0 +1,89 @@
+import { z } from "zod";
+import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
+import type { RoomState, Viewer } from "./round";
+
+export const socketInput = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("auth"), ticket: z.uuid() }),
+  z.object({ type: z.literal("ping"), sent: z.number().nonnegative() }),
+  z.object({ type: z.literal("progress"), id: z.uuid(), seq: z.number().int(), correctKeys: z.number().int() }),
+  z.object({ type: z.enum(["join", "transfer", "away", "ready"]), id: z.uuid(),
+    nickname: z.string().trim().min(1).max(24).optional() }),
+  z.object({ type: z.literal("leave"), id: z.uuid(), seatVersion: z.number().int().positive() }),
+]);
+
+export interface Ticket { key: string; viewer: Viewer; expires: number }
+export interface Connection {
+  viewer?: Viewer;
+  expires: number;
+  since: number;
+  messages: number;
+  pings: number;
+  checkedAt?: number;
+  checking?: { started: number; lastPing: number };
+  retryLogin?: boolean;
+  pack?: string;
+  order?: string;
+}
+
+export function attached(ws: WebSocket): Connection {
+  return ws.deserializeAttachment();
+}
+
+export function send(ws: WebSocket, message: LiveServerMessage) {
+  try {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  } catch { /* A closing socket must not prevent delivery to the rest of the room. */ }
+}
+
+export function sendPack(ws: WebSocket, data: Connection, view: LiveView, state: RoomState, pack?: LivePack) {
+  const { round, version } = view;
+  let changed = false;
+  if (pack && round && (round.kind === "lobby" ? round.seat === "here" : round.canPlay)) {
+    if (data.pack !== round.id) {
+      send(ws, { type: "pack", id: round.id, version, words: pack.words });
+      data.pack = round.id;
+      changed = true;
+    }
+    if (round.kind === "game" && data.order !== round.id && state.round?.kind === "game") {
+      send(ws, { type: "order", id: round.id, version, order: state.round.order });
+      data.order = round.id;
+      changed = true;
+    }
+  } else if (data.pack || data.order) {
+    // Rejoining the same lobby needs a fresh copy even on the same socket.
+    delete data.pack;
+    delete data.order;
+    changed = true;
+  }
+  return changed;
+}
+
+export function close(ws: WebSocket, code: number, reason: string) {
+  // Invalidate the attachment even if close delivery is delayed. A subsequent
+  // close event for a superseded socket must not mark its replacement away.
+  ws.serializeAttachment({ expires: 0, since: 0, messages: 0, pings: 0 } satisfies Connection);
+  try { ws.close(code, reason); } catch { /* Already closed. */ }
+}
+
+export function makeHandshakeSpace(sockets: WebSocket[], now: number) {
+  const waiting = sockets.filter(ws => ws.readyState === WebSocket.OPEN &&
+    !attached(ws).viewer && attached(ws).expires > now);
+  if (waiting.length >= 32) {
+    const oldest = waiting.reduce((a, b) => attached(a).since <= attached(b).since ? a : b);
+    close(oldest, LIVE_BUSY, "busy");
+  }
+}
+
+export function samePage(a: Viewer, b: Viewer) {
+  return a.tab === b.tab && a.member?.id === b.member?.id && a.owner === b.owner;
+}
+
+export function connectionLimit(state: RoomState, viewer: Viewer, others: Viewer[], capacity: number) {
+  // Spectators cannot fill the slots needed by a full roster and its host.
+  const round = state.round;
+  const seats = round?.kind === "lobby" ? round.seats : round?.players;
+  const priority = viewer.owner || seats?.some(s => s.memberId === viewer.member?.id && s.tab === viewer.tab);
+  if (others.length >= (priority ? capacity : capacity - LIVE_CAPACITY - 1)) return "busy";
+  const same = others.filter(other => viewer.owner ? other.owner : other.member?.id === viewer.member?.id);
+  return same.length >= (priority ? 5 : 4) ? "tabs" : null;
+}
