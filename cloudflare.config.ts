@@ -29,7 +29,12 @@ export default defineConfig(({ mode }) => {
       },
       env: {
         ASSETS: bindings.assets(),
-        DB: bindings.d1({ id: db.database_id, name: db.database_name }),
+        // Without an explicit ID, Wrangler's local migrations use the binding
+        // name. The Vite plugin otherwise opens a different SQLite database.
+        DB: bindings.d1({
+          id: db.database_id || (mode === "development" ? db.binding : undefined),
+          name: db.database_name,
+        }),
         EMAIL: bindings.sendEmail(),
         APP_URL: bindings.text(appUrl?.origin ?? (mode === "development" ? "http://localhost:5173" : "")),
         EMAIL_FROM: bindings.text(emailFrom),
