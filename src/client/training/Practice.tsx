@@ -19,12 +19,13 @@ interface Props extends Omit<TrainingSettingsProps, "guide"> {
   initial: Run;
   cheers: ReturnType<typeof createCheers>;
   examNotice?: React.ReactNode;
+  onStart?: () => void;
   onDone: (run: Run) => void;
   onExit: () => void;
 }
 
 export function Practice({
-  id, initial, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onDone, onExit, storageError,
+  id, initial, cheer, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onStart, onDone, onExit, storageError,
 }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
@@ -80,6 +81,7 @@ export function Practice({
     }
     e.preventDefault();
     const nextRun = strike(run, e.key, performance.now());
+    if (run.start === null && nextRun.start !== null) onStart?.();
     const hit = nextRun.correct !== run.correct;
     player.onStrike(hit);
     const cleared = at + 1 === nextRun.groups[index].length;

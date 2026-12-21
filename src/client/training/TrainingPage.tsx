@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
+import { UsageNotice } from "../components/UsageNotice";
+import { useUsage } from "../lib/usage";
 import { Link } from "../lib/router";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
@@ -272,6 +274,9 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   }, [session]);
 
   const active = session && !session.done;
+  const exam = session && !!lessons[session.id].exam;
+  const usage = useUsage(!session ? null : room ? (exam ? "roomExam" : "roomLesson") : (exam ? "exam" : "lesson"),
+    session?.id, !!active);
   const from = window.history.state?.trainingFrom;
   const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
 
@@ -364,7 +369,9 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
           onGuide={guide => store({ guide })}
           onLayout={layout => store({ layout })}
           onExit={exit}
+          onStart={() => usage("start", session.id)}
           onDone={run => {
+            usage("finish", session.id);
             if (writer.checkForClear()) return;
             const { passed } = result(session.id, run);
             if (passed) passes.report(session.id, run);
@@ -382,6 +389,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             window.scrollTo(0, 0);
           }} />
         : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room} />}
+      <UsageNotice page="practice" />
       {!active && <>
         <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">
           {returnTo && <Link className={secondary} to={returnTo}>元のルームに戻る</Link>}
