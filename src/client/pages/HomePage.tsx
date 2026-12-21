@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Users } from "lucide-react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -58,14 +58,14 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
   action: string;
   to: string;
 }) {
-  return (
-    <Link
-      id={`${id}-guide`}
-      to={to}
-      aria-labelledby={`${id}-action`}
-      aria-describedby={`${id}-intro training-conditions`}
-      className={`${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`}
-    >
+  const props = {
+    id: `${id}-guide`,
+    "aria-labelledby": `${id}-action`,
+    "aria-describedby": `${id}-intro training-conditions`,
+    className: `${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`,
+  };
+  const content = (
+    <>
       <div>
         <h3 className={PRACTICE_TITLE}>{title}</h3>
         <p id={`${id}-intro`} className="mt-2 text-sm leading-6 text-ink-muted">{intro}</p>
@@ -75,7 +75,26 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
         {action}
         <ArrowRight aria-hidden="true" size={18} className="transition-transform motion-safe:group-hover:translate-x-1" />
       </span>
-    </Link>
+    </>
+  );
+  // Load the temporary room with its own document-level referrer policy.
+  return to === "/live" ? <a href={to} {...props}>{content}</a> : <Link to={to} {...props}>{content}</Link>;
+}
+
+function LivePreview() {
+  return (
+    <div aria-hidden="true" className="mx-auto max-w-64 text-sm">
+      <div className="flex items-center gap-2 border-b border-rule pb-2 font-bold text-pine">
+        <Users size={18} /> {SAMPLE_BOARD.length}人が参加
+        <span className="ml-auto text-xs">スタートまで</span>
+        <span className="font-mono text-2xl">3</span>秒
+      </div>
+      <div className="mt-3 flex flex-wrap justify-center gap-2">
+        {SAMPLE_BOARD.map(({ name }) => (
+          <span key={name} className="bg-pine-tint px-1 py-1 text-xs font-bold text-pine">{name}</span>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -141,10 +160,7 @@ export function HomePage({ user }: HomePageProps) {
               <li>ひとりでもタッチタイピングを基礎から練習</li>
               <li>物理の特別問題はルームなしで公開番付に挑戦</li>
             </ul>
-            <div className="flex flex-wrap items-center gap-4 sm:flex-col sm:items-end">
-              <a href="/live" className="btn-keycap-light px-4 py-2.5 text-sm font-bold">登録なしで全体練習 <PageLinkIcon /></a>
-              <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
-            </div>
+            <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
           </div>
         </header>
       )}
@@ -217,7 +233,7 @@ export function HomePage({ user }: HomePageProps) {
         <>
           <section className="mt-10 pt-2" aria-labelledby="training">
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要 · 番付なし" />
+            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要" />
             <PracticeEntry
               id="training"
               title="はじめてのタイピング"
@@ -237,6 +253,17 @@ export function HomePage({ user }: HomePageProps) {
               preview={<PassagePreview />}
               action="自主練メニューを見る"
               to="/practice"
+            />
+            <PracticeEntry
+              id="live"
+              title="全体練習"
+              intro={<>
+                招待リンクで仲間を集めて、<span className="inline-block">一斉にスタート！</span><br />
+                同じお題を{GAME_DURATION_SEC}秒間打って、<span className="inline-block">みんなで結果発表。</span>
+              </>}
+              preview={<LivePreview />}
+              action="一時ルームを作る"
+              to="/live"
             />
           </section>
           <section className="mt-12 pt-2" aria-labelledby="special-typing">
@@ -409,6 +436,15 @@ export function HomePage({ user }: HomePageProps) {
                     ))}
                   </ol>
                 </div>
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-ink sm:text-xl">いつものルームで全体練習</h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-ink-muted sm:text-base">
+                  管理者が「全体練習」から参加者を募集できます。募集前に成績の保存を選ぶと、後からみんなの結果を見返せます。
+                </p>
+                <a href="/guide/room#live" className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
+                  全体練習の使い方 <PageLinkIcon />
+                </a>
               </div>
             </div>
           </section>

@@ -11,7 +11,14 @@ describe("home practice navigation", () => {
   it.each([null, member])("offers the same account-free room to everyone (case %#)", user => {
     const html = renderToStaticMarkup(createElement(HomePage, { user }));
     expect(html.match(/href="\/live"/g)).toHaveLength(1);
-    expect(html).toMatch(/href="\/live"[^>]*>登録なしで全体練習/);
+    const section = html.match(/<section\b[^>]*aria-labelledby="training"[^>]*>.*?<\/section>/s)?.[0] ?? "";
+    expect([...section.matchAll(/<h3\b[^>]*>(.*?)<\/h3>/g)].map(m => m[1])).toEqual([
+      "はじめてのタイピング", "自主練", "全体練習",
+    ]);
+    const card = section.match(/<a\b[^>]*href="\/live"[^>]*>.*?<\/a>/s)?.[0] ?? "";
+    expect(card).toContain("一斉にスタート");
+    expect(card).toContain("一時ルームを作る");
+    expect(html).toContain('href="/guide/room#live"');
   });
 
   it("places the beginner guide between the timed demo and the physics courses", () => {
@@ -31,7 +38,8 @@ describe("home practice navigation", () => {
     const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
     const card = html.match(/<a\b[^>]*id="practice-guide"[^>]*>.*?<\/a>/s)?.[0] ?? "";
     const section = html.match(/<section\b[^>]*aria-labelledby="training"[^>]*>.*?<\/section>/s)?.[0] ?? "";
-    expect(section).toContain("ログイン不要 · 番付なし");
+    expect(section).toContain('id="training-conditions"');
+    expect(section).toContain(">ログイン不要</span>");
     expect(section).not.toContain("時間制限なし");
     expect(card).toContain('href="/practice"');
     expect(card).toMatch(/<h3\b[^>]*>自主練<\/h3>/);
