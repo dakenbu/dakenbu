@@ -107,6 +107,17 @@ export const words = sqliteTable("words", {
   sortOrder: integer("sort_order").notNull().default(0),
 });
 
+export const roomLiveLogins = sqliteTable("room_live_logins", {
+  loginKey: text("login_key").primaryKey(),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: integer("expires_at").notNull(),
+});
+
+export const roomLiveConnections = sqliteTable("room_live_connections", {
+  loginKey: text("login_key").notNull().references(() => roomLiveLogins.loginKey, { onDelete: "cascade" }),
+  roomId: text("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+}, table => [primaryKey({ columns: [table.loginKey, table.roomId] })]);
+
 export const roomMembers = sqliteTable("room_members", {
   id: text("id").primaryKey(),
   roomId: text("room_id")

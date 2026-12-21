@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AuthUser, UserPlan } from "../../shared/types";
 import * as schema from "../db/schema";
-import { signSessionToken, verifySessionToken } from "./crypto";
+import { sha256Base64Url, signSessionToken, verifySessionToken } from "./crypto";
 import { type AppBindings, getSessionSecret } from "./env";
 
 const SESSION_COOKIE_NAME = "dakenbu_session";
@@ -20,7 +20,7 @@ export async function createAdminSessionCookie(
   userId: string,
 ): Promise<void> {
   const token = await signSessionToken(
-    { uid: userId, exp: Date.now() + SESSION_TTL_MS },
+    { uid: userId, exp: Date.now() + SESSION_TTL_MS, sid: crypto.randomUUID() },
     getSessionSecret(c.env),
   );
   const isHttps = new URL(c.req.url).protocol === "https:";
@@ -40,11 +40,15 @@ export function clearAdminSessionCookie(c: Context<{ Bindings: AppBindings }>): 
 export async function getAuthenticatedUser(
   c: Context<{ Bindings: AppBindings }>,
 ): Promise<AuthUser | null> {
+  return (await getAuthenticatedSession(c))?.user ?? null;
+}
+
+export async function getAuthenticatedSession(c: Context<{ Bindings: AppBindings }>) {
   const token = getCookie(c, SESSION_COOKIE_NAME);
   if (!token) return null;
 
   const payload = await verifySessionToken<SessionPayload>(token, getSessionSecret(c.env));
-  if (!payload?.uid) return null;
+  if (!payload?.uid || !Number.isFinite(payload.exp) || payload.exp <= Date.now()) return null;
 
   const db = drizzle(c.env.DB, { schema });
   const row = await db.query.users.findFirst({
@@ -52,10 +56,15 @@ export async function getAuthenticatedUser(
   });
   if (!row) return null;
 
-  return {
+  const user: AuthUser = {
     id: row.id,
     email: row.email,
     name: row.name,
     plan: (row.plan === "pro" ? "pro" : "free") as UserPlan,
   };
+  // Use the verified payload as the identity, including for older cookies
+  // issued without a session ID. Never forward a cookie or signature to a room.
+  return { user, liveSession: async () => ({
+    key: await sha256Base64Url(token.split(".")[0]), expires: payload.exp,
+  }) };
 }
