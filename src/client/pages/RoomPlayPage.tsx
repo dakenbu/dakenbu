@@ -9,6 +9,7 @@ import type {
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
+import { readStoredMember, storeMember } from "../lib/room-member";
 import { ApiError, api } from "../lib/api";
 import { roomRound } from "../../shared/room-greeting";
 import { includeRank, rankName, type TrainingRank } from "../../shared/training-rank";
@@ -20,25 +21,6 @@ const TrainingPage = lazy(() => import("../training/TrainingPage"));
 interface RoomPlayPageProps {
   slug: string;
   training?: boolean;
-}
-
-function getMemberStorageKey(slug: string) {
-  return `dakenbu_member_${slug}`;
-}
-
-interface StoredMember {
-  anonymousToken: string;
-  nickname: string;
-}
-
-function readStoredMember(slug: string): StoredMember | undefined {
-  try {
-    const raw = window.localStorage.getItem(getMemberStorageKey(slug));
-    const saved = raw && JSON.parse(raw);
-    if (typeof saved?.anonymousToken === "string" && typeof saved?.nickname === "string") {
-      return { anonymousToken: saved.anonymousToken, nickname: saved.nickname };
-    }
-  } catch { /* The room can still be used without persistent storage. */ }
 }
 
 // A save can finish after switching views. Merge just its rank into the current membership.
@@ -119,12 +101,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       setNickname(res.member.nickname);
       setMember(res.member);
       setAnonymousToken(res.anonymousToken);
-      try {
-        window.localStorage.setItem(getMemberStorageKey(slug), JSON.stringify({
-          anonymousToken: res.anonymousToken,
-          nickname: res.member.nickname,
-        }));
-      } catch { /* Keep the membership for this visit. */ }
+      storeMember(slug, { anonymousToken: res.anonymousToken, nickname: res.member.nickname });
       // Change views only once the shared admission has succeeded.
       if ((destination === "training") !== training) {
         navigate(`/r/${slug}${destination === "training" ? "/training" : ""}${search}`, { replace: true });

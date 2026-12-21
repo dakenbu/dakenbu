@@ -172,14 +172,23 @@ export const api = {
     request<{ ok: boolean }>(`/api/rooms/${roomId}/packs/${packId}`, { method: "DELETE" }),
 
   // Public / Student Room Play
-  getRoomPublic: (slug: string) => request<{ room: RoomPublicInfo }>(`/api/r/${slug}`),
+  getRoomPublic: (slug: string, signal?: AbortSignal) => request<{ room: RoomPublicInfo }>(`/api/r/${slug}`, { signal }),
+  live: <T>(slug: string, operation: string, payload: object, signal?: AbortSignal) =>
+    request<T>(`/api/r/${slug}/live/${operation}`, { method: "POST", body: JSON.stringify(payload), signal }),
+  temporary: <T>(operation: string, payload: object, signal?: AbortSignal) =>
+    request<T>(`/api/live/${operation}`, {
+      method: "POST", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store",
+      body: JSON.stringify(payload), signal,
+    }),
   joinRoom: (
     slug: string,
-    payload: { nickname: string; anonymousToken?: string; passcode?: string },
+    payload: { nickname: string; anonymousToken?: string; passcode?: string; joinRequest?: string },
+    signal?: AbortSignal,
   ) =>
     request<{ member: RoomMemberInfo; anonymousToken: string }>(`/api/r/${slug}/join`, {
       method: "POST",
       body: JSON.stringify(payload),
+      signal,
     }),
   getPackWords: (slug: string, packId: string) =>
     request<{ pack: { id: string; title: string; description: string }; words: WordItem[] }>(
