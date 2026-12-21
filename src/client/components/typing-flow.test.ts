@@ -10,7 +10,7 @@ import type { KeyCounts } from "../practice/endurance-stats";
 import { clearRecord, readEndurance } from "../practice/endurance-storage";
 import { PassageBoard } from "../practice/PassageBoard";
 import { PassageRun } from "../practice/PracticePage";
-import { createCheerPlayer } from "../training/cheer-voices";
+import { createCheerPlayer, voices } from "../training/cheer-voices";
 import { createCheers } from "../training/cheers";
 import { begin, result, strike, type Run } from "../training/lessons";
 import { Practice } from "../training/Practice";
@@ -199,6 +199,58 @@ function startEndurance(reading: string) {
     },
   };
 }
+
+function chooseSetting(dialog: HTMLDialogElement, label: string) {
+  act(() => {
+    const button = Array.from(dialog.querySelectorAll("button")).find(node => node.textContent === label);
+    expect(button, label).toBeDefined();
+    button!.click();
+  });
+}
+
+it("条件変更で耐久の回が切り替わったら、前のヤジの声と表示を引き継がない", () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const { key } = startEndurance("abc");
+  const dialog = openSettings();
+  for (const label of ["応援", "ヤジあり", "女性A", "完了"]) chooseSetting(dialog, label);
+  for (const ms of [100, 200, 300]) key("z", ms);
+  const cue = () => host.querySelector(".exercise-status [role=status]")?.textContent;
+  expect(cue()).toBeTruthy();
+  expect(play).toHaveBeenCalledOnce();
+  // CSS hides these controls during play. Exercise the state change without relying on CSS.
+  click(".endurance-times button:last-child");
+  expect(pause).toHaveBeenCalledOnce();
+  click(".exercise-start");
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(cue()).toBe("");
+  clearRecord("endurance");
+  clearRecord("keys");
+});
+
+it.each(["スタイル", "話者"])("耐久の終了直前に25ミリ秒ごとに%sを選び続けても、締切に最新の声で一度だけ完走を告げる", setting => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const { key } = startEndurance("abc");
+  key("a", 100);
+  act(() => { vi.advanceTimersByTime(299_800); });
+  const dialog = openSettings();
+  for (const label of ["応援", "ヤジあり", "女性B"]) chooseSetting(dialog, label);
+  for (let i = 0; i < 8; i++) {
+    chooseSetting(dialog, setting === "スタイル" ? "ヤジあり" : i % 2 ? "女性B" : "女性A");
+    act(() => { vi.advanceTimersByTime(25); });
+  }
+  expect(host.querySelector(".endurance-result h2")?.textContent).toContain("5分完走");
+  expect(dialog.isConnected).toBe(false);
+  act(() => { vi.advanceTimersByTime(100); });
+  expect(play).toHaveBeenCalledOnce();
+  const clip = play.mock.contexts[0] as HTMLMediaElement;
+  expect([...voices.find(voice => voice.name === "女性B")!.clips.values()]).toContain(clip.getAttribute("src"));
+  clearRecord("endurance");
+  clearRecord("keys");
+});
 
 it.each([299_999, 300_000, 300_001])("judges Escape at %d ms before the next endurance timer tick", elapsed => {
   const now = vi.spyOn(performance, "now").mockReturnValue(0);

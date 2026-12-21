@@ -1,5 +1,5 @@
 import { Timer } from "lucide-react";
-import { type MouseEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { useUsage, type AdvanceUsage } from "../lib/usage";
@@ -10,24 +10,27 @@ import {
 } from "./endurance-storage";
 import { EnduranceResult } from "./EnduranceResult";
 import { useEnduranceCheers } from "./EnduranceCheers";
-import { createEnduranceCheers } from "./endurance-cheers";
 import "./endurance.css";
 
 type Cheers = ReturnType<typeof useEnduranceCheers>;
 const CheerContext = createContext<{
   cheers: Cheers;
-  schedule: ReturnType<typeof createEnduranceCheers>;
+  schedule: ReturnType<Cheers["createSchedule"]>;
 } | null>(null);
 
 export function EnduranceBoard(props: GameBoardProps) {
-  const { phase, completed, timeLeftMs, durationSec, accuracy } = props;
+  const { phase, completed, timeLeftMs, startedAtMs, durationSec, accuracy } = props;
   const seconds = Math.ceil(timeLeftMs / 1000);
   const context = useContext(CheerContext);
   const cheers = context?.cheers;
+  const schedule = context?.schedule;
+  const onDismiss = useCallback(() => {
+    if (phase === "playing") schedule?.skipThrough(performance.now() - startedAtMs);
+  }, [phase, schedule, startedAtMs]);
   useEffect(() => {
     if (phase !== "playing" || !context) return;
     const { schedule, cheers } = context;
-    cheers.show(schedule.tick(seconds, cheers.options), seconds);
+    cheers.tick(schedule, seconds, durationSec * 1000 - timeLeftMs);
   }, [context, phase, seconds]);
   const board = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -38,7 +41,7 @@ export function EnduranceBoard(props: GameBoardProps) {
     <div ref={board} className="endurance-board scroll-mt-24">
       <TypingExercise
         board={props}
-        settings={cheers?.settings}
+        settings={cheers && { ...cheers.settings, onDismiss }}
         number={phase === "playing" ? `Q.${String(completed + 1).padStart(2, "0")}` : "Q.01"}
         nextLabel="次"
         abortLabel="終了"
@@ -76,7 +79,7 @@ function EnduranceRun({ conditions, cheers, onResult, usage }: {
   const [words] = useState(() => shuffle(selected.words));
   const [log] = useState(() => enduranceLog(minutes));
 
-  const [schedule] = useState(() => createEnduranceCheers(minutes * 60));
+  const [schedule] = useState(() => cheers.createSchedule(minutes * 60));
 
   return (
     <CheerContext value={{ cheers, schedule }}>
@@ -85,14 +88,14 @@ function EnduranceRun({ conditions, cheers, onResult, usage }: {
         onKeyJudged={(...args) => {
           log.record(...args);
           const [, result, elapsed] = args;
-          cheers.player.onStrike(result.accepted);
-          cheers.show(schedule.strike(result.accepted, elapsed, cheers.options), minutes * 60 - Math.floor(elapsed / 1000));
+          cheers.strike(schedule, result.accepted, elapsed, minutes * 60 - Math.floor(elapsed / 1000));
         }}
         onPlayingChange={playing => { if (playing) usage("start", pack, minutes); }}
+        onTabReturn={schedule.onTabReturn}
         onInputBreak={log.interrupt}
         onComplete={({ correctKeys, missKeys }) => {
           usage("finish", pack, minutes);
-          cheers.finish(schedule.finish(correctKeys, missKeys, cheers.options));
+          cheers.finish(schedule.finish(correctKeys, missKeys, cheers.options), schedule.finishedInBackground);
           onResult(finishEndurance(conditions, log));
         }}
         onAbort={elapsed => {
@@ -167,6 +170,7 @@ export default function EndurancePractice() {
     // keep their focus on the chosen button for further navigation.
     if (event.detail > 0 && !event.currentTarget.matches(":focus-visible")) event.currentTarget.blur();
     const next = { ...conditions, ...change };
+    if (next.minutes !== conditions.minutes || next.pack !== conditions.pack) cheers.reset();
     setConditions(next);
     setStorageError(!saveEndurance(next).saved);
   }
