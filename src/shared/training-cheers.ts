@@ -1,7 +1,13 @@
 import { splitCsvLine } from "./csv-import.ts";
 
-const kinds = ["good", "great", "amazing", "rare", "close", "easy", "recovery", "last", "perfect", "improved", "done", "time"] as const;
+export const heckleKinds = ["heckle", "taunt", "comeback", "respect", "bow"] as const;
+const kinds = ["good", "great", "amazing", "rare", "close", "easy", "recovery", "last", "perfect", "improved", "done", "time", ...heckleKinds] as const;
 export type Cheer = { id: string; kind: typeof kinds[number]; text: string };
+export type CheerStyle = "normal" | "heckle";
+
+export function readCheerStyle(value: unknown): CheerStyle {
+  return value === "heckle" ? "heckle" : "normal";
+}
 
 // IDs also name the recordings. Reordering the script must not change which line is spoken.
 export function compileCheers(csv: string): Cheer[] {
