@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Check, Copy, Keyboard } from "lucide-react";
 import type { RoomPublicInfo } from "../../shared/types";
+import { UsageNotice } from "../components/UsageNotice";
+import { useRegistrationClicks } from "../lib/usage";
 import { api, ApiError } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link } from "../lib/router";
@@ -34,8 +36,9 @@ function Invite({ path }: { path: string }) {
 }
 
 export default function RoomLivePage({ slug, ownerName, temporary = false, signedIn = false }: {
-  slug: string; ownerName?: string; temporary?: boolean; signedIn?: boolean;
+  slug: string; ownerName?: string; temporary?: boolean; signedIn?: boolean | null;
 }) {
+  const clicked = useRegistrationClicks();
   const [session] = useState(() => new LiveSession(slug, temporary));
   const [room, setRoom] = useState<RoomPublicInfo>();
   const [error, setError] = useState("");
@@ -127,7 +130,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         <p className="mt-2 text-sm text-ink-muted">このURLでは参加や成績の確認はできません。</p>
         <Link to="/live" className="btn-keycap mt-6 px-5 py-3 text-sm font-bold">新しく一時ルームを作る</Link>
       </section>
-      <Registration signedIn={signedIn} />
+      <Registration signedIn={signedIn} onRegister={() => clicked("ended")} />
     </> : gone || signedOut ? <p role="alert" className="text-sm text-shu">
       {status === "deleted" ? "このルームは削除されました。" : status === "missing" ? "ルームが見つかりません。" :
         "ログインが終了したため、全体練習の接続を閉じました。右上に「ログアウト」が表示されている場合は、もう一度ログアウトしてください。"}
@@ -171,7 +174,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         このルームでの自己ベスト　<span className="font-mono text-lg">{view.temporary.best.toLocaleString()}</span>点
       </p>}
       {view && <History key={String(view.owner)} session={session} temporary={temporary} visible={showHistory} />}
-      {showResults && temporary && (view.temporary?.hasHistory || !round) && <Registration signedIn={signedIn} />}
+      {showResults && temporary && (view.temporary?.hasHistory || !round) && <Registration signedIn={signedIn} onRegister={() => clicked("result")} />}
     </>}
+    {!run && <UsageNotice page={temporary ? "invitation" : "room"} />}
   </div>;
 }

@@ -2,6 +2,8 @@
 import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import TemporaryStart, { Registration } from "../live/TemporaryRoom";
+import { api } from "./api";
 import { navigate, useLocation } from "./router";
 import { beginUsage, useRegistrationClicks, useUsage, type AdvanceUsage } from "./usage";
 
@@ -119,6 +121,26 @@ it("retains the first pack and minutes over a retry, with no duplicate stage or 
   expect(send).toHaveBeenCalledTimes(4);
 });
 
+it("waits for a successful creation after a timeout and counts one view through the retry", async () => {
+  vi.useFakeTimers();
+  const create = vi.spyOn(api, "temporary").mockImplementationOnce((_op, _data, signal) => new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new Error("timeout")));
+  })).mockResolvedValueOnce({ id: "real-invitation", host: "test-only", expiresAt: Date.now() + 3_720_000, now: Date.now() });
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  const button = host.querySelector<HTMLButtonElement>("button[aria-describedby=temporary-policy]")!;
+  await act(async () => button.click());
+  expect(button.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+  expect(button.disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  expect(payloads().map(v => v.event)).toEqual(["view"]);
+  await act(async () => button.click());
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(location.pathname).toBe("/live/real-invitation");
+  expect(payloads().map(v => v.event)).toEqual(["view", "created"]);
+  expect(payloads()[1]).toEqual({ event: "created", id });
+});
+
 it("remembers the creation before navigation and sends after issuance, without holding up the invite", async () => {
   let finish!: (r: Response) => void;
   send.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -155,6 +177,30 @@ it("counts the first visible lesson only once across StrictMode, a result, retri
   mount("another");
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(5));
   expect(payloads().map(d => d.event).sort()).toEqual(["finish", "start", "view", "view", "view"]);
+});
+
+it("does not count dashboard links or repeat the same CTA across rematches and does not expose the invite", async () => {
+  history.replaceState({}, "", "/live/" + "a".repeat(22));
+  function Room({ signedIn, visible, ended }: { signedIn: boolean; visible: boolean; ended: boolean }) {
+    const clicked = useRegistrationClicks();
+    return visible ? createElement(Registration, { signedIn, onRegister: () => clicked(ended ? "ended" : "result") }) : null;
+  }
+  function display(signedIn: boolean, visible: boolean, ended = false) {
+    act(() => root.render(createElement(Room, { signedIn, visible, ended })));
+    const a = host.querySelector("a");
+    if (!a) return;
+    expect(a.getAttribute("href")).toBe(signedIn ? "/dashboard" : "/login?mode=register");
+    a.addEventListener("click", e => e.preventDefault());
+    a.click();
+    a.click();
+  }
+  display(true, true);
+  expect(send).not.toHaveBeenCalled();
+  display(false, true);
+  display(false, false);
+  display(false, true);
+  display(false, true, true);
+  expect(payloads()).toEqual([{ event: "click", placement: "result" }, { event: "click", placement: "ended" }]);
 });
 
 it("keeps the original referrer across a startup history event and same-page URL cleanup", () => {

@@ -43,6 +43,7 @@ afterEach(() => {
   sessionStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -750,6 +751,34 @@ it.each([
   await click("接続し直す");
   expect(button("入室する")).toBeDefined();
   expect(host.textContent).not.toContain(notice);
+});
+
+it("does not report a creation after the 12-second client deadline when the server committed late", async () => {
+  const previous = location.href;
+  history.replaceState(null, "", "/live");
+  try {
+    vi.stubEnv("ANONYMOUS_USAGE", "1");
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      seen.push(JSON.parse(String(init.body)).event);
+      return Response.json({ id: crypto.randomUUID() }, { status: 201 });
+    });
+    let resolve!: (value: object) => void;
+    const create = vi.spyOn(api, "temporary").mockImplementation(() => new Promise(r => { resolve = r; }));
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    await click("一時ルームを作る");
+    const signal = create.mock.calls[0][2]!;
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_999); });
+    expect(signal.aborted).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolve({ id: "a".repeat(22), host: crypto.randomUUID(), now: Date.now() }));
+    expect(location.pathname).toBe("/live");
+    expect(seen).toEqual(["view"]);
+    expect(button("一時ルームを作る")?.disabled).toBe(false);
+  } finally {
+    history.replaceState(null, "", previous);
+  }
 });
 
 it("does not create an unusable temporary room when WebSocket is unavailable", async () => {

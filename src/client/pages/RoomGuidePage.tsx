@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { UsageNotice } from "../components/UsageNotice";
 import { ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { ROOM_IP_RATE } from "../../shared/room-limits";
 import { Link } from "../lib/router";
@@ -69,6 +70,7 @@ export function RoomGuidePage() {
           <p className="mt-4">募集は10分間です。開始前に管理者が2分以上不在になると募集を閉じます。開始後は管理者が退出しても発表まで進みます。通信が切れてもページを閉じず、そのまま打ち続けてください。再読み込みすると打ち直せません。</p>
           <p className="mt-3">待機中に通信が切れたら、再接続後に「準備OK」を確認してください。終了時に記録が届いたか分からないときも、元のタブで手元の得点と正打数を確認できます。管理者がログアウトすると、同じログインで開いた進行画面の配信も止まります。</p>
           <p className="mt-3">後から見返すには、募集前に「全体練習の成績を保存する」を選びます。再戦も含めて、ルームを削除するまで「全体練習の履歴」に残ります。次に新しく募集するときはオフに戻ります。一時ルームの成績は引き継げません。</p>
+          <UsageNotice page="room" />
           <p className="mt-3">履歴を含め、番付を見られるのはその回の参加者と管理者だけです。保存しなかった回は、発表から10分後、次の開始、募集の終了のうち最も早い時点で再表示できなくなります。週間・歴代の番付、番付API、チャット通知には使いません。</p>
         </section>
         <section id="large-groups" className={section}>

@@ -58,7 +58,9 @@ function Site({ path }: { path: string }) {
   const isRoomIntro = path === "/guide/start" || path === "/guide/start/";
   const isRoomGuide = path === roomGuidePath || path === roomGuidePath + "/";
   const isApiGuide = path === "/docs/api" || path === "/docs/api/";
-  const [user, setUser] = useState<AuthUser | null>(null);
+  // Undefined means that the identity check is pending or failed.
+  const [identity, setUser] = useState<AuthUser | null>();
+  const user = identity ?? null;
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
 
@@ -206,9 +208,10 @@ function Site({ path }: { path: string }) {
 
     const temporary = path.match(/^\/live(?:\/([a-zA-Z0-9_-]{22}))?\/?$/);
     if (temporary) {
+      const signedIn = identity === undefined ? null : !!user;
       return <Suspense fallback={<p className="p-10 text-center text-ink-muted">一時ルームを読み込み中…</p>}>
-        {temporary[1] ? <RoomLivePage key={"temp:" + temporary[1]} slug={temporary[1]} temporary signedIn={!!user} /> :
-          <TemporaryStart signedIn={!!user} />}
+        {temporary[1] ? <RoomLivePage key={"temp:" + temporary[1]} slug={temporary[1]} temporary signedIn={signedIn} /> :
+          <TemporaryStart signedIn={signedIn} />}
       </Suspense>;
     }
 
