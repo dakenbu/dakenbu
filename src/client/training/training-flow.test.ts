@@ -38,6 +38,7 @@ afterEach(() => {
   sessionStorage.clear();
   rightHand.mockClear();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -156,6 +157,60 @@ it("一覧に級と段の2行を表示し、五段合格時は最高段位と自
   expect(result.querySelector('a[href="/practice"]')?.textContent).toContain("自主練へ");
   expect(host.querySelector(".drill > header")?.textContent).toContain("腕前　五段（ガイドなし）");
   expect(readProgress().exams.dan5).toEqual(["solo"]);
+});
+
+it("keeps one lesson view, start and finish through both retry controls", async () => {
+  vi.stubEnv("ANONYMOUS_USAGE", "1");
+  const posts: Record<string, unknown>[] = [];
+  const id = crypto.randomUUID();
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/usage") posts.push(JSON.parse(String(init.body)));
+    return Response.json({ id }, { status: 201 });
+  });
+  saveProgress({ ...fresh(), exams: { dan1: ["solo"] } });
+  await mount();
+  await click("研究で使う英単語");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "!", bubbles: true })); });
+  await click("やり直す");
+  expect(posts.map(p => p.event)).toEqual(["view", "start"]);
+  await finish();
+  await click("もう一度");
+  await finish();
+  expect(posts).toEqual([
+    { event: "view", page: "lesson" },
+    { event: "start", page: "lesson", item: "englishWords", id },
+    { event: "finish", page: "lesson", item: "englishWords", id },
+  ]);
+});
+
+it.each([false, true])("counts a first miss and completion regardless of a failed exam, room=%s", async inRoom => {
+  vi.stubEnv("ANONYMOUS_USAGE", "1");
+  const posts: Record<string, unknown>[] = [];
+  const id = crypto.randomUUID();
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/usage") posts.push(JSON.parse(String(init.body)));
+    return Response.json({ id }, { status: 201 });
+  });
+  const current = inRoom ? room() : undefined;
+  saveProgress({ ...fresh(), exams: { dan1: ["solo"] } }, current?.member.id);
+  await mount(current);
+  expect(posts).toHaveLength(0);
+  await click("二段の力だめし");
+  const page = inRoom ? "roomExam" : "exam";
+  expect(posts).toEqual([{ event: "view", page }]);
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  for (const input of [{ key: "Process", isComposing: true }, { key: "Shift" }, { key: "a", ctrlKey: true }]) {
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { ...input, bubbles: true })); });
+  }
+  expect(posts).toHaveLength(1);
+  await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "!", bubbles: true })); });
+  expect(posts[1]).toEqual({ event: "start", page, item: "dan2", id });
+  await finish("S");
+  expect(host.querySelector("#training-result")?.textContent).toContain("力だめしの記録");
+  expect(posts[2]).toEqual({ event: "finish", page, item: "dan2", id });
+  await click("このキーを復習する");
+  expect(posts.slice(3)).toEqual([{ event: "view", page: inRoom ? "roomLesson" : "lesson" }]);
 });
 
 it("不合格時に大文字の打ち方を示し、同じ段の該当する練習を開く", async () => {
