@@ -29,9 +29,15 @@ describe("home practice navigation", () => {
     const header = html.match(/<header\b.*?<\/header>/s)?.[0] ?? "";
     expect(header).not.toContain('href="#training-guide"');
     expect(header).toContain('href="#room-guide"');
-    const items = header.match(/<li>.*?<\/li>/g) ?? [];
+    const items = Array.from(header.matchAll(/<li>(.*?)<\/li>/gs), match => match[1].replace(/<[^>]+>/g, ""));
     expect(items[3]).toContain("タッチタイピング");
-    expect(items[4]).toMatch(/物理の特別問題.*公開番付/);
+    expect(items[4]).toBe("「あとは自明である」など、物理あるあるで公開番付に挑戦");
+  });
+
+  it.each([null, member])("links from the timed demo heading to the physics challenge (case %#)", user => {
+    const html = renderToStaticMarkup(createElement(HomePage, { user }));
+    const demo = html.match(/<section\b[^>]*>.*?<\/section>/s)?.[0] ?? "";
+    expect(demo).toMatch(/秒の腕試し<\/h2>\s*<a\b[^>]*href="\/open\/often"[^>]*>物理あるあるに挑戦/);
   });
 
   it("自主練の入口では個別の練習名を使わず、メニューに案内する", () => {

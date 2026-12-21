@@ -148,17 +148,17 @@ export function HomePage({ user }: HomePageProps) {
   return (
     <div className="mx-auto max-w-3xl px-5 py-6 sm:px-6 sm:py-9">
       {!isPlaying && (
-        <header className="mb-8 sm:mb-10">
+        <header className="mb-5 max-sm:-mt-3 sm:mb-10">
           <h1 className="text-2xl font-bold text-ink sm:text-3xl">
             チームでタイピングの<span className="inline-block">週間番付をつける</span>
           </h1>
-          <div className="mt-3 flex flex-wrap items-end justify-between gap-3 text-sm sm:text-base">
-            <ul className="list-disc space-y-1 pl-5 text-ink-muted marker:text-pine">
+          <div className="mt-2 flex flex-wrap items-end justify-between gap-2 text-sm sm:mt-3 sm:gap-3 sm:text-base">
+            <ul className="list-disc space-y-0.5 pl-5 text-ink-muted marker:text-pine sm:space-y-1">
               <li>招待リンクから登録なしでルームに参加</li>
-              <li>同じ問題集で仲間と今週のベストスコアを競う</li>
+              <li>同じ問題集で仲間と<span className="inline-block">今週のベストスコアを競う</span></li>
               <li>自己ベストの更新をチャットに自動通知</li>
-              <li>ひとりでもタッチタイピングを基礎から練習</li>
-              <li>物理の特別問題はルームなしで公開番付に挑戦</li>
+              <li>ひとりでもタッチタイピングを<span className="inline-block">基礎から練習</span></li>
+              <li>「あとは自明である」など、<span className="inline-block">物理あるあるで公開番付に挑戦</span></li>
             </ul>
             <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
           </div>
@@ -169,11 +169,19 @@ export function HomePage({ user }: HomePageProps) {
       <section>
         {!isPlaying && (
           <>
-            <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
-              {GAME_DURATION_SEC}秒の腕試し
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
+                {GAME_DURATION_SEC}秒の腕試し
+              </h2>
+              <Link
+                to={CHALLENGES.physics.path}
+                className="-my-2.5 inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine underline-offset-4 hover:underline sm:text-base"
+              >
+                {CHALLENGES.physics.label}に挑戦 <PageLinkIcon />
+              </Link>
+            </div>
 
-            <div className="mt-5 flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm">
+            <div className="mt-3 flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm sm:mt-5">
               {packs.map((pack) => {
                 const active = pack.id === selectedPack?.id;
                 const shortLabel = PACK_TAB_LABELS[pack.id] ?? pack.title;
@@ -200,7 +208,7 @@ export function HomePage({ user }: HomePageProps) {
           </>
         )}
 
-        <div className={isPlaying ? "" : "pt-2"}>
+        <div className={isPlaying ? "" : "sm:pt-2"}>
           {selectedPack &&
             (lastResult ? (
               <div className="py-6">
