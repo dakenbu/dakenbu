@@ -108,17 +108,20 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
           <Invite path={temporary ? `/live/${slug}` : `/r/${slug}/live`} />}
       </div>
       {view?.temporary && round?.kind !== "game" && <>
-        <p className="mt-3 text-sm leading-6 text-ink-muted">
-          {view.owner && round && "リンクを知っている人は誰でも参加できます。"}
-          {round?.kind === "lobby" && <>
-            {!view.owner && "スタートは"}
-            {roomTime.format(round.expiresAt)}
-            {view.owner ? "までにスタートしてください。" : "まで。"}
-          </>}
-          一時ルームの終了予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
-          {round?.kind === "lobby" && "残り2分を切って開始すると、その開始から2分後まで延長します。"}
-          一時ルームが終了すると全員の成績が消えます。
-        </p>
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm leading-6 text-ink-muted">
+            {view.owner && round && "リンクを知っている人は誰でも参加できます。"}
+            {round?.kind === "lobby" && <>
+              {!view.owner && "スタートは"}
+              {roomTime.format(round.expiresAt)}
+              {view.owner ? "までにスタートしてください。" : "まで。"}
+            </>}
+            一時ルームの終了予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
+            {round?.kind === "lobby" && "残り2分を切って開始すると、その開始から2分後まで延長します。"}
+            一時ルームが終了すると全員の成績が消えます。
+          </p>
+          {view.owner && showResults && <FinishRoom key={round?.id} session={session} />}
+        </div>
         {!session.canReload && <p role="alert" className="mt-2 text-sm text-shu">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
       </>}
       {!temporary && !result && round?.kind !== "game" && !gone &&
@@ -168,7 +171,6 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       </p>}
       {view?.temporary && !round && !away && !hidden && <section className="live-sheet p-5">
         <p className="font-bold">今回の募集は終了しました。{showHistory && "一時ルームが終了するまで履歴を見られます。"}</p>
-        {view.owner && <FinishRoom session={session} />}
       </section>}
       {showHistory && view?.temporary?.best !== undefined && <p className="mt-5 text-sm font-bold text-pine">
         このルームでの自己ベスト　<span className="font-mono text-lg">{view.temporary.best.toLocaleString()}</span>点

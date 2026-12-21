@@ -339,6 +339,7 @@ it.each([false, true])("shows the same absolute start cutoff on the first and ne
     } }));
     expect(host.textContent).toContain(time.format(lastStart) + "まで");
     expect(host.textContent).toContain("一時ルームの終了予定は" + time.format(closesAt) + "です");
+    expect(!!button("一時ルームを終了")?.closest("header")).toBe(owner);
     expect(host.textContent).not.toContain("10分");
   }
 });
@@ -387,13 +388,20 @@ it("rechecks a stale close at the start cutoff and lets the host close the remai
       count: 0, roster: [], expiresAt: now + 1000, seat: null, ready: false, readyCount: 0, canStart: false },
   } }));
   await click("一時ルームを終了");
-  await click("成績を消して終了");
+  expect(document.activeElement).toBe(button("キャンセル"));
+  await click("キャンセル");
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(host.textContent).not.toContain("一時ルームを終了しますか？");
+  await click("一時ルームを終了");
+  expect(host.textContent).toContain("全員の成績と履歴が消えます");
+  await click("一時ルームを終了");
   expect(calls.mock.calls.map(c => c[0])).toEqual([slug + "/ticket", slug + "/close", slug + "/status"]);
   expect(calls.mock.calls[1][1]).toMatchObject({ id: "next" });
   expect(button("準備OKの人でスタート")).toBeUndefined();
   expect(host.textContent).toContain("一時ルームが終了するまで履歴を見られます");
   await click("一時ルームを終了");
-  await click("成績を消して終了");
+  expect(host.textContent).toContain("一時ルームを終了しますか？");
+  await click("一時ルームを終了");
   expect(calls.mock.calls[3][0]).toBe(slug + "/close");
   expect(calls.mock.calls[3][1]).toMatchObject({ id: undefined });
   expect(host.textContent).toContain("この一時ルームは終了しました");

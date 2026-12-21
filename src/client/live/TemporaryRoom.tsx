@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Clock3, UsersRound } from "lucide-react";
+import { Clock3, DoorClosed, UsersRound } from "lucide-react";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { TEMP_PACKS } from "../../shared/room-live";
@@ -43,15 +43,22 @@ export function PresetSelect({ selected, disabled, choose }: {
 export function FinishRoom({ session }: { session: LiveSession }) {
   const { status, busy } = session.snapshot();
   const [confirm, setConfirm] = useState(false);
-  return confirm ? <div className="mt-4 border-l-2 border-shu bg-shu-tint p-3 text-sm">
-    <p>全員の成績と履歴が消えます。終了しますか？</p>
-    <div className="mt-3 flex flex-wrap gap-4 font-bold">
-      <button type="button" className="cursor-pointer text-shu underline" disabled={busy || status !== "online"}
-        onClick={() => void session.manage("close")}>成績を消して終了</button>
-      <button type="button" className="cursor-pointer underline" onClick={() => setConfirm(false)}>キャンセル</button>
+  const disabled = busy || status !== "online";
+  const action = "min-h-11 cursor-pointer rounded-md px-4 py-2 text-sm font-bold disabled:opacity-50";
+  return confirm ? <div role="group" aria-labelledby="finish-room" className="shrink-0 border-l-2 border-shu bg-shu-tint p-3 text-sm sm:max-w-xs">
+    <p id="finish-room" className="font-bold">一時ルームを終了しますか？</p>
+    <p className="mt-1">全員の成績と履歴が消えます。この招待URLも使えなくなります。</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" autoFocus className={action + " border border-rule-strong bg-paper-white"}
+        onClick={() => setConfirm(false)}>キャンセル</button>
+      <button type="button" className={action + " bg-shu text-white"} disabled={disabled}
+        onClick={() => void session.manage("close")}>一時ルームを終了</button>
     </div>
-  </div> : <button type="button" className="mt-4 cursor-pointer text-xs text-ink-muted underline underline-offset-4"
-    disabled={busy || status !== "online"} onClick={() => setConfirm(true)}>一時ルームを終了</button>;
+  </div> : <button type="button"
+    className={action + " inline-flex shrink-0 items-center justify-center gap-2 border border-shu bg-paper-white text-shu hover:bg-shu-tint"}
+    disabled={disabled} onClick={() => setConfirm(true)}>
+    <DoorClosed size={17} aria-hidden />一時ルームを終了
+  </button>;
 }
 
 export default function TemporaryStart({ signedIn }: { signedIn: boolean | null }) {

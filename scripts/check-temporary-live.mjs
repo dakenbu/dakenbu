@@ -237,7 +237,7 @@ try {
   }
   async function close() {
     await button(host, "一時ルームを終了").click();
-    await button(host, "成績を消して終了").click();
+    await host.getByRole("group", { name: "一時ルームを終了しますか？" }).getByRole("button", { name: "一時ルームを終了" }).click();
     await host.getByText("この一時ルームは終了しました").waitFor();
     assert.equal((await post("history")).status, 410);
   }
