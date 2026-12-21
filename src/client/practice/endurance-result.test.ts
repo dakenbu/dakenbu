@@ -30,7 +30,7 @@ describe("耐久練習の表示", () => {
     for (const minutes of durations) expect(html).toContain(`aria-pressed="${minutes === 5}">${minutes}分</button>`);
     for (const { id, title } of packs) expect(html).toContain(`aria-pressed="${id === "all"}">${title}</button>`);
     expect(html).not.toMatch(/15分|30分/);
-    expect(html).toContain("全928問をランダムに出題します。一巡するまで同じお題は出ません。");
+    expect(html).toContain("全1128問をランダムに出題します。一巡するまで同じお題は出ません。");
     expect(html).toContain("Q.01");
     expect(html).toContain("スタート");
     expect(html).toContain("練習条件・完走記録・応援と残り時間のお知らせの設定を消す");

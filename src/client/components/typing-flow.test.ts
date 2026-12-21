@@ -141,7 +141,7 @@ it("keeps the endurance previews and saves all ten minutes only at the selected 
       .find(el => el.textContent === label)!;
     act(() => button.click());
   }
-  expect(host.textContent).toContain("全312問");
+  expect(host.textContent).toContain("全512問");
   const prompt = () => host.querySelector(".prompt-japanese")!.textContent;
   const preview = prompt();
   click(".exercise-start");

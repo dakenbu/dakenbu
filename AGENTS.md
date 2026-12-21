@@ -14,7 +14,7 @@
   - `typing-engine.ts`: Flexible Japanese Romaji (`shi/si/ci`, `tsu/tu`, `chi/ti`, `fu/hu`, context-aware `n/nn`, sokuon `っ`) + alphanumeric passthrough
   - `scoring.ts`: Score formula `round(correctKeys * accuracy^2 * 10)`, grades `S+..D`, JST ISO week/day keys
   - `csv-import.ts`: AI prompt generator & CSV/TSV/Markdown table parser (normalizes kana/full-width, strips stray whitespace in Japanese readings)
-  - `presets.ts`: Built-in packs (`日常`, `論文・レポート`, `情報科学・AI`, 100 words each)
+  - `presets.ts`: Built-in packs (`日常` with 300 prompts, `論文・レポート` and `情報科学・AI` with 100 each)
 - `src/worker/` — Hono API (`routes/auth.ts`, `routes/rooms.ts`, `routes/play.ts`, `routes/integrations.ts`), crypto (`lib/crypto.ts`), webhook formatting & SSRF guard (`lib/webhook.ts`), weekly digest Cron (`lib/digest.ts`)
 - `src/client/` — React pages & components (`TypingGame.tsx`, `ScoreResult.tsx`, `Navbar.tsx`, `Footer.tsx`, etc.)
 - `public/` — Brand icons (`icon-512.png`, `favicon.png`, `apple-touch-icon.png`) and 1280×640 OGP image (`og-image.png`)
