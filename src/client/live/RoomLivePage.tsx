@@ -115,9 +115,9 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
             {roomTime.format(round.expiresAt)}
             {view.owner ? "までにスタートしてください。" : "まで。"}
           </>}
-          閉室予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
-          {round?.kind === "lobby" && "閉室まで2分を切って開始すると、その開始から2分後まで延長します。"}
-          閉室すると全員の成績が消えます。
+          一時ルームの終了予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
+          {round?.kind === "lobby" && "残り2分を切って開始すると、その開始から2分後まで延長します。"}
+          一時ルームが終了すると全員の成績が消えます。
         </p>
         {!session.canReload && <p role="alert" className="mt-2 text-sm text-shu">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
       </>}
@@ -167,7 +167,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         ルームの状態を確認しています…
       </p>}
       {view?.temporary && !round && !away && !hidden && <section className="live-sheet p-5">
-        <p className="font-bold">今回の募集は終了しました。{showHistory && "閉室まで履歴を見られます。"}</p>
+        <p className="font-bold">今回の募集は終了しました。{showHistory && "一時ルームが終了するまで履歴を見られます。"}</p>
         {view.owner && <FinishRoom session={session} />}
       </section>}
       {showHistory && view?.temporary?.best !== undefined && <p className="mt-5 text-sm font-bold text-pine">

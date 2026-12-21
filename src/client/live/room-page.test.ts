@@ -319,7 +319,7 @@ it.each([undefined, "準備中だった人"])("hides unreadable temporary histor
     owner: false, nickname, version: 1, round: null, temporary: { expiresAt: Date.now() + 50000, hasHistory: false },
   } }));
   expect(host.textContent).toContain("今回の募集は終了しました。");
-  expect(host.textContent).not.toMatch(/閉室まで履歴を見られます|このルームの履歴/);
+  expect(host.textContent).not.toMatch(/一時ルームが終了するまで履歴を見られます|このルームの履歴/);
 });
 
 it.each([false, true])("shows the same absolute start cutoff on the first and next invitation (owner %s)", async owner => {
@@ -338,7 +338,7 @@ it.each([false, true])("shows the same absolute start cutoff on the first and ne
         expiresAt: lastStart, seat: null, ready: false, readyCount: 0, canStart: false },
     } }));
     expect(host.textContent).toContain(time.format(lastStart) + "まで");
-    expect(host.textContent).toContain("閉室予定は" + time.format(closesAt) + "です");
+    expect(host.textContent).toContain("一時ルームの終了予定は" + time.format(closesAt) + "です");
     expect(host.textContent).not.toContain("10分");
   }
 });
@@ -391,7 +391,7 @@ it("rechecks a stale close at the start cutoff and lets the host close the remai
   expect(calls.mock.calls.map(c => c[0])).toEqual([slug + "/ticket", slug + "/close", slug + "/status"]);
   expect(calls.mock.calls[1][1]).toMatchObject({ id: "next" });
   expect(button("準備OKの人でスタート")).toBeUndefined();
-  expect(host.textContent).toContain("閉室まで履歴を見られます");
+  expect(host.textContent).toContain("一時ルームが終了するまで履歴を見られます");
   await click("一時ルームを終了");
   await click("成績を消して終了");
   expect(calls.mock.calls[3][0]).toBe(slug + "/close");
@@ -422,7 +422,7 @@ it("follows the shorter server deadline for the last reveal and the local creden
     owner: false, version: 5, round: null, temporary: { expiresAt: closesAt, closesAt, hasHistory: true, best: 80 },
   } }));
   const time = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(closesAt);
-  expect(host.textContent).toContain(`閉室予定は${time}です`);
+  expect(host.textContent).toContain(`一時ルームの終了予定は${time}です`);
   expect(button("参加して待機")).toBeUndefined();
   expect(JSON.parse(sessionStorage.getItem(storageKey)!).until).toBe(closesAt);
   await act(() => vi.advanceTimersByTimeAsync(1498));

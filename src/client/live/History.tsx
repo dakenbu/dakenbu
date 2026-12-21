@@ -46,7 +46,7 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
 
   return <div className="border-t border-rule p-4 text-sm sm:px-6">
     <p className="mb-3 text-ink-muted">{temporary
-      ? "閉室すると、すべての成績が消えます。"
+      ? "一時ルームが終了すると、すべての成績が消えます。"
       : "管理者が保存を選んだ回の番付です。管理者は全回、参加者は自分が参加した回を見られます。"}</p>
     {status === "done" && !data?.results.length && <p role="status" className="py-3">まだ見られる履歴はありません。</p>}
     {data?.results.map(round => {

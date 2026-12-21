@@ -9,7 +9,7 @@ import { TemporaryAccess, type TempDeadline } from "./temporary-access";
 import type { LiveSession } from "./session";
 import "./live.css";
 
-export const guestNotice = "主催者の合図で自動的に始まります。待機中は名前と準備状況を共有します。各回の番付を見られるのはその回の参加者と主催者だけです。ルームが閉じると成績はすべて消えます。";
+export const guestNotice = "主催者の合図で自動的に始まります。待機中は名前と準備状況を共有します。各回の番付を見られるのはその回の参加者と主催者だけです。一時ルームが終了すると成績はすべて消えます。";
 export const temporaryFallback = "トップページから一人で練習できます。";
 
 export function Registration({ signedIn, onRegister }: { signedIn: boolean | null; onRegister: () => void }) {
@@ -102,7 +102,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
       {error && <p className="mb-3 text-sm text-shu" role="alert">{error}</p>}
       <button type="button" aria-describedby="temporary-policy" className="btn-keycap w-full px-5 py-3 text-sm font-bold"
         onClick={() => void create()} disabled={busy || unsupported}>{busy ? "作成中…" : "一時ルームを作る"}</button>
-      <p className="mt-4 text-xs leading-5 text-ink-muted">初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると閉室します。</p>
+      <p className="mt-4 text-xs leading-5 text-ink-muted">初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると一時ルームが終了します。</p>
     </section>
     <Registration signedIn={signedIn} onRegister={() => clicked("before")} />
     <UsageNotice page="live" />

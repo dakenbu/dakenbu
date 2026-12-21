@@ -155,7 +155,7 @@ export function Lobby({ lobby, session, ownerName }: { lobby: LiveLobby; session
       </div>
     </header>
     {rematch && <p id="live-again" className="px-5 pb-4 text-xs leading-5 text-ink-muted sm:px-7">
-      {view?.temporary ? "次の回の成績も閉室まで見られます。" : lobby.saveHistory ? recording(lobby.number) :
+      {view?.temporary ? "次の回の成績も一時ルームが終了するまで見られます。" : lobby.saveHistory ? recording(lobby.number) :
         `${result.saveHistory ? "新しく募集した" : ""}第${lobby.number}回の番付は履歴に残りません。`}
       参加すると、{view?.temporary ? "主催者" : "管理者"}の合図で自動的に始まります。
     </p>}
