@@ -14,6 +14,7 @@ import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import { generateTeamsLinkCode } from "../lib/teams-bot";
 import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
+import { deleteWithLiveRooms } from "./live";
 
 const roomRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -362,7 +363,9 @@ roomRoutes.delete("/:roomId", async (c) => {
   });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  await db.delete(schema.rooms).where(eq(schema.rooms.id, roomId));
+  const deletion = await deleteWithLiveRooms(c.executionCtx, [roomId],
+    async () => db.delete(schema.rooms).where(eq(schema.rooms.id, roomId)));
+  if (!deletion.ok) return c.json({ error: deletion.error }, deletion.status);
   return c.json({ ok: true });
 });
 

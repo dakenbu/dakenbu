@@ -12,7 +12,8 @@ import { decryptSecret, encryptSecret, hashPassword, sha256Base64Url, signSessio
 import { roomGreeting } from "../../shared/room-greeting";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { AppBindings } from "../lib/env";
-import { clearRateLimits } from "../lib/rate-limit";
+import { clearRateLimits, recordRateLimitHit } from "../lib/rate-limit";
+import { pruneLiveLogins } from "../live/logins";
 import { pruneRoomSessions } from "./play";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -40,6 +41,7 @@ function createTestD1() {
     "0008_visit_page",
     "0011_room_training",
     "0012_room_ranking_api",
+    "0013_room_live_logins",
   ]) {
     sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
   }
@@ -78,8 +80,17 @@ function createTestD1() {
 
   const d1 = {
     prepare,
-    batch: async (stmts: Array<{ all: () => Promise<unknown> }>) =>
-      Promise.all(stmts.map((s) => s.all())),
+    batch: async (stmts: Array<{ all: () => Promise<unknown> }>) => {
+      sqlite.exec("BEGIN");
+      try {
+        const results = await Promise.all(stmts.map((s) => s.all()));
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
   } as unknown as D1Database;
 
   return { sqlite, d1 };
@@ -111,6 +122,7 @@ beforeEach(() => {
   execCtx = {
     waitUntil: () => {},
     passThroughOnException: () => {},
+    exports: { RoomLive: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) } },
   } as unknown as ExecutionContext;
   vi.spyOn(Date, "now").mockReturnValue(BASE_TIME);
 });
@@ -151,15 +163,24 @@ async function seedRoomAndPack(options: { passcode?: string } = {}) {
   return { userId, roomId, slug, packId };
 }
 
+function expectApiHeaders(response: Response) {
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("x-frame-options")).toBe("DENY");
+  expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+  expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
+  expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000; includeSubDomains");
+}
+
+function expectLiveHeaders(response: Response) {
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expectApiHeaders(response);
+}
+
 describe("API security headers and CSRF defense", () => {
   it("sets strict security headers on API responses", async () => {
     const res = await apiFetch("/api/health");
     expect(res.status).toBe(200);
-    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(res.headers.get("x-frame-options")).toBe("DENY");
-    expect(res.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
-    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; frame-ancestors 'none'");
-    expect(res.headers.get("strict-transport-security")).toBe("max-age=31536000; includeSubDomains");
+    expectApiHeaders(res);
   });
 
   it("blocks cross-origin and non-JSON state-changing API requests", async () => {
@@ -1717,5 +1738,498 @@ describe("room training milestones", () => {
     expect(text).toContain(origin + "/r/testroom01/training");
     expect(text).not.toContain("<!channel>");
     if (provider === "discord") expect(JSON.parse(text).allowed_mentions).toEqual({ parse: [] });
+  });
+});
+
+describe("live room boundary", () => {
+  const tab = "a".repeat(32);
+  it("asks for a logout retry if D1 cannot confirm revocation before the first entry", async () => {
+    db.sqlite.exec("INSERT INTO users(id,email,name,created_at) VALUES ('new','new@example.org','参加者',0)");
+    const headers = { Cookie: "dakenbu_session=" + await signSessionToken({ uid: "new", exp: BASE_TIME + 60000 }, SESSION_SECRET) };
+    const logout = () => apiFetch("/api/auth/logout", { method: "POST", headers });
+    const batch = vi.spyOn(db.d1, "batch").mockRejectedValueOnce(new Error("D1 unavailable"));
+    const first = await logout();
+    expect(batch).toHaveBeenCalledOnce();
+    expect(first.status).toBe(503);
+    expect(await first.json()).toMatchObject({ code: "logout-unconfirmed", error: expect.stringContaining("もう一度") });
+    expect(first.headers.has("Set-Cookie")).toBe(false);
+    const retry = await logout();
+    expect(retry.status).toBe(200);
+    expect(retry.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  });
+
+  it("recovers one membership across simultaneous and delayed retries of the same entry", async () => {
+    const { slug } = await seedRoomAndPack({ passcode: "secret123" });
+    const join = (joinRequest: string, passcode = "secret123") => apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", body: JSON.stringify({ nickname: "田中", joinRequest, passcode }),
+    });
+    const key = "b".repeat(32);
+    const responses = await Promise.all([join(key), join(key)]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 201]);
+    const [saved, retry] = await Promise.all(responses.map(r => r.json() as Promise<{
+      anonymousToken: string; member: { id: string };
+    }>));
+    expect(saved.anonymousToken).toMatch(/^[0-9a-f-]{36}$/);
+    expect(saved.anonymousToken).not.toEqual(key);
+    expect(saved.member.id).not.toEqual(key);
+    expect(retry).toEqual(saved);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 9000);
+    expect(await (await join(key)).json()).toEqual(saved);
+    expect((await join(key, "wrong")).status).toBe(403);
+    expect((await join("short")).status).toBe(400);
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toEqual([{ id: saved.member.id }]);
+    expect((await join("c".repeat(32))).status).toBe(201);
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toHaveLength(2);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 600001);
+    expect((await join(key)).status).toBe(409);
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toHaveLength(2);
+  });
+
+  it("does not use an entry retry to return a token after the membership has changed hands", async () => {
+    const { slug } = await seedRoomAndPack();
+    const join = () => apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", body: JSON.stringify({ nickname: "田中", joinRequest: "b".repeat(32) }),
+    });
+    expect((await join()).status).toBe(201);
+    db.sqlite.exec("UPDATE room_members SET user_id='user-1'");
+    const rejected = await join();
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).not.toHaveProperty("anonymousToken");
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toHaveLength(1);
+  });
+
+  it("stops a stale logout cookie before the first live entry in a new room", async () => {
+    const { slug } = await seedRoomAndPack();
+    db.sqlite.exec("INSERT INTO users(id,email,name,created_at) VALUES ('new','new@example.org','参加者',0)");
+    const headers = { Cookie: "dakenbu_session=" + await signSessionToken({ uid: "new", exp: BASE_TIME + 60000 }, SESSION_SECRET) };
+    const request = (path: string) => apiFetch(path, {
+      method: "POST", headers, body: JSON.stringify({ tab, nickname: "田中", joinRequest: "c".repeat(32) }),
+    });
+    const ticket = `/api/r/${slug}/live/ticket`;
+    expect(await (await request(ticket)).json()).not.toHaveProperty("code");
+    expect(db.sqlite.prepare("SELECT * FROM room_live_connections").all()).toEqual([]);
+    expect((await request("/api/auth/logout")).status).toBe(200);
+    for (const path of [ticket, `/api/r/${slug}/join`]) {
+      const res = await request(path);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toMatchObject({ code: "signed-out" });
+    }
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toEqual([]);
+  });
+
+  it("can reuse a live entry for ordinary room play and scoring without registering twice", async () => {
+    const { slug, packId } = await seedRoomAndPack();
+    const send = (op: string, data: object) => apiFetch(`/api/r/${slug}/${op}`, {
+      method: "POST", body: JSON.stringify(data),
+    });
+    const entry = await send("join", { nickname: "田中", joinRequest: "c".repeat(32) });
+    const { member, anonymousToken } = await entry.json() as { member: { id: string }; anonymousToken: string };
+    const normal = await send("join", { nickname: "田中", anonymousToken });
+    expect(await normal.json()).toMatchObject({ member: { id: member.id }, anonymousToken });
+    const session = await send("sessions", { anonymousToken, packId });
+    const { sessionId } = await session.json() as { sessionId: string };
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60000);
+    const response = await send("scores", {
+      anonymousToken, sessionId, durationMs: 60000, correctKeys: 6, missKeys: 0, completedWords: 1,
+      wordLogs: [{ wordId: "w-2", completedAtMs: 3000, correctKeys: 6, missKeys: 0, completed: true }],
+    });
+    expect(response.status).toBe(200);
+    expect(db.sqlite.prepare("SELECT id FROM room_members").all()).toEqual([{ id: member.id }]);
+    expect(db.sqlite.prepare("SELECT member_id FROM scores").all()).toEqual([{ member_id: member.id }]);
+  });
+
+  async function setup() {
+    const { userId, roomId, slug, packId } = await seedRoomAndPack();
+    const session = await signSessionToken({ uid: userId, exp: BASE_TIME + 60000 }, SESSION_SECRET);
+    const headers = { Cookie: "dakenbu_session=" + session };
+    const joined = await apiFetch(`/api/r/${slug}/join`, { method: "POST", body: JSON.stringify({ nickname: "田中" }) });
+    const { anonymousToken } = await joined.json() as { anonymousToken: string };
+    const dispatch = vi.fn(async (_path: string, data: RequestInit) => Response.json(JSON.parse(String(data.body))));
+    const getByName = vi.fn(() => ({ fetch: dispatch }));
+    execCtx = { ...execCtx, exports: { RoomLive: { getByName } } } as unknown as ExecutionContext;
+    const post = (op: string, data: object, login = false) => apiFetch(`/api/r/${slug}/live/${op}`, {
+      method: "POST", headers: login ? headers : {}, body: JSON.stringify({ tab, ...data }),
+    });
+    return { roomId, slug, packId, headers, anonymousToken, post, dispatch, getByName };
+  }
+
+  it("checks GET upgrade origins and requires explicit same-origin POST before issuing a ticket", async () => {
+    const { slug, dispatch } = await setup();
+    const url = `${origin}/api/r/${slug}/live/`;
+    for (const headers of [new Headers(), new Headers({ Origin: "https://other.example" })]) {
+      headers.set("Upgrade", "websocket");
+      expect((await worker.fetch(new Request(url + "socket", { headers }), env, execCtx)).status).toBe(403);
+    }
+    const req = new Request(url + "ticket", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect((await worker.fetch(req, env, execCtx)).status).toBe(403);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("does not issue new tickets for a saturated socket route, without blocking other room operations", async () => {
+    const { slug, anonymousToken, dispatch } = await setup();
+    const path = `/api/r/${slug}/live/`;
+    const ip = "192.0.2.7";
+    const send = (op: string, source = ip) => apiFetch(path + op, {
+      method: "POST", headers: { "CF-Connecting-IP": source }, body: JSON.stringify({ tab, anonymousToken }),
+    });
+    for (let i = 0; i < 300; i++) recordRateLimitHit({ key: `live-socket:${ip}`, windowMs: 60_000 });
+    expect((await apiFetch(path + "socket", {
+      headers: { Origin: "https://other.example", Upgrade: "websocket", "CF-Connecting-IP": ip },
+    })).status).toBe(403);
+    expect((await apiFetch(path + "socket", { headers: { "CF-Connecting-IP": ip } })).status).toBe(429);
+    const blocked = await send("ticket");
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).not.toHaveProperty("code", "tabs");
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await send("status")).status).toBe(200);
+    expect((await send("ticket", "192.0.2.8")).status).toBe(200);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 59_999);
+    expect((await send("ticket")).status).toBe(429);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    expect((await send("ticket")).status).toBe(200);
+  });
+
+  it("never treats another room's token, the room URL or a ranking key as membership", async () => {
+    const { post, dispatch, anonymousToken } = await setup();
+    db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','研','{}',0)");
+    expect((await post("ticket", { nickname: "田中" })).status).toBe(401);
+    expect((await post("status", { anonymousToken: "not-a-member" })).status).toBe(401);
+    expect((await apiFetch("/api/r/other/live/ticket", {
+      method: "POST", headers: { Authorization: "Bearer ranking-key" }, body: JSON.stringify({ tab, anonymousToken }),
+    })).status).toBe(401);
+    expect(dispatch).not.toHaveBeenCalled();
+    const accepted = await post("ticket", { anonymousToken, owner: true, member: { id: "chosen" } });
+    expect(accepted.status).toBe(200);
+    const cmd = await accepted.json();
+    expect(cmd).toMatchObject({ viewer: { owner: false, member: { nickname: "田中" } } });
+    expect(JSON.stringify(cmd)).not.toContain(anonymousToken);
+  });
+
+  it("checks ownership on every action and only freezes active packs belonging to this room or presets", async () => {
+    const { post, dispatch, anonymousToken, getByName, packId, roomId } = await setup();
+    const id = crypto.randomUUID();
+    for (const op of ["create", "start", "close"]) {
+      expect((await post(op, { id, packId, version: 0, anonymousToken, owner: true })).status).toBe(403);
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    const opened = await post("create", { packId, version: 0 }, true);
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toMatchObject({
+      viewer: { owner: true }, roomId, pack: { id: packId, words: [{ id: "w-1" }, { id: "w-2" }] },
+    });
+    expect(getByName).toHaveBeenCalledWith(roomId);
+    db.sqlite.exec("UPDATE word_packs SET is_active=0");
+    expect((await post("create", { packId, version: 0 }, true)).status).toBe(404);
+    db.sqlite.exec("UPDATE word_packs SET is_active=1, room_id=NULL");
+    expect((await post("create", { packId, version: 0 }, true)).status).toBe(200);
+    db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','研','{}',0)");
+    db.sqlite.exec("UPDATE word_packs SET room_id='other'");
+    expect((await post("create", { packId, version: 0 }, true)).status).toBe(404);
+  });
+
+  it("accepts a history choice only from the owner at recruitment", async () => {
+    const { post, anonymousToken, packId, dispatch } = await setup();
+    const form = { packId, version: 0 };
+    expect((await post("create", { ...form, saveHistory: true, anonymousToken })).status).toBe(403);
+    expect((await post("create", { ...form, saveHistory: "true" }, true)).status).toBe(400);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await (await post("create", form, true)).json()).not.toHaveProperty("saveHistory");
+    for (const saveHistory of [false, true]) {
+      const opened = await post("create", { ...form, saveHistory }, true);
+      expect(await opened.json()).toMatchObject({ op: "create", saveHistory, viewer: { owner: true } });
+    }
+    const start = await post("start", { id: crypto.randomUUID(), saveHistory: true }, true);
+    expect(await start.json()).not.toHaveProperty("saveHistory");
+  });
+
+  it("authenticates each page of live history and forwards only the authorized reader", async () => {
+    const { post, dispatch, anonymousToken } = await setup();
+    expect((await post("history", { owner: true, nickname: "田中" })).status).toBe(401);
+    for (const before of [-1, 0, "10", 1.5]) {
+      expect((await post("history", { before, anonymousToken })).status).toBe(400);
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    const response = await post("history", { anonymousToken, owner: true, before: BASE_TIME, memberId: "other" });
+    expectLiveHeaders(response);
+    expectLiveHeaders(await post("status", { anonymousToken }));
+    const page = await response.json();
+    expect(page).toMatchObject({ op: "history", before: BASE_TIME,
+      viewer: { owner: false, member: { nickname: "田中" } } });
+    expect(JSON.stringify(page)).not.toContain(anonymousToken);
+    expect(JSON.stringify(page)).not.toContain("other");
+    expect(await (await post("history", {}, true)).json()).toMatchObject({ viewer: { owner: true } });
+  });
+
+  it("keeps an unrelated saved member separate when an owner uses a shared browser", async () => {
+    const { post, anonymousToken } = await setup();
+    const signedIn = await (await post("ticket", { anonymousToken }, true)).json() as { viewer: object };
+    expect(signedIn.viewer).toMatchObject({ owner: true, session: { key: expect.any(String) } });
+    expect(signedIn.viewer).not.toHaveProperty("member");
+    const saved = await (await post("ticket", { anonymousToken })).json() as { viewer: object };
+    expect(saved.viewer).toMatchObject({ owner: false, member: { nickname: "田中" } });
+    expect(saved.viewer).not.toHaveProperty("session");
+  });
+
+  it("links the browser's saved token to its own login but never to a different account on a shared PC", async () => {
+    const { slug, post, dispatch, roomId } = await setup();
+    db.sqlite.exec(`INSERT INTO users(id,email,name,created_at) VALUES
+      ('visitor','visitor@example.org','部員',0), ('other','other@example.org','同僚',0)`);
+    const login = async (uid: string) => ({
+      Cookie: "dakenbu_session=" + await signSessionToken({ uid, exp: BASE_TIME + 60000 }, SESSION_SECRET),
+    });
+    const headers = await login("visitor");
+    const joined = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", headers, body: JSON.stringify({ nickname: "鈴木" }),
+    });
+    expect(joined.status).toBe(201);
+    const { anonymousToken } = await joined.json() as { anonymousToken: string };
+    const ticket = (cookie: typeof headers) => apiFetch(`/api/r/${slug}/live/ticket`, {
+      method: "POST", headers: cookie, body: JSON.stringify({ tab, anonymousToken }),
+    });
+    const { viewer } = await (await ticket(headers)).json() as { viewer: { session: { key: string }; member: object } };
+    expect(viewer.session.key).toBeTruthy();
+    expect(viewer.member).toEqual({ id: expect.any(String), nickname: "鈴木" });
+    for (const res of [await post("ticket", { anonymousToken }), await ticket(await login("other"))]) {
+      expect((await res.json() as { viewer: object }).viewer).toEqual({ owner: false, tab, member: viewer.member });
+    }
+    expect(db.sqlite.prepare(`SELECT user_id, room_id FROM room_live_connections
+      JOIN room_live_logins USING(login_key)`).all()).toEqual([{ user_id: "visitor", room_id: roomId }]);
+    expect((await apiFetch("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
+    expect(JSON.parse(String(dispatch.mock.calls.at(-1)![1].body))).toEqual({ op: "revoke", session: viewer.session });
+    const expired = await ticket(headers);
+    expect(expired.status).toBe(401);
+    expect(await expired.json()).toMatchObject({ code: "signed-out" });
+    expect((await post("ticket", { anonymousToken })).status).toBe(200);
+  });
+
+  it("raises the size limit only for the final live submission and validates its shape", async () => {
+    const { post, anonymousToken } = await setup();
+    const word = { wordId: "one", completedAtMs: 25, correctKeys: 1, missKeys: 0, completed: true };
+    const payload = { anonymousToken, id: crypto.randomUUID(), wordLogs: Array(1081).fill(word) };
+    expect((await post("scores", payload)).status).toBe(200);
+    expect((await post("status", payload)).status).toBe(413);
+    expect((await post("scores", { ...payload, wordLogs: Array(1082).fill(word) })).status).toBe(400);
+    expect((await post("scores", { ...payload, pad: "a".repeat(260000) })).status).toBe(413);
+    expect((await post("scores", { ...payload, wordLogs: [{ ...word, completed: 1 }] })).status).toBe(400);
+  });
+
+  it.each(["guest", "member", "signed-in"])("finds a deletion before the membership lookup for a %s", async who => {
+    const { post, dispatch, roomId, slug, anonymousToken } = await setup();
+    const prepare = db.d1.prepare.bind(db.d1);
+    let deleted = false;
+    vi.spyOn(db.d1, "prepare").mockImplementation(sql => {
+      if (!deleted && /room_members/i.test(sql)) {
+        db.sqlite.prepare("DELETE FROM rooms WHERE id=?").run(roomId);
+        deleted = true;
+      }
+      return prepare(sql);
+    });
+    let result: Response;
+    if (who === "signed-in") {
+      db.sqlite.exec("INSERT INTO users(id,email,name,created_at) VALUES ('guest','guest@example.org','来訪者',0)");
+      const session = await signSessionToken({ uid: "guest", exp: BASE_TIME + 60000 }, SESSION_SECRET);
+      result = await apiFetch(`/api/r/${slug}/live/ticket`, {
+        method: "POST", headers: { Cookie: "dakenbu_session=" + session }, body: JSON.stringify({ tab }),
+      });
+    } else result = await post("ticket", who === "member" ? { anonymousToken } : {});
+    expect(deleted).toBe(true);
+    expect(result.status).toBe(404);
+    expect(await result.json()).toEqual({ error: "ルームが見つかりません。" });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare("SELECT * FROM room_members").all()).toEqual([]);
+  });
+
+  it("reports a room deleted between lookup and ticket registration without signing the owner out", async () => {
+    const { post, dispatch, roomId } = await setup();
+    const batch = db.d1.batch.bind(db.d1);
+    vi.spyOn(db.d1, "batch").mockImplementationOnce(stmts => {
+      db.sqlite.prepare("DELETE FROM rooms WHERE id=?").run(roomId);
+      return batch(stmts);
+    });
+    const result = await post("ticket", {}, true);
+    expect(result.status).toBe(404);
+    expect(await result.json()).toEqual({ error: "ルームが見つかりません。" });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare("SELECT * FROM room_live_connections").all()).toEqual([]);
+    expect(db.sqlite.prepare("SELECT user_id FROM room_live_logins").get()).toEqual({ user_id: "user-1" });
+  });
+
+  it("revokes the same session in the owner's rooms without sending the login cookie to an object", async () => {
+    const { post, headers, roomId, dispatch, getByName } = await setup();
+    const { viewer } = await (await post("ticket", {}, true)).json() as { viewer: { session: { key: string; expires: number } } };
+    expect(viewer.session.expires).toBe(BASE_TIME + 60000);
+    expect(viewer.session.key).toBeTruthy();
+    const revoked = Response.json({ ok: true });
+    dispatch.mockResolvedValueOnce(revoked);
+    const logout = await apiFetch("/api/auth/logout", { method: "POST", headers });
+    expect(logout.status).toBe(200);
+    expect(revoked.bodyUsed).toBe(true);
+    expect(logout.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    expect(getByName).toHaveBeenLastCalledWith(roomId);
+    const message = String(dispatch.mock.calls.at(-1)![1].body);
+    expect(JSON.parse(message)).toEqual({ op: "revoke", session: { key: viewer.session.key, expires: viewer.session.expires } });
+    expect(message).not.toContain(headers.Cookie.split("=")[1]);
+    const expired = await post("ticket", {}, true);
+    expect(expired.status).toBe(401);
+    expect(await expired.json()).toMatchObject({ code: "signed-out" });
+  });
+
+  it("never wakes a room for a login that did not request live tickets", async () => {
+    const { headers, getByName, post } = await setup();
+    db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','研','{}',0)");
+    expect((await apiFetch("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
+    expect((await post("ticket", {}, true)).status).toBe(401);
+    expect((await post("status", {}, true)).status).toBe(401);
+    expect(getByName).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare("SELECT user_id FROM room_live_logins").all()).toEqual([{ user_id: null }]);
+    expect(db.sqlite.prepare("SELECT * FROM room_live_connections").all()).toEqual([]);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60000);
+    await pruneLiveLogins(db.d1);
+    expect(db.sqlite.prepare("SELECT * FROM room_live_logins").all()).toEqual([]);
+  });
+
+  it("limits notifications to rooms used with this login and clears the cookie even when the room is unavailable", async () => {
+    const { headers, dispatch, roomId, getByName, post, anonymousToken } = await setup();
+    db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','研','{}',0)");
+    for (let i = 0; i < 2; i++) expect((await post("ticket", {}, true)).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT room_id FROM room_live_connections").all()).toEqual([{ room_id: roomId }]);
+    getByName.mockClear();
+    dispatch.mockRejectedValueOnce(new Error("lost")).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    const response = await apiFetch("/api/auth/logout", { method: "POST", headers });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+    expect(getByName.mock.calls).toEqual([[roomId], [roomId]]);
+    expect((await post("ticket", {}, true)).status).toBe(401);
+    expect((await post("status", {}, true)).status).toBe(401);
+    expect((await post("ticket", { anonymousToken })).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT * FROM room_live_connections").all()).toEqual([]);
+  });
+
+  it("prunes expired login associations but keeps other live connections", async () => {
+    const { post } = await setup();
+    expect((await post("ticket", {}, true)).status).toBe(200);
+    db.sqlite.exec(`INSERT INTO room_live_logins VALUES ('expired','user-1',0);
+      INSERT INTO room_live_connections VALUES ('expired','room-1')`);
+    await pruneLiveLogins(db.d1);
+    expect(db.sqlite.prepare("SELECT login_key FROM room_live_connections").all()).toEqual([{ login_key: expect.not.stringMatching(/^expired$/) }]);
+  });
+
+  it.each(["room", "account"])("pauses delivery, then purges only after successful %s deletion", async target => {
+    const { roomId, headers, getByName, dispatch } = await setup();
+    const paused = Response.json({ ok: true });
+    const deleted = Response.json({ ok: true });
+    dispatch.mockResolvedValueOnce(paused).mockResolvedValueOnce(deleted);
+    const path = target === "room" ? `/api/rooms/${roomId}` : "/api/auth/account";
+    const response = await apiFetch(path, { method: "DELETE", headers, body: JSON.stringify({ password: "correct-password-123" }) });
+    expect(response.status).toBe(200);
+    expect(getByName).toHaveBeenCalledWith(roomId);
+    expect(paused.bodyUsed && deleted.bodyUsed).toBe(true);
+    expect(dispatch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+      { op: "pause", roomId, operation: expect.any(String), deadline: BASE_TIME + 5000 }, { op: "delete" },
+    ]);
+    expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id=?").get(roomId)).toBeUndefined();
+  });
+
+  it.each(["owns room", "no rooms", "failed"] as const)("ends access to another owner's room only on committed account deletion (%s)", async mode => {
+    const { headers, dispatch, getByName } = await setup();
+    const success = mode !== "failed";
+    if (mode === "no rooms") db.sqlite.exec("DELETE FROM rooms WHERE owner_id='user-1'");
+    db.sqlite.exec(`
+      INSERT INTO users(id,email,name,created_at) VALUES ('other','other@example.org','主催者',0);
+      INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('r2','other','second','ゼミ','{}',0);
+      INSERT INTO room_members(id,room_id,user_id,anonymous_token,nickname,created_at) VALUES ('m2','r2','user-1','tester-2','佐藤',0);`);
+    const ticket = await apiFetch("/api/r/second/live/ticket", {
+      method: "POST", headers, body: JSON.stringify({ tab, anonymousToken: "tester-2" }),
+    });
+    const { viewer } = await ticket.json() as { viewer: { session: { key: string } } };
+    expect(viewer.session.key).toBeTruthy();
+    getByName.mockClear();
+    dispatch.mockClear();
+    if (!success) db.sqlite.exec("CREATE TRIGGER test_failure BEFORE DELETE ON rooms BEGIN SELECT RAISE(ABORT, 'test'); END");
+    const response = await apiFetch("/api/auth/account", {
+      method: "DELETE", headers, body: JSON.stringify({ password: "correct-password-123" }),
+    });
+    expect(response.status).toBe(success ? 200 : 503);
+    if (success) {
+      expect(getByName).toHaveBeenLastCalledWith("r2");
+      if (mode === "no rooms") expect(getByName).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(dispatch.mock.calls.at(-1)![1].body))).toMatchObject({
+        op: "revoke", session: { key: viewer.session.key },
+      });
+    } else expect(getByName).not.toHaveBeenCalledWith("r2");
+    expect(db.sqlite.prepare("SELECT room_id FROM room_live_connections").all()).toEqual(success ? [] : [{ room_id: "r2" }]);
+    expect(db.sqlite.prepare("SELECT user_id FROM room_live_logins").get()).toEqual({ user_id: success ? null : "user-1" });
+    expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id='r2'").get()).toBeTruthy();
+  });
+
+  it.each(["room", "account"])("checks D1 again after a failed %s delete instead of permanently disabling practice", async target => {
+    const { roomId, headers, dispatch } = await setup();
+    db.sqlite.exec("CREATE TRIGGER test_failure BEFORE DELETE ON rooms BEGIN SELECT RAISE(ABORT, 'test'); END");
+    const path = target === "room" ? `/api/rooms/${roomId}` : "/api/auth/account";
+    const response = await apiFetch(path, { method: "DELETE", headers, body: JSON.stringify({ password: "correct-password-123" }) });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: expect.stringMatching(/削除.*確認.*やり直してください/) });
+    expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id=?").get(roomId)).toBeTruthy();
+    const [pause, check] = dispatch.mock.calls.map(([, init]) => JSON.parse(String(init.body)));
+    expect(pause.op).toBe("pause");
+    expect(check).toEqual({ op: "reconcile", operation: pause.operation });
+  });
+
+  it.each([409, 503])("resumes all surviving rooms and reports an unsuccessful pause (%i)", async status => {
+    const { headers, dispatch } = await setup();
+    db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('other','user-1','other','研','{}',0)");
+    const replies = [status, 200, 200, 200].map(code => Response.json({ ok: code === 200 }, { status: code }));
+    for (const reply of replies) dispatch.mockResolvedValueOnce(reply);
+    const response = await apiFetch("/api/auth/account", {
+      method: "DELETE", headers, body: JSON.stringify({ password: "correct-password-123" }),
+    });
+    expect(response.status).toBe(status);
+    expect(await response.json()).toEqual({ error: expect.stringContaining(status === 409 ? "削除処理中" : "やり直してください") });
+    expect(db.sqlite.prepare("SELECT id FROM rooms").all()).toHaveLength(2);
+    const ops = dispatch.mock.calls.map(([, init]) => JSON.parse(String(init.body)));
+    expect(ops.map(cmd => cmd.op)).toEqual(["pause", "pause", "reconcile", "reconcile"]);
+    expect(replies.every(reply => reply.bodyUsed)).toBe(true);
+    expect(new Set(ops.map(cmd => cmd.operation)).size).toBe(1);
+  });
+
+  it("does not delete a new room created in the gap between pausing the owned rooms and committing account removal", async () => {
+    const { headers, post, dispatch } = await setup();
+    expect((await post("ticket", {}, true)).status).toBe(200);
+    dispatch.mockClear().mockImplementationOnce(async () => {
+      db.sqlite.exec("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('new','user-1','new','追加分','{}',0)");
+      return Response.json({ ok: true });
+    });
+    const response = await apiFetch("/api/auth/account", {
+      method: "DELETE", headers, body: JSON.stringify({ password: "correct-password-123" }),
+    });
+    expect(response.status).toBe(409);
+    expect(db.sqlite.prepare("SELECT id FROM rooms WHERE owner_id='user-1'").all()).toHaveLength(2);
+    expect(db.sqlite.prepare("SELECT user_id FROM room_live_logins").get()).toEqual({ user_id: "user-1" });
+    expect(db.sqlite.prepare("SELECT room_id FROM room_live_connections").get()).toEqual({ room_id: "room-1" });
+    expect(dispatch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).op)).toEqual(["pause", "reconcile"]);
+    expect((await post("status", {}, true)).status).toBe(200);
+  });
+
+  it("bounds an unresponsive room pause and reconciliation, without deleting anything", async () => {
+    const { roomId, headers, dispatch } = await setup();
+    vi.useFakeTimers({ now: BASE_TIME });
+    try {
+      let sent!: () => void;
+      const pending = new Promise<void>(resolve => { sent = resolve; });
+      dispatch.mockImplementation(() => {
+        sent();
+        return new Promise(() => {});
+      });
+      const request = apiFetch(`/api/rooms/${roomId}`, { method: "DELETE", headers });
+      await pending;
+      await vi.advanceTimersByTimeAsync(5000);
+      const response = await request;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: expect.stringContaining("やり直してください") });
+      expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id=?").get(roomId)).toBeDefined();
+      const [pause, resume] = dispatch.mock.calls.map(([, args]) => JSON.parse(String(args.body)));
+      expect(pause.deadline).toBe(BASE_TIME + 5000);
+      expect(resume).toEqual({ op: "reconcile", operation: pause.operation });
+    } finally { vi.useRealTimers(); }
   });
 });
