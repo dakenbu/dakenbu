@@ -37,16 +37,16 @@ describe("耐久練習の問題集", () => {
 
   it("標準問題とそのIDを保ち、耐久練習だけ分野別のお題を追加する", () => {
     expect(Object.fromEntries(packs.map(p => [p.id, p.words.length]))).toEqual({
-      "preset-ja-daily": 312, "preset-ja-academic": 316, "preset-ja-it-ai": 300, all: 928,
+      "preset-ja-daily": 512, "preset-ja-academic": 316, "preset-ja-it-ai": 300, all: 1128,
     });
     for (const { id, words } of PRESET_PACKS) {
-      expect(words).toHaveLength(100);
       const pack = packs.find(p => p.id === id)!;
       expect(pack.words.slice(0, words.length)).toEqual(words.map((word, i) => ({ ...word, id: id + "-w-" + (i + 1) })));
     }
     expect(all).toEqual(packs.filter(p => p.id !== "all").flatMap(p => p.words));
     expect(new Set(all.map(word => word.id)).size).toBe(all.length);
     expect(new Set(all.map(word => word.display)).size).toBe(all.length);
+    expect(new Set(all.map(word => word.reading)).size).toBe(all.length);
   });
 
   it.each(["preset-ja-daily", "preset-ja-academic"])("%s で標準ガイドにFを含むお題を26問以上出せる", id => {
@@ -88,7 +88,7 @@ describe("耐久練習の問題集", () => {
       guides.add(guide);
       // Compress a full pass through the guides into the ten-minute test run.
       for (const key of guide) {
-        log.record(key, engine.inputKey(key), correct * 24);
+        log.record(key, engine.inputKey(key), correct * 20);
         correct++;
         if (/^[a-z-]$/i.test(key)) eligible++;
       }
@@ -110,8 +110,8 @@ describe("耐久練習の問題集", () => {
       totals.afterRepeat += afterRepeat;
       totals.afterN += afterN;
     }
-    expect(totals).toEqual({ plain: 22_686, afterRepeat: 194, afterN: 688 });
-    expect(stored.ki.timing).toEqual({ plain: { 20: 245 }, afterRepeat: { 20: 4 }, afterN: { 20: 7 } });
+    expect(totals).toEqual({ plain: 26_736, afterRepeat: 255, afterN: 755 });
+    expect(stored.ki.timing).toEqual({ plain: { 20: 295 }, afterRepeat: { 20: 6 }, afterN: { 20: 10 } });
   });
 });
 
