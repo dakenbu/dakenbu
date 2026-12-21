@@ -49,6 +49,28 @@ export interface GameBoardProps extends TypingBoardProps {
   kps: string;
 }
 
+export interface ScheduledStart {
+  startMs: number; // The shared start mapped to this page's performance clock.
+  count: number;
+  onMissed: () => void;
+}
+
+function StartSignal({ startMs, count }: ScheduledStart) {
+  const remaining = () => Math.max(1, Math.ceil((startMs - performance.now()) / 1000));
+  const [seconds, setSeconds] = useState(remaining);
+  useEffect(() => {
+    const timer = window.setInterval(() => setSeconds(remaining()), 40);
+    return () => window.clearInterval(timer);
+  }, [startMs]);
+  return <div className="mt-7 text-center" role="status">
+    <div className="flex h-16 items-center justify-center font-bold text-pine">
+      {seconds > 3 ? <span className="text-xl">{count}人で始めます</span> :
+        <span className="font-mono text-6xl">{seconds}</span>}
+    </div>
+    <p className="mt-4 text-sm text-ink-muted">半角英数に切り替えてください</p>
+  </div>;
+}
+
 function keepTypingFocus(e: Pick<MouseEvent, "button" | "preventDefault">) {
   if (e.button === 0) e.preventDefault();
 }
@@ -78,10 +100,11 @@ type TypingGameProps = {
       onKeyJudged?: (key: string, result: KeyInputResult, elapsedMs: number, inputMs: number | null) => void;
       onInputBreak?: () => void;
       onAbort?: (elapsedMs: number) => void;
+      scheduled?: ScheduledStart;
     }
   | {
       mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never;
-      onKeyJudged?: never; onInputBreak?: never; onAbort?: never;
+      onKeyJudged?: never; onInputBreak?: never; onAbort?: never; scheduled?: never;
     }
 );
 
@@ -96,6 +119,7 @@ export function TypingGame({
   onKeyJudged,
   onInputBreak,
   onAbort,
+  scheduled,
   durationSec = GAME_DURATION_SEC,
 }: TypingGameProps) {
   const [phase, setPhase] = useState<"ready" | "starting" | "playing">("ready");
@@ -251,8 +275,8 @@ export function TypingGame({
     missKeyCountsRef.current = {};
     wordLogsRef.current = [];
     completedHintsRef.current = new Map();
-    queueRef.current = typingQueue(words, mode, openingWord);
-    startTimeRef.current = performance.now();
+    queueRef.current = typingQueue(words, scheduled ? "ordered" : mode, openingWord);
+    startTimeRef.current = scheduled?.startMs ?? performance.now();
 
     setCorrectKeys(0);
     setMissKeys(0);
@@ -263,7 +287,37 @@ export function TypingGame({
     loadNextWord();
     changePhase("playing");
     notifyPlaying(true);
-  }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, openingWord, words]);
+  }, [changePhase, loadNextWord, mode, notifyPlaying, onStartSession, openingWord, scheduled, words]);
+
+  useEffect(() => {
+    if (!scheduled || phaseRef.current !== "ready" || finishedRef.current) return;
+    let hidden = document.hidden;
+    let timer: number;
+    let decided = false;
+    const check = () => {
+      if (decided) return;
+      const remaining = scheduled.startMs - performance.now();
+      if (remaining > 0) {
+        hidden = document.hidden;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(check, Math.ceil(remaining));
+        return;
+      }
+      decided = true;
+      // A throttled tab may see visibilitychange before its delayed timer fires.
+      if (hidden || document.hidden || -remaining >= durationSec * 1000) scheduled.onMissed();
+      else void startGame();
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    // A physical key can be queued at the start instant before the timer runs.
+    window.addEventListener("keydown", check, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("keydown", check, true);
+    };
+  }, [durationSec, scheduled, startGame]);
 
   const resetGame = useCallback(() => {
     if (finishedRef.current || phaseRef.current !== "playing") return;
@@ -297,16 +351,20 @@ export function TypingGame({
     // Ordered practice measures duration on completion and has no live clock.
     if (mode !== "timed" || phase !== "playing") return;
     const totalMs = durationSec * 1000;
-    const interval = window.setInterval(() => {
+    const tick = () => {
       const elapsed = performance.now() - startTimeRef.current;
       setElapsedMs(elapsed);
       if (elapsed >= totalMs) {
         window.clearInterval(interval);
         finishGame();
       }
-    }, 50);
-
-    return () => window.clearInterval(interval);
+    };
+    const interval = window.setInterval(tick, 50);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      document.removeEventListener("visibilitychange", tick);
+      window.clearInterval(interval);
+    };
   }, [durationSec, finishGame, mode, phase]);
 
   const warnIme = useCallback(() => {
@@ -337,6 +395,8 @@ export function TypingGame({
   const typeKey = useCallback((key: string, code = key, inputMs: number | null = null) => {
     if (phaseRef.current !== "playing" || finishedRef.current) return;
     const elapsed = performance.now() - startTimeRef.current;
+    if (scheduled && (elapsed < 0 || document.hidden ||
+        (inputMs !== null && inputMs < startTimeRef.current))) return;
     if (mode === "timed" && elapsed >= durationSec * 1000) {
       finishGame();
       return;
@@ -396,11 +456,12 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [durationSec, finishGame, loadNextWord, mode, onKeyJudged]);
+  }, [durationSec, finishGame, loadNextWord, mode, onKeyJudged, scheduled]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || phaseRef.current === "starting" || document.querySelector("dialog[open]")) return;
+      if (scheduled && (phaseRef.current !== "playing" || e.repeat)) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest("input, textarea, select, dialog, [contenteditable]:not([contenteditable='false'])")) return;
       if (
@@ -419,7 +480,7 @@ export function TypingGame({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortGame, mode, startGame, typeKey, warnIme]);
+  }, [abortGame, mode, scheduled, startGame, typeKey, warnIme]);
 
   const timeLeftMs = Math.max(0, durationSec * 1000 - elapsedMs);
   const elapsedSec = Math.max(0.5, elapsedMs / 1000);
@@ -493,7 +554,7 @@ export function TypingGame({
           <div className="py-8 text-sm text-[#7E857F]">お題を読み込み中…</div>
         )}
 
-        <div className="mt-9 flex flex-col items-center gap-4">
+        {scheduled ? <StartSignal {...scheduled} /> : <div className="mt-9 flex flex-col items-center gap-4">
           <button
             type="button"
             disabled={phase === "starting" || words.length === 0}
@@ -514,7 +575,7 @@ export function TypingGame({
           <p className="text-[11px] font-medium text-[#58605A] sm:hidden">
             ※ タイピング練習はPC（物理キーボード）からお試しください
           </p>
-        </div>
+        </div>}
       </div>
     );
   }
