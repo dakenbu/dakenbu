@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import catalog from "virtual:practice-index";
 import { published } from "./catalog";
+import EndurancePractice from "./EndurancePractice";
 import PracticePage, { PassageRun } from "./PracticePage";
 import { preview } from "./preview";
 import { longTextPath, practiceRoute } from "./routes";
@@ -39,6 +40,46 @@ afterEach(() => {
 });
 
 const click = (selector: string) => act(async () => { host.querySelector<HTMLButtonElement>(selector)!.click(); });
+function select(label: string) {
+  const button = Array.from(host.querySelectorAll<HTMLButtonElement>("fieldset button")).find(b => b.textContent === label)!;
+  act(() => button.click());
+}
+
+it("keeps one first choice across a 9:59 abort, a pack change and a timed finish", async () => {
+  await act(async () => root.render(createElement(EndurancePractice)));
+  select("10分");
+  select("日常");
+  expect(events).toEqual([{ event: "view", page: "endurance" }]);
+  await click(".exercise-start");
+  act(() => { vi.advanceTimersByTime(599000); });
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(host.querySelector(".endurance-result h2")?.textContent).toContain("途中終了");
+  expect(events).toHaveLength(2);
+  await click(".endurance-result button:not(.btn-keycap)");
+  select("3分");
+  select("すべて");
+  await click(".exercise-start");
+  await act(async () => { vi.advanceTimersByTime(180000); });
+  expect(events.slice(1)).toEqual(["start", "finish"].map(event => ({
+    event, id, page: "endurance", item: "preset-ja-daily", minutes: 10,
+  })));
+});
+
+it("still counts completion when Escape is pressed at the timer deadline before the next frame", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  await act(async () => root.render(createElement(EndurancePractice)));
+  select("3分");
+  await click(".exercise-start");
+  expect(events.map(e => e.event)).toEqual(["view", "start"]);
+  clock.mockReturnValue(180000);
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(events.map(e => e.event)).toEqual(["view", "start", "finish"]);
+});
+
 it("uses public catalog order and keeps library views separate from reading without playing", async () => {
   expect(catalog.passage.map(p => p.id)).toEqual(published.map(p => p.id));
   const show = async (path: string) => act(async () => root.render(createElement(PracticePage, { route: practiceRoute(path)! })));
