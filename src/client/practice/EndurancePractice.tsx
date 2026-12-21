@@ -2,6 +2,7 @@ import { Timer } from "lucide-react";
 import { type MouseEvent, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
+import { useUsage, type AdvanceUsage } from "../lib/usage";
 import { shuffle } from "../lib/typing-queue";
 import { enduranceLog, gapBinMs, timeLabel } from "./endurance-stats";
 import {
@@ -63,7 +64,8 @@ export function EnduranceBoard(props: GameBoardProps) {
   );
 }
 
-function EnduranceRun({ conditions, cheers, onResult }: {
+function EnduranceRun({ conditions, cheers, onResult, usage }: {
+  usage: AdvanceUsage;
   cheers: Cheers;
   conditions: Conditions;
   onResult: (report: EnduranceReport) => void;
@@ -86,8 +88,10 @@ function EnduranceRun({ conditions, cheers, onResult }: {
           cheers.player.onStrike(result.accepted);
           cheers.show(schedule.strike(result.accepted, elapsed, cheers.options), minutes * 60 - Math.floor(elapsed / 1000));
         }}
+        onPlayingChange={playing => { if (playing) usage("start", pack, minutes); }}
         onInputBreak={log.interrupt}
         onComplete={({ correctKeys, missKeys }) => {
+          usage("finish", pack, minutes);
           cheers.finish(schedule.finish(correctKeys, missKeys, cheers.options));
           onResult(finishEndurance(conditions, log));
         }}
@@ -129,6 +133,7 @@ function RecordSettings({ onReset }: { onReset: () => void }) {
 }
 
 export default function EndurancePractice() {
+  const usage = useUsage("endurance");
   const cheers = useEnduranceCheers();
   const [conditions, setConditions] = useState(() => readEndurance().conditions);
   const [storageError, setStorageError] = useState(false);
@@ -207,7 +212,7 @@ export default function EndurancePractice() {
         <p role="status" className="text-sm text-shu">{storageError && "条件を保存できませんでした。このまま練習できます。"}</p>
       </div>
       <div ref={board}>
-        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} cheers={cheers} onResult={setReport} />
+        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} cheers={cheers} onResult={setReport} usage={usage} />
       </div>
       <RecordSettings onReset={() => {
         cheers.reset(true);
