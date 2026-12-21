@@ -20,7 +20,8 @@ export function RoomGuideLink() {
 
 export function RoomGuidePage() {
   useEffect(() => {
-    if (window.location.hash === "#large-groups") document.getElementById("large-groups")?.scrollIntoView();
+    const id = window.location.hash.slice(1);
+    if (id === "live" || id === "large-groups") document.getElementById(id)?.scrollIntoView();
   }, []);
 
   return (
