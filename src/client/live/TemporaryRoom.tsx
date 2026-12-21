@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock3, UsersRound } from "lucide-react";
+import { UsageNotice } from "../components/UsageNotice";
+import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { api, ApiError } from "../lib/api";
 import { Link, navigate } from "../lib/router";
@@ -10,18 +12,20 @@ import "./live.css";
 export const guestNotice = "主催者の合図で自動的に始まります。待機中は名前と準備状況を共有します。各回の番付を見られるのはその回の参加者と主催者だけです。ルームが閉じると成績はすべて消えます。";
 export const temporaryFallback = "トップページから一人で練習できます。";
 
-export function Registration({ signedIn }: { signedIn: boolean }) {
+export function Registration({ signedIn, onRegister }: { signedIn: boolean | null; onRegister: () => void }) {
   return <aside className="mt-6 border-t border-rule pt-5 text-sm leading-6">
     <h2 className="font-bold text-pine">これからの成績を残したい方へ</h2>
     <p className="mt-1 text-ink-muted">
-      {signedIn ? "通常のルームを作り、" : "アカウントを登録して通常のルームを作り、"}
+      {signedIn !== false ? "通常のルームを作り、" : "アカウントを登録して通常のルームを作り、"}
       募集時に「全体練習の成績を保存する」を選ぶと、後から各回の番付を見返せます。
       登録が必要なのはルームを作る人だけです。一時ルームの成績は引き継げません。
     </p>
-    <a className="mt-3 inline-flex font-bold text-pine underline underline-offset-4"
+    {signedIn !== null && <a className="mt-3 inline-flex font-bold text-pine underline underline-offset-4"
+      onClick={() => { if (!signedIn) onRegister(); }}
+      onAuxClick={e => { if (e.button === 1 && !signedIn) onRegister(); }}
       href={signedIn ? "/dashboard" : "/login?mode=register"} rel="noopener noreferrer" target="_blank">
       {signedIn ? "管理画面で通常のルームを作る" : "登録して通常のルームを作る"} ↗
-    </a>
+    </a>}
   </aside>;
 }
 
@@ -50,7 +54,9 @@ export function FinishRoom({ session }: { session: LiveSession }) {
     disabled={busy || status !== "online"} onClick={() => setConfirm(true)}>一時ルームを終了</button>;
 }
 
-export default function TemporaryStart({ signedIn }: { signedIn: boolean }) {
+export default function TemporaryStart({ signedIn }: { signedIn: boolean | null }) {
+  const usage = useUsage("live");
+  const clicked = useRegistrationClicks();
   const unsupported = typeof WebSocket !== "function";
   const [selected, setSelected] = useState<string>(TEMP_PACKS[0].id);
   const [busy, setBusy] = useState(false);
@@ -67,6 +73,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean }) {
       const requestedAt = Date.now();
       const created = await api.temporary<TempDeadline & { host: string; id: string }>("create", { packId: selected }, controller.signal);
       if (controller.signal.aborted) return;
+      usage("created");
       new TemporaryAccess(created.id, created.host, created, requestedAt);
       navigate("/live/" + created.id);
     } catch (err) {
@@ -97,6 +104,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean }) {
         onClick={() => void create()} disabled={busy || unsupported}>{busy ? "作成中…" : "一時ルームを作る"}</button>
       <p className="mt-4 text-xs leading-5 text-ink-muted">初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると閉室します。</p>
     </section>
-    <Registration signedIn={signedIn} />
+    <Registration signedIn={signedIn} onRegister={() => clicked("before")} />
+    <UsageNotice page="live" />
   </div>;
 }

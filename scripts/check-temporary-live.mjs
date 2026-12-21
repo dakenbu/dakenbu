@@ -39,10 +39,14 @@ try {
     checks.watch(page);
     pages.push(page);
     page.setDefaultTimeout(10000);
-    await context.route("**/*", route => {
+    await context.route("**/*", async route => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin !== origin || url.pathname === "/api/visits") {
+      if (url.pathname === "/api/usage") {
+        const headers = await request.allHeaders();
+        if (headers.cookie || headers.referer || url.search) errors.push("Credentials or URL context in usage request");
+      }
+      if (url.origin !== origin || url.pathname === "/api/visits" || url.pathname === "/api/usage") {
         const sent = [url.href, request.headers().referer, request.postData()].join(" ");
         if ((inviteId && sent.includes(inviteId)) || /live(?:\/|%2f)[\w-]{22}/i.test(sent)) {
           errors.push("Invitation in an external or analytics request");
