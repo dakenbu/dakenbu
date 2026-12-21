@@ -8,6 +8,12 @@ import { HomePage } from "./HomePage";
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
 
 describe("home practice navigation", () => {
+  it.each([null, member])("offers the same account-free room to everyone (case %#)", user => {
+    const html = renderToStaticMarkup(createElement(HomePage, { user }));
+    expect(html.match(/href="\/live"/g)).toHaveLength(1);
+    expect(html).toMatch(/href="\/live"[^>]*>登録なしで全体練習/);
+  });
+
   it("places the beginner guide between the timed demo and the physics courses", () => {
     const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
     const headings = Array.from(html.matchAll(/<h2\b[^>]*>([^<]+)<\/h2>/g), match => match[1]);
