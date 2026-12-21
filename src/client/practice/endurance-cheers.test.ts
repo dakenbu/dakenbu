@@ -5,6 +5,158 @@ import { clearRecord, readEnduranceCheers, saveEnduranceCheers } from "./enduran
 const both = { cheer: true, time: true };
 const cheer = { cheer: true, time: false };
 const time = { cheer: false, time: true };
+const heckle = { ...both, cheerStyle: "heckle" as const };
+
+it("ヤジありなら開始直後でも3連続ミスで反応し、立て直すと味方につく", () => {
+  const run = createEnduranceCheers(180, () => 0);
+  const strike = (hit: boolean, ms: number) => run.strike(hit, ms, heckle);
+  const misses = [10, 20, 30, 40, 50, 3029, 3030, 6030].map(ms => strike(false, ms));
+  expect(misses.map(line => line?.kind)).toEqual([undefined, undefined, "heckle", undefined, undefined, undefined, "taunt", undefined]);
+  const hits = [6100, 6200, 6300, 6400, 6500, 6600, 6700, 6800, 6900, 9300].map(ms => strike(true, ms));
+  expect(hits.filter(Boolean)).toMatchObject([{ kind: "comeback" }, { kind: "respect" }]);
+  expect(run.finish(10, 8, heckle)?.kind).toBe("done");
+  expect(run.finish(10, 0, heckle)?.kind).toBe("bow");
+  expect(run.finish(0, 0, heckle)).toBeUndefined();
+});
+
+it("ヤジよりも時間案内と完走を優先する", () => {
+  const run = createEnduranceCheers(180, () => 0);
+  const misses = (ms: number) => Array.from({ length: 3 }, () => run.strike(false, ms, heckle)).filter(Boolean);
+  expect(misses(55_000)).toHaveLength(0);
+  expect(run.tick(120, heckle)?.kind).toBe("time");
+  expect(misses(67_999)).toHaveLength(0);
+  expect(run.strike(false, 68_000, heckle)?.kind).toBe("heckle");
+  expect(run.strike(false, 70_999, heckle)).toBeUndefined();
+  expect(run.strike(false, 71_000, heckle)?.kind).toBe("taunt");
+  run.strike(true, 72_000, heckle);
+  expect(misses(175_000)).toHaveLength(0);
+  expect(run.finish(1, 10, heckle)?.kind).toBe("done");
+});
+
+it.each([180, 300, 600])("案内の5秒前から8秒後の直前までは時計の更新と打鍵の順序を問わず黙る（%i秒）", duration => {
+  const notices = new Set([duration / 2, 30]);
+  for (let left = 60; left < duration; left += 60) notices.add(left);
+  for (const left of notices) {
+    const at = (duration - left) * 1000;
+    for (const offset of [-5001, -5000, 0, 1, 7999, 8000]) {
+      const run = createEnduranceCheers(duration);
+      const cues = Array.from({ length: 3 }, () => run.strike(false, at + offset, heckle));
+      expect(cues.filter(Boolean)).toHaveLength(offset === -5001 || offset === 8000 ? 1 : 0);
+    }
+  }
+});
+
+it("時報をオフにしても直前の案内から8秒は控え、毎分の禁止時間は設けない", () => {
+  const run = createEnduranceCheers(180);
+  const off = { ...heckle, time: false };
+  expect(run.tick(120, heckle)?.kind).toBe("time");
+  for (let n = 0; n < 3; n++) expect(run.strike(false, 67_999, off)).toBeUndefined();
+  expect(run.strike(false, 68_000, off)?.kind).toBe("heckle");
+  expect(run.strike(false, 75_001, off)).toBeUndefined();
+  expect(run.tick(90, off)?.kind).toBe("good");
+  expect(run.strike(false, 92_999, off)).toBeUndefined();
+  expect(run.strike(false, 93_000, off)?.kind).toBe("taunt");
+  run.strike(true, 95_000, off);
+  for (let n = 0; n < 2; n++) run.strike(false, 119_900, off);
+  expect(run.strike(false, 120_000, off)?.kind).toBe("heckle");
+});
+
+it("非表示の間に立て直し待ちを作らず、お知らせも復帰後に繰り返さない", () => {
+  const run = createEnduranceCheers(180);
+  for (let n = 0; n < 5; n++) expect(run.strike(false, 500, heckle, false)).toBeUndefined();
+  for (let n = 0; n < 3; n++) expect(run.strike(true, 4000, heckle)).toBeUndefined();
+  expect(run.tick(120, heckle, false)).toBeUndefined();
+  expect(run.tick(120, heckle)).toBeUndefined();
+  expect(run.finish(3, 5, heckle)?.kind).toBe("done");
+});
+
+it("復帰時にまたいだ案内だけを飛ばし、次に来る案内と締切を区別する", () => {
+  const run = createEnduranceCheers(180);
+  run.onTabReturn(60_001);
+  expect(run.tick(120, heckle)).toBeUndefined();
+  run.onTabReturn(89_999);
+  expect(run.tick(90, heckle)?.id).toBe("time-0");
+  run.onTabReturn(179_999);
+  expect(run.finishedInBackground).toBe(false);
+  run.onTabReturn(180_000);
+  expect(run.finishedInBackground).toBe(true);
+});
+
+it.each([90, 30])("設定を閉じた時点で過ぎた残り%d秒の代わりの応援は飛ばし、完走の声は残す", left => {
+  const off = { ...heckle, time: false };
+  const at = (180 - left) * 1000;
+  const before = createEnduranceCheers(180);
+  before.skipThrough(at - 1);
+  expect(before.tick(left, off)).toBeDefined();
+  const run = createEnduranceCheers(180);
+  run.skipThrough(at);
+  expect(run.tick(left, off)).toBeUndefined();
+  run.skipThrough(180_000);
+  expect(run.finishedInBackground).toBe(false);
+});
+
+it.each([90, 30])("残り%d秒の応援を省いた直後の打鍵で追い打ちができる", left => {
+  const at = (180 - left) * 1000;
+  const run = createEnduranceCheers(180);
+  for (let i = 0; i < 3; i++) run.strike(false, at - 6000, heckle);
+  const off = { ...heckle, time: false };
+  expect(run.strike(false, at - 2000, off)).toBeUndefined();
+  expect(run.tick(left, off)).toBeUndefined();
+  expect(run.strike(false, at + 100, off)?.kind).toBe("taunt");
+});
+
+it.each([90, 30])("残り%d秒の応援が遅れたときも表示から3秒と15秒を厳守する", left => {
+  const at = (180 - left) * 1000;
+  const off = { ...heckle, time: false };
+  const run = createEnduranceCheers(180);
+  run.strike(false, at - 4000, off);
+  run.strike(false, at - 2000, off);
+  expect(run.strike(false, at + 700, off)).toBeUndefined();
+  expect(run.tick(left, off, true, at + 800)).toBeDefined();
+  expect(run.strike(false, at + 3799, off)).toBeUndefined();
+  expect(run.strike(false, at + 3800, off)?.kind).toBe("heckle");
+  const normal = createEnduranceCheers(180);
+  const streak = (ms: number) => Array.from({ length: 10 }, () => normal.strike(true, ms, cheer)).at(-1);
+  expect(normal.tick(left, cheer, true, at + 800)).toBeDefined();
+  expect(streak(at + 15_799)).toBeUndefined();
+  expect(streak(at + 15_800)).toBeDefined();
+});
+
+it.each([0, 1, 2, 3, 10])("完走時の立て直しは未表示かつ3連続正解以上に限る（%i打）", hits => {
+  const run = createEnduranceCheers(180);
+  for (let n = 0; n < 3; n++) run.strike(false, 174_999, heckle);
+  for (let n = 0; n < hits; n++) expect(run.strike(true, 175_000, heckle)).toBeUndefined();
+  expect(run.finish(1 + hits, 3, heckle)?.kind).toBe(hits >= 3 ? "comeback" : "done");
+  expect(run.finish(1, 0, heckle)?.kind).toBe("bow");
+});
+
+it.each([0, 1])("ヤジありに変える前のミスが%d回なら、その回全体で降参を判定する", misses => {
+  const run = createEnduranceCheers(180);
+  if (misses) run.strike(false, 500, time);
+  run.strike(true, 1000, time);
+  run.strike(true, 2000, heckle);
+  expect(run.finish(2, misses, heckle)?.kind).toBe(misses ? "done" : "bow");
+});
+
+it.each([14_999, 15_000])("感心から%dミリ秒後の20連続正解には通常応援の間隔を適用する", gap => {
+  const run = createEnduranceCheers(180);
+  const streak = (at: number) => Array.from({ length: 10 }, () => run.strike(true, at, heckle)).at(-1);
+  expect(streak(1000)?.kind).toBe("respect");
+  expect(Boolean(streak(1000 + gap))).toBe(gap === 15_000);
+});
+
+it("ふつう、応援オフ、時間案内だけの間のミスをヤジに持ち越さない", () => {
+  const run = createEnduranceCheers(180);
+  const muted = { ...heckle, cheer: false };
+  for (const options of [cheer, muted, time]) {
+    for (let i = 0; i < 5; i++) expect(run.strike(false, 16_000, options)).toBeUndefined();
+    expect(run.strike(false, 17_000, heckle)).toBeUndefined();
+  }
+  expect(run.strike(false, 18_000, heckle)).toBeUndefined();
+  expect(run.strike(false, 19_000, heckle)?.kind).toBe("heckle");
+  expect(run.finish(40, 0, muted)).toBeUndefined();
+  expect(run.finish(40, 0, both)?.kind).toBe("perfect");
+});
 
 it.each([
   [180, [120, 0, 60, 30]],
