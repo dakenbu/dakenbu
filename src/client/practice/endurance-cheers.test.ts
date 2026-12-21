@@ -78,14 +78,23 @@ it("初期設定はオフ。キー別の集計を消しても設定は残り、�
     removeItem: (key: string) => storage.delete(key),
   } });
   try {
-    const initial = { cheer: false, time: false, voiceId: null };
-    expect(readEnduranceCheers()).toEqual(initial);
-    const next = { ...time, voiceId: "sample" };
+    const initial = { cheer: false, cheerStyle: "normal", time: false, voiceId: null };
+    const voices = [{ id: "sample" }];
+    expect(readEnduranceCheers(voices)).toEqual(initial);
+    for (const cheerStyle of [undefined, "other", true]) {
+      storage.set("dakenbu_endurance_cheers_v1", JSON.stringify({ ...both, cheerStyle }));
+      expect(readEnduranceCheers(voices)).toEqual({ ...initial, ...both });
+    }
+    const next = { ...time, cheerStyle: "heckle" as const, voiceId: "sample" };
     expect(saveEnduranceCheers(next)).toBe(true);
     clearRecord("keys");
-    expect(readEnduranceCheers()).toEqual(next);
+    expect(readEnduranceCheers(voices)).toEqual(next);
+    const removed = readEnduranceCheers([{ id: "other" }]);
+    expect(removed).toEqual({ ...next, voiceId: null });
+    expect(saveEnduranceCheers({ ...removed, cheer: true })).toBe(true);
+    expect(readEnduranceCheers(voices).voiceId).toBeNull();
     clearRecord("endurance");
-    expect(readEnduranceCheers()).toEqual(initial);
+    expect(readEnduranceCheers(voices)).toEqual(initial);
   } finally {
     vi.unstubAllGlobals();
   }

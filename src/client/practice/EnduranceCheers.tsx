@@ -5,7 +5,7 @@ import type { Cheer } from "../training/cheers";
 import { readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
 
 export function useEnduranceCheers() {
-  const [options, setOptions] = useState(readEnduranceCheers);
+  const [options, setOptions] = useState(() => readEnduranceCheers(voices));
   const [storageError, setStorageError] = useState(false);
   const [player] = useState(createCheerPlayer);
   const [cue, setCue] = useState<{ text: string; until: number }>();
@@ -42,7 +42,7 @@ export function useEnduranceCheers() {
     setCue(undefined);
     setResultText(undefined);
     if (clearSettings) {
-      setOptions(readEnduranceCheers());
+      setOptions(readEnduranceCheers(voices));
       setStorageError(false);
     }
   }

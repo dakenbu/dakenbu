@@ -2,6 +2,7 @@ import academic from "../../../data/endurance/academic.json";
 import daily from "../../../data/endurance/daily.json";
 import itAI from "../../../data/endurance/it-ai.json";
 import { PRESET_PACKS } from "../../shared/presets";
+import { readCheerStyle } from "../../shared/training-cheers";
 import type { ReadingPrompt } from "../../shared/reading-variants";
 import {
   corrections, gapBinMs, minuteMs, pauseMs, timingContexts,
@@ -49,13 +50,13 @@ function store(key: string, data: unknown) {
   }
 }
 
-export function readEnduranceCheers() {
+export function readEnduranceCheers(voices: readonly { id: string }[]) {
   const data = load(cheerKey);
-  const voiceId: unknown = data?.voiceId;
   return {
     cheer: data?.cheer === true,
+    cheerStyle: readCheerStyle(data?.cheerStyle),
     time: data?.time === true,
-    voiceId: typeof voiceId === "string" ? voiceId : null,
+    voiceId: voices.find(voice => voice.id === data?.voiceId)?.id ?? null,
   };
 }
 
