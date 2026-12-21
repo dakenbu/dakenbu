@@ -60,15 +60,31 @@ function Site({ path }: { path: string }) {
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authLoaded, setAuthLoaded] = useState(false);
 
+  const signedOutHere = () => {
+    setUser(null);
+    try { localStorage.setItem("dakenbu_logout", String(Date.now())); } catch { /* Storage may be disabled. */ }
+  };
+
   useEffect(() => {
+    let current = true;
+    const signedOut = (event: StorageEvent) => {
+      if (event.key !== "dakenbu_logout") return;
+      current = false;
+      setUser(null);
+    };
+    window.addEventListener("storage", signedOut);
     void api
       .getMe()
       .then((res) => {
-        setUser(res.user);
+        if (current) setUser(res.user);
         setGoogleEnabled(res.googleEnabled);
       })
       .catch(() => undefined)
       .finally(() => setAuthLoaded(true));
+    return () => {
+      current = false;
+      window.removeEventListener("storage", signedOut);
+    };
   }, []);
 
   useEffect(() => {
@@ -171,7 +187,7 @@ function Site({ path }: { path: string }) {
       if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
-      return <DashboardPage user={user} onAccountDeleted={() => setUser(null)} />;
+      return <DashboardPage user={user} onAccountDeleted={signedOutHere} />;
     }
 
     const adminRoomMatch = path.match(/^\/dashboard\/rooms\/([^/]+)$/);
@@ -202,7 +218,7 @@ function Site({ path }: { path: string }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={user} onUserChange={setUser} />
+      <Navbar user={user} onLogout={signedOutHere} />
       <main className="flex-1">{renderPage()}</main>
       <Footer />
     </div>

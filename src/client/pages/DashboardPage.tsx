@@ -28,6 +28,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   const loadRooms = async () => {
     setLoading(true);
@@ -88,17 +89,18 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault();
+    if (deletingAccount) return;
     if (!window.confirm("アカウントと管理している全ルーム・スコア履歴を完全に削除します。よろしいですか？")) {
       return;
     }
-    setError(null);
+    setDeleteError("");
     setDeletingAccount(true);
     try {
       await api.deleteAccount({ password: deletePassword || undefined });
       onAccountDeleted();
       navigate("/");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "アカウントの削除に失敗しました");
+      setDeleteError(err instanceof ApiError ? err.message : "アカウントを削除できたか確認できませんでした。画面を更新してください。");
     } finally {
       setDeletingAccount(false);
     }
@@ -291,6 +293,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               placeholder="現在のパスワード"
               className="mt-3 w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#B83B2A] focus:outline-none"
             />
+            {deleteError && <p role="alert" className="mt-3 text-sm font-bold text-shu">{deleteError}</p>}
             <div className="mt-3 flex items-center gap-2">
               <button
                 type="submit"
@@ -301,9 +304,11 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               </button>
               <button
                 type="button"
+                disabled={deletingAccount}
                 onClick={() => {
                   setShowDeleteAccount(false);
                   setDeletePassword("");
+                  setDeleteError("");
                 }}
                 className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
               >

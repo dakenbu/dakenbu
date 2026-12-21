@@ -20,27 +20,48 @@ import type { ChallengeId } from "../../shared/challenges";
 
 export class ApiError extends Error {
   public readonly status: number;
-  constructor(message: string, status: number) {
+  public readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, fallbackMessage?: string): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
     },
-    credentials: "include",
+    credentials: init?.credentials ?? "include",
   });
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & T;
   if (!res.ok) {
-    throw new ApiError(data.error || `エラーが発生しました (${res.status})`, res.status);
+    throw new ApiError(data?.error || fallbackMessage || `エラーが発生しました (${res.status})`, res.status, data?.code);
   }
   return data;
+}
+
+// Losing a response does not undo the operation. End the wait locally,
+// but never report success on a truncated body or resend automatically.
+async function requestConfirmation(path: string, init: RequestInit) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (init.signal?.aborted) cancel();
+  init.signal?.addEventListener("abort", cancel);
+  const timer = window.setTimeout(cancel, 15_000);
+  try {
+    const result = await request<{ ok: boolean }>(path, { ...init, signal: controller.signal },
+      "処理の完了を確認できませんでした。画面を更新してください。");
+    if (controller.signal.aborted || result?.ok !== true) throw new Error("unconfirmed");
+    return result;
+  } finally {
+    window.clearTimeout(timer);
+    init.signal?.removeEventListener("abort", cancel);
+  }
 }
 
 export const api = {
@@ -64,9 +85,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  logout: (signal?: AbortSignal) => requestConfirmation("/api/auth/logout", { method: "POST", signal }),
   deleteAccount: (payload?: { password?: string }) =>
-    request<{ ok: boolean }>("/api/auth/account", {
+    requestConfirmation("/api/auth/account", {
       method: "DELETE",
       body: JSON.stringify(payload ?? {}),
     }),
@@ -100,7 +121,7 @@ export const api = {
       method: "POST", body: JSON.stringify(command),
     }),
   deleteRoom: (roomId: string) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}`, { method: "DELETE" }),
+    requestConfirmation(`/api/rooms/${roomId}`, { method: "DELETE" }),
 
   // Webhook & Teams App
   saveWebhook: (roomId: string, payload: { url?: string; enabled?: boolean; remove?: boolean }) =>

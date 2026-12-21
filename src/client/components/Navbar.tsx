@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import { api } from "../lib/api";
 import { Link, navigate } from "../lib/router";
@@ -6,11 +6,23 @@ import { Wordmark } from "./Wordmark";
 
 interface NavbarProps {
   user: AuthUser | null;
-  onUserChange: (u: AuthUser | null) => void;
+  onLogout: () => void;
 }
 
-export function Navbar({ user, onUserChange }: NavbarProps) {
+export function Navbar({ user, onLogout }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
+  const [logout, setLogout] = useState<"idle" | "pending" | "failed">("idle");
+  const pending = useRef<AbortController | null>(null);
+
+  // A different tab can sign out while this tab still awaits its response.
+  // Clear the notice before painting the next account, even on a quick login.
+  useLayoutEffect(() => {
+    setLogout("idle");
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -24,13 +36,29 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
   }, []);
 
   const handleLogout = async () => {
-    await api.logout().catch(() => undefined);
-    onUserChange(null);
+    if (!user || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setLogout("pending");
+    try {
+      await api.logout(request.signal);
+    } catch {
+      if (!request.signal.aborted) setLogout("failed");
+      return;
+    } finally {
+      if (pending.current === request) pending.current = null;
+    }
+    if (request.signal.aborted) return;
+    setLogout("idle");
+    onLogout();
     navigate("/");
   };
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#D6D3C7] bg-[#F7F6F0]/95 backdrop-blur-sm">
+      {logout === "failed" && user && <p role="alert" className="px-4 py-2 text-center text-sm text-shu">
+        ログアウトを確認できませんでした。ログイン状態が続いている可能性があります。少し待って、もう一度ログアウトしてください。
+      </p>}
       <div
         className={`mx-auto flex max-w-5xl items-center justify-between px-5 transition-[height] duration-200 min-[20rem]:whitespace-nowrap max-[22.5rem]:px-3 sm:px-6 ${
           scrolled ? "h-13" : "h-20"
@@ -55,10 +83,13 @@ export function Navbar({ user, onUserChange }: NavbarProps) {
               </Link>
               <button
                 type="button"
+                aria-label="ログアウト"
+                aria-busy={logout === "pending"}
+                disabled={logout === "pending"}
                 onClick={() => void handleLogout()}
-                className="text-xs font-medium text-[#58605A] hover:text-[#202622] cursor-pointer"
+                className="text-xs font-medium text-[#58605A] hover:text-[#202622] cursor-pointer disabled:cursor-wait"
               >
-                ログアウト
+                {logout === "pending" ? "処理中…" : "ログアウト"}
               </button>
             </>
           ) : (

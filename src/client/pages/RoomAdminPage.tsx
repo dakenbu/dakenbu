@@ -54,6 +54,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [passcode, setPasscode] = useState("");
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState("");
+  const [deletingRoom, setDeletingRoom] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
 
   const [editingPackId, setEditingPackId] = useState<string | "new" | null>(null);
@@ -256,13 +258,17 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   };
 
   const handleDeleteRoom = async () => {
-    if (!room) return;
+    if (!room || deletingRoom) return;
     if (!window.confirm(`ルーム「${room.name}」と全スコア履歴を削除しますか？`)) return;
+    setDeleteError("");
+    setDeletingRoom(true);
     try {
       await api.deleteRoom(room.id);
       navigate("/dashboard");
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "削除に失敗しました");
+      setDeleteError(err instanceof ApiError ? err.message : "ルームを削除できたか確認できませんでした。画面を更新してください。");
+    } finally {
+      setDeletingRoom(false);
     }
   };
 
@@ -1062,12 +1068,14 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             <p className="mt-1 text-xs text-[#58605A]">
               ルームを削除すると、カスタム問題集・参加者・スコア履歴・Webhook設定がすべて削除されます。
             </p>
+            {deleteError && <p role="alert" className="mt-3 text-sm font-bold text-shu">{deleteError}</p>}
             <button
               type="button"
+              disabled={deletingRoom}
               onClick={() => void handleDeleteRoom()}
-              className="mt-3 rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-4 py-2 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] cursor-pointer"
+              className="mt-3 rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-4 py-2 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] disabled:opacity-50 cursor-pointer"
             >
-              このルームを削除する
+              {deletingRoom ? "削除中…" : "このルームを削除する"}
             </button>
           </div>
         </div>
