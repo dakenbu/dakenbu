@@ -5,10 +5,11 @@ import type { AppBindings } from "../lib/env";
 import { isLiveLoginActive, LOGIN_CHECK_TIMEOUT } from "./logins";
 import { destroyHistory, readHistory, saveRound } from "./history";
 import { freezePack, readPack } from "./pack";
+import { LiveMeter } from "./metrics";
 import { Progress, type ProgressSnapshot } from "./progress";
 import { attached, close, connectionLimit, makeHandshakeSpace, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
 import {
-  action, advance, closeLobby, disconnected, heartbeat, nextDeadline, openLobby,
+  FULL, action, advance, closeLobby, disconnected, heartbeat, nextDeadline, openLobby,
   startRound, submit, viewFor, type RoomState, type Viewer,
 } from "./round";
 
@@ -52,6 +53,7 @@ function error(message: string, status = 409) {
 // Only the Worker can address this object, via ctx.exports.RoomLive. Persist the
 // immutable pack separately so ordinary heartbeats never rewrite its contents.
 export class RoomLive extends DurableObject<AppBindings> {
+  private readonly meter?: LiveMeter;
   private readonly state: RoomState;
   private pack?: LivePack;
   private tickets: Ticket[];
@@ -65,6 +67,11 @@ export class RoomLive extends DurableObject<AppBindings> {
     super(ctx, env);
     const { kv } = ctx.storage;
     this.state = kv.get<RoomState>("state") ?? { version: 0 };
+    if (env.observeLive) this.meter = new LiveMeter("regular", ctx, env.observeLive);
+    else if (this.state.series) {
+      this.state.interruptedSeries = this.state.series.games ? "played" : "waiting";
+      delete this.state.series;
+    }
     this.pack = kv.get<LivePack>("pack");
     this.tickets = kv.get<Ticket[]>("tickets") ?? [];
     this.deleted = kv.get<boolean>("deleted") ?? false;
@@ -79,11 +86,11 @@ export class RoomLive extends DurableObject<AppBindings> {
     if (this.deleted) return error("このルームは削除されました。", 410);
     if (request.headers.get("Upgrade") === "websocket") {
       if (this.pause) return error("ルームの状態を確認中です。", 503);
-      makeHandshakeSpace(this.ctx.getWebSockets(), now);
+      if (makeHandshakeSpace(this.ctx.getWebSockets(), now)) this.meter?.count("socket", now);
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
       server.serializeAttachment({ since: now, expires: now + 8000, messages: 0, pings: 0 } satisfies Connection);
-      this.run(now, () => {});
+      this.run(now, () => {}, false, false);
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -120,6 +127,7 @@ export class RoomLive extends DurableObject<AppBindings> {
     if (op === "ticket") {
       const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
       const code = connectionLimit(this.state, viewer, others.map(t => t.viewer), 100);
+      if (code) this.meter?.count(code === "tabs" ? "tabs" : "ticket", now);
       if (code) return Response.json({ code, error: code === "tabs" ? "タブの上限に達しました。" : "接続が混み合っています。" },
         { status: 429 });
       const ticket = crypto.randomUUID();
@@ -143,6 +151,9 @@ export class RoomLive extends DurableObject<AppBindings> {
       const pack = freezePack(cmd.pack, now);
       problem = openLobby(this.state, pack, now, { saveHistory: cmd.saveHistory });
       if (!problem) {
+        if (this.meter) this.meter.open(this.state, now, cmd.saveHistory);
+        else if (this.env.liveMeasuresPaused) this.state.interruptedSeries = "waiting";
+        else delete this.state.interruptedSeries;
         this.ctx.storage.kv.put("room", cmd.roomId);
         this.pack = pack;
       }
@@ -151,6 +162,10 @@ export class RoomLive extends DurableObject<AppBindings> {
     } else if (op === "start") {
       if (!this.pack) return error("募集を終了しました。");
       problem = startRound(this.state, cmd.id, this.pack, now);
+      if (!problem) {
+        this.meter?.start(this.state, now);
+        if (this.state.interruptedSeries) this.state.interruptedSeries = "played";
+      }
     } else if (op === "leave") {
       problem = action(this.state, cmd.id, viewer, "leave", now, cmd.seatVersion);
     }
@@ -224,6 +239,9 @@ export class RoomLive extends DurableObject<AppBindings> {
     delete this.state.result;
     this.pack = undefined;
     this.progress = new Progress();
+    const now = Date.now();
+    this.meter?.close(this.state, now);
+    this.meter?.flush(now, true);
     return Response.json({ ok: true });
   }
 
@@ -249,9 +267,13 @@ export class RoomLive extends DurableObject<AppBindings> {
       else others.push(old);
     }
     const limit = !replaced.length && connectionLimit(this.state, viewer, others, 80);
-    if (limit) return close(ws, LIVE_BUSY, limit);
+    if (limit) {
+      this.meter?.count(limit === "tabs" ? "tabs" : "socket", now);
+      return close(ws, LIVE_BUSY, limit);
+    }
     for (const other of replaced) close(other, 4002, "reconnected");
     data.viewer = viewer;
+    this.meter?.connected(viewer, now);
     data.expires = Math.min(now + 45_000, viewer.session?.expires ?? Infinity);
     ws.serializeAttachment(data);
     // A replacement transport must do its own clock measurements before it
@@ -336,7 +358,7 @@ export class RoomLive extends DurableObject<AppBindings> {
     const viewer = data.viewer;
     if (!viewer) {
       if (msg.type !== "auth") return ws.close(4001, "unauthorized");
-      return this.run(now, () => this.authorize(ws, data, msg.ticket, now), true);
+      return this.run(now, () => this.authorize(ws, data, msg.ticket, now), true, () => !!data.viewer);
     }
     if (msg.type === "auth") return ws.close(4001, "unauthorized");
     this.run(now, () => {
@@ -371,6 +393,7 @@ export class RoomLive extends DurableObject<AppBindings> {
       const problem = msg.type === "ready" && (data.pings < 3 || data.pack !== msg.id)
         ? "お題を読み込んで時計を合わせてください。"
         : action(this.state, msg.id, viewer, msg.type, now, msg.type === "leave" ? msg.seatVersion : undefined);
+      if (problem === FULL) this.meter?.count("full", now);
       if (problem) send(ws, { type: "error", message: problem, id: msg.id, op: msg.type, phase: round.kind, version });
       if (version === this.state.version) this.push(ws, viewer, now);
     }, msg.type === "ping" && !login);
@@ -399,6 +422,10 @@ export class RoomLive extends DurableObject<AppBindings> {
     if (!viewer) return;
     const now = Date.now();
     const lost = !wasClean || ![1000, 1001, 1005].includes(code) || now >= expires;
+    if (lost && !this.pause && !(viewer.session && now >= viewer.session.expires) &&
+        ![1008, 4001, 4002, 4003, 4004, LIVE_RETRY].includes(code)) {
+      this.meter?.cut(ws, viewer, now, expires);
+    }
     this.leaveSocket(ws, viewer, now, lost);
   }
 
@@ -414,6 +441,12 @@ export class RoomLive extends DurableObject<AppBindings> {
 
   webSocketError(ws: WebSocket) {
     this.webSocketClose(ws);
+    // A later close can arrive after hibernation, when the in-memory
+    // duplicate guard no longer exists. Retire this failed connection.
+    if (this.meter && !this.deleted) {
+      try { ws.serializeAttachment({ expires: 0, since: 0, messages: 0, pings: 0 } satisfies Connection); }
+      catch { /* Some runtimes have already detached the socket. */ }
+    }
   }
 
   alarm() {
@@ -434,12 +467,16 @@ export class RoomLive extends DurableObject<AppBindings> {
     });
   }
 
-  private run<T>(now: number, apply: () => T, heartbeatChanged = false): T {
+  private run<T>(now: number, apply: () => T, heartbeatChanged = false, sample: boolean | (() => boolean) = true): T {
     const before = this.state.version;
     const ownerSeen = this.state.result?.ownerSeen;
     const oldPack = this.pack;
     const { storage } = this.ctx;
-    advance(this.state, now, result => saveRound(storage, result));
+    advance(this.state, now, (result, game) => {
+      saveRound(storage, result);
+      if (game.measuredStart) this.meter?.reveal(game);
+    });
+    this.meter?.checkReady(this.state, now);
     if (this.revoked.some(s => s.expires <= now)) {
       this.revoked = this.revoked.filter(s => s.expires > now);
       if (this.revoked.length) storage.kv.put("revoked", this.revoked);
@@ -456,6 +493,7 @@ export class RoomLive extends DurableObject<AppBindings> {
       } else if (now >= expires) {
         close(ws, 4001, "expired");
         if (viewer) {
+          this.meter?.cut(ws, viewer, now, expires);
           this.disconnect(ws, viewer, now, true);
           heartbeatChanged = true;
         }
@@ -466,6 +504,8 @@ export class RoomLive extends DurableObject<AppBindings> {
       storage.kv.put("tickets", this.tickets);
     }
     const result = apply();
+    this.meter?.checkReady(this.state, now);
+    if (!this.state.round && !this.state.result?.reopen) this.endSeries(now);
     if (!this.state.round) this.pack = undefined;
     if (this.pack !== oldPack) {
       if (this.pack) storage.kv.put("pack", this.pack);
@@ -492,7 +532,19 @@ export class RoomLive extends DurableObject<AppBindings> {
       this.scheduled = at;
       this.ctx.waitUntil(Number.isFinite(at) ? storage.setAlarm(at) : storage.deleteAlarm());
     }
+    if (this.meter) {
+      const permitted = typeof sample === "function" ? sample() : sample;
+      if (permitted && !(result instanceof Response && [401, 403].includes(result.status))) {
+        this.meter.sample(this.state, now);
+      }
+      this.meter.flush(now);
+    }
     return result;
+  }
+
+  private endSeries(now: number) {
+    this.meter?.close(this.state, now);
+    delete this.state.interruptedSeries;
   }
 
   private reopen(now: number) {
@@ -502,6 +554,7 @@ export class RoomLive extends DurableObject<AppBindings> {
     if (attempts > 4) {
       result.reopen = false;
       delete result.retry;
+      this.endSeries(now);
       this.state.version++;
       this.ctx.storage.kv.put("state", this.state);
       for (const ws of this.ctx.getWebSockets()) {
