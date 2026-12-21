@@ -2,8 +2,9 @@ import { DurableObject } from "cloudflare:workers";
 import { LIVE_BUSY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
 import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
-import { quotaRequest, statusOnly, TEMP_LEASE_TTL, type TempCancel, type TempCommand, type TempCreate } from "./protocol";
-import { action, submit, type Viewer } from "./round";
+import { quotaRequest, statusOnly, TEMP_LEASE_TTL, type TempCancel, type TempCommand, type TempConfirmed, type TempCreate } from "./protocol";
+import { LiveMeter } from "./metrics";
+import { FULL, action, submit, type Viewer } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
 
 interface HostTicket extends Ticket {
@@ -32,11 +33,19 @@ async function leaseDeadline(response: Response) {
 // instance cannot reconstruct a lost room, even when given an old ticket.
 export class TemporaryLive extends DurableObject<AppBindings> {
   private room?: TemporaryPractice;
+  private readonly meter?: LiveMeter;
+
+  constructor(ctx: DurableObjectState, env: AppBindings) {
+    super(ctx, env);
+    if (env.observeLive) this.meter = new LiveMeter("temporary", ctx, env.observeLive);
+  }
+
   private lease?: string;
   private leaseSentAt = 0;
   private validUntil = 0;
   private renewAt = Infinity;
   private host?: string;
+  private confirmed = false;
   private tickets: HostTicket[] = [];
   private peers = new Map<WebSocket, Connection>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -46,17 +55,23 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   async fetch(request: Request): Promise<Response> {
     const now = Date.now();
     if (request.headers.get("Upgrade") === "websocket") {
-      return this.event(now, () => this.open());
+      return this.event(now, () => this.open(), false);
     }
     // The Worker has already validated the entire body. As in RoomLive,
     // process an on-time submission before a later deadline event.
     return this.ctx.blockConcurrencyWhile(async () => {
-      const command = await request.json<TempCreate | TempCancel | TempCommand>();
+      const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand>();
+      if (command.op === "confirmed") {
+        if (!this.room || command.lease !== this.lease) return ended();
+        this.confirmed = true;
+        this.meter?.confirm(this.room.state, command.openedAt);
+        return Response.json({ ok: true });
+      }
       if (command.op === "cancel") {
         // Only the creating Worker knows the lease. It releases the slot
         // after cancellation, including when the original response was lost.
         if (this.room && this.lease !== command.lease) return problem("別の作成要求です。");
-        if (this.room) this.finish(false);
+        if (this.room) this.finish(false, true);
         return Response.json({ ok: true });
       }
       if (command.op === "create") return this.create(command);
@@ -77,7 +92,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     } catch { return creationFailed(); }
     const now = Date.now();
     if (validUntil === undefined || now >= Math.min(expiresAt, validUntil, sentAt + TEMP_LEASE_TTL)) return creationFailed();
-    this.room = new TemporaryPractice(packId, now, expiresAt);
+    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter);
+    this.confirmed = false;
     this.lease = lease;
     this.extendLease(sentAt, validUntil);
     this.host = crypto.randomUUID();
@@ -90,6 +106,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const owner = [...this.peers.values()].find(peer => peer.viewer?.owner)?.viewer;
     const ownPage = proof && owner?.tab === cmd.tab && owner.member?.id === cmd.guest;
     if (cmd.op === "ticket" && proof && owner && !ownPage) {
+      this.meter?.count("tabs", now);
       return problem("別のタブで進行中です。", 429, "tabs");
     }
     const viewer = room.viewer(cmd.guest, cmd.tab, cmd.op === "ticket" ? proof : ownPage);
@@ -97,6 +114,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     if (cmd.op === "ticket") {
       const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
       const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100);
+      if (limit) this.meter?.count(limit === "tabs" ? "tabs" : "ticket", now);
       if (limit === "tabs") return problem("タブの上限に達しました。", 429, "tabs");
       if (limit) return busy();
       const ticket = crypto.randomUUID();
@@ -141,10 +159,20 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const now = Date.now();
     ws.accept();
     this.peers.set(ws, { since: now, expires: now + 8000, messages: 0, pings: 0 });
-    ws.addEventListener("message", e => this.event(Date.now(), room => this.message(room, ws, e.data)));
-    const close = () => { if (this.peers.has(ws)) this.event(Date.now(), () => this.drop(ws, 1000, "closed")); };
-    ws.addEventListener("error", close);
-    ws.addEventListener("close", close);
+    ws.addEventListener("message", e => this.event(Date.now(), room => this.message(room, ws, e.data),
+      () => !!this.peers.get(ws)?.viewer));
+    const close = (lost: boolean) => {
+      const data = this.peers.get(ws);
+      if (!data) return;
+      const now = Date.now();
+      this.event(now, () => {
+        if (lost && data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
+        this.drop(ws, 1000, "closed");
+      }, !!data.viewer);
+    };
+    ws.addEventListener("error", () => close(true));
+    // event() also handles the case where the heartbeat deadline won the race.
+    ws.addEventListener("close", e => close(!e.wasClean || ![1000, 1001, 1005].includes(e.code)));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -168,8 +196,14 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80);
     if (limit) return this.drop(ws, LIVE_BUSY, limit);
     for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
-    if (viewer.owner) this.host = ticket.nextHost;
+    if (viewer.owner) {
+      this.host = ticket.nextHost;
+      // A valid host also proves that the create response was delivered
+      // even if its internal acknowledgement was lost.
+      this.confirmed = true;
+    }
     data.viewer = viewer;
+    this.meter?.connected(viewer, now);
     data.expires = now + LIVE_HEARTBEAT * 2;
     room.connect(viewer, now);
     this.push(room, ws, data, now);
@@ -225,6 +259,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       ? "お題を読み込んで時計を合わせてください。"
       : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now)
       : action(state, msg.id, viewer, msg.type, now, msg.type === "leave" ? msg.seatVersion : undefined);
+    if (error === FULL) this.meter?.count("full", now);
     if (error) send(ws, { type: "error", message: error, id: msg.id, phase: round.kind, op: msg.type, version });
     if (state.version === version) this.push(room, ws, data, now);
   }
@@ -238,12 +273,15 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   private drop(ws: WebSocket, code: number, reason: string, replacing = false) {
     const viewer = this.peers.get(ws)?.viewer;
+    if (code === LIVE_BUSY) this.meter?.count(reason === "tabs" ? "tabs" : "socket", Date.now());
     this.peers.delete(ws);
     if (viewer && !replacing) this.room?.disconnect(viewer, Date.now());
     try { ws.close(code, reason); } catch { /* already closed */ }
   }
 
-  private finish(release = true) {
+  private finish(release = true, cancelled = false) {
+    const now = Date.now();
+    if (this.room && this.confirmed && !cancelled) this.meter?.close(this.room.state, now);
     const id = this.lease;
     this.room = this.host = this.lease = undefined;
     this.tickets.length = 0;
@@ -253,6 +291,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       if (data.viewer) send(ws, { type: "deleted" });
       this.drop(ws, 4004, "closed");
     }
+    if (!cancelled) this.meter?.flush(now, true);
     if (id && release) this.ctx.waitUntil(quotaRequest(this.ctx.exports, id).then(statusOnly).catch(() => undefined));
   }
 
@@ -280,14 +319,18 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }).catch(() => { /* Retry without delaying messages or extending the deadline. */ }));
   }
 
-  private event<T>(now: number, apply: (room: TemporaryPractice) => T): T | Response {
+  private event<T>(now: number, apply: (room: TemporaryPractice) => T, sample: boolean | (() => boolean) = true): T | Response {
     const room = this.room;
     if (!room) return ended();
     if (now >= this.validUntil || !room.advance(now)) {
       this.finish();
       return ended();
     }
-    for (const [ws, data] of this.peers) if (data.expires <= now) this.drop(ws, 4001, "expired");
+    this.meter?.checkReady(room.state, now);
+    for (const [ws, data] of this.peers) if (data.expires <= now) {
+      if (data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
+      this.drop(ws, 4001, "expired");
+    }
     this.tickets = this.tickets.filter(t => t.expires > now);
     const response = apply(room);
     if (this.room && now >= this.renewAt) this.renew(now);
@@ -296,6 +339,14 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       for (const [ws, data] of this.peers) this.push(room, ws, data, now);
     }
     this.schedule();
+    if (this.room && this.meter) {
+      this.meter.checkReady(room.state, now);
+      if (this.confirmed && (typeof sample === "function" ? sample() : sample) &&
+          !(response instanceof Response && response.status === 403)) {
+        this.meter.sample(room.state, now);
+      }
+      this.meter.flush(now);
+    }
     return response;
   }
 

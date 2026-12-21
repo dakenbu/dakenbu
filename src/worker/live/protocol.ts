@@ -48,3 +48,5 @@ export const temporaryCommand = z.discriminatedUnion("op", [
 export type TempCommand = z.infer<typeof temporaryCommand>;
 export type TempCreate = { op: "create"; lease: string; packId: string; expiresAt: number };
 export type TempCancel = { op: "cancel"; lease: string };
+// Internal acknowledgement only. Never accepted by temporaryCommand.
+export type TempConfirmed = { op: "confirmed"; lease: string; openedAt?: number };
