@@ -1,0 +1,106 @@
+import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC } from "./scoring";
+import type { WordItem } from "./types";
+
+export const LIVE_CAPACITY = 20;
+export const LIVE_DURATION = GAME_DURATION_SEC * 1000;
+export const LIVE_LEAD = 4000;
+export const LIVE_GRACE = 4000;
+export const LIVE_RETENTION = 600_000;
+export const TEMP_START_WINDOW = 60 * 60_000;
+export const TEMP_FINISH_WINDOW = 2 * 60_000;
+// The hard limit is also the maximum lifetime of a slot and its credentials.
+export const TEMP_LIFETIME = TEMP_START_WINDOW + TEMP_FINISH_WINDOW;
+export const TEMP_PACKS = [
+  { id: "preset-ja-daily", title: "日常" },
+  { id: "preset-ja-academic", title: "論文・レポート" },
+  { id: "preset-ja-it-ai", title: "情報科学・AI" },
+] as const;
+export const LIVE_HEARTBEAT = 5000;
+export const LIVE_BUSY = 4005;
+export const LIVE_RETRY = 4006;
+export const LIVE_MAX_KEYS = GAME_DURATION_SEC * MAX_PLAUSIBLE_KEYS_PER_SEC;
+
+export type LiveReceipt = "accepted" | "empty" | "withdrawn";
+export interface LivePack {
+  id: string;
+  title: string;
+  words: WordItem[]; // Index 0 is the greeting, fixed when the lobby opens.
+}
+
+interface RoundInfo {
+  id: string;
+  number: number;
+  packId: string;
+  title: string;
+  count: number;
+  /** Fixed before the first participant joins a regular room. */
+  saveHistory?: boolean;
+}
+
+export interface LiveLobby extends RoundInfo {
+  kind: "lobby";
+  expiresAt: number;
+  readyCount: number;
+  seat: "here" | "elsewhere" | null;
+  seatVersion?: number;
+  ready: boolean;
+  roster?: { name: string; ready: boolean; me: boolean; seatVersion?: number }[];
+  canStart: boolean;
+}
+
+export interface LiveGame extends RoundInfo {
+  kind: "game";
+  startsAt: number;
+  endsAt: number;
+  participant: boolean;
+  canPlay: boolean;
+  seatVersion?: number;
+  receipt?: LiveReceipt;
+  received?: number;
+  revealAt?: number;
+  total?: number; // Approximate, only for rounds of at least three players.
+}
+
+export interface LiveResult extends RoundInfo {
+  revealedAt: number;
+  total: number;
+  participant: boolean;
+  receipt?: LiveReceipt;
+  rows: { name: string; rank: number; score: number; correctKeys: number; accuracy: number; me: boolean }[];
+}
+
+export interface LiveView {
+  version: number;
+  owner: boolean;
+  signedIn?: boolean;
+  nickname?: string;
+  reopening?: boolean;
+  round: LiveLobby | LiveGame | null;
+  result?: LiveResult;
+  // closesAt is the scheduled close if no more games start. expiresAt is
+  // the latest possible close, shortened once no further start is possible.
+  temporary?: { expiresAt: number; closesAt?: number; hasHistory: boolean; best?: number };
+}
+
+export interface LiveHistory {
+  results: LiveResult[];
+  before?: number;
+}
+
+export type LiveAction = "join" | "transfer" | "leave" | "away" | "ready";
+export type LiveClientMessage =
+  | { type: "auth"; ticket: string }
+  | { type: "ping"; sent: number }
+  | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string }
+  | { type: "leave"; id: string; seatVersion: number }
+  | { type: "progress"; id: string; seq: number; correctKeys: number };
+
+export type LiveServerMessage =
+  | { type: "state"; view: LiveView; now: number }
+  | { type: "pong"; sent: number; now: number }
+  | { type: "pack"; id: string; version: number; words: WordItem[] }
+  | { type: "order"; id: string; version: number; order: number[] }
+  | { type: "total"; id: string; total: number; at: number }
+  | { type: "error"; id: string; phase: "lobby" | "game"; version: number; op: LiveAction; message: string }
+  | { type: "signed-out" }
+  | { type: "deleted" };
