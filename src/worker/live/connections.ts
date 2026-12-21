@@ -71,6 +71,7 @@ export function makeHandshakeSpace(sockets: WebSocket[], now: number) {
   if (waiting.length >= 32) {
     const oldest = waiting.reduce((a, b) => attached(a).since <= attached(b).since ? a : b);
     close(oldest, LIVE_BUSY, "busy");
+    return true;
   }
 }
 

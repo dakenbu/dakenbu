@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveHistory, LivePack, LiveServerMessage } from "../../shared/room-live";
 import { connectionLimit, makeHandshakeSpace, type Connection } from "./connections";
+import { dayAt, midnight, type LiveMeasure, type ObserveLive } from "./metrics";
 import { RoomLive, type LiveCommand } from "./object";
 import { action, openLobby, startRound, type RoomState, type Viewer } from "./round";
 import { saveRound, readHistory } from "./history";
@@ -34,7 +35,7 @@ function fakeSocket(viewer?: Viewer, since = base) {
   return { ws: ws as unknown as WebSocket, messages, close: ws.close };
 }
 
-function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage) {
+function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage, observeLive?: ObserveLive) {
   const values = new Map<string, unknown>([["state", initial], ["room", "R"]]);
   const kv = {
     get: (key: string) => structuredClone(values.get(key)),
@@ -51,16 +52,17 @@ function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage) {
   };
   const storage = { kv, sql, setAlarm: vi.fn(async (_at: number) => {}), deleteAlarm: vi.fn(async () => {}) };
   const ctx = {
-    storage, getWebSockets: () => sockets,
+    storage, getWebSockets: () => sockets, acceptWebSocket: (ws: WebSocket) => sockets.push(ws),
     blockConcurrencyWhile: (fn: () => unknown) => fn(),
     waitUntil: (p: Promise<unknown>) => pending.push(p),
   } as unknown as DurableObjectState;
   const all = vi.fn(async () => ({ results: pack.words.map(w => ({ ...w, title: pack.title })) }));
   const first = vi.fn(async (): Promise<{ id: string } | null> => ({ id: "R" }));
   const DB = { prepare: () => ({ bind: () => ({ all, first }) }) };
-  const load = () => new RoomLive(ctx, { DB } as never);
+  const load = (paused = false) => new RoomLive(ctx, { DB, liveMeasuresPaused: paused, observeLive: paused ? undefined : observeLive } as never);
   let object = load();
-  const reload = () => { object = load(); };
+  const reload = (paused = false) => { object = load(paused); };
+  const upgrade = () => object.fetch(new Request("https://live.internal/", { headers: { Upgrade: "websocket" } }));
   const flush = async () => { while (pending.length) await pending.shift(); };
   const command = async (body: LiveCommand) => object.fetch(new Request("https://live.internal/command", {
     method: "POST", body: JSON.stringify(body),
@@ -71,14 +73,15 @@ function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage) {
     return (await response.json<{ ticket: string }>()).ticket;
   };
   const message = (ws: WebSocket, input: object) => object.webSocketMessage(ws, JSON.stringify(input));
+  const socketError = (ws: WebSocket) => object.webSocketError(ws);
   const wake = async (time: number) => {
     vi.setSystemTime(time);
     await object.alarm();
     await flush();
   };
-  const disconnect = (ws: WebSocket, code = 1000) => {
+  const disconnect = (ws: WebSocket, code = 1000, clean = true) => {
     ws.close();
-    object.webSocketClose(ws, code);
+    object.webSocketClose(ws, code, "", clean);
   };
   const serialize = () => {
     let tail = Promise.resolve();
@@ -88,7 +91,7 @@ function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage) {
       return next;
     };
   };
-  return { state, storage, kv, all, first, add, command, issue, message, reload, wake, flush, disconnect, serialize };
+  return { state, storage, kv, all, first, add, command, issue, message, reload, wake, flush, disconnect, socketError, serialize, upgrade };
 }
 
 beforeEach(() => {
@@ -202,6 +205,391 @@ describe("normal room history", () => {
       expect(second.results.map(r => r.number)).toEqual([4, 2, 0]);
       expect(second.before).toBeUndefined();
     } finally { database.close(); }
+  });
+});
+
+describe("normal live observation from committed transitions", () => {
+  const admin = { ...owner, session: { ...session, expires: base + 9_000_000 } };
+  function observed() {
+    const events: LiveMeasure[] = [];
+    const f = fixture(undefined, undefined, async (scope, batch) => {
+      expect(scope).toBe("regular");
+      events.push(...batch);
+    });
+    const create = async (saveHistory = false) => {
+      const response = await f.command({ op: "create", viewer: admin, roomId: "R", version: f.state().version, pack, saveHistory });
+      expect(response.status).toBe(200);
+      expect(await response.text()).not.toMatch(/series|firstReady/);
+    };
+    const begin = async () => {
+      const id = f.state().round!.id;
+      for (const person of ["A", "B"]) {
+        const peer = f.add();
+        await f.message(peer.ws, { type: "auth", ticket: await f.issue(member(person)) });
+        await f.message(peer.ws, { type: "join", id });
+        for (let i = 0; i < 3; i++) await f.message(peer.ws, { type: "ping", sent: i });
+        await f.message(peer.ws, { type: "ready", id });
+      }
+      expect((await f.command({ op: "start", viewer: admin, id })).status).toBe(200);
+      expect((await f.command({ op: "start", viewer: admin, id })).status).toBe(409);
+    };
+    return { ...f, events, create, begin };
+  }
+
+  it.each([true, false])("marks a paused series once on the day it ends after recovery (opened before pause=%s)", async before => {
+    const day = dayAt(base), at = midnight(day);
+    vi.setSystemTime(at - 45_000);
+    const f = observed();
+    if (before) await f.create();
+    f.reload(true);
+    if (!before) await f.create();
+    const peer = f.add(member("visitor"));
+    await f.message(peer.ws, { type: "join", id: f.state().round!.id });
+    await f.flush();
+    expect(f.state().interruptedSeries).toBe("waiting");
+    expect(f.state().series).toBeUndefined();
+    expect(f.events.filter(e => e.type === "open")).toHaveLength(Number(before));
+    f.events.length = 0;
+    f.reload();
+    vi.setSystemTime(at + 1_000);
+    await f.begin();
+    f.reload();
+    await f.wake(at + 70_000);
+    await f.command({ op: "close", id: f.state().round!.id, viewer: admin });
+    f.reload();
+    await f.wake(at + 75_000);
+    expect(f.state().interruptedSeries).toBeUndefined();
+    const counted = f.events.filter(e => !["sample", "quality"].includes(e.type));
+    expect(counted).toMatchObject([
+      { type: "start", day, first: true, seats: 2 }, { type: "reveal", day, seats: 2 }, { type: "untrackedClose", day },
+    ]);
+    expect(counted[0]).not.toHaveProperty("wait");
+    expect(counted[0]).not.toHaveProperty("readyWait");
+  });
+
+  it.each(["lobby", "game"])("observes only new rounds when enabled during an existing %s", async phase => {
+    const f = observed();
+    await f.create();
+    if (phase === "game") await f.begin();
+    await f.flush();
+    f.events.length = 0;
+    const existing = f.state();
+    delete existing.series;
+    if (existing.round?.kind === "game") delete existing.round.measuredStart;
+    f.kv.put("state", existing);
+    f.reload();
+    await f.wake(base + 30_000);
+    expect(f.events.filter(e => e.type === "sample")).toMatchObject([{ phase }]);
+    if (phase === "game") await f.wake(base + 69_000);
+    await f.begin();
+    f.reload();
+    await f.wake(Date.now() + 69_000);
+    await f.command({ op: "close", id: f.state().round!.id, viewer: admin });
+    await f.flush();
+    const counted = f.events.filter(e => !["sample", "quality"].includes(e.type));
+    expect(counted).toMatchObject([{ type: "start", seats: 2 }, { type: "reveal", missing: 2 }]);
+    expect(counted[0]).not.toHaveProperty("wait");
+  });
+
+  it.each([120_000, 600_000])("closes a never-started series once at the %i ms deadline", async elapsed => {
+    const f = observed();
+    await f.create();
+    if (elapsed === 600_000) {
+      const host = f.add(admin);
+      for (let t = 5000; t < elapsed; t += 5000) {
+        vi.setSystemTime(base + t);
+        await f.message(host.ws, { type: "ping", sent: t });
+      }
+    }
+    await f.wake(base + elapsed - 1);
+    expect(f.state().series).toBeDefined();
+    expect(f.events.some(e => e.type === "close")).toBe(false);
+    await f.wake(base + elapsed);
+    f.reload();
+    await f.wake(base + elapsed + 9999);
+    expect(f.state().series).toBeUndefined();
+    expect(f.events.filter(e => e.type === "close")).toMatchObject([{ games: 0, ready: false }]);
+  });
+
+  it("confirms both the reveal and the end of recruitment on one delayed alarm", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    f.reload();
+    await f.wake(base + 900_000);
+    f.reload();
+    await f.wake(base + 950_000);
+    expect(f.state().round).toBeUndefined();
+    expect(f.state().result).toBeUndefined();
+    expect(f.events.filter(e => e.type === "reveal" || e.type === "close")).toMatchObject([
+      { type: "reveal", seats: 2, missing: 2 },
+      { type: "close", games: 1, ready: true },
+    ]);
+  });
+
+  it("returns the start command without waiting for its observation or the opening observation", async () => {
+    const observed: LiveMeasure[] = [];
+    let release!: () => void;
+    const delivery = new Promise<void>(resolve => { release = resolve; });
+    const f = fixture(undefined, undefined, async (_, batch) => {
+      await delivery;
+      observed.push(...batch);
+    });
+    expect((await f.command({ op: "create", viewer: admin, roomId: "R", version: 0, pack })).status).toBe(200);
+    const id = f.state().round!.id;
+    for (const person of ["A", "B"]) {
+      const peer = f.add();
+      await f.message(peer.ws, { type: "auth", ticket: await f.issue(member(person)) });
+      await f.message(peer.ws, { type: "join", id });
+      for (let i = 0; i < 3; i++) await f.message(peer.ws, { type: "ping", sent: i });
+      await f.message(peer.ws, { type: "ready", id });
+    }
+    expect((await f.command({ op: "start", viewer: admin, id })).status).toBe(200);
+    expect(f.state().round).toMatchObject({ kind: "game", startsAt: base + 4000 });
+    expect(observed).toEqual([]);
+    release();
+    await f.flush();
+    expect(observed.map(e => e.type)).toEqual(["open", "start"]);
+  });
+
+  it("does not sample a lobby while the next pack is still loading", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    f.all.mockRejectedValueOnce(new Error("delayed read"));
+    // The first request after the reveal deadline lands at a sample boundary.
+    await f.wake(base + 90_000);
+    expect(f.state().result?.reopen).toBe(true);
+    expect(f.state().round).toBeUndefined();
+    expect(f.events.some(e => e.type === "sample" && e.at === base + 90_000)).toBe(false);
+    await f.wake(base + 91_000);
+    await f.wake(base + 120_000);
+    expect(f.events.filter(e => e.type === "sample")).toMatchObject([
+      { phase: "lobby", at: base + 120_000, players: 0 },
+    ]);
+    expect(f.events.filter(e => e.type === "open")).toHaveLength(1);
+  });
+
+  it("preserves one series across retries, repeated alarms, restarts and a rematch", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    expect(f.state().series?.games).toBe(1);
+    f.reload();
+    await f.wake(base + 69000);
+    await f.wake(base + 69000);
+    expect(f.state().series?.games).toBe(1);
+    await f.begin();
+    f.reload();
+    await f.wake(base + 138000);
+    await f.command({ op: "close", id: f.state().round!.id, viewer: admin });
+    f.reload();
+    await f.wake(base + 140000);
+    const events = f.events.filter(e => !["quality", "sample"].includes(e.type));
+    expect(events).toMatchObject([
+      { type: "open", save: false }, { type: "start", wait: 0, readyWait: 0 },
+      { type: "reveal", seats: 2, missing: 2 }, { type: "start", seats: 2 },
+      { type: "reveal", seats: 2, missing: 2 }, { type: "close", games: 2, ready: true },
+    ]);
+    expect(events[3]).not.toHaveProperty("wait");
+    expect(f.state().series).toBeUndefined();
+    expect(JSON.stringify(events)).not.toMatch(/teacher|部員|tab-|session|pack/);
+  });
+
+  it("does not close during a deletion pause and counts opt-in even before any start", async () => {
+    const f = observed();
+    await f.create(true);
+    await f.command({ op: "pause", roomId: "R", operation: "test", deadline: base + 3000 });
+    await f.command({ op: "reconcile", operation: "test" });
+    await f.flush();
+    expect(f.events).toEqual([{ type: "open", day: dayAt(base), save: true }]);
+    await f.command({ op: "delete" });
+    await f.command({ op: "delete" });
+    await f.flush();
+    expect(f.events.slice(1)).toEqual([{ type: "close", day: dayAt(base), games: 0, ready: false }]);
+  });
+
+  it.each(["no pack", "expired"])("ends a failed automatic reopen once (%s)", async cause => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    if (cause === "no pack") f.all.mockResolvedValueOnce({ results: [] });
+    else f.all.mockRejectedValueOnce(new Error("unavailable"));
+    await f.wake(base + 69000);
+    expect(f.events.filter(e => e.type === "close")).toHaveLength(cause === "expired" ? 0 : 1);
+    await f.wake(base + 700000);
+    f.reload();
+    await f.wake(base + 800000);
+    expect(f.events.filter(e => e.type === "close")).toMatchObject([{ games: 1 }]);
+  });
+
+  it("does not classify a pending reopen as a terminal failure and closes on permanent failure", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    f.all.mockRejectedValue(new Error("temporary"));
+    for (let i = 0; i < 3; i++) {
+      await f.wake(base + 69000 + i * 10000);
+      expect(f.events.filter(e => e.type === "close")).toHaveLength(0);
+    }
+    await f.wake(base + 99000);
+    await f.wake(base + 900000);
+    expect(f.events.filter(e => e.type === "close")).toMatchObject([{ games: 1 }]);
+  });
+
+  it("closes the previous series when a new explicit recruitment is confirmed before automatic reopen", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin();
+    f.all.mockRejectedValueOnce(new Error("deferred"));
+    await f.wake(base + 69000);
+    await f.create();
+    await f.wake(base + 189000);
+    expect(f.events.filter(e => e.type === "close" || e.type === "open")).toMatchObject([
+      { type: "open" }, { type: "close", games: 1 }, { type: "open" }, { type: "close", games: 0 },
+    ]);
+  });
+
+  it.each([[1005, false, 0], [1000, true, 8000]] as const)(
+    "counts an interrupted or already expired close before the alarm (%i, %s, %i)", async (code, clean, ms) => {
+      const f = observed();
+      await f.create();
+      const old = f.add(member("A"));
+      vi.setSystemTime(base + ms);
+      f.disconnect(old.ws, code, clean);
+      await f.command({ op: "close", id: f.state().round!.id, viewer: admin });
+      const next = f.add();
+      await f.message(next.ws, { type: "auth", ticket: await f.issue(member("A")) });
+      await f.flush();
+      expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+        { reason: "cut", count: 1 }, { reason: "back", count: 1 },
+      ]);
+    });
+
+  it.each([["alarm", 30_000], ["alarm", 30_001], ["close", 30_000], ["close", 30_001]] as const)(
+    "uses the original missed heartbeat for a late %s and a reconnect %i ms later", async (path, delta) => {
+      const expiry = Date.parse("2026-12-20T23:59:59.900+09:00");
+      vi.setSystemTime(expiry - 8_000);
+      const f = observed();
+      const old = f.add(member("A"));
+      if (path === "alarm") await f.wake(expiry + 200);
+      else {
+        vi.setSystemTime(expiry + 200);
+        f.disconnect(old.ws);
+      }
+      vi.setSystemTime(expiry + delta);
+      const next = f.add();
+      await f.message(next.ws, { type: "auth", ticket: await f.issue(member("A")) });
+      await f.flush();
+      expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+        { day: dayAt(expiry), reason: "cut", count: 1 },
+        ...(delta <= 30_000 ? [{ day: dayAt(expiry + delta), reason: "back", count: 1 }] : []),
+      ]);
+    });
+
+  it("does not count a second close for a failed socket after hibernation", async () => {
+    const f = observed();
+    await f.create();
+    const peer = f.add(member("A"));
+    f.socketError(peer.ws);
+    await f.flush();
+    f.reload();
+    f.disconnect(peer.ws, 1006, false);
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toMatchObject([{ reason: "cut", count: 1 }]);
+  });
+
+  it("distinguishes ordinary tab replacement, ticket, socket and tab limits at the object", async () => {
+    const f = observed();
+    await f.create();
+    const peer = f.add(member("A"));
+    const next = f.add();
+    await f.message(next.ws, { type: "auth", ticket: await f.issue(member("A")) });
+    expect(peer.close).toHaveBeenCalledWith(4002, "reconnected");
+    f.disconnect(peer.ws, 4002);
+    for (const tab of ["2", "3", "4"]) f.add({ ...member("A"), tab });
+    const extra = f.add();
+    await f.message(extra.ws, { type: "auth", ticket: await f.issue({ ...member("A"), tab: "5" }) });
+    expect(extra.close).toHaveBeenCalledWith(4005, "tabs");
+    for (let i = 0; i < 55; i++) f.add(member(String(i)));
+    const spectator = f.add();
+    await f.message(spectator.ws, { type: "auth", ticket: await f.issue(member("next")) });
+    expect(spectator.close).toHaveBeenCalledWith(4005, "busy");
+    for (let i = 0; i < 79; i++) await f.issue(member(String(i)));
+    expect((await f.command({ op: "ticket", viewer: member("last") })).status).toBe(429);
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+      { reason: "tabs", count: 1 }, { reason: "socket", count: 1 }, { reason: "ticket", count: 1 },
+    ]);
+  });
+
+  it("separates a full roster from a queue of 32 pending handshakes", async () => {
+    const f = observed();
+    await f.create();
+    const id = f.state().round!.id;
+    for (let i = 0; i < 21; i++) {
+      const peer = f.add();
+      await f.message(peer.ws, { type: "auth", ticket: await f.issue(member(String(i))) });
+      await f.message(peer.ws, { type: "join", id });
+    }
+    expect(f.state().round).toMatchObject({ kind: "lobby", seats: { length: 20 } });
+    // Node does not accept the Workers-specific 101 response.
+    vi.stubGlobal("Response", class extends Response {
+      constructor() { super(null, { status: 200 }); }
+    });
+    vi.stubGlobal("WebSocketPair", class { 0 = fakeSocket().ws; 1 = fakeSocket().ws; });
+    const waiting = f.add();
+    for (let i = 0; i < 31; i++) await f.upgrade();
+    expect(waiting.close).not.toHaveBeenCalled();
+    await f.upgrade();
+    expect(waiting.close).toHaveBeenCalledWith(4005, "busy");
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+      { reason: "full", count: 1 }, { reason: "socket", count: 1 },
+    ]);
+  });
+
+  it("excludes duplicate authentication from disconnects and returns", async () => {
+    const f = observed();
+    await f.create();
+    const viewer = member("A");
+    const peer = f.add(viewer);
+    const ticket = await f.issue(viewer);
+    await f.message(peer.ws, { type: "auth", ticket });
+    expect(peer.close).toHaveBeenCalledWith(4001, "unauthorized");
+    f.disconnect(peer.ws, 4001);
+    await f.message(f.add().ws, { type: "auth", ticket });
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toEqual([]);
+  });
+
+  it("excludes invalid messages, logout, deletion, retries, session expiry and paused sockets", async () => {
+    const f = observed();
+    await f.create();
+    for (const code of [1008, 4003, 4004, 4006]) f.disconnect(f.add(member(String(code))).ws, code, false);
+    const expired = f.add({ ...member("expired"), session: { ...session, expires: Date.now() } });
+    f.disconnect(expired.ws, 1006, false);
+    const peer = f.add(member("pause"));
+    expect((await f.command({ op: "pause", roomId: "R", operation: "remove", deadline: base + 5000 })).ok).toBe(true);
+    f.disconnect(peer.ws, 1006, false);
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toEqual([]);
+  });
+
+  it("excludes a normal close and counts abnormal error and close callbacks only once", async () => {
+    const f = observed();
+    await f.create();
+    const regular = f.add(member("A"));
+    f.disconnect(regular.ws, 1000);
+    const broken = f.add(member("B"));
+    f.disconnect(broken.ws, 1006);
+    f.disconnect(broken.ws, 1006);
+    const replacement = f.add();
+    await f.message(replacement.ws, { type: "auth", ticket: await f.issue(member("B")) });
+    await f.flush();
+    expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+      { reason: "cut", count: 1 }, { reason: "back", count: 1 },
+    ]);
   });
 });
 
