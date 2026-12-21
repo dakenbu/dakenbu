@@ -7,7 +7,7 @@ import { RoomEntry, withSavedPass } from "./RoomPlayPage";
 
 const entry = (hasPasscode: boolean, joining: "training" | "play" | null = null, training = false) =>
   renderToStaticMarkup(createElement(RoomEntry, {
-    room: { name: "テスト部", hasPasscode },
+    room: { name: "テスト部", slug: "lab", hasPasscode },
     links: packLinks("/r/lab", "pack-A"),
     nickname: "部員A",
     training, joining,
@@ -32,6 +32,7 @@ describe("shared room entry", () => {
     expect(buttons[1][1]).toContain('value="training"');
     expect(html).not.toContain("/r/lab/training");
     expect(html).toContain('href="/r/lab/ranking?packId=pack-A"');
+    expect(html).toContain('href="/r/lab/live"');
     expect(html).toMatch(/<a[^>]*href="\/training"[^>]*>個人練習（通知なし）/);
   });
 

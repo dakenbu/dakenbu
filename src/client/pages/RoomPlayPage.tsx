@@ -160,7 +160,7 @@ type Destination = "play" | "training";
 
 export function RoomEntry({ training, room, links, nickname, joining, error, onSubmit }: {
   training: boolean;
-  room: Pick<RoomPublicInfo, "name" | "hasPasscode">;
+  room: Pick<RoomPublicInfo, "name" | "hasPasscode" | "slug">;
   links: ReturnType<typeof packLinks>;
   nickname: string;
   joining: Destination | null;
@@ -220,6 +220,9 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
         </form>
 
         <div className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-3 border-t border-rule pt-4 text-center">
+          <Link to={`/r/${room.slug}/live`} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
+            全体練習を開く <PageLinkIcon />
+          </Link>
           <Link to={links.ranking} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
             今週の番付を見る <PageLinkIcon />
           </Link>
@@ -368,6 +371,9 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <Link to={`/r/${slug}/live`} className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold">
+              全体練習を開く <PageLinkIcon />
+            </Link>
             <Link to={trainingPath} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
               基礎練習へ{(member.training.bestDan || member.training.bestGrade) &&
                 `　腕前 ${rankName({ grade: member.training.bestGrade ?? undefined, dan: member.training.bestDan })}`} <PageLinkIcon />

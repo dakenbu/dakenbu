@@ -412,6 +412,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <RoomLinks slug={room.slug} rankingLabel="今週の番付" />
+            <Link to={`/r/${room.slug}/live`} className="btn-keycap px-3 py-1.5 font-bold">全体練習</Link>
           </div>
         </div>
       )}

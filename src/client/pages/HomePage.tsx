@@ -141,7 +141,10 @@ export function HomePage({ user }: HomePageProps) {
               <li>ひとりでもタッチタイピングを基礎から練習</li>
               <li>物理の特別問題はルームなしで公開番付に挑戦</li>
             </ul>
-            <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
+            <div className="flex flex-wrap items-center gap-4 sm:flex-col sm:items-end">
+              <a href="/live" className="btn-keycap-light px-4 py-2.5 text-sm font-bold">登録なしで全体練習 <PageLinkIcon /></a>
+              <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
+            </div>
           </div>
         </header>
       )}
