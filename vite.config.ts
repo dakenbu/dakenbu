@@ -1,12 +1,19 @@
+import { existsSync, readFileSync } from "node:fs";
 import { challengeWords } from "./scripts/challenge-words.ts";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { loadSiteConfig } from "./scripts/site-config.ts";
+import { extraDatabase } from "./scripts/worker-config.ts";
+
+const extension = new URL("./src/worker/private/worker.json", import.meta.url);
+const local = existsSync(extension) ? JSON.parse(readFileSync(extension, "utf8")) : {};
+const usage = (mode: string) => local.usage === true && local.database && extraDatabase(mode, local.database);
 
 export default defineConfig(({ mode }) => ({
   define: {
+    "import.meta.env.ANONYMOUS_USAGE": JSON.stringify(usage(mode) ? "1" : ""),
     "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig(mode).appUrl?.origin ?? ""),
   },
   plugins: [challengeWords(), react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],
