@@ -238,6 +238,7 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
+.drill-cheer span[data-long] { font-size: .8125rem; padding-inline: .375rem; }
 .drill-cheer span::after {
   content: "";
   @apply absolute bottom-[-4px] left-5 size-[7px] rotate-45 border-b border-r border-pine bg-pine-tint;

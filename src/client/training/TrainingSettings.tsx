@@ -14,10 +14,10 @@ export interface TrainingSettingsProps extends CheerSettingsProps {
 }
 
 export function TrainingSettings({
-  guide, guideLocked, cheer, voice, player, layout, onGuide, onCheer, onLayout, onMouseDown, settingsOnly, storageError,
+  guide, guideLocked, cheer, cheerStyle, voice, player, layout, onGuide, onCheer, onLayout, onMouseDown, settingsOnly, storageError,
 }: TrainingSettingsProps & { onMouseDown?: MouseEventHandler<HTMLButtonElement>; settingsOnly?: boolean; guideLocked?: boolean }) {
   const [sound, setSound] = useState(() => soundEngine.isEnabled());
-  const { controls, stopVoice } = useCheerSettings({ cheer, voice, player, onCheer });
+  const { controls, stopVoice } = useCheerSettings({ cheer, cheerStyle, voice, player, onCheer });
 
   return (
     <PracticeSettings settingsOnly={settingsOnly} onMouseDown={onMouseDown} stopVoice={stopVoice} storageError={storageError}

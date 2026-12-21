@@ -41,7 +41,11 @@ describe("基礎練習のお題と入力欄", () => {
 
   it("応援がオンのときだけ話者を選べて、文字のみでは試聴を出さない", () => {
     expect(practice("intro", true, "", false, "a")).not.toContain("応援の声");
+    expect(practice("intro", true, "", false, "a")).not.toContain("ヤジあり");
     const silent = practice("intro", true, "", true);
+    expect(silent).toContain("応援スタイル");
+    expect(silent).toContain('aria-pressed="true">ふつう');
+    expect(silent).toContain('aria-pressed="false">ヤジあり');
     expect(silent).toContain('aria-pressed="true">文字のみ');
     expect(silent).not.toContain('class="voice-preview"');
     const voiced = practice("intro", false, "", true, "b");

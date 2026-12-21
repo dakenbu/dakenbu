@@ -90,6 +90,184 @@ async function finish(miss?: string) {
   expect(host.querySelector("#training-result")).not.toBeNull();
 }
 
+async function typeKeys(field: HTMLInputElement, keys: string) {
+  for (const key of keys) {
+    await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+  }
+}
+
+it("ヤジありの選択を保存し、未収録の声でも3ミスで表示して練習中にふつうに戻せる", async () => {
+  const clips = new Map([["good-0", "good.mp3"]]);
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  await mount();
+  await click("応援");
+  await click("ヤジあり");
+  await click("テスト");
+  expect(readProgress()).toMatchObject({ cheer: true, cheerStyle: "heckle", cheerVoice: "test" });
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  const miss = (repeat = false) => act(() => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", repeat, bubbles: true }));
+  });
+  const bubble = () => host.querySelector(".drill-cheer")?.textContent;
+  miss();
+  miss(true);
+  miss();
+  expect(bubble()).toBe("");
+  // Re-selecting the active style must preserve the two misses.
+  await click("ヤジあり");
+  miss();
+  expect(lines.find(line => line.text === bubble())?.kind).toBe("heckle");
+  expect(play).not.toHaveBeenCalled();
+  await click("ふつう");
+  expect(bubble()).toBe("");
+  expect(readProgress()).toMatchObject({ cheer: true, cheerStyle: "normal", cheerVoice: "test" });
+  expect(host.querySelector('[aria-label="練習用入力欄"]')).toBe(field);
+  await click("ヤジあり");
+  await click("応援");
+  expect(host.textContent).not.toContain("ヤジあり");
+  expect(host.querySelector(".drill-cheer")).toBeNull();
+  expect(readProgress()).toMatchObject({ cheer: false, cheerStyle: "heckle", cheerVoice: "test" });
+});
+
+it("基礎で応援を切って入れ直すと、連続ミスと立て直し待ちを消してスタイルを保つ", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle" });
+  await mount();
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  const cue = () => host.querySelector(".drill-cheer")?.textContent;
+  await typeKeys(field, "zz");
+  await click("応援");
+  await click("応援");
+  expect(readProgress()).toMatchObject({ cheer: true, cheerStyle: "heckle" });
+  await typeKeys(field, "z");
+  expect(cue()).toBe("");
+  await typeKeys(field, "zz");
+  expect(lines.find(line => line.text === cue())?.kind).toBe("heckle");
+  await click("応援");
+  await click("応援");
+  clock.mockReturnValue(4000);
+  await typeKeys(field, begin("intro", true).target.slice(0, 3));
+  expect(cue()).toBe("");
+});
+
+it.each([0, 1])("途中でヤジありにしても、切り替え前のミスが%d回ならその回全体で降参を判定する", async misses => {
+  await mount();
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  await typeKeys(field, "z".repeat(misses));
+  await click("応援");
+  await click("ヤジあり");
+  await finish();
+  const result = lines.find(l => l.text === host.querySelector("#training-result + p")?.textContent);
+  expect(result).toBeDefined();
+  expect(result?.kind === "bow").toBe(misses === 0);
+});
+
+it("やり直すと再生中のヤジ、連続ミス、立て直し待ちが消える", async () => {
+  const clips = new Map(lines.map(line => [line.id, line.id + ".mp3"]));
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle", cheerVoice: "test", exams: { dan1: ["solo"] } });
+  await mount();
+  await click("研究で使う英単語");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  await typeKeys(field, "!!!");
+  expect(play).toHaveBeenCalledOnce();
+  await click("やり直す");
+  expect(pause).toHaveBeenCalledOnce();
+  expect(host.querySelector(".drill-cheer")?.textContent).toBe("");
+  clock.mockReturnValue(4000);
+  const word = host.querySelector(".drill-spelling > div")!.textContent!;
+  await typeKeys(field, word.slice(0, 3));
+  expect(play).toHaveBeenCalledOnce();
+  await typeKeys(field, "!!");
+  await click("やり直す");
+  await typeKeys(field, "!!");
+  expect(play).toHaveBeenCalledOnce();
+  await typeKeys(field, "!");
+  expect(play).toHaveBeenCalledTimes(2);
+});
+
+it("基礎の話者を途中で切り替えても連続ミスと立て直し待ちを保ち、試聴失敗後も続けられる", async () => {
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue(["声A", "声B"].map(id => ({
+    id, name: id, clips: new Map(lines.map(line => [line.id, id + "/" + line.id + ".mp3"])),
+  })));
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValueOnce(new Error("blocked")).mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle", cheerVoice: "声A" });
+  await mount();
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  await typeKeys(field, "zz");
+  await click("声B");
+  await click("声Bを試聴");
+  expect(host.textContent).toContain("試聴できませんでした。");
+  expect(play).toHaveBeenCalledOnce();
+  await typeKeys(field, "z");
+  expect((play.mock.contexts[1] as HTMLMediaElement).getAttribute("src")).toMatch(/^声B\/heckle-/);
+  await click("声A");
+  expect(host.textContent).not.toContain("試聴できませんでした。");
+  clock.mockReturnValue(4000);
+  await typeKeys(field, begin("intro", true).target.slice(0, 3));
+  expect((play.mock.contexts[2] as HTMLMediaElement).getAttribute("src")).toMatch(/^声A\/comeback-/);
+  expect(host.querySelector('[aria-label="練習用入力欄"]')).toBe(field);
+});
+
+it("ヤジありでノーミス完走すると結果画面の台詞を選んだ話者で読む", async () => {
+  const clips = new Map(lines.filter(line => line.kind === "bow").map(line => [line.id, line.id + ".mp3"]));
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle", cheerVoice: "test" });
+  await mount();
+  await click("F と J から始める");
+  await finish();
+  const line = lines.find(l => l.text === host.querySelector("#training-result + p")?.textContent);
+  expect(line?.kind).toBe("bow");
+  expect(play).toHaveBeenCalledOnce();
+  expect(play.mock.contexts[0]).toMatchObject({ src: expect.stringContaining(clips.get(line!.id)!) });
+});
+
+it.each([1, 3])("残り%d打でヤジが出たら、最終打の応援を重ねず結果で立て直しを一度ほめる", async remaining => {
+  const clips = new Map(lines.map(line => [line.id, line.id + ".mp3"]));
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
+  const played: string[] = [];
+  const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+    played.push(this.getAttribute("src")!);
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  saveProgress({ ...fresh(), cheer: true, cheerStyle: "heckle", cheerVoice: "test" });
+  await mount();
+  await click("F と J から始める");
+  const field = host.querySelector<HTMLInputElement>('[aria-label="練習用入力欄"]')!;
+  const target = begin("intro", true).target;
+  await typeKeys(field, target.slice(0, -remaining));
+  clock.mockReturnValue(4000);
+  await typeKeys(field, "zzz");
+  const last = play.mock.contexts.at(-1) as HTMLMediaElement;
+  expect(played.at(-1)).toMatch(/^heckle-/);
+  const count = played.length;
+  clock.mockReturnValue(7000);
+  await typeKeys(field, target.slice(-remaining));
+  const text = host.querySelector("#training-result + p")?.textContent;
+  expect(lines.find(line => line.text === text)?.kind).toBe("comeback");
+  expect(played).toHaveLength(count);
+  last.dispatchEvent(new Event("ended"));
+  expect(played).toHaveLength(count + 1);
+  expect(played.at(-1)).toMatch(/^comeback-/);
+});
+
 it.each(["最後まで聞く", "もう一度", "タブを隠す"])("応援中でも結果をすぐ表示する（%s）", async action => {
   const clips = new Map(lines.map(line => [line.id, line.id + ".mp3"]));
   vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);

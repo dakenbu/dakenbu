@@ -34,7 +34,7 @@ export function useEnduranceCheers() {
 
   const { controls, stopVoice } = useCheerSettings({
     cheer: options.cheer, voice, player,
-    onCheer: (cheer, voiceId) => change({ ...options, cheer, voiceId }),
+    onCheer: setting => change({ ...options, ...("cheerVoice" in setting ? { voiceId: setting.cheerVoice } : setting) }),
   }, { enabled: options.time, onChange: time => change({ ...options, time }) });
 
   function reset(clearSettings = false) {
