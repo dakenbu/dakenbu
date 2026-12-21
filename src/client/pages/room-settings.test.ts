@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
 import { api, ApiError } from "../lib/api";
+import { DashboardPage } from "./DashboardPage";
 import { RoomAdminPage } from "./RoomAdminPage";
 
 let host: HTMLDivElement;
@@ -53,6 +54,85 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+async function deletionForm(target: string) {
+  if (target === "account") {
+    vi.spyOn(api, "listRooms").mockResolvedValue({ rooms: [detail(null).room] });
+    await act(async () => root.render(createElement(DashboardPage, {
+      user: { id: "teacher", email: "teacher@example.com", name: "先生", plan: "free" },
+      onAccountDeleted: vi.fn(),
+    })));
+    await click("アカウントを削除");
+  }
+  return target === "account" ? "完全に削除する" : "このルームを削除する";
+}
+
+it.each(["room", "account"])("keeps %s deletion guidance beside the action until retried or dismissed", async target => {
+  const error = new ApiError("削除の完了を確認できませんでした。画面を更新してください。", 503);
+  const label = await deletionForm(target);
+  if (target === "account") vi.spyOn(api, "deleteAccount").mockRejectedValue(error);
+  else vi.spyOn(api, "deleteRoom").mockRejectedValue(error);
+  await click(label);
+  act(() => { vi.advanceTimersByTime(5000); });
+  const control = button(label)!;
+  expect(control.disabled).toBe(false);
+  const area = control.closest("form") ?? control.parentElement!;
+  expect(area.querySelector('[role="alert"]')?.textContent).toBe(error.message);
+  if (target === "account") {
+    act(() => area.querySelector<HTMLButtonElement>('button[type="button"]')!.click());
+    await click("アカウントを削除");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  }
+});
+
+it.each(["room", "account"])("ends a stalled %s deletion without guessing the outcome or resending", async target => {
+  const label = await deletionForm(target);
+  const send = vi.fn((_url: string, options: RequestInit) => new Promise<Response>((_, reject) => {
+    options.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+  }));
+  vi.stubGlobal("fetch", send);
+  await click(label);
+  expect(button("削除中…")?.disabled).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(send.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(button(label)?.disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("確認できませんでした。画面を更新");
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("does not treat a stalled logout response body as a confirmation", async () => {
+  const send = vi.fn(async (_url: string, options: RequestInit) => ({
+    ok: true, status: 200, json: () => new Promise((_, reject) => {
+      options.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+    }),
+  }));
+  vi.stubGlobal("fetch", send);
+  const check = expect(api.logout()).rejects.toThrow("unconfirmed");
+  await vi.advanceTimersByTimeAsync(15000);
+  expect(send.mock.calls[0][1].signal?.aborted).toBe(true);
+  await check;
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it.each(["room", "account"])("explains an unconfirmed %s deletion after a non-JSON gateway failure", async target => {
+  const label = await deletionForm(target);
+  const send = vi.fn().mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502 }));
+  vi.stubGlobal("fetch", send);
+  await click(label);
+  expect(button(label)?.disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("確認できませんでした。画面を更新");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it.each(["room", "account", "logout"])("requires an explicit confirmation for %s even with HTTP 200", async target => {
+  const send = vi.fn().mockResolvedValueOnce(new Response("{")).mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", send);
+  const action = () => target === "room" ? api.deleteRoom("lab") : target === "account" ? api.deleteAccount() : api.logout();
+  await expect(action()).rejects.toThrow();
+  await expect(action()).resolves.toEqual({ ok: true });
+  expect(send).toHaveBeenCalledTimes(2);
 });
 
 it("keeps a newly issued key through renames and passcode changes without a revocation prompt", async () => {
