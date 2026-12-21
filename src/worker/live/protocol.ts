@@ -1,0 +1,50 @@
+import { z } from "zod";
+import { LIVE_DURATION, LIVE_MAX_KEYS, TEMP_PACKS } from "../../shared/room-live";
+
+export const liveWordLogs = z.array(z.object({
+  wordId: z.string().min(1).max(128),
+  completedAtMs: z.number().int().min(0).max(LIVE_DURATION),
+  correctKeys: z.number().int().min(0).max(LIVE_MAX_KEYS),
+  missKeys: z.number().int().min(0).max(3000),
+  completed: z.boolean(),
+})).max(LIVE_MAX_KEYS + 1);
+
+// Lost in-memory rooms stop renewing. Never let a stale lease tie up a
+// creation slot for the entire lifetime of the invitation.
+export const TEMP_LEASE_TTL = 5 * 60_000;
+export function quotaRequest(exports: Cloudflare.Exports, id: string, action?: { bucket: string } | { confirm: true } | { renew: true }) {
+  return exports.TemporaryQuota.getByName("global").fetch("https://quota.internal/", {
+    method: "POST", body: JSON.stringify({ id, ...action }),
+  });
+}
+
+// Only for internal acknowledgements. The status is authoritative even if
+// releasing the unused body fails. Never discard responses sent to browsers.
+export async function statusOnly({ ok, status, body }: Response) {
+  await body?.cancel().catch(() => undefined);
+  return { ok, status };
+}
+
+export const presetChoice = z.object({
+  packId: z.string().refine(id => TEMP_PACKS.some(pack => pack.id === id)),
+});
+
+const secret = z.string().regex(/^[0-9a-f]{32}$/);
+const guest = z.object({
+  tab: secret,
+  guest: secret,
+  host: z.uuid().optional(),
+  pending: z.uuid().optional(),
+});
+const round = guest.extend({ id: z.uuid() });
+export const temporaryCommand = z.discriminatedUnion("op", [
+  guest.extend({ op: z.enum(["ticket", "status", "history"]) }),
+  guest.extend({ op: z.literal("close"), id: z.uuid().optional() }),
+  round.extend({ op: z.literal("start") }),
+  round.extend({ op: z.literal("pack"), ...presetChoice.shape }),
+  round.extend({ op: z.enum(["leave", "remove"]), seatVersion: z.number().int().positive() }),
+  round.extend({ op: z.literal("scores"), wordLogs: liveWordLogs }),
+]);
+export type TempCommand = z.infer<typeof temporaryCommand>;
+export type TempCreate = { op: "create"; lease: string; packId: string; expiresAt: number };
+export type TempCancel = { op: "cancel"; lease: string };

@@ -1,8 +1,12 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "dakenbu",
-  "main": "./src/worker/index.ts",
+  "main": "./src/worker/entry.ts",
   "compatibility_date": "2026-12-08",
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RoomLive"] },
+    { "tag": "v2", "new_sqlite_classes": ["TemporaryLive", "TemporaryQuota"] }
+  ],
   "observability": {
     "enabled": true,
     "traces": {
@@ -13,7 +17,7 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": [
-      "/api/*", "/training", "/training/", "/open/*", "/open",
+      "/api/*", "/live", "/live/*", "/training", "/training/", "/open/*", "/open",
       "/quantum", "/quantum/", "/physics", "/physics/", "/often", "/often/",
       "/practice", "/practice/*", "/guide/*", "/r/*", "/dashboard", "/dashboard/*",
       "/demo", "/demo/", "/login", "/login/", "/verify-email", "/verify-email/",
