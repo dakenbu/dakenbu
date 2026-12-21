@@ -24,6 +24,8 @@ import { practiceRoute } from "./practice/routes";
 
 const PracticePage = lazy(() => import("./practice/PracticePage"));
 const TrainingPage = lazy(() => import("./training/TrainingPage"));
+const RoomLivePage = lazy(() => import("./live/RoomLivePage"));
+const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 
 export function App() {
@@ -103,6 +105,10 @@ function Site({ path }: { path: string }) {
       document.title = "管理画面 | 打鍵部";
     } else if (/^\/dashboard\/rooms\/[^/]+$/.test(path)) {
       document.title = "ルーム設定 | 打鍵部";
+    } else if (path === "/live" || path.startsWith("/live/")) {
+      document.title = "一時ルームで全体練習 | 打鍵部";
+    } else if (/^\/r\/[^/]+\/live\/?$/.test(path)) {
+      document.title = "全体練習 | 打鍵部";
     } else if (/^\/r\/[^/]+\/ranking$/.test(path)) {
       document.title = "週間番付表 | 打鍵部";
     } else if (/^\/r\/[^/]+$/.test(path)) {
@@ -196,6 +202,21 @@ function Site({ path }: { path: string }) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
       return <RoomAdminPage roomId={adminRoomMatch[1]} />;
+    }
+
+    const temporary = path.match(/^\/live(?:\/([a-zA-Z0-9_-]{22}))?\/?$/);
+    if (temporary) {
+      return <Suspense fallback={<p className="p-10 text-center text-ink-muted">一時ルームを読み込み中…</p>}>
+        {temporary[1] ? <RoomLivePage key={"temp:" + temporary[1]} slug={temporary[1]} temporary signedIn={!!user} /> :
+          <TemporaryStart signedIn={!!user} />}
+      </Suspense>;
+    }
+
+    const liveMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)\/live\/?$/);
+    if (liveMatch) {
+      return <Suspense fallback={<p className="p-10 text-center text-ink-muted">全体練習を読み込み中…</p>}>
+        <RoomLivePage key={liveMatch[1]} slug={liveMatch[1]} ownerName={user?.name} />
+      </Suspense>;
     }
 
     const rankingMatch = path.match(/^\/r\/([^/]+)\/ranking$/);
