@@ -1,12 +1,14 @@
 import { ArrowUpRight } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { UsageNotice } from "../components/UsageNotice";
+import { useUsage } from "../lib/usage";
 import { CopyResult } from "../components/CopyResult";
 import { ScoreStats } from "../components/ScoreStats";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { practiceMetrics } from "../lib/practice";
 import { Link } from "../lib/router";
 import { siteOrigin } from "../lib/site";
-import { passages, passageWords, type Passage } from "./catalog";
+import { passages, published, passageWords, type Passage } from "./catalog";
 import { longTextPath, practiceMenus, previewOnly, type practiceRoute } from "./routes";
 import { PassageBoard } from "./PassageBoard";
 import "./passage.css";
@@ -15,6 +17,7 @@ const EndurancePractice = lazy(() => import("./EndurancePractice"));
 const row = "block border-b border-rule bg-paper-white p-5 hover:bg-pine-tint focus-visible:outline-pine";
 
 function PassageList() {
+  useUsage(published.length && !previewOnly ? "library" : null);
   if (!passages.length) return <p>ただいま原稿を準備しています。</p>;
   const subjects = [...new Set(passages.map(item => item.subject))];
   return (
@@ -72,13 +75,16 @@ function PassageReferences({ references }: Pick<Passage, "references">) {
 
 export function PassageRun({ passage }: { passage: Passage }) {
   const [result, setResult] = useState<TypingRunSummary | null>(null);
+  const usage = useUsage(!previewOnly && published.some(item => item.id === passage.id) ? "passage" : null, passage.id, !result);
   const words = useMemo(() => passageWords(passage), [passage]);
   useEffect(() => { document.title = passage.title + " | 打鍵部"; }, [passage.title]);
   return (
     <>
       {result
         ? <PassageResult passage={passage} result={result} onRetry={() => setResult(null)} />
-        : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words} onComplete={setResult} />}
+        : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words}
+            onPlayingChange={playing => { if (playing) usage("start", passage.id); }}
+            onComplete={summary => { usage("finish", passage.id); setResult(summary); }} />}
       <PassageReferences references={passage.references} />
     </>
   );
@@ -154,6 +160,7 @@ export default function PracticePage({ route }: { route: NonNullable<ReturnType<
       {route.page === "list" && <PassageList />}
       {passage && <PassageRun key={passage.id} passage={passage} />}
       {endurance && <EndurancePractice />}
+      {(endurance || (!previewOnly && (passage || route.page === "list"))) && <UsageNotice page="practice" />}
     </div>
   );
 }
