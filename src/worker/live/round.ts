@@ -2,6 +2,7 @@ import {
   LIVE_CAPACITY, LIVE_DURATION, LIVE_GRACE, LIVE_HEARTBEAT, LIVE_LEAD, LIVE_RETENTION,
   type LiveAction, type LivePack, type LiveReceipt, type LiveResult, type LiveView,
 } from "../../shared/room-live";
+import type { Series } from "./metrics";
 import type { WordPlayLog } from "../../shared/types";
 import { drawOrder, scoreRound, type LiveScore } from "./scoring";
 
@@ -48,6 +49,7 @@ interface Lobby extends Round {
 
 export interface Game extends Round {
   kind: "game";
+  measuredStart?: true;
   startsAt: number;
   endsAt: number;
   order: number[];
@@ -70,6 +72,10 @@ interface Result extends FinishedRound {
 
 export interface RoomState {
   version: number;
+  series?: Series;
+  // A known interruption is not an unplayed recruitment. No previous
+  // timestamps or player details are needed to flag the unmeasured end.
+  interruptedSeries?: "waiting" | "played";
   round?: Lobby | Game;
   result?: Result;
 }
@@ -77,11 +83,12 @@ export interface RoomState {
 const OWNER_TIMEOUT = 120_000;
 const SEAT_TIMEOUT = 30_000;
 const LOST_AFTER = LIVE_HEARTBEAT * 2;
+export const FULL = "今回は満員です。";
 const OLD_ROUND = "受付状況が変わりました。最新の画面をご確認ください。";
 const WRONG_TAB = "参加したタブに戻ってください。";
 const ready = (seat: Seat) => seat.unreadySince === null;
 
-function canStart(lobby: Lobby) {
+export function canStart(lobby: Lobby) {
   return lobby.seats.filter(ready).length >= 2 && !lobby.seats.some(s => s.owner && !ready(s));
 }
 
@@ -165,7 +172,7 @@ export function action(state: RoomState, id: string, viewer: Viewer, op: LiveAct
       seat.unreadySince = seat.lastSeen = now;
     } else {
       if (op === "transfer") return OLD_ROUND;
-      if (round.seats.length >= LIVE_CAPACITY) return "今回は満員です。";
+      if (round.seats.length >= LIVE_CAPACITY) return FULL;
       round.seats.push({
         memberId: viewer.member.id, name: viewer.member.nickname, owner: viewer.owner,
         tab: viewer.tab, seatVersion: state.version + 1, lastSeen: now, unreadySince: now,
@@ -267,7 +274,7 @@ export function submit(state: RoomState, id: string, viewer: Viewer, pack: LiveP
 
 // All entry points advance the same absolute deadlines before handling an event.
 // Replaying a late alarm cannot extend a seat, reopen the cutoff or move a result.
-export function advance(state: RoomState, now: number, onReveal?: (result: FinishedRound) => void) {
+export function advance(state: RoomState, now: number, onReveal?: (result: FinishedRound, game: Game) => void) {
   const round = state.round;
   if (round?.kind === "lobby") {
     if (now >= Math.min(round.expiresAt, round.ownerUntil)) {
@@ -292,7 +299,7 @@ export function advance(state: RoomState, now: number, onReveal?: (result: Finis
     if (round.revealAt && now >= round.revealAt) {
       const result = { ...info(round), players: round.players, revealedAt: round.revealAt, reopen: true };
       // A delayed alarm can cross both deadlines. Archive before expiring the live view.
-      onReveal?.(result);
+      onReveal?.(result, round);
       state.result = result;
       delete state.round;
       state.version++;
