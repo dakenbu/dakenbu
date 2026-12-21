@@ -1,15 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useCheerSettings } from "../training/CheerSettings";
 import { createCheerPlayer, voices } from "../training/cheer-voices";
-import type { Cheer } from "../training/cheers";
+import { createCheerPicker, playbackKind, type Cheer } from "../training/cheers";
+import { createEnduranceCheers } from "./endurance-cheers";
 import { readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
+
+type Schedule = ReturnType<typeof createEnduranceCheers>;
+
+function visible() {
+  return !document.hidden && !document.querySelector("dialog[open]");
+}
 
 export function useEnduranceCheers() {
   const [options, setOptions] = useState(() => readEnduranceCheers(voices));
   const [storageError, setStorageError] = useState(false);
   const [player] = useState(createCheerPlayer);
-  const [cue, setCue] = useState<{ text: string; until: number }>();
-  const [resultText, setResultText] = useState<string>();
+  const [pick] = useState(() => createCheerPicker());
+  const [cue, setCue] = useState<{ text: string; until: number; praise: boolean }>();
+  const [result, setResult] = useState<{ line: Cheer; silent: boolean }>();
   const voice = voices.find(v => v.id === options.voiceId);
 
   useEffect(() => {
@@ -33,38 +41,58 @@ export function useEnduranceCheers() {
   }
 
   const { controls, stopVoice } = useCheerSettings({
-    cheer: options.cheer, voice, player,
+    cheer: options.cheer, cheerStyle: options.cheerStyle, voice, player,
     onCheer: setting => change({ ...options, ...("cheerVoice" in setting ? { voiceId: setting.cheerVoice } : setting) }),
   }, { enabled: options.time, onChange: time => change({ ...options, time }) });
 
   function reset(clearSettings = false) {
     stopVoice();
     setCue(undefined);
-    setResultText(undefined);
+    setResult(undefined);
     if (clearSettings) {
       setOptions(readEnduranceCheers(voices));
       setStorageError(false);
     }
   }
 
-  function show(line: Cheer | undefined, left: number) {
-    if (!line || document.hidden || document.querySelector("dialog[open]")) return;
-    setCue({ text: line.text, until: left - 3 });
-    player.play(voice?.clips.get(line.id), {
-      kind: line.kind === "time" ? "time" : "praise",
-    });
+  // Each attempt gets a new clock and streaks, but draws from the same page's history.
+  function createSchedule(seconds: number) {
+    return createEnduranceCheers(seconds, Math.random, pick);
   }
 
-  // The result replaces the settings dialog. Keep its text until retry, even across tab changes.
-  function finish(line?: Cheer) {
-    reset();
+  function show(line: Cheer | undefined, left: number, timed = false) {
     if (!line) return;
-    setResultText(line.text);
-    if (!document.hidden) player.play(voice?.clips.get(line.id), { kind: "result" });
+    // A scheduled encouragement isn't praise for the previous key.
+    const kind = timed ? "time" : playbackKind(line);
+    setCue({ text: line.text, until: left - 3, praise: kind === "praise" });
+    player.play(voice?.clips.get(line.id), { kind });
   }
+
+  function tick(schedule: Schedule, seconds: number, elapsedMs?: number) {
+    show(schedule.tick(seconds, options, visible(), elapsedMs), seconds, true);
+  }
+
+  function strike(schedule: Schedule, hit: boolean, elapsed: number, left: number) {
+    player.onStrike(hit);
+    if (!hit && cue?.praise) setCue(undefined);
+    // Check visibility before drawing, so a hidden heckle never earns a comeback.
+    show(schedule.strike(hit, elapsed, options, options.cheer && visible()), left);
+  }
+
+  function finish(line?: Cheer, silent = false) {
+    setCue(undefined);
+    setResult(line && { line, silent: silent || document.hidden });
+    if (!line || silent || !visible()) stopVoice();
+  }
+
+  // The timer may expire with settings open. Play only once the result
+  // has replaced the dialog. Coming back to the tab must not replay it.
+  useLayoutEffect(() => {
+    if (result && !result.silent && visible()) player.play(voice?.clips.get(result.line.id), { kind: "result" });
+  }, [result, player, voice]);
 
   return {
-    options, cue, show, reset, player, finish, resultText,
+    options, cue, createSchedule, tick, strike, reset, finish, resultText: result?.line.text,
     settings: { children: <div className="training-settings">{controls}</div>, storageError, stopVoice },
   };
 }

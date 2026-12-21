@@ -31,7 +31,7 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
   const controls = (
     <>
       <SettingSwitch label="応援" checked={cheer} onClick={() => changeCheer({ cheer: !cheer })} />
-      {cheer && !time && <fieldset className="cheer-style">
+      {cheer && <fieldset className="cheer-style">
         <legend>応援スタイル</legend>
         <div className="settings-choices">
           <button type="button" aria-pressed={cheerStyle === "normal"}

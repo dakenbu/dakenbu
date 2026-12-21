@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as audio from "../training/cheer-voices";
+import { lines } from "../training/cheers";
+import { useEnduranceCheers } from "./EnduranceCheers";
+import { readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
+
+let root: Root;
+let host: HTMLDivElement;
+let cheers: ReturnType<typeof useEnduranceCheers>;
+let run: ReturnType<typeof cheers.createSchedule>;
+const played: { clip: HTMLMediaElement; src: string }[] = [];
+const pause = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(audio, "voices", "get").mockReturnValue(["A", "B"].map(id => ({
+    id, name: id, clips: new Map(lines.map(line => [line.id, id + "/" + line.id + ".mp3"])),
+  })));
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+    played.push({ clip: this, src: this.getAttribute("src")! });
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  saveEnduranceCheers({ cheer: true, cheerStyle: "heckle", time: true, voiceId: "A" });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  function Panel() {
+    cheers = useEnduranceCheers();
+    return cheers.resultText
+      ? createElement("p", null, cheers.resultText)
+      : createElement("dialog", null, cheers.settings.children);
+  }
+  act(() => root.render(createElement(Panel)));
+  run = cheers.createSchedule(180);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  localStorage.clear();
+  played.length = 0;
+  pause.mockClear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function press(hit: boolean, ms: number, count = 1) {
+  act(() => {
+    for (let n = 0; n < count; n++) cheers.strike(run, hit, ms, 180 - Math.floor(ms / 1000));
+  });
+}
+
+function click(title: string) {
+  const button = Array.from(host.querySelectorAll("button")).find(node => node.textContent === title);
+  expect(button, title).toBeDefined();
+  act(() => button!.click());
+  act(() => cheers.tick(run, 179));
+}
+
+it("話者変更は連続ミスと立て直し待ちを保ち、ミスすると称賛を取り消す", async () => {
+  press(false, 1000, 2);
+  click("B");
+  press(false, 1100);
+  expect(played[0].src).toMatch(/^B\/heckle-/);
+  click("A");
+  expect(cheers.cue).toBeUndefined();
+  expect(pause).toHaveBeenCalledOnce();
+  press(true, 4100, 3);
+  expect(played[1].src).toMatch(/^A\/comeback-/);
+  await act(async () => {});
+  expect(cheers.cue?.praise).toBe(true);
+  press(false, 4200);
+  expect(cheers.cue).toBeUndefined();
+  expect(pause).toHaveBeenCalledTimes(2);
+});
+
+it("打鍵しない間の応援オフとスタイル変更でも連続ミスをリセットする", () => {
+  press(false, 1000, 2);
+  click("ふつう");
+  click("ヤジあり");
+  press(false, 1100, 2);
+  click("応援");
+  expect(readEnduranceCheers(audio.voices)).toMatchObject({ cheer: false, cheerStyle: "heckle", voiceId: "A" });
+  expect(host.textContent).not.toContain("ヤジあり");
+  click("Aを試聴");
+  expect(played[0].src).toBe("A/done-5.mp3");
+  click("応援");
+  press(false, 1200, 2);
+  expect(cheers.cue).toBeUndefined();
+  press(false, 1300);
+  expect(played[1].src).toMatch(/^A\/heckle-/);
+});
+
+it.each([90, 30])("お知らせオフでも残り%d秒の応援は直後のミスで途切れない", async left => {
+  click("残り時間のお知らせ");
+  act(() => cheers.tick(run, left));
+  await act(async () => {});
+  const cue = cheers.cue;
+  expect(cue?.text).toBeTruthy();
+  expect(played).toHaveLength(1);
+  press(false, (180 - left) * 1000 + 100);
+  expect(cheers.cue).toEqual(cue);
+  expect(pause).not.toHaveBeenCalled();
+});
+
+it("設定中に過ぎた案内とヤジは捨て、時間切れなら試聴を止めて結果に移ってから読む", () => {
+  const dialog = host.querySelector("dialog")!;
+  dialog.open = true;
+  press(false, 1000, 3);
+  act(() => cheers.tick(run, 120));
+  dialog.open = false;
+  act(() => cheers.tick(run, 120));
+  press(true, 69_000, 3);
+  expect(played).toHaveLength(0);
+  dialog.open = true;
+  click("Aを試聴");
+  expect(played[0].src).toBe("A/heckle-0.mp3");
+  act(() => cheers.finish(run.finish(3, 3, cheers.options)));
+  expect(cheers.resultText).toBeTruthy();
+  expect(dialog.isConnected).toBe(false);
+  expect(played).toHaveLength(2);
+  expect(played[1].src).toMatch(/^A\/done-/);
+  expect(pause).toHaveBeenCalledOnce();
+});
+
+it("非表示のまま完走すると結果は文字だけで、復帰後も再生しない", () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => cheers.finish(run.finish(1, 0, cheers.options)));
+  hidden.mockReturnValue(false);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(cheers.resultText).toBeTruthy();
+  expect(played).toHaveLength(0);
+});
+
+it.each(["終了", "再挑戦", "非表示"])("結果の文字をすぐ出し、再生中の声に結果の声を重ねない（%s）", async action => {
+  press(false, 174_999, 3);
+  await act(async () => {});
+  const clip = played[0].clip;
+  act(() => cheers.finish(run.finish(1, 3, cheers.options)));
+  expect(cheers.resultText).toBeTruthy();
+  expect(played).toHaveLength(1);
+  expect(pause).not.toHaveBeenCalled();
+  if (action === "再挑戦") act(() => cheers.reset());
+  if (action === "非表示") {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+  clip.dispatchEvent(new Event("ended"));
+  expect(played).toHaveLength(action === "終了" ? 2 : 1);
+  if (action === "終了") expect(played[1].src).toMatch(/^A\/done-/);
+  if (action === "再挑戦") expect(cheers.resultText).toBeUndefined();
+});
+
+it("再挑戦では抽選履歴だけを引き継ぐ", () => {
+  const seen = new Set<string>();
+  for (let attempt = 0; attempt < 24; attempt++) {
+    act(() => cheers.reset());
+    run = cheers.createSchedule(180);
+    press(false, 1, 2);
+    expect(cheers.cue).toBeUndefined();
+    press(false, 2);
+    seen.add(cheers.cue!.text);
+  }
+  expect(seen.size).toBe(24);
+});
