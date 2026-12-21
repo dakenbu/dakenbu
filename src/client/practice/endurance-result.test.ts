@@ -43,7 +43,7 @@ describe("耐久練習の表示", () => {
   it("練習中は残り時間と正確率と次のお題を示し、速度とスコアを出さない", () => {
     const words = packs[0].words;
     const html = renderToStaticMarkup(createElement(EnduranceBoard, {
-      phase: "playing", timeLeftMs: 60_001, durationSec: 180, completed: 101,
+      phase: "playing", timeLeftMs: 60_001, startedAtMs: 0, durationSec: 180, completed: 101,
       word: words[1], nextWord: words[2], words, reading: words[1].reading, typed: "", remaining: "test",
       accuracy: "98.3", score: 5678, kps: "5.0", missFlash: false, imeWarning: false, soundOn: false,
       onStart: vi.fn(), onType: vi.fn(), onIme: vi.fn(), onAbort: vi.fn(), onToggleSound: vi.fn(),

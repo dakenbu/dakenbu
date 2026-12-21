@@ -10,7 +10,7 @@ export function TypingExercise({ board, number, status, settings, nextLabel, abo
   board: TypingBoardProps;
   number: ReactNode;
   status: ReactNode;
-  settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError">;
+  settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError" | "onDismiss">;
   nextLabel: string;
   abortLabel?: string;
 }) {
