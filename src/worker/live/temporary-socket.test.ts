@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LIVE_BUSY, TEMP_LIFETIME, TEMP_PACKS, type LiveServerMessage } from "../../shared/room-live";
+import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage } from "../../shared/room-live";
+import { dayAt, type LiveMeasure, type ObserveLive } from "./metrics";
 import { TemporaryLive } from "./temporary";
 import { TEMP_LEASE_TTL } from "./protocol";
 
@@ -19,12 +20,12 @@ class FakeSocket {
   out: LiveServerMessage[] = [];
   code?: number;
   reason?: string;
-  events = new Map<string, (event: { data: string }) => void>();
+  events = new Map<string, (event: { data: string; code?: number; wasClean?: boolean }) => void>();
   closeDelay = 0;
   closeEvents = 0;
   send(data: string) { this.peer.out.push(JSON.parse(data)); }
   accept() {}
-  addEventListener(type: string, fn: (event: { data: string }) => void) { this.events.set(type, fn); }
+  addEventListener(type: string, fn: (event: { data: string; code?: number; wasClean?: boolean }) => void) { this.events.set(type, fn); }
   close(code: number, reason: string) {
     if (this.readyState === 3) return;
     const ends = [this, this.peer];
@@ -36,7 +37,7 @@ class FakeSocket {
     const notify = () => {
       for (const end of ends) {
         end.closeEvents++;
-        end.events.get("close")?.({ data: "" });
+        end.events.get("close")?.({ data: "", code, wasClean: code === 1000 || code === 1001 });
       }
     };
     const delay = Math.max(this.closeDelay, this.peer.closeDelay);
@@ -84,14 +85,14 @@ function who(i: number) {
   return { tab: (200 + i).toString(16).padStart(32, "0"), guest: i.toString(16).padStart(32, "0") };
 }
 
-async function setup(expiresAt = base + TEMP_LIFETIME) {
+async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive) {
   const release = vi.fn(async () => Response.json({ ok: true, validUntil: Date.now() + TEMP_LEASE_TTL }));
   const ctx = {
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => fn(),
     waitUntil: () => {},
     exports: { TemporaryQuota: { getByName: () => ({ fetch: release }) } },
   } as unknown as DurableObjectState;
-  const room = new TemporaryLive(ctx, {} as never);
+  const room = new TemporaryLive(ctx, { observeLive } as never);
   const url = "https://temporary.internal/";
   const post = (data: object) => room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
   const create = await post({ op: "create", packId: TEMP_PACKS[0].id, expiresAt, lease: "local" });
@@ -106,24 +107,307 @@ async function setup(expiresAt = base + TEMP_LIFETIME) {
     expect(res.status).toBe(200);
     return res.json<{ ticket: string; nextHost?: string; usedPending?: boolean; expiresAt: number; now: number }>();
   };
-  const auth = async (ticket: string) => {
+  const waiting = async () => {
     const upgrade = await room.fetch(new Request(url, { headers: { Upgrade: "websocket" } })) as unknown as Upgrade;
-    const peer = upgrade.simulated!;
+    return upgrade.simulated!;
+  };
+  const auth = async (ticket: string) => {
+    const peer = await waiting();
     peer.receive({ type: "auth", ticket });
     return peer;
   };
   const connect = async (body: object) => auth((await ticket(body)).ticket);
-  return { host, post, connect, ticket, auth, release };
+  const restart = () => {
+    vi.clearAllTimers();
+    const fresh = new TemporaryLive(ctx, { observeLive } as never);
+    return (body: object) => fresh.fetch(new Request(url, { method: "POST", body: JSON.stringify(body) }));
+  };
+  return { host, post, connect, ticket, auth, waiting, release, restart };
 }
 
+it.each(["lost", "wrong", "acknowledged", "host"])("counts only publicly confirmed rooms as unplayed (%s)", async mode => {
+  const events: LiveMeasure[] = [];
+  const { post, connect, host } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  if (mode === "acknowledged") {
+    for (let i = 0; i < 2; i++) expect((await post({ op: "confirmed", lease: "local" })).status).toBe(200);
+  } else if (mode === "wrong") {
+    expect((await post({ op: "confirmed", lease: "unknown" })).status).toBe(410);
+  } else if (mode === "host") {
+    await connect({ ...who(0), host });
+  }
+  await vi.advanceTimersByTimeAsync(TEMP_LIFETIME);
+  expect((await post({ op: "confirmed", lease: "local" })).status).toBe(410);
+  const closed = events.filter(e => e.type === "close");
+  if (mode === "acknowledged" || mode === "host") expect(closed).toMatchObject([{ games: 0, ready: false }]);
+  else expect(events).toEqual([]);
+});
+
+it("does not turn a lost invitation into a confirmed unplayed recruitment after restart", async () => {
+  const events: LiveMeasure[] = [];
+  const { connect, host, restart } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const peer = await connect(who(1));
+  peer.receive({ type: "join", id: peer.view.round!.id, nickname: "部員" });
+  const fresh = restart();
+  for (const op of ["status", "history", "ticket"]) expect((await fresh({ ...who(0), host, op })).status).toBe(410);
+  await vi.advanceTimersByTimeAsync(TEMP_LIFETIME);
+  expect(events.map(e => e.type)).toEqual(["invite"]);
+});
+
+it("closes a ready but unstarted series once after two minutes without the host", async () => {
+  const events: LiveMeasure[] = [];
+  const { connect, host, post } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const owner = await connect({ ...who(0), host });
+  const id = owner.view.round!.id;
+  const guests = [await connect(who(1)), await connect(who(2))];
+  for (const guest of guests) {
+    for (let i = 0; i < 3; i++) guest.ping();
+    guest.receive({ type: "join", id, nickname: "部員" });
+    guest.receive({ type: "ready", id });
+  }
+  expect(owner.view.round).toMatchObject({ canStart: true, readyCount: 2 });
+  owner.close(1000, "left");
+  await vi.advanceTimersByTimeAsync(119_999);
+  expect(events.some(e => e.type === "close")).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect((await post({ op: "status", ...who(1) })).status).toBe(410);
+  await vi.advanceTimersByTimeAsync(TEMP_LIFETIME);
+  expect(events.filter(e => e.type === "close")).toMatchObject([{ games: 0, ready: true }]);
+  expect(events.some(e => e.type === "start")).toBe(false);
+});
+
+it("observes one series across a pack change and two rematches, counting each guest once", async () => {
+  const events: LiveMeasure[] = [];
+  const { post, host, ticket, auth, connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const key = await ticket({ ...who(0), host });
+  const director = await auth(key.ticket);
+  const manage = (op: string, id: string, other = {}) => post({ ...who(0), host: key.nextHost, op, id, ...other });
+  await manage("pack", director.view.round!.id, { packId: TEMP_PACKS[1].id });
+  const guests = [await connect(who(1)), await connect(who(2))];
+  for (let n = 0; n < 3; n++) {
+    const id = director.view.round!.id;
+    for (const guest of guests) {
+      for (let i = 0; i < 3; i++) guest.ping();
+      guest.receive({ type: "join", id, nickname: "同じ名前" });
+      guest.receive({ type: "ready", id });
+    }
+    expect((await manage("start", id)).ok).toBe(true);
+    expect((await manage("start", id)).status).toBe(409);
+    for (const guest of guests) guest.receive({ type: "leave", id, seatVersion: guest.view.round!.seatVersion });
+    for (let i = 0; i < 14; i++) {
+      await vi.advanceTimersByTimeAsync(5000);
+      for (const socket of [director, ...guests]) socket.ping();
+    }
+  }
+  await manage("close", director.view.round!.id);
+  await vi.advanceTimersByTimeAsync(100000);
+  expect(events.filter(e => e.type === "invite")).toHaveLength(2);
+  expect(events.filter(e => e.type === "start")).toHaveLength(3);
+  expect(events.filter(e => e.type === "reveal")).toMatchObject(Array(3).fill({ seats: 2, withdrawn: 2 }));
+  expect(events.filter(e => e.type === "close")).toMatchObject([{ games: 2, ready: true }]);
+  expect(events.filter(e => e.type === "quality")).toHaveLength(0);
+  expect(JSON.stringify(events)).not.toMatch(/同じ名前|member|guest|lease|pack|token|tab/);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps the observed 35-second wait after readiness even if the creation confirmation never arrives", async () => {
+  const events: LiveMeasure[] = [];
+  const { host, ticket, auth, connect, post } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const key = await ticket({ ...who(0), host });
+  const director = await auth(key.ticket);
+  const id = director.view.round!.id;
+  const guests = [await connect(who(1)), await connect(who(2))];
+  for (const guest of guests) {
+    for (let i = 0; i < 3; i++) guest.ping();
+    guest.receive({ type: "join", id, nickname: "部員" });
+    guest.receive({ type: "ready", id });
+  }
+  for (let i = 0; i < 7; i++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    for (const peer of [director, ...guests]) peer.ping();
+  }
+  expect((await post({ ...who(0), host: key.nextHost, id, op: "start" })).status).toBe(200);
+  const start = events.find(e => e.type === "start");
+  expect(start).toMatchObject({ first: true, readyWait: 1 });
+  expect(start).not.toHaveProperty("wait");
+});
+
+it.each(["announced", "expired", "restarted", "empty", "absent"])("distinguishes reveal and closure on a delayed final turn (%s)", async mode => {
+  const events: LiveMeasure[] = [];
+  const accepted = base + 5000;
+  const deadline = mode === "absent" ? base + TEMP_LIFETIME : accepted + TEMP_FINISH_WINDOW;
+  const { host, ticket, auth, connect, post, restart } = await setup(deadline, async (_, batch) => { events.push(...batch); });
+  if (mode === "announced") expect((await post({ op: "confirmed", lease: "local", openedAt: base + 1000 })).ok).toBe(true);
+  const key = await ticket({ ...who(0), host });
+  const director = await auth(key.ticket);
+  const id = director.view.round!.id;
+  const guests = [await connect(who(1)), await connect(who(2))];
+  for (const guest of guests) {
+    for (let i = 0; i < 3; i++) guest.ping();
+    guest.receive({ type: "join", id, nickname: "部員" });
+    guest.receive({ type: "ready", id });
+  }
+  await vi.advanceTimersByTimeAsync(5000);
+  for (const peer of [director, ...guests]) peer.ping();
+  const owner = { ...who(0), host: key.nextHost };
+  expect((await post({ ...owner, id, op: "start" })).status).toBe(200);
+  for (let tick = 0; tick < 13; tick++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    for (const peer of [director, ...guests]) peer.ping();
+  }
+  expect(events.some(e => e.type === "reveal")).toBe(false);
+  const start = events.find(e => e.type === "start")!;
+  if (mode === "announced") expect(start.wait).toBe(0);
+  else expect(start.wait).toBeUndefined();
+  if (mode === "empty") {
+    // A valid zero-key submission is a receipt. A retransmission is the same receipt.
+    for (let n = 0; n < 2; n++) {
+      const res = await post({ ...who(1), op: "scores", id, wordLogs: [] });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ receipt: "empty" });
+    }
+  }
+  // Simulate a suspended isolate. Do not run the reveal timer before
+  // handling the first incoming request after the suspension.
+  if (mode === "absent") director.close(1000, "left");
+  vi.setSystemTime(mode === "expired" ? deadline : accepted + (mode === "absent" ? 200_000 : 70_000));
+  if (mode === "restarted") {
+    expect(await (await post({ ...who(1), op: "history" })).json()).toMatchObject({ results: [{ id }] });
+    const fresh = restart();
+    expect((await fresh({ ...who(1), op: "history" })).status).toBe(410);
+  } else {
+    expect((await post({ ...owner, op: "close" })).status).toBe(mode === "expired" || mode === "absent" ? 410 : 200);
+    expect((await post({ ...who(1), op: "history" })).status).toBe(410);
+  }
+  await vi.advanceTimersByTimeAsync(TEMP_FINISH_WINDOW);
+  expect(events.filter(e => e.type === "reveal")).toMatchObject(mode === "expired" ? [] :
+    [{ missing: mode === "empty" ? 1 : 2, empty: mode === "empty" ? 1 : 0, accepted: 0, seats: 2 }]);
+  expect(events.filter(e => e.type === "close")).toMatchObject(mode === "restarted" ? [] : [{ games: 1 }]);
+  if (mode === "absent") expect(events.filter(e => e.type === "reveal" || e.type === "close").map(e => e.type))
+    .toEqual(["reveal", "close"]);
+});
+
+it.each([-1000, 0, 1])("measures only a confirmed last start and closes once (offset %i ms)", async offset => {
+  const events: LiveMeasure[] = [];
+  const { post, host, ticket, auth, connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const key = await ticket({ ...who(0), host });
+  const director = await auth(key.ticket);
+  const id = director.view.round!.id;
+  const cutoff = base + TEMP_START_WINDOW;
+  const credentials = { ...who(0), host: key.nextHost };
+  while (Date.now() < cutoff - 5000) {
+    await vi.advanceTimersByTimeAsync(5000);
+    director.ping();
+  }
+  const guests = [await connect(who(1)), await connect(who(2))];
+  for (const guest of guests) {
+    for (let i = 0; i < 3; i++) guest.ping();
+    guest.receive({ type: "join", id, nickname: "部員" });
+    guest.receive({ type: "ready", id });
+  }
+  await vi.advanceTimersByTimeAsync(5000 + offset);
+  const started = await post({ ...credentials, id, op: "start" });
+  expect(started.status).toBe(offset > 0 ? 410 : 200);
+  if (offset <= 0) {
+    const deadline = cutoff + offset + TEMP_FINISH_WINDOW;
+    while (Date.now() + 5000 < deadline) {
+      for (const peer of [director, ...guests]) peer.ping();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    await vi.advanceTimersByTimeAsync(deadline - Date.now() - 1);
+    expect((await post({ ...credentials, op: "history" })).status).toBe(200);
+    expect(events.some(e => e.type === "close")).toBe(false);
+    expect(events.filter(e => e.type === "reveal")).toMatchObject([{ seats: 2, missing: 2 }]);
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  expect((await post({ ...credentials, op: "history" })).status).toBe(410);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(events.filter(e => e.type === "start")).toHaveLength(offset <= 0 ? 1 : 0);
+  expect(events.filter(e => e.type === "reveal")).toHaveLength(offset <= 0 ? 1 : 0);
+  expect(events.filter(e => e.type === "close")).toMatchObject([{ games: offset <= 0 ? 1 : 0, ready: true }]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["unclean", "expired", "duplicate", "clean"])("counts an authenticated temporary disconnect once (%s)", async mode => {
+  const events: LiveMeasure[] = [];
+  const { connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const peer = await connect(who(1));
+  if (mode === "expired") vi.setSystemTime(base + 11_000);
+  if (mode === "duplicate") peer.peer.events.get("error")?.({ data: "" });
+  peer.close(mode === "unclean" ? 1005 : 1000, "test");
+  await Promise.resolve();
+  await connect(who(1));
+  await Promise.resolve();
+  expect(events.filter(e => e.type === "quality")).toMatchObject(mode === "clean" ? [] :
+    [{ reason: "cut", count: 1 }, { reason: "back", count: 1 }]);
+});
+
+it.each([30_000, 30_001])("matches temporary reconnection %i ms after the original expiry across midnight", async delta => {
+  const expiry = Date.parse("2026-12-21T23:59:59.900+09:00");
+  vi.setSystemTime(expiry - 10_000);
+  const events: LiveMeasure[] = [];
+  const { post, connect } = await setup(expiry + TEMP_LIFETIME, async (_, batch) => { events.push(...batch); });
+  await connect(who(1));
+  vi.setSystemTime(expiry + 200);
+  await post({ ...who(1), op: "status" });
+  vi.setSystemTime(expiry + delta);
+  await connect(who(1));
+  await Promise.resolve();
+  expect(events.filter(e => e.type === "quality")).toMatchObject([
+    { day: dayAt(expiry), reason: "cut", count: 1 },
+    ...(delta <= 30_000 ? [{ day: dayAt(expiry + delta), reason: "back", count: 1 }] : []),
+  ]);
+});
+
+it("excludes a cancelled reservation and unauthenticated disconnects, including at an observation boundary", async () => {
+  const events: LiveMeasure[] = [];
+  const { post, auth } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  await vi.advanceTimersByTimeAsync(30_001);
+  const socket = await auth(crypto.randomUUID());
+  expect(socket.code).toBe(4001);
+  await post({ op: "cancel", lease: "local" });
+  await vi.advanceTimersByTimeAsync(TEMP_LIFETIME);
+  expect(events).toEqual([]);
+});
+
+it("counts full only when an authenticated manual join is refused", async () => {
+  const events: LiveMeasure[] = [];
+  const { connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  for (let i = 0; i <= 20; i++) {
+    const guest = await connect(who(i));
+    guest.receive({ type: "join", id: guest.view.round!.id, nickname: "参加" + i });
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.filter(e => e.type === "invite")).toHaveLength(20);
+  expect(events.filter(e => e.type === "quality")).toMatchObject([{ reason: "full", count: 1 }]);
+});
+
 it("reports the guest tab limit for unclaimed tickets without counting a same-page retry twice", async () => {
-  const { post, ticket } = await setup();
+  const events: LiveMeasure[] = [];
+  const { post, ticket } = await setup(undefined, async (_, batch) => { events.push(...batch); });
   for (let i = 1; i <= 4; i++) await ticket({ ...who(1), tab: who(i).tab });
   await ticket(who(1));
   const fifth = await post({ op: "ticket", ...who(1), tab: who(5).tab });
   expect(fifth.status).toBe(429);
   expect(await fifth.json()).toMatchObject({ code: "tabs" });
   await ticket(who(2));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.filter(e => e.type === "quality")).toMatchObject([{ reason: "tabs", count: 1 }]);
+});
+
+it("distinguishes excess handshakes from ticket congestion without counting either as a lost player", async () => {
+  const events: LiveMeasure[] = [];
+  const { waiting, ticket, post } = await setup(undefined, async (_, batch) => { events.push(...batch); });
+  const oldest = await waiting();
+  for (let i = 1; i <= 32; i++) await waiting();
+  expect(oldest.code).toBe(LIVE_BUSY);
+  for (let i = 1; i <= 79; i++) await ticket(who(i));
+  const denied = await post({ op: "ticket", ...who(80) });
+  expect(denied.status).toBe(429);
+  expect(await denied.json()).toMatchObject({ code: "busy" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.filter(e => e.type === "quality")).toMatchObject([
+    { reason: "socket", count: 1 }, { reason: "ticket", count: 1 },
+  ]);
 });
 
 it("reports a stale join against the new lobby without applying the draft name", async () => {
@@ -239,7 +523,8 @@ it.each([409, 503])("never serves a room after its slot is lost (renewal %i)", a
 });
 
 it("replaces the same spectator at capacity without admitting an extra spectator", async () => {
-  const { host, connect } = await setup();
+  const events: LiveMeasure[] = [];
+  const { host, connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
   const first = await connect(who(1));
   for (let i = 2; i <= 59; i++) expect((await connect(who(i))).readyState).toBe(1);
   const director = await connect({ ...who(0), host });
@@ -250,6 +535,8 @@ it("replaces the same spectator at capacity without admitting an extra spectator
   expect(first.code).toBe(4002);
   expect(replacement.view.owner).toBe(false);
   expect(replacement.readyState).toBe(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.filter(e => e.type === "quality")).toMatchObject([{ reason: "socket", count: 1 }]);
   expect((await connect(who(60))).reason).toBe("busy");
   expect(director.readyState).toBe(1);
 });
