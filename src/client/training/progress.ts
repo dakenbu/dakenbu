@@ -1,4 +1,5 @@
 import type { Layout } from "../../shared/training-keyboard";
+import { readCheerStyle, type CheerStyle } from "../../shared/training-cheers";
 import type { RoomMemberInfo } from "../../shared/types";
 import { voices } from "./cheer-voices";
 import { lessons, ranked, stages, type Lesson } from "./lessons";
@@ -9,6 +10,7 @@ export type Pass = "guided" | "solo";
 export interface Progress {
   guide: boolean;
   cheer: boolean;
+  cheerStyle: CheerStyle;
   cheerVoice: string | null;
   lastMisses: Partial<Record<Lesson, number>>;
   layout: Layout;
@@ -19,7 +21,7 @@ export interface Progress {
   exams: Record<Lesson, Pass[] | null>;
 }
 export function fresh(): Progress {
-  return { guide: true, cheer: false, cheerVoice: null, lastMisses: {}, layout: "jis", resume: null, completed: [],
+  return { guide: true, cheer: false, cheerStyle: "normal", cheerVoice: null, lastMisses: {}, layout: "jis", resume: null, completed: [],
     exams: Object.fromEntries(ranked.map(({ id }) => [id, null])) };
 }
 
@@ -320,6 +322,7 @@ function parseProgress(p: Stored | undefined, memberId?: string): Progress {
   const progress = fresh();
   progress.guide = p.guide;
   progress.cheer = p.cheer === true;
+  progress.cheerStyle = readCheerStyle(p.cheerStyle);
   progress.cheerVoice = voices.find(voice => voice.id === p.cheerVoice)?.id ?? null;
   for (const id of Object.keys(lessons)) {
     const count = p.lastMisses?.[id];
@@ -500,7 +503,7 @@ export function saveProgress(p: Progress | null, memberId?: string, gradeChoice 
 // the other lessons. Replaying finish also preserves both kinds of pass.
 type LessonResult = { lesson: Lesson; pass: Pass | null; misses: number };
 export type ProgressChange =
-  | Partial<Pick<Progress, "guide" | "cheer" | "cheerVoice" | "layout" | "notifyTarget" | "danNotifyTarget" | "resume">>
+  | Partial<Pick<Progress, "guide" | "cheer" | "cheerStyle" | "cheerVoice" | "layout" | "notifyTarget" | "danNotifyTarget" | "resume">>
   | LessonResult;
 
 export function applyChange(p: Progress, change: ProgressChange): Progress {
