@@ -1,5 +1,6 @@
 import { PRESET_PACKS } from "../../shared/presets";
 import { TEMP_FINISH_WINDOW, type LiveHistory, type LiveView } from "../../shared/room-live";
+import type { LiveMeter } from "./metrics";
 import { freezePack } from "./pack";
 import { Progress } from "./progress";
 import {
@@ -32,13 +33,14 @@ export class TemporaryPractice {
   private closesAt: number;
   private readOnly = false;
 
-  constructor(packId: string, now: number, expiresAt: number) {
+  constructor(packId: string, now: number, expiresAt: number, private meter?: LiveMeter) {
     this.expiresAt = expiresAt;
     this.lastStart = expiresAt - TEMP_FINISH_WINDOW;
     this.closesAt = this.lastStart;
     this.openedAt = now;
     this.pack = preset(packId, now);
     openLobby(this.state, this.pack, now, { expiresAt });
+    this.meter?.open(this.state, now);
   }
 
   get inviteDeadline() {
@@ -61,7 +63,8 @@ export class TemporaryPractice {
   advance(now: number) {
     if (now > this.lastStart && now >= this.closesAt) return false;
     const { state } = this;
-    advance(state, now, result => {
+    advance(state, now, (result, game) => {
+      this.meter?.reveal(game);
       this.history.push(finishedRound(result));
       for (const { memberId, score } of result.players) {
         const previous = this.best.get(memberId);
@@ -149,6 +152,7 @@ export class TemporaryPractice {
     const candidate = { ...viewer, member: { ...member, nickname: name } };
     const problem = action(this.state, id, candidate, "join", now);
     if (problem) return problem;
+    if (!viewer.owner && !this.names.has(member.id)) this.meter?.invited(now);
     member.nickname = name;
     this.names.set(member.id, name);
   }
@@ -157,6 +161,7 @@ export class TemporaryPractice {
     if (now > this.lastStart) return "スタートの受付を終了しました。";
     const problem = startRound(this.state, id, this.pack, now);
     if (!problem) {
+      this.meter?.start(this.state, now);
       // Only an accepted start can extend closing. It cannot move lastStart.
       this.closesAt = Math.max(this.closesAt, now + TEMP_FINISH_WINDOW);
       this.away.clear();

@@ -1,3 +1,4 @@
+import type { ObserveLive } from "../live/metrics";
 import type { ChallengeId } from "../../shared/challenges";
 
 // A public registration can opt into a named notice. The internal reference
@@ -12,6 +13,8 @@ export interface OpenRankingUpdate {
 }
 
 export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"> {
+  observeLive?: ObserveLive;
+  liveMeasuresPaused?: boolean;
   onOpenRankingUpdate?: (update: OpenRankingUpdate) => Promise<void>;
   EMAIL_FROM?: string;
   ASSETS?: Fetcher;
