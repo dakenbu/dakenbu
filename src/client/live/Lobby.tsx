@@ -3,7 +3,7 @@ import { Check, Keyboard, Play } from "lucide-react";
 import { LIVE_CAPACITY, type LiveLobby } from "../../shared/room-live";
 import type { RoomPublicInfo } from "../../shared/types";
 import { readStoredMember } from "../lib/room-member";
-import { FinishRoom, guestNotice, PresetSelect } from "./TemporaryRoom";
+import { guestNotice, PresetSelect } from "./TemporaryRoom";
 import type { LiveSession } from "./session";
 
 const field = "mt-1.5 block w-full border border-rule-strong bg-paper px-3 py-2.5 text-sm text-ink";
@@ -199,7 +199,7 @@ export function Lobby({ lobby, session, ownerName }: { lobby: LiveLobby; session
             onClick={() => void session.manage("start")}>
             <Play size={15} fill="currentColor" aria-hidden />準備OKの人でスタート
           </button>
-          {view.temporary ? <FinishRoom key={lobby.id} session={session} /> :
+          {!view.temporary &&
             <button type="button" className="mt-5 block w-full cursor-pointer text-xs text-ink-muted underline underline-offset-4"
               disabled={disable} onClick={() => void session.manage("close")}>募集を閉じる</button>}
         </div>}
