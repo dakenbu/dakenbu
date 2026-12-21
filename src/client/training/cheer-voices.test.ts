@@ -35,7 +35,7 @@ function audioDevice() {
 }
 
 describe("応援の話者と音声", () => {
-  it.each(["男性A", "男性B", "女性A", "女性B"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
+  it.each(["男性A", "男性B", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
     const voice = voices.find(item => item.name === name);
     expect(voice).toBeDefined();
     expect(lines.filter(line => !voice!.clips.has(line.id)).map(line => line.id)).toEqual([]);
