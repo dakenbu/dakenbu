@@ -52,10 +52,11 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("準備OKの人でスタート");
     expect(article.querySelector('#live a[href="/live"]')).toBeTruthy();
     expect(live).toContain("初回も再戦も、作成から60分後までスタートできます");
-    expect(live).toContain("通常は作成から60分で閉じます");
-    expect(live).toContain("作成から59分後に始めると61分後に閉じます");
+    expect(live).toContain("通常は作成から60分で終了します");
+    expect(live).toContain("作成から59分後に始めると61分後に終了します");
     expect(live).toContain("延長中に次の回は始められません");
-    expect(live).toContain("募集中に主催者が2分間不在になったときも閉じます");
+    expect(live).toContain("募集中に主催者が2分間不在になったときも終了します");
+    expect(live).toContain("画面上部の「一時ルームを終了」");
     expect(live).toContain("募集は10分間です");
     expect(live).toContain("全体練習の成績を保存する");
     expect(live).toContain("次に新しく募集するときはオフ");
