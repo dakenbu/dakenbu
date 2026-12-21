@@ -44,9 +44,9 @@ describe("home practice navigation", () => {
     expect(card).toContain('href="/practice"');
     expect(card).toMatch(/<h3\b[^>]*>自主練<\/h3>/);
     const intro = card.match(/<p\b[^>]*id="practice-intro"[^>]*>(.*?)<\/p>/s)?.[1] ?? "";
-    expect(intro).toContain("好きなお題");
-    expect(intro).toContain("スコアと正確率");
-    expect(intro).not.toMatch(/長文|速さ|速度/);
+    expect(intro).toContain("目的に合わせて練習メニューを選択。");
+    expect(intro).toContain("練習後に自分の打鍵を振り返ろう！");
+    expect(intro).not.toMatch(/長文|耐久練習|速さ|速度/);
     expect(card).toContain("自主練メニューを見る");
   });
 
