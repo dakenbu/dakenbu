@@ -249,7 +249,7 @@ export function HomePage({ user }: HomePageProps) {
             <PracticeEntry
               id="practice"
               title="自主練"
-              intro={<>好きなお題を、自分のペースで。<br />練習後にスコアと正確率を確認。</>}
+              intro={<>目的に合わせて練習メニューを選択。<br />練習後に自分の打鍵を振り返ろう！</>}
               preview={<PassagePreview />}
               action="自主練メニューを見る"
               to="/practice"
