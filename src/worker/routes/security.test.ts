@@ -15,6 +15,7 @@ import type { AppBindings } from "../lib/env";
 import { clearRateLimits, recordRateLimitHit } from "../lib/rate-limit";
 import { pruneLiveLogins } from "../live/logins";
 import { pruneRoomSessions } from "./play";
+import { networkBucket } from "./temporary";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 const origin = "https://dakenbu.example";
@@ -175,6 +176,177 @@ function expectLiveHeaders(response: Response) {
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expectApiHeaders(response);
 }
+
+describe("temporary room API", () => {
+  const id = "A".repeat(22);
+  const credentials = { guest: "a".repeat(32), tab: "b".repeat(32) };
+  const post = (op: string, body: object) => apiFetch("/api/live/" + op, { method: "POST", body: JSON.stringify(body) });
+
+  it("groups IPv6 by /64 and counts distinct IPv4 addresses separately", () => {
+    expect(networkBucket("2001:db8::1")).toBe(networkBucket("2001:0db8:0000:0000:abcd::1"));
+    expect(networkBucket("2001:db8::1")).not.toBe(networkBucket("2001:db8:0:1::1"));
+    expect(networkBucket("::1")).toBe("0:0:0:0");
+    expect(networkBucket("::")).toBe("0:0:0:0");
+    expect(networkBucket("2001:0db8:000a:00bc:00ff:0abc:1234:5678")).toBe("2001:db8:a:bc");
+    expect(networkBucket("::ffff:0.0.0.0")).toBe("0.0.0.0");
+    expect(networkBucket("192.0.2.1")).not.toBe(networkBucket("192.0.2.2"));
+    expect(networkBucket("::ffff:192.0.2.1")).toBe(networkBucket("192.0.2.1"));
+    expect(networkBucket("0:0000:0:0:0:FFFF:C000:0201")).toBe(networkBucket("192.0.2.1"));
+    expect(networkBucket("::ffff:192.0.2.2")).not.toBe(networkBucket("::ffff:192.0.2.1"));
+    expect(networkBucket("::ffff:192.0.2.2")).not.toBe(networkBucket("::1"));
+    for (const invalid of ["", "local", "not an IP", "999.1.1.1", "fe80::1%en0", "2001:::1", "2001:db8::1%25en0"]) {
+      expect(networkBucket(invalid)).toBe("unknown");
+    }
+  });
+
+  it("sends only a keyed network identifier to the quota object", async () => {
+    const buckets: string[] = [];
+    const reserve = async (_url: string, init: RequestInit) => {
+      buckets.push(JSON.parse(String(init.body)).bucket);
+      return Response.json({ error: "limited" }, { status: 429 });
+    };
+    execCtx = { ...execCtx, exports: { TemporaryQuota: { getByName: () => ({ fetch: reserve }) } } } as unknown as ExecutionContext;
+    async function limited(ip: string) {
+      const response = await apiFetch("/api/live/create", {
+        method: "POST", headers: { "CF-Connecting-IP": ip }, body: JSON.stringify({ packId: "preset-ja-daily" }),
+      });
+      expect(response.status).toBe(429);
+      expectLiveHeaders(response);
+    }
+    await limited("192.0.2.1");
+    await limited("::ffff:192.0.2.1");
+    await limited("::ffff:192.0.2.2");
+    env.SESSION_SECRET = crypto.randomUUID();
+    await limited("192.0.2.1");
+    expect(buckets).toHaveLength(4);
+    expect(buckets[0]).toBe(buckets[1]);
+    expect(buckets[0]).not.toContain("192.0.2.1");
+    expect(buckets[0]).not.toBe(await sha256Base64Url("192.0.2.1"));
+    expect(buckets[0]).not.toBe(buckets[2]);
+    expect(buckets[0]).not.toBe(buckets[3]);
+  });
+
+  it("never dispatches malformed invitations, an unlisted pack or a second creation command", async () => {
+    expect((await post("create", { packId: "private-pack" })).status).toBe(400);
+    expect((await post(id + "/create", { ...credentials, packId: "preset-ja-daily" })).status).toBe(400);
+    expect((await post(id + "/cancel", { ...credentials, lease: crypto.randomUUID() })).status).toBe(400);
+    expect((await post("short/history", credentials)).status).toBe(400);
+    expect((await post(id + "/history", { nickname: "部員", owner: true })).status).toBe(400);
+    expect((await post(id + "/ticket", { ...credentials, guest: "x" })).status).toBe(400);
+    const req = new Request(origin + "/api/live/" + id + "/socket", { headers: { Upgrade: "websocket" } });
+    expect((await worker.fetch(req, env, execCtx)).status).toBe(403);
+  });
+
+  it("permits large final logs but never oversized controls or an invalid temporary submission", async () => {
+    const dispatch = vi.fn(async () => Response.json({ receipt: "accepted" }));
+    execCtx = { ...execCtx, exports: {
+      TemporaryLive: { getByName: () => ({ fetch: dispatch }) },
+    } } as unknown as ExecutionContext;
+    const item = { wordId: "one", completedAtMs: 1, correctKeys: 1, missKeys: 0, completed: true };
+    const data = { ...credentials, id: crypto.randomUUID(), wordLogs: Array(1081).fill(item) };
+    expect((await post(id + "/scores", data)).status).toBe(200);
+    expect((await post(id + "/history", data)).status).toBe(413);
+    expect((await post(id + "/scores", { ...data, wordLogs: Array(1082).fill(item) })).status).toBe(400);
+    expect((await post(id + "/scores", { ...data, wordLogs: [{ ...item, completedAtMs: -1 }] })).status).toBe(400);
+    expect((await post(id + "/scores", { ...data, pad: "a".repeat(260000) })).status).toBe(413);
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
+  it("applies live headers even when the upstream HTTP response has immutable headers", async () => {
+    // A fetch response carries an immutable header guard. Use an inline
+    // response so this also runs without a Worker runtime or a network.
+    const raw = await fetch("data:application/json," + encodeURIComponent(JSON.stringify({ results: [] })));
+    expect(() => raw.headers.set("cache-control", "no-store")).toThrow(TypeError);
+    execCtx = { ...execCtx, exports: {
+      TemporaryLive: { getByName: () => ({ fetch: async () => raw }) },
+    } } as unknown as ExecutionContext;
+    const response = await post(id + "/history", credentials);
+    expect(response.status).toBe(200);
+    expectLiveHeaders(response);
+    expect(await response.json()).toEqual({ results: [] });
+  });
+
+  it("never forwards account fields, client authority or an arbitrary lifetime to the room", async () => {
+    const expiresAt = BASE_TIME + 62 * 60000;
+    const reserve = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true, expiresAt }));
+    const host = crypto.randomUUID();
+    const dispatch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      return Response.json(body.op === "create" ? { host } : body);
+    });
+    execCtx = { ...execCtx, exports: {
+      TemporaryLive: { getByName: () => ({ fetch: dispatch }) },
+      TemporaryQuota: { getByName: () => ({ fetch: reserve }) },
+    } } as unknown as ExecutionContext;
+    const packId = "preset-ja-daily";
+    const extras = { expiresAt: 1, nickname: "部員", anonymousToken: "room-token", owner: true, saveHistory: true };
+    const created = await post("create", { ...extras, packId });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toEqual({ id: expect.any(String), host, expiresAt, now: BASE_TIME });
+    const lease = JSON.parse(String(reserve.mock.calls[0][1].body)).id;
+    expect(JSON.parse(String(dispatch.mock.calls[0][1].body))).toEqual({ op: "create", lease, packId, expiresAt });
+    expect(JSON.parse(String(reserve.mock.calls[0][1].body))).toEqual({ id: expect.any(String), bucket: expect.any(String) });
+    // The room confirms this lease before it returns a host credential.
+    const response = await post(id + "/history", { ...extras, ...credentials, op: "create" });
+    expectLiveHeaders(response);
+    expectLiveHeaders(await post(id + "/status", credentials));
+    expect(await response.json()).toEqual({ op: "history", ...credentials });
+    expect(reserve).toHaveBeenCalledOnce();
+    expect(db.sqlite.prepare("SELECT * FROM room_members").all()).toEqual([]);
+  });
+
+  it.each(["reserve", "invalid expiry", "rejected", "exception", "invalid JSON", "missing host",
+    "lost cancellation"] as const)("handles failed room creation (%s)", async failure => {
+    const events: string[] = [];
+    const tasks: Promise<unknown>[] = [];
+    const ids = new Set<string>();
+    const rooms = new Set<string>();
+    const cancelled = Response.json({ ok: true });
+    const released = Response.json({ ok: true });
+    const quota = async (_url: string, init: RequestInit) => {
+      const { id, bucket } = JSON.parse(String(init.body));
+      ids.add(id);
+      events.push(bucket ? "reserve" : "release");
+      if (!bucket) return released;
+      if (bucket && failure === "reserve") throw new Error("quota unavailable");
+      if (bucket && failure === "invalid expiry") return Response.json({});
+      return Response.json({ ok: true, expiresAt: BASE_TIME + 62 * 60000 });
+    };
+    const dispatch = async (_url: string, init: RequestInit) => {
+      const { op, lease } = JSON.parse(String(init.body));
+      ids.add(lease);
+      events.push(op);
+      if (op === "cancel") {
+        if (failure === "lost cancellation") throw new Error("room unavailable");
+        return cancelled;
+      }
+      if (failure === "rejected") return Response.json({ error: "test" }, { status: 503 });
+      if (failure === "exception" || failure === "lost cancellation") throw new Error("response lost");
+      if (failure === "invalid JSON") return new Response("");
+      if (failure === "missing host") return Response.json({});
+      return Response.json({ host: crypto.randomUUID() });
+    };
+    execCtx = { ...execCtx, waitUntil: (promise: Promise<unknown>) => tasks.push(promise), exports: {
+      TemporaryLive: { getByName: (name: string) => { rooms.add(name); return { fetch: dispatch }; } },
+      TemporaryQuota: { getByName: () => ({ fetch: quota }) },
+    } } as unknown as ExecutionContext;
+    const response = await post("create", { packId: "preset-ja-daily" });
+    await Promise.all(tasks);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: expect.any(String) });
+    expect(ids.size).toBe(1);
+    expect(rooms.size).toBeLessThanOrEqual(1);
+    const expected = ["reserve"];
+    if (failure !== "reserve" && failure !== "invalid expiry") {
+      expected.push("create");
+      if (failure !== "rejected") expected.push("cancel");
+    }
+    if (failure !== "lost cancellation") expected.push("release");
+    expect(events).toEqual(expected);
+    expect(cancelled.bodyUsed).toBe(expected.includes("cancel") && failure !== "lost cancellation");
+    expect(released.bodyUsed).toBe(expected.includes("release"));
+  });
+});
 
 describe("API security headers and CSRF defense", () => {
   it("sets strict security headers on API responses", async () => {
