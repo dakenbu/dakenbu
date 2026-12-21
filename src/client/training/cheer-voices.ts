@@ -1,5 +1,6 @@
 import { collectVoices, type CheerVoice } from "../../shared/cheer-voices";
-import { lines } from "./cheers";
+import { heckleKinds, type CheerStyle } from "../../shared/training-cheers";
+import { lines, type CheerPlayback } from "./cheers";
 
 export type { CheerVoice } from "../../shared/cheer-voices";
 
@@ -10,14 +11,19 @@ export const voices = collectVoices(
   import.meta.glob<string>("../audio/cheers/*/*-*.{mp3,wav}", { eager: true, query: "?url&no-inline", import: "default" }),
 );
 
-export function previewClip(voice: CheerVoice) {
+export function previewClip(voice: CheerVoice, style: CheerStyle = "normal") {
   const { name, clips } = voice;
+  if (style === "heckle" && clips.has("heckle-0")) return clips.get("heckle-0");
   const short = clips.get("good-0");
   const sample = name.startsWith("男性") ? short : clips.get("done-5") ?? short;
-  return sample ?? clips.values().next().value;
+  if (sample) return sample;
+  // Prefer an ordinary sample even if a partial catalog starts with a heckle.
+  const first = lines.find(line => clips.has(line.id) && !heckleKinds.some(kind => line.kind === kind))
+    ?? (style === "heckle" ? lines.find(line => clips.has(line.id)) : undefined);
+  return first && clips.get(first.id);
 }
 
-type Playback = "praise" | "time" | "miss" | "preview" | "result";
+type Playback = CheerPlayback | "preview" | "result";
 type Cue = { src: string; kind: Playback; onError?: () => void };
 type Playing = { clip: HTMLAudioElement; kind: Playback; started: boolean; result?: Cue };
 
@@ -53,7 +59,7 @@ export function createCheerPlayer() {
   function play(src?: string, { kind = "praise", onError }: { kind?: Playback; onError?: () => void } = {}) {
     const cue = src ? { src, kind, onError } : undefined;
     // Finish an audible cue, but don't start a late practice cue on the result screen.
-    if (kind === "result" && current?.started && (current.kind === "praise" || current.kind === "miss")) {
+    if (kind === "result" && current?.started && (current.kind === "praise" || current.kind === "miss" || current.kind === "heckle")) {
       current.result = cue;
       return;
     }
@@ -101,7 +107,8 @@ export function createCheerPlayer() {
 
   // The text can expire before the recording ends or even starts.
   function onStrike(hit: boolean) {
-    if (current?.kind === "preview" || (!hit && current?.kind === "praise")) stop();
+    if (current?.kind === "preview" || (!hit && current?.kind === "praise")
+      || (hit && current?.kind === "heckle" && !current.started)) stop();
   }
 
   return { play, stop, onStrike };

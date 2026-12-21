@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectVoices } from "../../shared/cheer-voices";
-import { lines } from "./cheers";
+import * as catalog from "./cheers";
 import { createCheerPlayer, previewClip } from "./cheer-voices";
 
+const { lines } = catalog;
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -47,7 +50,27 @@ describe("応援の話者と音声", () => {
       "a/good-1.mp3": "first.mp3", "a/done-5.mp3": "long.mp3",
       "b/good-0.mp3": "short.mp3", "c/good-1.wav": "other.wav",
     });
-    expect(voices.map(previewClip)).toEqual(["first.mp3", "short.mp3", "other.wav"]);
+    expect(voices.map(voice => previewClip(voice))).toEqual(["first.mp3", "short.mp3", "other.wav"]);
+    expect(previewClip(voices[0], "heckle")).toBe("first.mp3");
+  });
+
+  it("先頭にヤジが並ぶ台本でも、指定の試聴がなければ同じ話者の通常の声を優先する", () => {
+    const reordered = ["heckle-1", "good-1"].map(id => lines.find(line => line.id === id)!);
+    vi.spyOn(catalog, "lines", "get").mockReturnValue(reordered);
+    const voice = { id: "a", name: "男性A", clips: new Map([["heckle-1", "hey.mp3"], ["good-1", "good.mp3"]]) };
+    expect(previewClip(voice, "heckle")).toBe("good.mp3");
+    voice.clips.delete("good-1");
+    expect(previewClip(voice, "heckle")).toBe("hey.mp3");
+    expect(previewClip(voice)).toBeUndefined();
+  });
+
+  it("ヤジありを選んだときだけ「ヘイヘイヘイヘーイ！」を試聴できる", () => {
+    const voice = { id: "a", name: "男性A", clips: new Map([["heckle-0", "hey.mp3"], ["good-0", "good.mp3"]]) };
+    expect(previewClip(voice, "heckle")).toBe("hey.mp3");
+    expect(previewClip(voice)).toBe("good.mp3");
+    voice.clips.delete("good-0");
+    expect(previewClip(voice)).toBeUndefined();
+    expect(previewClip(voice, "heckle")).toBe("hey.mp3");
   });
 
   it("フォルダ名によらず男性、女性、その他の順に表示名で並べ、音声との対応を保つ", () => {
@@ -116,7 +139,36 @@ describe("応援の話者と音声", () => {
     expect(clips[1].pause).not.toHaveBeenCalled();
   });
 
-  it.each(["praise", "miss"] as const)("再生中の応援（%s）が終わってから、同じ再生要素で結果を一度だけ読む", async kind => {
+  it("正解に戻ったら読み込み中のヤジだけを取り消し、古い通知も無視する", async () => {
+    const { player, clips } = audioDevice();
+    const failed = vi.fn();
+    player.play("heckle.mp3", { kind: "heckle", onError: failed });
+    const late = clips[0].onplaying!;
+    player.onStrike(false);
+    expect(clips[0].pause).not.toHaveBeenCalled();
+    player.onStrike(true);
+    expect(clips[0].pause).toHaveBeenCalledOnce();
+    player.play("comeback.mp3");
+    late();
+    clips[0].reject(new Error("cancelled"));
+    clips[1].resolve();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(failed).not.toHaveBeenCalled();
+    expect(clips[1].pause).not.toHaveBeenCalled();
+  });
+
+  it("正解に戻っても、既に聞こえているヤジは最後まで流す", () => {
+    const { player, clips } = audioDevice();
+    player.play("taunt.mp3", { kind: "heckle" });
+    clips[0].onplaying!();
+    player.onStrike(true);
+    expect(clips[0].pause).not.toHaveBeenCalled();
+    player.play("after.mp3", { kind: "time" });
+    expect(clips[0].pause).toHaveBeenCalledOnce();
+    expect(clips[1].play).toHaveBeenCalledOnce();
+  });
+
+  it.each(["praise", "miss", "heckle"] as const)("再生中の応援（%s）が終わってから、同じ再生要素で結果を一度だけ読む", async kind => {
     const { player, clips } = audioDevice();
     player.play("during.mp3", { kind });
     const clip = clips[0];
