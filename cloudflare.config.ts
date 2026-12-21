@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports as workerExports, triggers } from "cf/config";
 import { customDomains, loadSiteConfig } from "./scripts/site-config.ts";
 import { config, databaseConfig } from "./scripts/worker-config.ts";
 
@@ -19,6 +19,11 @@ export default defineConfig(({ mode }) => {
     worker: {
       name: config.name,
       entrypoint: local.main ?? config.main,
+      exports: {
+        RoomLive: workerExports.durableObject({ storage: "sqlite" }),
+        TemporaryLive: workerExports.durableObject({ storage: "sqlite" }),
+        TemporaryQuota: workerExports.durableObject({ storage: "sqlite" }),
+      },
       compatibilityDate: config.compatibility_date,
       observability: { ...config.observability, ...local.observability },
       domains: customDomains(appUrl),

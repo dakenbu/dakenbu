@@ -1,0 +1,314 @@
+import { DurableObject } from "cloudflare:workers";
+import { LIVE_BUSY, LIVE_HEARTBEAT } from "../../shared/room-live";
+import type { AppBindings } from "../lib/env";
+import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
+import { quotaRequest, statusOnly, TEMP_LEASE_TTL, type TempCancel, type TempCommand, type TempCreate } from "./protocol";
+import { action, submit, type Viewer } from "./round";
+import { TemporaryPractice } from "./temporary-practice";
+
+interface HostTicket extends Ticket {
+  host?: string;
+  nextHost?: string;
+}
+
+const problem = (error: string, status = 409, code?: string) => Response.json({ error, code }, { status });
+const ended = () => problem("この一時ルームは終了しました。", 410);
+const creationFailed = () => problem("一時ルームを作れませんでした。少し待ってからもう一度お試しください。", 503);
+const busy = () => problem("接続が混み合っています。", 429, "busy");
+const RENEW_AFTER = 2 * 60_000;
+const RENEW_RETRY = 15_000;
+
+async function leaseDeadline(response: Response) {
+  if (!response.ok) {
+    await statusOnly(response);
+    return;
+  }
+  const grant = await response.json<{ ok: boolean; validUntil: number }>();
+  if (grant?.ok === true && Number.isSafeInteger(grant.validUntil)) return grant.validUntil;
+}
+
+// Standard sockets and an in-memory deadline timer keep the invite alive.
+// Deliberately never use storage, socket attachments or hibernation. A new
+// instance cannot reconstruct a lost room, even when given an old ticket.
+export class TemporaryLive extends DurableObject<AppBindings> {
+  private room?: TemporaryPractice;
+  private lease?: string;
+  private leaseSentAt = 0;
+  private validUntil = 0;
+  private renewAt = Infinity;
+  private host?: string;
+  private tickets: HostTicket[] = [];
+  private peers = new Map<WebSocket, Connection>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private scheduled?: number;
+  private published = -1;
+
+  async fetch(request: Request): Promise<Response> {
+    const now = Date.now();
+    if (request.headers.get("Upgrade") === "websocket") {
+      return this.event(now, () => this.open());
+    }
+    // The Worker has already validated the entire body. As in RoomLive,
+    // process an on-time submission before a later deadline event.
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const command = await request.json<TempCreate | TempCancel | TempCommand>();
+      if (command.op === "cancel") {
+        // Only the creating Worker knows the lease. It releases the slot
+        // after cancellation, including when the original response was lost.
+        if (this.room && this.lease !== command.lease) return problem("別の作成要求です。");
+        if (this.room) this.finish(false);
+        return Response.json({ ok: true });
+      }
+      if (command.op === "create") return this.create(command);
+      return this.event(now, room => this.command(room, command, now));
+    });
+  }
+
+  private async create({ packId, lease, expiresAt }: TempCreate) {
+    const sentAt = Date.now();
+    if (this.room || expiresAt <= sentAt) return ended();
+    // Leave the object empty until the reservation is confirmed. If the
+    // request and the Worker's later cancellation are both lost, there is
+    // no room or timer that can outlive the 30-second reservation.
+    let validUntil: number | undefined;
+    try {
+      const response = await quotaRequest(this.ctx.exports, lease, { confirm: true });
+      validUntil = await leaseDeadline(response);
+    } catch { return creationFailed(); }
+    const now = Date.now();
+    if (validUntil === undefined || now >= Math.min(expiresAt, validUntil, sentAt + TEMP_LEASE_TTL)) return creationFailed();
+    this.room = new TemporaryPractice(packId, now, expiresAt);
+    this.lease = lease;
+    this.extendLease(sentAt, validUntil);
+    this.host = crypto.randomUUID();
+    this.schedule();
+    return Response.json({ host: this.host });
+  }
+
+  private command(room: TemporaryPractice, cmd: TempCommand, now: number) {
+    const proof = !!this.host && (cmd.host === this.host || cmd.pending === this.host);
+    const owner = [...this.peers.values()].find(peer => peer.viewer?.owner)?.viewer;
+    const ownPage = proof && owner?.tab === cmd.tab && owner.member?.id === cmd.guest;
+    if (cmd.op === "ticket" && proof && owner && !ownPage) {
+      return problem("別のタブで進行中です。", 429, "tabs");
+    }
+    const viewer = room.viewer(cmd.guest, cmd.tab, cmd.op === "ticket" ? proof : ownPage);
+    const snapshot = () => Response.json({ view: room.view(viewer), now });
+    if (cmd.op === "ticket") {
+      const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
+      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100);
+      if (limit === "tabs") return problem("タブの上限に達しました。", 429, "tabs");
+      if (limit) return busy();
+      const ticket = crypto.randomUUID();
+      const nextHost = proof ? crypto.randomUUID() : undefined;
+      this.tickets = [...others, { key: ticket, viewer, expires: now + 15_000, host: proof ? this.host : undefined, nextHost }];
+      // Rotation commits only after the client has received this response and
+      // presented its single-use ticket over the new socket.
+      return Response.json({ ticket, nextHost, usedPending: proof && cmd.pending === this.host, expiresAt: room.inviteDeadline, now });
+    }
+    if (cmd.op === "status") return snapshot();
+    if (cmd.op === "history") {
+      // A host can request history before learning that the socket
+      // expired. Never present a guest's partial list as the host's.
+      if ((cmd.host || cmd.pending) && !viewer.owner) return problem("主催者の接続を確認してください。", 403, "host-recheck");
+      return Response.json(room.read(viewer));
+    }
+    if (cmd.op === "scores") {
+      const result = submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, now);
+      return "error" in result ? problem(result.error, result.status) : Response.json(result);
+    }
+    if (cmd.op === "leave") {
+      const error = action(room.state, cmd.id, viewer, "leave", now, cmd.seatVersion);
+      return error ? problem(error) : snapshot();
+    }
+    if (!viewer.owner) return problem("主催者だけが操作できます。", 403);
+    if (cmd.op === "close") {
+      const { round } = room.state;
+      if (round?.kind === "game" || round?.id !== cmd.id) return problem("練習の状況が変わりました。");
+      this.finish();
+      return Response.json({ closed: true });
+    }
+    const error = cmd.op === "pack" ? room.changePack(cmd.id, cmd.packId) :
+      cmd.op === "remove" ? room.remove(cmd.id, cmd.seatVersion) :
+      cmd.op === "start" ? room.start(cmd.id, now) : "操作が見つかりません。";
+    return error ? problem(error) : snapshot();
+  }
+
+  private open() {
+    const waiting = [...this.peers].filter(([, data]) => !data.viewer);
+    if (waiting.length >= 32) this.drop(waiting[0][0], LIVE_BUSY, "busy");
+    const { 0: client, 1: ws } = new WebSocketPair();
+    const now = Date.now();
+    ws.accept();
+    this.peers.set(ws, { since: now, expires: now + 8000, messages: 0, pings: 0 });
+    ws.addEventListener("message", e => this.event(Date.now(), room => this.message(room, ws, e.data)));
+    const close = () => { if (this.peers.has(ws)) this.event(Date.now(), () => this.drop(ws, 1000, "closed")); };
+    ws.addEventListener("error", close);
+    ws.addEventListener("close", close);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private authorize(room: TemporaryPractice, ws: WebSocket, data: Connection, key: string, now: number) {
+    const index = this.tickets.findIndex(t => t.key === key);
+    if (index < 0) return this.drop(ws, 4001, "expired");
+    const [ticket] = this.tickets.splice(index, 1);
+    const { viewer } = ticket;
+    if (viewer.owner && (!ticket.nextHost || ticket.host !== this.host)) return this.drop(ws, 4001, "expired");
+    const others: Viewer[] = [];
+    const replaced: WebSocket[] = [];
+    for (const [peer, info] of this.peers) {
+      const old = info.viewer;
+      if (!old) continue;
+      if (samePage(old, viewer)) replaced.push(peer);
+      else if (viewer.owner && old.owner) return this.drop(ws, LIVE_BUSY, "tabs");
+      else others.push(old);
+    }
+    // Replacing the transport of this exact page does not take another spot.
+    // Keep the old socket until all checks on the replacement have succeeded.
+    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80);
+    if (limit) return this.drop(ws, LIVE_BUSY, limit);
+    for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
+    if (viewer.owner) this.host = ticket.nextHost;
+    data.viewer = viewer;
+    data.expires = now + LIVE_HEARTBEAT * 2;
+    room.connect(viewer, now);
+    this.push(room, ws, data, now);
+  }
+
+  private message(room: TemporaryPractice, ws: WebSocket, raw: unknown) {
+    const data = this.peers.get(ws);
+    if (!data || ws.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    const invalid = () => this.drop(ws, 1008, "invalid");
+    if (now - data.since >= 1000) {
+      data.since = now;
+      data.messages = 0;
+    }
+    if (++data.messages > 15 || typeof raw !== "string" || raw.length > 512) return invalid();
+    let input: unknown;
+    try { input = JSON.parse(raw); } catch { return invalid(); }
+    const parsed = socketInput.safeParse(input);
+    if (!parsed.success) return invalid();
+    const msg = parsed.data;
+    const viewer = data.viewer;
+    if (!viewer) return msg.type === "auth" ? this.authorize(room, ws, data, msg.ticket, now) : invalid();
+    if (msg.type === "auth") return invalid();
+    if (msg.type === "ping") {
+      data.pings++;
+      data.expires = now + LIVE_HEARTBEAT * 2;
+      room.ping(viewer, now);
+      return send(ws, { type: "pong", now, sent: msg.sent });
+    }
+    const { state } = room;
+    const { round, version } = state;
+    if (msg.type === "progress") {
+      if (round?.kind === "game" && round.id === msg.id && room.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) {
+        for (const [peer, { viewer: who }] of this.peers) {
+          if (who && (who.owner || round.players.some(p => p.memberId === who.member?.id))) {
+            send(peer, { type: "total", id: round.id, total: room.progress.total, at: now });
+          }
+        }
+      }
+      return;
+    }
+    if (!round || round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave")) {
+      this.push(room, ws, data, now);
+      // A pack change replaces the lobby id. Scope this notice to the
+      // current lobby so the client can offer a retry on the new pack.
+      if (msg.type === "join" && round?.kind === "lobby" && !round.seats.some(s => s.memberId === viewer.member?.id)) {
+        send(ws, { type: "error", id: round.id, phase: "lobby", version, op: "join",
+          message: "募集内容が変わりました。問題集を確認して、もう一度参加してください。" });
+      }
+      return;
+    }
+    const error = msg.type === "ready" && (data.pack !== msg.id || data.pings < 3)
+      ? "お題を読み込んで時計を合わせてください。"
+      : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now)
+      : action(state, msg.id, viewer, msg.type, now, msg.type === "leave" ? msg.seatVersion : undefined);
+    if (error) send(ws, { type: "error", message: error, id: msg.id, phase: round.kind, op: msg.type, version });
+    if (state.version === version) this.push(room, ws, data, now);
+  }
+
+  private push(room: TemporaryPractice, ws: WebSocket, data: Connection, now: number) {
+    if (!data.viewer) return;
+    const view = room.view(data.viewer);
+    sendPack(ws, data, view, room.state, room.pack);
+    send(ws, { type: "state", view, now });
+  }
+
+  private drop(ws: WebSocket, code: number, reason: string, replacing = false) {
+    const viewer = this.peers.get(ws)?.viewer;
+    this.peers.delete(ws);
+    if (viewer && !replacing) this.room?.disconnect(viewer, Date.now());
+    try { ws.close(code, reason); } catch { /* already closed */ }
+  }
+
+  private finish(release = true) {
+    const id = this.lease;
+    this.room = this.host = this.lease = undefined;
+    this.tickets.length = 0;
+    clearTimeout(this.timer);
+    this.scheduled = undefined;
+    for (const [ws, data] of this.peers) {
+      if (data.viewer) send(ws, { type: "deleted" });
+      this.drop(ws, 4004, "closed");
+    }
+    if (id && release) this.ctx.waitUntil(quotaRequest(this.ctx.exports, id).then(statusOnly).catch(() => undefined));
+  }
+
+  private extendLease(sentAt: number, limit: number) {
+    // A repeated confirmation returns the original deadline. Renewals run
+    // from receipt, so counting from the start of the request is conservative.
+    this.leaseSentAt = sentAt;
+    this.validUntil = Math.min(sentAt + TEMP_LEASE_TTL, limit);
+    this.renewAt = this.validUntil < this.room!.expiresAt ? sentAt + RENEW_AFTER : Infinity;
+  }
+
+  private renew(now: number) {
+    const lease = this.lease!;
+    this.renewAt = now + RENEW_RETRY;
+    this.ctx.waitUntil(quotaRequest(this.ctx.exports, lease, { renew: true }).then(async response => {
+      const limit = await leaseDeadline(response);
+      if (this.lease !== lease) return;
+      if (response.status === 409) return this.finish(false);
+      // A slow reply may arrive after a later retry. Never let it replace
+      // that grant, or reopen a room whose previous deadline already passed.
+      if (now <= this.leaseSentAt || limit === undefined) return;
+      if (Date.now() >= Math.min(this.validUntil, limit)) return this.finish();
+      this.extendLease(now, limit);
+      this.schedule();
+    }).catch(() => { /* Retry without delaying messages or extending the deadline. */ }));
+  }
+
+  private event<T>(now: number, apply: (room: TemporaryPractice) => T): T | Response {
+    const room = this.room;
+    if (!room) return ended();
+    if (now >= this.validUntil || !room.advance(now)) {
+      this.finish();
+      return ended();
+    }
+    for (const [ws, data] of this.peers) if (data.expires <= now) this.drop(ws, 4001, "expired");
+    this.tickets = this.tickets.filter(t => t.expires > now);
+    const response = apply(room);
+    if (this.room && now >= this.renewAt) this.renew(now);
+    if (this.room && this.published !== room.state.version) {
+      this.published = room.state.version;
+      for (const [ws, data] of this.peers) this.push(room, ws, data, now);
+    }
+    this.schedule();
+    return response;
+  }
+
+  private schedule() {
+    if (!this.room) return;
+    const at = Math.min(this.room.deadline, this.validUntil, this.renewAt, ...this.tickets.map(t => t.expires),
+      ...[...this.peers.values()].map(data => data.expires));
+    if (this.scheduled === at) return;
+    clearTimeout(this.timer);
+    this.scheduled = at;
+    this.timer = setTimeout(() => {
+      this.scheduled = undefined;
+      this.event(Date.now(), () => {});
+    }, Math.max(1, at - Date.now()));
+  }
+}
