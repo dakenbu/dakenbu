@@ -1,0 +1,196 @@
+// Optional LIVE_RECOVERY=1 checks for the local temporary-room browser run.
+import assert from "node:assert/strict";
+
+const socket = /\/api\/live\/[^/]+\/socket$/;
+const visibility = (page, visible) => page.evaluate(shown => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: !shown });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, visible);
+
+export async function holdFirstJoin(guest, button) {
+  await guest.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function(data) {
+      if (JSON.parse(data).type !== "join") return send.call(this, data);
+      WebSocket.prototype.send = send;
+      window.releaseJoin = () => send.call(this, data);
+    };
+  });
+  await guest.getByLabel("ニックネーム").fill("参加太郎");
+  await button(guest, "参加して待機").click();
+  await guest.waitForFunction(() => !!window.releaseJoin);
+  return async () => {
+    await guest.evaluate(() => window.releaseJoin());
+    await guest.getByText(/問題集を確認して、もう一度参加/).waitFor();
+    assert.equal(await guest.getByLabel("ニックネーム").inputValue(), "参加太郎");
+    console.log("Changing packs rejected the delayed join and preserved the nickname for a retry.");
+  };
+}
+
+const expectExpiry = async promise => {
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("no host timeout")), 16000).unref());
+  assert.equal(await Promise.race([promise, timeout]), 4001);
+};
+
+export async function checkReturningHost(host, button, mf) {
+  // Keep the old close notification queued while the Worker times out the
+  // host. Hold the second ticket so we can inspect the intermediate UI.
+  let expired = Promise.withResolvers();
+  let hold = false;
+  let missedPings = 0;
+  let connections = 0;
+  const { origin, pathname } = new URL(host.url());
+  const { webSocket: previous } = await mf.dispatchFetch(origin + "/api" + pathname + "/socket", {
+    headers: { Origin: origin, Upgrade: "websocket" },
+  });
+  assert.ok(previous);
+  const previousClosed = Promise.withResolvers();
+  previous.addEventListener("close", event => previousClosed.resolve(event.code));
+  previous.accept();
+  await host.routeWebSocket(socket, client => {
+    // A socket created by the page would be destroyed on navigation.
+    // Relay the first transport through Miniflare so it stays alive on
+    // the server after the client disappears, until heartbeat expiry.
+    if (++connections === 1) {
+      const forward = event => client.send(event.data);
+      previous.addEventListener("message", forward);
+      client.onMessage(data => previous.send(data));
+      client.onClose(() => previous.removeEventListener("message", forward));
+      return;
+    }
+    const backend = client.connectToServer();
+    client.onMessage(data => {
+      const msg = JSON.parse(data);
+      if (hold && msg.type === "ping") {
+        // Only intercept heartbeat frames. The page still thinks it has
+        // a working link while the server no longer gets any heartbeats.
+        missedPings++;
+        client.send(JSON.stringify({ type: "pong", sent: msg.sent, now: Date.now() }));
+      } else backend.send(data);
+    });
+    backend.onClose((code, reason) => {
+      if (hold) expired.resolve(code);
+      else void client.close({ code, reason });
+    });
+  });
+  await host.reload();
+  await button(host, "招待URLをコピー").waitFor();
+  const refusal = host.waitForResponse(r => r.url().endsWith("/ticket"));
+  await host.reload();
+  assert.equal((await refusal).status(), 429);
+  await host.getByText(/再接続しています/).waitFor();
+  // Navigate again before the retry fires. The replacement page must
+  // keep the first deadline even though this one never authenticated.
+  const again = host.waitForResponse(r => r.url().endsWith("/ticket"));
+  await host.reload();
+  assert.equal((await again).status(), 429);
+  await host.getByText(/再接続しています/).waitFor();
+  await button(host, "招待URLをコピー").waitFor({ timeout: 16000 });
+  await expectExpiry(previousClosed.promise);
+  assert.equal(connections, 2);
+  console.log("Two consecutive host reloads recovered automatically after the original socket expired.");
+  hold = true;
+  await visibility(host, false);
+  await expectExpiry(expired.promise);
+  assert.ok(missedPings > 0);
+  hold = false;
+  const grant = Promise.withResolvers();
+  await host.route("**/ticket", async route => {
+    await grant.promise;
+    await route.continue();
+  }, { times: 1 });
+  const response = host.waitForResponse(r => r.url().endsWith("/status"));
+  await visibility(host, true);
+  assert.equal((await (await response).json()).view.owner, false);
+  await host.getByText(/再接続しています/).waitFor();
+  await host.getByText(/一時ルーム · 主催者/).waitFor();
+  for (const label of ["参加して待機", "一時ルームを終了", "準備OKの人でスタート"]) {
+    assert.equal(await button(host, label).count(), 0);
+  }
+  grant.resolve();
+  await button(host, "招待URLをコピー").waitFor();
+  await button(host, "準備OKの人でスタート").waitFor();
+  console.log("Host restored without a guest view before the old socket's close event.");
+
+  // This time the first sign of expiry is a 403 on a host action.
+  expired = Promise.withResolvers();
+  hold = true;
+  await expectExpiry(expired.promise);
+  hold = false;
+  const remove = button(host, "参加太郎を待機から外す");
+  const rejected = host.waitForResponse(r => r.url().endsWith("/remove"));
+  await remove.click();
+  assert.equal((await rejected).status(), 403);
+  await host.getByText(/再接続後にもう一度/).waitFor();
+  await remove.waitFor();
+  assert.equal(connections, 4);
+  assert.doesNotMatch(await host.locator("main").innerText(), /主催者だけが操作/);
+  console.log("A refused action rechecked the host role without repeating the removal.");
+
+  return async () => {
+    expired = Promise.withResolvers();
+    hold = true;
+    await expectExpiry(expired.promise);
+    hold = false;
+    const history = host.waitForResponse(r => r.url().endsWith("/history"));
+    await button(host, "このルームの履歴").click();
+    const response = await history;
+    assert.equal(response.status(), 403);
+    assert.equal((await response.json()).code, "host-recheck");
+    const panel = host.getByRole("region", { name: "全体練習の履歴" });
+    await panel.getByRole("button", { name: /第1回/ }).waitFor();
+    assert.equal(connections, 5);
+    await button(host, "このルームの履歴").click();
+    console.log("History recovered through host reauthentication before the old close notification.");
+  };
+}
+
+export async function delayGuestClosure(guest) {
+  // Install before the guest's last reload. The HTTP response body is
+  // buffered separately to exercise a transport that ignores cancellation.
+  let hold = false;
+  const delayed = [];
+  await guest.routeWebSocket(socket, client => {
+    const backend = client.connectToServer();
+    backend.onMessage(data => {
+      if (hold) delayed.push(() => client.send(data));
+      else client.send(data);
+    });
+    backend.onClose((code, reason) => {
+      if (hold) delayed.push(() => client.close({ code, reason }));
+      else void client.close({ code, reason });
+    });
+  });
+
+  return async close => {
+    await guest.evaluate(() => {
+      const request = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const response = await request(...args);
+        if (!response.url.endsWith("/status")) return response;
+        const buffered = new Response(await response.arrayBuffer(), { status: response.status, headers: response.headers });
+        await new Promise(resolve => { window["release" + response.status] = resolve; });
+        return buffered;
+      };
+    });
+    await visibility(guest, false);
+    await guest.locator("#live-results").waitFor({ state: "hidden" });
+    await visibility(guest, true);
+    await guest.waitForFunction(() => !!window.release200);
+    await visibility(guest, false);
+    hold = true;
+    await close();
+    await visibility(guest, true);
+    await guest.waitForFunction(() => !!window.release410);
+    await guest.evaluate(() => window.release200());
+    await guest.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.doesNotMatch(await guest.locator("main").innerText(), /今回の番付|自己ベスト|このルームの履歴/);
+    assert.equal(await guest.locator(".live-ranking").count(), 0);
+    await guest.evaluate(() => window.release410());
+    await guest.getByText("この一時ルームは終了しました").waitFor();
+    assert.ok(delayed.length > 0);
+    hold = false;
+    for (const send of delayed) await send();
+    console.log("The earlier HTTP response could not restore the closed room's results, best or history.");
+  };
+}

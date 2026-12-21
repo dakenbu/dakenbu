@@ -1,0 +1,271 @@
+// Run after npm run build. This creates no real accounts or public rooms.
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { randomBytes } from "node:crypto";
+import { chromium } from "playwright-core";
+import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
+import { checkReturningHost, delayGuestClosure, holdFirstJoin } from "./check-temporary-recovery.mjs";
+
+assert.ok(config.exports.TemporaryLive);
+assert.ok(config.exports.TemporaryQuota);
+const mf = localWorker();
+const browser = await chromium.launch({ channel: "chrome" });
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const capture = async (page, name) => {
+  if (!process.env.LIVE_SCREENSHOTS) return;
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await page.screenshot({
+    fullPage: true, path: resolve(process.env.LIVE_SCREENSHOTS, name + ".png"),
+  });
+};
+const pages = [];
+const errors = [];
+const recovery = process.env.LIVE_RECOVERY === "1";
+const checks = liveHeaderChecks();
+let checkClosure;
+let checkHostHistory;
+try {
+  const db = await mf.getD1Database("DB");
+  await migrateTestDatabase(db);
+  const { origin } = await mf.ready;
+  const entry = await fetch(origin + "/live");
+  assert.equal(entry.status, 200);
+  assert.match(entry.headers.get("content-security-policy"), /connect-src 'self'/);
+  await entry.body.cancel();
+  let inviteId;
+  async function visit(path, width = 1160) {
+    const context = await browser.newContext({ locale: "ja-JP", viewport: { width, height: 860 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    checks.watch(page);
+    pages.push(page);
+    page.setDefaultTimeout(10000);
+    await context.route("**/*", route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin || url.pathname === "/api/visits") {
+        const sent = [url.href, request.headers().referer, request.postData()].join(" ");
+        if ((inviteId && sent.includes(inviteId)) || /live(?:\/|%2f)[\w-]{22}/i.test(sent)) {
+          errors.push("Invitation in an external or analytics request");
+        }
+      }
+      return url.origin === origin ? route.continue() : route.abort();
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("dakenbu_sound_enabled", "false");
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async text => { window.invite = text; } } });
+    });
+    page.on("pageerror", err => errors.push(err.message.slice(0, 80)));
+    page.on("response", r => {
+      if (r.url().includes("/api/live/") && r.status() >= 500) errors.push([r.status(), r.url().split("/").at(-1)]);
+    });
+    const response = await page.goto(origin + path);
+    if (path.startsWith("/live/")) {
+      assert.match(response.headers()["content-security-policy"], /connect-src 'self'/);
+      assert.equal(response.headers()["x-robots-tag"], "noindex");
+      assert.equal(response.headers()["referrer-policy"], "no-referrer");
+      assert.equal(response.headers()["cache-control"], "no-store");
+    }
+    return page;
+  }
+
+  const host = await visit("/");
+  await capture(host, "home");
+  await host.getByRole("link", { name: "登録なしで全体練習" }).click();
+  await button(host, "一時ルームを作る").waitFor();
+  await capture(host, "temporary-start");
+  await button(host, "一時ルームを作る").click();
+  await button(host, "招待URLをコピー").click();
+  const invite = await host.evaluate(() => window.invite);
+  assert.equal(invite, host.url());
+  const path = new URL(invite).pathname;
+  assert.match(path, /^\/live\/[\w-]{22}$/);
+  inviteId = path.split("/").at(-1);
+  const guest = await visit(path, 390);
+  const join = async (page, name) => {
+    await page.getByLabel(/ニックネーム/).fill(name);
+    await button(page, "参加して待機").click();
+    await page.getByText("準備OK・開始待ち").waitFor();
+  };
+  await guest.getByText(/ルームが閉じると成績/).waitFor();
+  await capture(guest, "temporary-guest");
+  const releaseJoin = recovery && await holdFirstJoin(guest, button);
+  await host.getByRole("combobox", { name: "問題集" }).selectOption("preset-ja-academic");
+  await guest.getByText("論文・レポート", { exact: true }).waitFor();
+  if (releaseJoin) await releaseJoin();
+  assert.equal(await button(guest, "準備OKの人でスタート").count(), 0);
+  const opened = guest.waitForEvent("popup");
+  await guest.evaluate(() => { window.open(location.href, "_blank"); });
+  const copy = await opened;
+  copy.setDefaultTimeout(10000);
+  await copy.getByLabel("ニックネーム").waitFor();
+  await join(guest, "参加太郎");
+  await button(copy, "このタブに移す").waitFor();
+  await button(host, "参加太郎を待機から外す").click();
+  await button(guest, "参加して待機").waitFor();
+  await copy.getByText("参加太郎 さん", { exact: true }).waitFor();
+  assert.equal(await copy.getByLabel("ニックネーム").count(), 0);
+  await button(guest, "参加して待機").click();
+  await guest.getByText("準備OK・開始待ち").waitFor();
+  await host.reload();
+  await button(host, "招待URLをコピー").waitFor();
+  // A tab opened with an opener starts with a copy of sessionStorage.
+  // It must not be able to displace the host who still holds the socket.
+  const popup = host.waitForEvent("popup");
+  await host.evaluate(() => { window.open(location.href, "_blank"); });
+  const duplicate = await popup;
+  try {
+    await duplicate.getByText(/別のタブで進行中です。元のタブで続けてください/).waitFor({ timeout: 8000 });
+    assert.equal(await button(duplicate, "準備OKの人でスタート").count(), 0);
+    await button(host, "準備OKの人でスタート").waitFor();
+    if (recovery) {
+      let tickets = 0;
+      duplicate.on("request", req => { if (req.url().endsWith("/ticket")) tickets++; });
+      checkHostHistory = await checkReturningHost(host, button, mf);
+      assert.equal(tickets, 0);
+    }
+  } finally { await duplicate.close(); }
+  const count = Number(process.env.LIVE_PLAYERS ?? 2);
+  const hostOnly = process.env.LIVE_HOST_ONLY === "1";
+  assert.ok(Number.isInteger(count) && count >= 2 && count <= 20);
+  const players = [guest];
+  if (!hostOnly) {
+    await join(host, "主催花子");
+    players.push(host);
+  }
+  players.push(...await Promise.all(Array.from({ length: count - players.length }, async (_, i) => {
+    const page = await visit(path);
+    await join(page, "部員" + (i + 1));
+    return page;
+  })));
+  const late = await visit(path);
+  if (count === 20) await late.getByText("今回は満員です").waitFor();
+  else await button(late, "参加して待機").waitFor();
+  assert.doesNotMatch(await late.locator("main").innerText(), /主催花子|参加太郎|部員1/);
+  const url = origin + "/api" + path + "/";
+  const external = { guest: randomBytes(16).toString("hex"), tab: randomBytes(16).toString("hex") };
+  const post = async (op, data = external) => fetch(url + op, {
+    method: "POST", headers: { Origin: origin, "content-type": "application/json" }, body: JSON.stringify(data),
+  });
+  const state = await post("status");
+  assert.equal(state.status, 200);
+  assertLiveHeaders(state.headers, "status");
+  assert.equal((await fetch(url + "status", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(external),
+  })).status, 403);
+  const publicView = (await state.json()).view;
+  assert.equal(publicView.owner, false);
+  assert.equal(publicView.round.roster, undefined);
+  // The HTTP fallback also acknowledges an already absent seat.
+  const left = await post("leave", { ...external, id: publicView.round.id, seatVersion: 1 });
+  assert.equal(left.status, 200);
+  assertLiveHeaders(left.headers, "leave");
+  assert.equal((await left.json()).view.round.count, count);
+  for (const op of ["start", "close"]) {
+    const unauthorized = await post(op, { ...external, id: publicView.round.id, owner: true });
+    assert.equal(unauthorized.status, 403);
+  }
+  await capture(host, "temporary-lobby");
+  console.log("Private guest lobby, host reload, duplicate tab, change of pack and seat removal verified.");
+  let lostResponses = 0;
+  await guest.route(url + "scores", async route => {
+    const response = await route.fetch();
+    if (response.ok) {
+      lostResponses++;
+      await route.abort();
+    } else await route.fulfill({ response });
+  });
+  const rounds = Number(process.env.LIVE_ROUNDS ?? 2);
+  assert.ok([1, 2].includes(rounds));
+  for (let n = 1; n <= rounds; n++) {
+    if (n > 1) await Promise.all(players.map(page => button(page, "次も参加する").click()));
+    await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
+    await button(host, "準備OKの人でスタート").click();
+    const prompt = '[aria-label="全体練習の打鍵画面"] .tracking-wider';
+    const opening = await Promise.all(players.map(page => page.locator(prompt).innerText()));
+    assert.equal(new Set(opening).size, 1);
+    await Promise.all(players.map(async (page, i) => {
+      await page.getByText("打/秒", { exact: false }).first().waitFor();
+      await page.keyboard.type(opening[i].replace(/\s/g, ""));
+    }));
+    console.log("Temporary round", n, "started for", count, "players.");
+    await Promise.all(players.map(page => page.locator("#live-results").waitFor({ timeout: 75000 })));
+    if (hostOnly) {
+      await host.locator("#live-results").waitFor();
+      assert.equal(await host.locator(".live-ranking tbody tr").count(), count);
+      assert.equal(await host.getByText(/このルームでの自己ベスト/).count(), 0);
+    }
+    for (const page of players) {
+      assert.equal(await page.locator(".live-ranking tbody tr").count(), count);
+      await page.getByText(/このルームでの自己ベスト/).waitFor();
+      const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+      assert.doesNotMatch(stored, /主催花子|参加太郎|correctKeys|accuracy|score|dakenbu_member/);
+      const cta = page.getByRole("link", { name: /登録して通常のルームを作る/ });
+      assert.equal(await cta.getAttribute("href"), "/login?mode=register");
+      assert.equal(await cta.getAttribute("rel"), "noopener noreferrer");
+    }
+    assert.deepEqual((await (await post("history")).json()).results, []);
+    assert.ok(lostResponses >= n);
+    assert.doesNotMatch(await guest.locator("main").innerText(), /送信を確認中|記録が届いたか|今回の集計には入りませんでした/);
+    assert.equal(await late.locator(".live-ranking").count(), 0);
+    assert.equal(await button(late, "このルームの履歴").count(), 0);
+    if (n === 1) {
+      await capture(host, "temporary-result");
+      if (checkHostHistory) await checkHostHistory();
+      await button(copy, "次も参加する").waitFor();
+      await button(copy, "このルームの履歴").click();
+      await copy.getByRole("region", { name: "全体練習の履歴" }).getByText(/第1回.*論文・レポート/).waitFor();
+      assert.equal(await copy.getByLabel("ニックネーム").count(), 0);
+      await copy.close();
+    }
+    if (recovery && n === rounds) checkClosure = await delayGuestClosure(guest);
+    await guest.reload();
+    await guest.locator("#live-results").waitFor();
+    await button(guest, "このルームの履歴").click();
+    const history = guest.getByRole("region", { name: "全体練習の履歴" });
+    await history.getByText(/第1回.*論文・レポート/).click();
+    await history.getByText("この回の番付").waitFor();
+    assert.equal(await history.locator(".live-ranking tbody tr").count(), count);
+    assert.equal(await history.getByRole("button", { name: /第\d+回.*論文・レポート/ }).count(), n);
+    assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await capture(guest, "temporary-history");
+    await button(guest, "このルームの履歴").click();
+    console.log("History after reload:", n, "round(s). No result disclosure to late visitors.");
+  }
+  async function close() {
+    await button(host, "一時ルームを終了").click();
+    await button(host, "成績を消して終了").click();
+    await host.getByText("この一時ルームは終了しました").waitFor();
+    assert.equal((await post("history")).status, 410);
+  }
+  if (checkClosure) await checkClosure(close);
+  else await close();
+  for (const page of pages) {
+    await page.getByText("この一時ルームは終了しました").waitFor();
+    assert.equal(await page.locator(".live-ranking").count(), 0);
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(sessionStorage)), /dakenbu_temporary/);
+  }
+  assert.equal((await post("history")).status, 410);
+  await guest.reload();
+  await guest.getByText("この一時ルームは終了しました").waitFor();
+  for (const table of ["rooms", "room_members", "room_live_logins", "play_sessions", "scores", "notification_logs"]) {
+    assert.equal(await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first("n"), 0);
+  }
+  // The host starts at the home page, which may record one anonymous visit.
+  const visits = (await db.prepare("SELECT * FROM home_visits").all()).results;
+  assert.ok(visits.length <= 1 && visits.every(row => row.page === "home"));
+  assert.ok(!JSON.stringify(visits).includes(inviteId));
+  console.log("No invitation in attempted external requests or local visit data.");
+  checks.verify("pack", "remove");
+  assert.deepEqual(errors, []);
+  console.log("Closed in all browsers. No saved rooms, memberships, scores, or notifications.");
+} catch (error) {
+  for (const [i, page] of pages.entries()) {
+    console.log((await page.locator("main").innerText({ timeout: 1200 }).catch(() => "")).slice(0, 460));
+    await capture(page, "temporary-failure-" + i).catch(() => {});
+  }
+  console.log(errors);
+  throw error;
+} finally {
+  await browser.close();
+  await mf.dispose();
+}
