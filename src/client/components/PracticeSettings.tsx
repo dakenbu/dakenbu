@@ -34,6 +34,7 @@ interface Props {
   storageError?: boolean;
   children?: ReactNode;
   stopVoice?: () => void;
+  onDismiss?: () => void;
 }
 
 function readSelection() {
@@ -42,17 +43,21 @@ function readSelection() {
 
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
-  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice,
+  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice, onDismiss,
 }: Props) {
   // Even a repeat click can fail to save. Refresh the status on every selection.
   const [{ keyboard, miss }, setSelection] = useState(readSelection);
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
-  const stopSamples = () => {
+  function closeSettings() {
+    if (!dialog.current?.open) return;
+    // The native close event can arrive after play has already resumed.
     stopVoice?.();
     soundEngine.stopPreview();
-  };
+    onDismiss?.();
+    dialog.current.close();
+  }
 
   return <>
     <div className="practice-tools">
@@ -72,13 +77,13 @@ export const PracticeSettings = memo(function PracticeSettings({
       </button>
     </div>
     <dialog ref={dialog} className="practice-settings" aria-labelledby={title}
-      onClose={stopSamples}
-      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}
+      onCancel={e => { e.preventDefault(); closeSettings(); }}
+      onClick={e => { if (e.target === e.currentTarget) closeSettings(); }}
       onKeyDown={e => e.stopPropagation()}>
       <div>
         <header>
           <h2 id={title}>練習設定</h2>
-          <button type="button" aria-label="設定を閉じる" onClick={() => dialog.current?.close()}><X size={20} /></button>
+          <button type="button" aria-label="設定を閉じる" onClick={closeSettings}><X size={20} /></button>
         </header>
         {timing && <p className="settings-timing">設定中も時間の計測は続きます。</p>}
         <div className="settings-body">
@@ -114,7 +119,7 @@ export const PracticeSettings = memo(function PracticeSettings({
           {storageError || soundEngine.hasStorageError()
             ? <span role="status" className="text-shu">設定を保存できませんでした。</span>
             : <span>このブラウザに自動保存</span>}
-          <button type="button" className="btn-keycap" onClick={() => dialog.current?.close()}>完了</button>
+          <button type="button" className="btn-keycap" onClick={closeSettings}>完了</button>
         </footer>
       </div>
     </dialog>

@@ -1,4 +1,4 @@
-import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentType, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
@@ -45,6 +45,7 @@ export interface TypingBoardProps {
 
 export interface GameBoardProps extends TypingBoardProps {
   timeLeftMs: number;
+  startedAtMs: number;
   durationSec: number;
   kps: string;
 }
@@ -90,6 +91,7 @@ type TypingGameProps = {
   words: WordItem[];
   onStartSession?: () => Promise<void>;
   onPlayingChange?: (isPlaying: boolean) => void;
+  onTabReturn?: (elapsedMs: number) => void;
   onComplete: (summary: TypingRunSummary) => void;
 } & (
   | {
@@ -115,6 +117,7 @@ export function TypingGame({
   openingWord,
   onStartSession,
   onPlayingChange,
+  onTabReturn,
   onComplete,
   onKeyJudged,
   onInputBreak,
@@ -347,16 +350,20 @@ export function TypingGame({
     if (phase === "playing") soundEngine.playStart();
   }, [phase]);
 
+  // Changing a setting updates the completion callback, but must not restart the clock.
+  const finishOnTimeout = useEffectEvent(finishGame);
   useEffect(() => {
     // Ordered practice measures duration on completion and has no live clock.
     if (mode !== "timed" || phase !== "playing") return;
     const totalMs = durationSec * 1000;
-    const tick = () => {
+    const tick = (event?: Event) => {
       const elapsed = performance.now() - startTimeRef.current;
+      // A suspended timer may first cross a milestone or the deadline on return.
+      if (event && !document.hidden) onTabReturn?.(elapsed);
       setElapsedMs(elapsed);
       if (elapsed >= totalMs) {
         window.clearInterval(interval);
-        finishGame();
+        finishOnTimeout();
       }
     };
     const interval = window.setInterval(tick, 50);
@@ -365,7 +372,7 @@ export function TypingGame({
       document.removeEventListener("visibilitychange", tick);
       window.clearInterval(interval);
     };
-  }, [durationSec, finishGame, mode, phase]);
+  }, [durationSec, mode, onTabReturn, phase]);
 
   const warnIme = useCallback(() => {
     onInputBreak?.();
@@ -502,6 +509,7 @@ export function TypingGame({
         remaining={playing ? displayState?.remainingRomaji ?? "" : previewRomaji}
         words={words}
         timeLeftMs={timeLeftMs}
+        startedAtMs={startTimeRef.current}
         durationSec={durationSec}
         score={metrics.score}
         accuracy={liveAcc}
