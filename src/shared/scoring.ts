@@ -11,6 +11,14 @@ export interface ComputedScoreMetrics {
   accuracy: number;
 }
 
+// Round 10 * correct³ / total² once. Multiplying by a floating-point
+// accuracy twice can turn an exact half point (e.g. 857.5) into 857.499… .
+function roundedScore(correct: number, total: number): number {
+  if (!total || !Number.isFinite(total)) return 0;
+  const denominator = BigInt(total) ** 2n;
+  return Number((10n * BigInt(correct) ** 3n + denominator / 2n) / denominator);
+}
+
 /**
  * Compute official LabType score and derived metrics.
  * Formula: round(correctKeys * accuracyRatio^2 * 10)
@@ -26,7 +34,7 @@ export function computeScoreMetrics(
   const accuracyRatio = totalAttempts > 0 ? safeCorrect / totalAttempts : 0;
   const accuracy = Math.round(accuracyRatio * 1000) / 10; // e.g. 96.4
 
-  const score = Math.round(safeCorrect * accuracyRatio * accuracyRatio * 10);
+  const score = roundedScore(safeCorrect, totalAttempts);
   const seconds = Math.max(1, durationMs / 1000);
   const keysPerSec = Math.round((safeCorrect / seconds) * 100) / 100;
   const wpm = Math.round((safeCorrect / 5) * (60 / seconds));
