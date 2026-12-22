@@ -134,7 +134,270 @@ it("names the passage, focuses the result and retries from the first segment", (
   expect(document.activeElement).toBe(field());
 });
 
-it("keeps the endurance previews and saves all ten minutes only at the selected deadline", () => {
+const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+function expectNoPrompt() {
+  expect(host.textContent).not.toMatch(/一つ|ひとつ|hitotu|hitotsu|明日|あした|ashita/);
+  expect(host.querySelector(".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt, .tracking-wider")).toBeNull();
+  expect(host.querySelector('input[aria-describedby]')).toBeNull();
+}
+
+it.each(["h", "x"])("starts the demo clock on the first judged key (%s), including a mistake", first => {
+  const onComplete = vi.fn();
+  const onKeyJudged = vi.fn();
+  const onPlayingChange = vi.fn();
+  const onFocusModeChange = vi.fn();
+  const cue = vi.spyOn(soundEngine, "playStart");
+  act(() => root.render(createElement(TypingGame, {
+    startMode: "firstKey", packTitle: "デモ", words, onComplete, onKeyJudged, onPlayingChange, onFocusModeChange,
+  })));
+  expect(host.textContent).toContain("一つ");
+  press(" ");
+  expect(onFocusModeChange).toHaveBeenCalledWith(true);
+  expect(host.textContent).toContain("最初の1打で計測開始");
+  expect(host.textContent).toContain("一つ");
+  press(" ", document.body, { repeat: true });
+  press(" ");
+  press("Enter");
+  press("h", document.body, { isComposing: true });
+  press("Process");
+  press("１");
+  press("h", document.body, { repeat: true });
+  press("c", document.body, { metaKey: true });
+  advance(90_000);
+  expect(host.textContent).toContain("60.0 秒");
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  expect(onPlayingChange).not.toHaveBeenCalled();
+  expect(cue).not.toHaveBeenCalled();
+  press(first);
+  expect(onPlayingChange.mock.calls).toEqual([[true]]);
+  expect(cue).toHaveBeenCalledOnce();
+  expect(onKeyJudged).toHaveBeenCalledWith(first, expect.objectContaining({ accepted: first === "h" }), 0, expect.any(Number));
+  for (const key of first === "h" ? "itotsu" : "hitotsu") press(key);
+  expect(host.textContent).toContain("明日");
+  advance(59_999);
+  expect(onComplete).not.toHaveBeenCalled();
+  advance(1);
+  expect(onComplete).toHaveBeenCalledOnce();
+  expect(onComplete.mock.calls[0][0]).toMatchObject({
+    durationMs: 60_000, completedWords: 1, correctKeys: 7, missKeys: first === "h" ? 0 : 1,
+    wordLogs: [{ wordId: "one", completedAtMs: 0 }],
+  });
+  expect(onFocusModeChange.mock.calls).toEqual([[true], [false]]);
+  expect(onPlayingChange.mock.calls).toEqual([[true], [false]]);
+});
+
+it.each(["firstKey", "countdown"] as const)("cancels %s without a start, score or partial result and lets the user retry", startMode => {
+  const onPlayingChange = vi.fn();
+  const onComplete = vi.fn();
+  const onAbort = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    startMode, words, packTitle: "腕試し", onPlayingChange, onComplete, onAbort,
+  })));
+  click(".btn-keycap");
+  advance(1500);
+  press("Escape");
+  advance(70_000);
+  expect(host.textContent).toContain("で開始");
+  if (startMode === "countdown") expectNoPrompt();
+  expect(onPlayingChange).not.toHaveBeenCalled();
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(onAbort).not.toHaveBeenCalled();
+  press("Enter");
+  advance(3000);
+  press("h");
+  expect(onPlayingChange.mock.calls).toEqual([[true]]);
+  press("Escape");
+  expect(onAbort).toHaveBeenCalledWith(0);
+  if (startMode === "countdown") expectNoPrompt();
+});
+
+it("reveals the room prompt, reading, romaji and next word together at the start instant", () => {
+  act(() => root.render(createElement(TypingGame, { packTitle: "個人プレイ", words, onComplete: vi.fn() })));
+  expectNoPrompt();
+  expect(host.textContent).not.toContain("読み込み中");
+  press(" ");
+  for (const seconds of [3, 2, 1]) {
+    expectNoPrompt();
+    expect(host.querySelector(".start-countdown")?.textContent).toBe(`開始まで${seconds}秒`);
+    advance(seconds === 1 ? 999 : 1000);
+  }
+  expectNoPrompt();
+  advance(1);
+  expect(host.querySelector(".start-countdown")).toBeNull();
+  expect(host.textContent).toContain("一つひとつ");
+  expect(host.querySelector(".tracking-wider")?.textContent).toBe("hitotsu");
+  expect(host.textContent).toContain("次　明日");
+});
+
+it("keeps an empty pack disabled even though a loaded pack also has no preview", () => {
+  const start = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words: [], onStartSession: start, onComplete: vi.fn(),
+  })));
+  expect(host.querySelector<HTMLButtonElement>(".exercise-start")?.disabled).toBe(true);
+  click(".exercise-start");
+  press(" ");
+  expect(start).not.toHaveBeenCalled();
+  expectNoPrompt();
+});
+
+it("hides the prompt through session creation and countdown while keeping the field and full time", async () => {
+  const onKeyJudged = vi.fn();
+  const onPlayingChange = vi.fn();
+  const onComplete = vi.fn();
+  const cue = vi.spyOn(soundEngine, "playStart");
+  let resolve!: () => void;
+  const onStartSession = vi.fn(() => new Promise<void>(done => { resolve = done; }));
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onStartSession, onKeyJudged, onComplete, onPlayingChange,
+  })));
+  const input = field();
+  const guide = () => host.querySelector(".prompt-guide")!.textContent;
+  expectNoPrompt();
+  expect(host.querySelector<HTMLButtonElement>(".exercise-start")?.disabled).toBe(false);
+  click(".exercise-start");
+  advance(5000);
+  expect(host.textContent).toContain("準備中");
+  expectNoPrompt();
+  expect(document.activeElement).toBe(input);
+  await act(async () => resolve());
+  for (const seconds of [3, 2, 1]) {
+    expect(host.textContent).toContain(`開始まで${seconds}秒`);
+    expect(host.querySelector(".exercise-stats")?.textContent).toContain("60.0 秒");
+    expectNoPrompt();
+    expect(document.activeElement).toBe(input);
+    press(" ", document.body);
+    press("Enter", document.body);
+    type("hx");
+    advance(seconds === 1 ? 999 : 1000);
+  }
+  press("h", input, { code: "KeyH" });
+  expect(onStartSession).toHaveBeenCalledOnce();
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  expect(onPlayingChange).not.toHaveBeenCalled();
+  expect(cue).not.toHaveBeenCalled();
+  advance(1);
+  expect(cue).toHaveBeenCalledOnce();
+  expect(onPlayingChange.mock.calls).toEqual([[true]]);
+  expect(document.activeElement).toBe(input);
+  expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ");
+  expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toBe("ひとつ");
+  expect(guide()).toBe("hitotsu");
+  expect(host.querySelector(".start-countdown")).toBeNull();
+  expect(host.querySelector(".next-prompt")?.textContent).toContain("明日");
+  press("h", input, { code: "KeyH", repeat: true });
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  press("h", input, { code: "KeyH" });
+  expect(onKeyJudged).toHaveBeenCalledOnce();
+  expect(onKeyJudged.mock.calls[0][2]).toBe(0);
+  advance(59_999);
+  expect(onComplete).not.toHaveBeenCalled();
+  advance(1);
+  expect(onComplete.mock.calls[0][0]).toMatchObject({ durationMs: 60_000, correctKeys: 1, missKeys: 0 });
+});
+
+it.each(["page", "field", "software"])("judges a %s key at the start instant before the timeout, ignoring queued early input", source => {
+  const onKeyJudged = vi.fn();
+  const onPlayingChange = vi.fn();
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onPlayingChange, onKeyJudged, onComplete,
+  })));
+  if (source === "page") press(" ");
+  else click(".exercise-start");
+  const now = vi.spyOn(performance, "now").mockReturnValue(3000);
+  for (const at of [2999, 3000]) {
+    const target = source === "page" ? document.body : field();
+    const event = source === "software"
+      ? new InputEvent("input", { data: "h", inputType: "insertText", bubbles: true })
+      : new KeyboardEvent("keydown", { key: "h", code: "KeyH", bubbles: true, cancelable: true });
+    if (source === "software") field().value = "h";
+    Object.defineProperty(event, "timeStamp", { value: at });
+    act(() => { target.dispatchEvent(event); });
+    expect(onKeyJudged).toHaveBeenCalledTimes(at === 3000 ? 1 : 0);
+  }
+  expect(onKeyJudged.mock.calls[0][2]).toBe(0);
+  expect(onPlayingChange.mock.calls).toEqual([[true]]);
+  now.mockReturnValue(63_000);
+  press("Escape");
+  expect(onComplete).toHaveBeenCalledOnce();
+  expect(onComplete.mock.calls[0][0]).toMatchObject({ durationMs: 60_000, correctKeys: 1, missKeys: 0 });
+});
+
+it.each(["page", "field"])("ignores repeats of a late-delivered early key on the %s until release", source => {
+  const onKeyJudged = vi.fn();
+  const pressSound = vi.spyOn(soundEngine, "press");
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onComplete, onKeyJudged,
+  })));
+  if (source === "page") press(" ");
+  else click(".exercise-start");
+  const target = source === "page" ? document.body : field();
+  advance(3000);
+  const early = new KeyboardEvent("keydown", { key: "h", code: "KeyH", bubbles: true, cancelable: true });
+  Object.defineProperty(early, "timeStamp", { value: 2999 });
+  act(() => { target.dispatchEvent(early); });
+  press("h", target, { code: "KeyH", repeat: true });
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  expect(pressSound).not.toHaveBeenCalled();
+  act(() => { target.dispatchEvent(new KeyboardEvent("keyup", { key: "h", code: "KeyH", bubbles: true })); });
+  press("h", target, { code: "KeyH" });
+  press("h", target, { code: "KeyH", repeat: true });
+  expect(onKeyJudged).toHaveBeenCalledTimes(2);
+  advance(60_000);
+  expect(onComplete.mock.calls[0][0]).toMatchObject({ correctKeys: 1, missKeys: 1 });
+});
+
+it.each(["composition", "Process"])("uses event time for delayed %s input without including it in interval statistics", source => {
+  const onKeyJudged = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    board: ChallengeBoard, packTitle: "腕試し", words, onComplete: vi.fn(), onKeyJudged,
+  })));
+  startTimedExercise();
+  for (const at of [2999, 3000]) {
+    const composing = source === "composition";
+    if (!composing) press("Process", field());
+    const event = new InputEvent("input", {
+      data: "h", inputType: composing ? "insertCompositionText" : "insertText", isComposing: composing, bubbles: true,
+    });
+    Object.defineProperty(event, "timeStamp", { value: at });
+    field().value = composing && at === 3000 ? "hh" : "h";
+    act(() => { field().dispatchEvent(event); });
+    expect(onKeyJudged).toHaveBeenCalledTimes(at === 3000 ? 1 : 0);
+  }
+  expect(onKeyJudged).toHaveBeenCalledWith("h", expect.objectContaining({ accepted: true }), 0, null);
+});
+
+it("cancels a hidden countdown and does not revive it on return or after unmount", () => {
+  const onPlayingChange = vi.fn();
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, { packTitle: "腕試し", words, onPlayingChange, onComplete })));
+  press(" ");
+  advance(2500);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  advance(3500);
+  hidden.mockRestore();
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(host.textContent).toContain("で開始");
+  expectNoPrompt();
+  press(" ");
+  expect(host.textContent).toContain("開始まで3秒");
+  act(() => root.render(null));
+  advance(70_000);
+  expect(onPlayingChange).not.toHaveBeenCalled();
+  expect(onComplete).not.toHaveBeenCalled();
+});
+
+function startTimedExercise() {
+  click(".exercise-start");
+  advance(3000);
+}
+
+it("reveals a fixed endurance opening at the deadline and saves all ten minutes only on completion", () => {
+  vi.spyOn(typingQueue, "shuffle").mockImplementation(items => [...items]);
   act(() => root.render(createElement(EndurancePractice)));
   for (const label of ["10分", "日常"]) {
     const button = Array.from(host.querySelectorAll<HTMLButtonElement>("fieldset button"))
@@ -143,10 +406,16 @@ it("keeps the endurance previews and saves all ten minutes only at the selected 
   }
   expect(host.textContent).toContain("全512問");
   const prompt = () => host.querySelector(".prompt-japanese")!.textContent;
-  const preview = prompt();
+  expectNoPrompt();
+  const input = field();
   click(".exercise-start");
+  advance(2999);
+  expectNoPrompt();
+  expect(document.activeElement).toBe(input);
+  advance(1);
+  expect(document.activeElement).toBe(input);
   expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("10:00");
-  expect(prompt()).toBe(preview);
+  expect(prompt()).toBe("おはようございます");
   const next = host.querySelector(".next-prompt")!.textContent!.slice(1);
   const guide = host.querySelector(".prompt-guide")!.textContent!;
   type(guide);
@@ -169,10 +438,10 @@ function startEndurance(reading: string) {
   clearRecord("endurance");
   clearRecord("keys");
   act(() => root.render(createElement(EndurancePractice)));
-  click(".exercise-start");
+  startTimedExercise();
   // Give the events a clock independent of the fake timer that ends the run.
   function send(target: EventTarget, event: Event, ms: number) {
-    Object.defineProperty(event, "timeStamp", { value: ms });
+    Object.defineProperty(event, "timeStamp", { value: performance.now() + ms });
     act(() => { target.dispatchEvent(event); });
   }
   return {
@@ -253,10 +522,9 @@ it.each(["スタイル", "話者"])("耐久の終了直前に25ミリ秒ごと�
 });
 
 it.each([299_999, 300_000, 300_001])("judges Escape at %d ms before the next endurance timer tick", elapsed => {
-  const now = vi.spyOn(performance, "now").mockReturnValue(0);
   const { key } = startEndurance("abc");
   key("a", 100);
-  now.mockReturnValue(elapsed);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + elapsed);
   press("Escape");
   const complete = elapsed >= 300_000;
   expect(host.querySelector(".endurance-result h2")?.textContent).toContain(complete ? "5分完走" : "途中終了");
@@ -278,14 +546,14 @@ it("keeps both endurance records on Escape and focuses the next action on retry 
   retry();
   expect(document.activeElement).toBe(host.querySelector(".exercise-start"));
   expect(press(" ").defaultPrevented).toBe(false);
-  click(".exercise-start");
+  startTimedExercise();
   key("a", 200);
   key("b", 300);
   press("Escape");
   expect(host.querySelector(".endurance-result h2")?.textContent).toContain("途中終了");
   expect(previous()).toEqual(saved);
   retry();
-  click(".exercise-start");
+  startTimedExercise();
   type("ab");
   act(() => { vi.advanceTimersByTime(300_000); });
   expect(host.querySelector(".endurance-stats")?.textContent).toContain("前回比 ＋1打");
@@ -294,7 +562,7 @@ it("keeps both endurance records on Escape and focuses the next action on retry 
   const selected = () => host.querySelector(".endurance-times [aria-pressed=true]");
   expect(document.activeElement).toBe(selected());
   expect(press("Enter").defaultPrevented).toBe(false);
-  click(".exercise-start");
+  startTimedExercise();
   press("Escape");
   click(".endurance-result button:not(.btn-keycap)");
   expect(document.activeElement).toBe(selected());
@@ -315,7 +583,7 @@ it("updates the existing endurance status when a change cannot be saved", () => 
   click(".endurance-times button");
   expect(status?.textContent).toBe("");
   save.mockImplementation(blocked);
-  click(".exercise-start");
+  startTimedExercise();
   type(host.querySelector(".prompt-cursor")!.textContent!);
   act(() => { vi.advanceTimersByTime(180_000); });
   const heading = host.querySelector(".endurance-result h2")!;
@@ -328,6 +596,8 @@ it("updates the existing endurance status when a change cannot be saved", () => 
 
 it.each([false, true])("clears a failed selection notice only when the conditions are saved (key history blocked: %s)", blockKeys => {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  // A leading digit alone earns a point but does not write letter history.
+  vi.spyOn(typingQueue, "shuffle").mockReturnValue([{ id: "model", display: "3Dモデルの回転", reading: "3dもでるのかいてん" }]);
   clearRecord("endurance");
   clearRecord("keys");
   act(() => root.render(createElement(EndurancePractice)));
@@ -342,16 +612,16 @@ it.each([false, true])("clears a failed selection notice only when the condition
   click(".endurance-times button");
   expect(notice()).toContain("条件を保存できませんでした");
   recovered = true;
-  click(".exercise-start");
+  startTimedExercise();
   press("Escape");
   retry();
   expect(notice()).toContain("条件を保存できませんでした");
-  click(".exercise-start");
+  startTimedExercise();
   act(() => { vi.advanceTimersByTime(180_000); });
   retry();
   expect(notice()).toContain("条件を保存できませんでした");
-  click(".exercise-start");
-  type(host.querySelector(".prompt-cursor")!.textContent!);
+  startTimedExercise();
+  type("3d");
   act(() => { vi.advanceTimersByTime(180_000); });
   expect(readEndurance().conditions.minutes).toBe(3);
   expect(!!host.querySelector(".endurance-result [role=status]")).toBe(blockKeys);
@@ -651,7 +921,7 @@ it("keeps settings keys out of play, restores input, and counts elapsed time in 
   }
   expect(host.querySelector(".exercise-start")).toBeTruthy();
   act(() => before.close());
-  click(".exercise-start");
+  startTimedExercise();
   type("hi");
   const dialog = openSettings();
   for (const key of ["x", " ", "Enter", "Escape"]) {
@@ -674,11 +944,10 @@ it("ends at the deadline even when returning from a throttled background tab", (
   const onComplete = vi.fn();
   const timer = vi.spyOn(window, "setInterval");
   const cancel = vi.spyOn(window, "clearInterval");
-  const now = vi.spyOn(performance, "now").mockReturnValue(0);
   act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "腕試し", words, onComplete })));
-  click(".exercise-start");
+  startTimedExercise();
   type("h");
-  now.mockReturnValue(82_000);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 82_000);
   type("i");
   expect(onComplete).toHaveBeenCalledOnce();
   expect(onComplete.mock.calls[0][0]).toMatchObject({
@@ -730,8 +999,12 @@ it("releases the field after a rejected start and accepts a retry", async () => 
   const start = () => host.querySelector<HTMLButtonElement>(".exercise-start")!.click();
   await act(async () => start());
   expect(document.activeElement).not.toBe(field());
+  expectNoPrompt();
   await act(async () => start());
   expect(document.activeElement).toBe(field());
+  expectNoPrompt();
+  expect(host.textContent).toContain("開始まで3秒");
+  act(() => { vi.advanceTimersByTime(3000); });
   type("hi");
   expect(host.querySelector(".prompt-done")?.textContent).toBe("hi");
 });

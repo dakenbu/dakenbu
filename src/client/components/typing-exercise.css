@@ -37,7 +37,9 @@
 .prompt-done { color: var(--pine) }
 .prompt-cursor { border-bottom: 2px solid var(--pine); font-weight: 700; color: var(--ink); background: #e2ede6 }
 .prompt-roman[data-miss=true] .prompt-cursor { color: #b83b2a; background: #fbece9; border-color: #b83b2a }
-.exercise[data-playing=false] .prompt-roman input { pointer-events: none }
+.prompt-start { position: relative; display: grid; place-items: center; min-height: 2.5rem }
+.exercise[data-playing=true] .prompt-start { min-height: clamp(130px, 22vh, 200px) }
+.exercise[data-playing=false] .prompt input { pointer-events: none }
 .exercise[data-playing=true] .prompt-roman { background: #f7f6f0; cursor: text }
 .exercise-ready { text-align: center; margin-top: clamp(25px, 4.8vh, 48px) }
 .exercise-start { min-height: 50px; min-width: 200px; gap: 12px; font-size: 16px; font-weight: 700; touch-action: manipulation }
@@ -93,3 +95,6 @@
 .exercise[data-compact=true] .prompt-roman, .exercise[data-compact=true] .exercise-bottom { margin-top: 8px }
 .exercise[data-compact=true] .exercise-track { margin: 0 0 6px }
 .exercise[data-compact=true] .next-prompt { padding-top: 6px }
+.exercise[data-compact=true] .prompt-start { min-height: 96px }
+.exercise[data-compact=true] .start-countdown { font-size: 64px }
+.exercise-bottom .exercise-status { margin-bottom: 8px }

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { name, sessionSecret } from "./local-worker.mjs";
+import { checkLiveStart } from "./check-live-start.mjs";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -314,9 +315,7 @@ export function createRecoveryCheck() {
     assert.ok(statusBeforeOrder);
     assert.equal((await delayedLeave()).canPlay, true);
     console.log("A delayed HTTP cancellation cannot remove a replacement seat or withdraw its player.");
-    const prompts = await Promise.all(players.map(p => p.locator(board + " .tracking-wider").innerText()));
-    assert.equal(new Set(prompts).size, 1);
-    await Promise.all(players.map(p => p.getByText("打/秒").first().waitFor()));
+    const prompts = await checkLiveStart(players);
     await Promise.all(players.map((page, i) => page.keyboard.type(prompts[i])));
     const starts = await Promise.all(players.map(p => p.evaluate(() => window.marks.play)));
     assert.ok(starts.every(times => times.length === 1));

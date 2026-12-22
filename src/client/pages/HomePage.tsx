@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ArrowRight, Users } from "lucide-react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
@@ -120,11 +120,6 @@ export function HomePage({ user }: HomePageProps) {
   const [runKey, setRunKey] = useState(0);
   const [lastResult, setLastResult] = useState<PracticeResult | null>(null);
 
-  const handlePlaying = useCallback((playing: boolean) => {
-    setIsPlaying(playing);
-    if (playing) visit("start");
-  }, [visit]);
-
   useEffect(() => {
     void api.getDemoPacks().then((res) => {
       const order = ["preset-ja-academic", "preset-ja-it-ai", "preset-ja-daily"];
@@ -230,7 +225,9 @@ export function HomePage({ user }: HomePageProps) {
                 key={`${selectedPack.id}-${runKey}`}
                 packTitle={selectedPack.title}
                 words={selectedPack.words}
-                onPlayingChange={handlePlaying}
+                startMode="firstKey"
+                onFocusModeChange={setIsPlaying}
+                onPlayingChange={playing => { if (playing) visit("start"); }}
                 onComplete={handleComplete}
               />
             ))}

@@ -26,6 +26,12 @@ describe("guest physics challenges", () => {
     }
   });
 
+  it.each(CHALLENGE_IDS)("keeps possible opening prompts out of the %s start screen introduction", topic => {
+    // Retry can choose any word as the next opening.
+    const { intro } = CHALLENGES[topic];
+    expect(CHALLENGE_WORDS[topic].filter(word => intro.includes(word.display)).map(word => word.display)).toEqual([]);
+  });
+
   it.each(CHALLENGE_IDS)("provides distinct typeable prompts and notes for %s", topic => {
     const words = CHALLENGE_WORDS[topic];
     expect(words).toHaveLength(CHALLENGES[topic].wordCount);
