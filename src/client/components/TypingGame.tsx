@@ -1,4 +1,4 @@
-import { type ComponentType, type ReactNode, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ComponentType, type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
@@ -8,6 +8,7 @@ import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
 import { typingQueue, type PlayMode } from "../lib/typing-queue";
 import { PracticeSettings } from "./PracticeSettings";
+import "./typing-stage.css";
 
 const COUNTDOWN_SEC = 3;
 
@@ -47,6 +48,7 @@ export interface TypingBoardProps {
 }
 
 export interface GameBoardProps extends TypingBoardProps {
+  packTitle?: ReactNode;
   timeLeftMs: number;
   startedAtMs: number;
   durationSec: number;
@@ -59,10 +61,28 @@ export interface ScheduledStart {
   onMissed: () => void;
 }
 
-function Countdown({ seconds }: { seconds: number }) {
-  return <div role="status" className="start-countdown text-center font-mono text-7xl font-bold leading-none text-pine sm:text-8xl">
+function Countdown({ seconds, autoScroll = true }: { seconds: number; autoScroll?: boolean }) {
+  const number = useRef<HTMLDivElement>(null);
+  // Space can start a round from anywhere on the page. Include the space
+  // for the upcoming reading and guide even when the input isn't focused.
+  useLayoutEffect(() => {
+    if (autoScroll) number.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [autoScroll]);
+  return <div ref={number} role="status" className="start-countdown text-center font-mono text-7xl font-bold leading-none text-pine sm:text-8xl">
     <span className="sr-only">開始まで</span>{seconds}<span className="sr-only">秒</span>
   </div>;
+}
+
+export function GroupStartCue({ seconds, count }: { seconds: number; count: number }) {
+  return seconds > COUNTDOWN_SEC
+    ? <p role="status" className="stage-notice text-xl font-bold text-pine">{count}人で始めます</p>
+    // The live page positions the board at the signal. Leave spectators
+    // reading previous results and participants already in place alone.
+    : <Countdown seconds={seconds} autoScroll={false} />;
+}
+
+export function StartHint() {
+  return <p className="mb-5 text-balance text-[13px] text-ink-muted sm:text-sm">{COUNTDOWN_SEC}秒のカウントダウン後に出題します</p>;
 }
 
 export function inFocusMode(phase: TypingBoardProps["phase"]) {
@@ -76,11 +96,10 @@ function StartSignal({ startMs, count }: ScheduledStart) {
     const timer = window.setInterval(() => setSeconds(remaining()), 40);
     return () => window.clearInterval(timer);
   }, [startMs]);
-  return <div className="py-16 text-center sm:py-24">
-    <div className="grid h-24 place-items-center">
-      {seconds > COUNTDOWN_SEC
-        ? <p role="status" className="text-xl font-bold text-pine">{count}人で始めます</p>
-        : <Countdown seconds={seconds} />}
+  return <div className="text-center">
+    <div className="stage-head" />
+    <div className="stage-cue">
+      <GroupStartCue seconds={seconds} count={count} />
     </div>
     <p className="mt-4 text-sm text-ink-muted">半角英数に切り替えてください</p>
   </div>;
@@ -88,6 +107,19 @@ function StartSignal({ startMs, count }: ScheduledStart) {
 
 function keepTypingFocus(e: Pick<MouseEvent, "button" | "preventDefault">) {
   if (e.button === 0) e.preventDefault();
+}
+
+function usesNativeKey(e: KeyboardEvent) {
+  if (e.defaultPrevented || document.querySelector("dialog[open]")) return true;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest("input, textarea, select, dialog, [contenteditable]:not([contenteditable='false'])")) return true;
+  return (e.key === " " || e.key === "Enter") && !!target?.closest("a, button, summary, [role='button'], [role='switch']");
+}
+
+// The shared signal can arrive a little before the word order. Apply the
+// same rule while waiting for the order and after the typing board mounts.
+export function preventCountdownScroll(e: KeyboardEvent) {
+  if (e.key === " " && !usesNativeKey(e) && typingKey(e, true) === "type") e.preventDefault();
 }
 
 export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: boolean, onToggle: () => void) {
@@ -101,7 +133,7 @@ export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: bool
 }
 
 type TypingGameProps = {
-  packTitle: string;
+  packTitle: ReactNode;
   words: WordItem[];
   onStartSession?: () => Promise<void>;
   onFocusModeChange?: (active: boolean) => void;
@@ -127,6 +159,7 @@ type TypingGameProps = {
 );
 
 export function TypingGame({
+  packTitle,
   mode = "timed",
   startMode = "countdown",
   board: Board,
@@ -569,14 +602,10 @@ export function TypingGame({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || phaseRef.current === "starting" || document.querySelector("dialog[open]")) return;
-      if (scheduled && (phaseRef.current !== "playing" || e.repeat)) return;
-      const target = e.target instanceof Element ? e.target : null;
-      if (target?.closest("input, textarea, select, dialog, [contenteditable]:not([contenteditable='false'])")) return;
-      if (
-        (e.key === " " || e.key === "Enter") &&
-        target?.closest("a, button, summary, [role='button'], [role='switch']")
-      ) return;
+      if (phaseRef.current === "starting" || (scheduled && (phaseRef.current !== "playing" || e.repeat))) {
+        return preventCountdownScroll(e);
+      }
+      if (usesNativeKey(e)) return;
 
       const action = typingKey(e, phaseRef.current !== "ready", mode === "ordered");
       if (action === "ignore") return;
@@ -604,16 +633,13 @@ export function TypingGame({
   const active = inFocusMode(phase);
   const showCurrent = phase === "playing" || phase === "waiting";
   const word = showCurrent ? currentWord : previewWord;
-  const startSignal = phase === "countdown" ? <Countdown seconds={countdown} /> : !word ? (
-    <p className="text-balance text-base font-bold text-ink-muted sm:text-lg">
-      {words.length ? `${COUNTDOWN_SEC}秒のカウントダウン後にお題が出ます` : "お題を読み込み中…"}
-    </p>
-  ) : null;
+  const startSignal = phase === "countdown" ? <Countdown seconds={countdown} /> : null;
 
   if (Board) {
     const board = (
       <Board
         phase={phase}
+        packTitle={packTitle}
         startSignal={startSignal}
         mode={mode}
         word={word}
@@ -659,44 +685,40 @@ export function TypingGame({
     );
   }
 
-  if (!active) {
-    if (scheduled) return <StartSignal {...scheduled} />;
+  if (!active && scheduled) return <StartSignal {...scheduled} />;
+
+  const startControls = !active && (
+    <div className="flex flex-col items-center gap-4">
+      <button
+        type="button"
+        disabled={phase === "starting" || words.length === 0}
+        onClick={() => void startGame()}
+        className="btn-keycap px-7 py-3 text-sm font-bold"
+      >
+        <kbd className="keycap-badge-on-pine">Space</kbd>
+        <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
+      </button>
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">
+        <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
+        {!usesCountdown && <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} />}
+      </div>
+      <p className="text-[11px] font-medium text-ink-muted">半角英数（直接入力）で打ってください</p>
+      <p className="text-[11px] font-medium text-ink-muted sm:hidden">
+        ※ タイピング練習はPC（物理キーボード）からお試しください
+      </p>
+    </div>
+  );
+  if (!active && !usesCountdown) {
     return (
       <div className="py-10 text-center sm:py-12">
         {previewWord ? (
           <div>
-            <div className="text-3xl font-bold text-[#202622] sm:text-4xl">
-              {previewWord.display}
-            </div>
-            <div className="mt-2 text-sm text-[#58605A]">{previewWord.reading}</div>
-            <div className="mt-4 font-mono text-xl tracking-wider text-[#58605A] sm:text-2xl">
-              {previewRomaji}
-            </div>
+            <div className="text-3xl font-bold text-ink sm:text-4xl">{previewWord.display}</div>
+            <div className="mt-2 text-sm text-ink-muted">{previewWord.reading}</div>
+            <div className="mt-4 font-mono text-xl tracking-wider text-ink-muted sm:text-2xl">{previewRomaji}</div>
           </div>
-        ) : startSignal}
-
-        <div className="mt-9 flex flex-col items-center gap-4">
-          <button
-            type="button"
-            disabled={phase === "starting" || words.length === 0}
-            onClick={() => void startGame()}
-            className="btn-keycap px-7 py-3 text-sm font-bold"
-          >
-            <kbd className="keycap-badge-on-pine">Space</kbd>
-            <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
-          </button>
-
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[#7E857F]">
-            <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
-            <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} />
-          </div>
-          <p className="text-[11px] text-[#7E857F]">
-            半角英数（直接入力）で打ってください
-          </p>
-          <p className="text-[11px] font-medium text-[#58605A] sm:hidden">
-            ※ タイピング練習はPC（物理キーボード）からお試しください
-          </p>
-        </div>
+        ) : <div className="py-8 text-sm text-ink-muted">お題を読み込み中…</div>}
+        <div className="mt-9">{startControls}</div>
       </div>
     );
   }
@@ -705,61 +727,72 @@ export function TypingGame({
   const restChars = displayState?.remainingRomaji.slice(1) ?? "";
 
   return (
-    <div className="mx-auto max-w-3xl py-6 sm:py-10">
-      <div className="mb-3 flex items-center justify-between text-xs text-[#7E857F]">
-        <span className="font-mono">{durationSec}s</span>
-        <div className="flex items-center gap-4">
-          <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} timing={phase === "playing"} />
-          <button
-            type="button"
-            onClick={abortGame}
-            className="inline-flex items-center gap-1.5 hover:text-[#202622] cursor-pointer"
-          >
-            <kbd className="keycap-badge">Esc</kbd>
-            <span>終了</span>
-          </button>
+    <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "mx-auto max-w-3xl py-6 sm:py-10"}>
+      <div className={usesCountdown ? "stage-head" : undefined}>
+        <div className="mb-3 flex items-center justify-between text-xs text-[#7E857F]">
+          <span className="font-mono">{durationSec}s</span>
+          <div className="flex items-center gap-4">
+            <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} timing={phase === "playing"} />
+            {active && <button
+              type="button"
+              onClick={abortGame}
+              className="inline-flex items-center gap-1.5 hover:text-[#202622] cursor-pointer"
+            >
+              <kbd className="keycap-badge">Esc</kbd>
+              <span>終了</span>
+            </button>}
+          </div>
         </div>
-      </div>
 
-      <div className="h-[3px] w-full bg-[#D6D3C7]">
-        <div
-          className={`h-full transition-all duration-75 ${
-            timeLeftMs <= 10000 ? "bg-[#B83B2A]" : "bg-[#176448]"
-          }`}
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
+        {active && <>
+          <div className="h-[3px] w-full bg-[#D6D3C7]">
+            <div
+              className={`h-full transition-all duration-75 ${
+                timeLeftMs <= 10000 ? "bg-[#B83B2A]" : "bg-[#176448]"
+              }`}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
 
-      <div className="mt-7 flex items-baseline justify-center gap-7 font-mono text-sm text-[#58605A] sm:gap-10 sm:text-base">
-        <span>
-          <strong className="text-lg font-bold text-[#202622]">
-            {(timeLeftMs / 1000).toFixed(1)}
-          </strong>{" "}
-          秒
-        </span>
-        <span>
-          <strong className="text-lg font-bold text-[#202622]">{liveKps}</strong> 打/秒
-        </span>
-        <span>
-          <strong className="text-lg font-bold text-[#202622]">{liveAcc}</strong> %
-        </span>
-      </div>
+          <div className={`${usesCountdown ? "room-stats mt-4" : "mt-7"} flex flex-wrap items-baseline justify-center gap-4 font-mono text-sm text-ink-muted sm:gap-10 sm:text-base`}>
+            <span>
+              <strong className="text-lg font-bold text-[#202622]">
+                {(timeLeftMs / 1000).toFixed(1)}
+              </strong>{" "}
+              秒
+            </span>
+            <span>
+              <strong className="text-lg font-bold text-[#202622]">{liveKps}</strong> 打/秒
+            </span>
+            <span>
+              <strong className="text-lg font-bold text-[#202622]">{liveAcc}</strong> %
+            </span>
+          </div>
 
-      {imeWarning && (
-        <div className="mt-5 border border-[#B83B2A]/40 bg-[#FBECE9] px-4 py-2 text-center text-xs font-bold text-[#B83B2A]">
-          日本語入力（IME）がオンになっています。半角英数に切り替えてください。
+          {imeWarning && (
+            <div className="mt-5 border border-[#B83B2A]/40 bg-[#FBECE9] px-4 py-2 text-center text-xs font-bold text-[#B83B2A]">
+              日本語入力（IME）がオンになっています。半角英数に切り替えてください。
+            </div>
+          )}
+        </>}
+      </div>
+      {!active ? (
+        <div className="text-center">
+          <div className="stage-cue">
+            <p className="stage-title" data-long={typeof packTitle === "string" && packTitle.length > 24}>{words.length ? packTitle : "お題を読み込み中…"}</p>
+          </div>
+          {words.length > 0 && <StartHint />}
+          {startControls}
         </div>
-      )}
-
-      {phase === "countdown" ? (
-        <div className="grid min-h-64 place-items-center sm:min-h-80">{startSignal}</div>
-      ) : <div className={`py-14 text-center sm:py-16 ${missFlash ? "animate-shake" : ""}`}>
-        <div className="text-3xl font-bold text-[#202622] sm:text-5xl">
+      ) : startSignal ? (
+        <div className="stage-cue">{startSignal}</div>
+      ) : <div className={`text-center ${usesCountdown ? "pb-7" : "py-14 sm:py-16"} ${missFlash ? "animate-shake" : ""}`}>
+        <div className={`${usesCountdown ? "stage-cue room-word " : ""}text-3xl font-bold text-ink sm:text-5xl`}>
           {currentWord?.display}
         </div>
-        <div className="mt-3 text-base text-[#58605A]">{displayState?.reading}</div>
+        <div className={`text-base text-ink-muted ${usesCountdown ? "" : "mt-3"}`}>{displayState?.reading}</div>
 
-        <div className="mt-8 overflow-x-auto pb-1 font-mono text-2xl font-medium tracking-wider sm:text-3xl">
+        <div className={`${usesCountdown ? "mt-4" : "mt-8"} overflow-x-auto pb-1 font-mono text-2xl font-medium tracking-wider sm:text-3xl`}>
           <span className="text-[#176448]">{displayState?.typedRomaji}</span>
           {nextChar && (
             <span

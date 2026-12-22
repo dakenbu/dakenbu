@@ -24,3 +24,69 @@
 @media (max-width: 380px) {
   .live-ranking :is(td, th) { padding-inline: .15rem; }
 }
+
+/* Match the lobby, shared signal, playing and observer views. The roster,
+   practice input and results from earlier rounds live below this board. */
+/* Preserve the scroll position on a rematch when the history disappears. */
+.live-page:has(.live-stage) { min-height: 100svh }
+.live-stage-banner { margin-bottom: 18px }
+.live-stage-banner[inert] a { visibility: hidden }
+.live-stage-banner > div + div { min-height: 64px }
+.live-stage-banner h1 { font-size: 24px }
+.live-stage {
+  --stage-tail: 252px;
+  padding: 0 32px 24px;
+  scroll-margin-top: 84px;
+}
+.live-round-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 48px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 14px;
+  font-weight: 700;
+}
+.live-stage .live-readiness, .live-watch .stage-head {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 4px;
+}
+.live-round-heading :is(h2, p:first-child) {
+  flex: 1 1 14rem;
+  text-align: left;
+}
+.live-stage[data-long=true] .live-round-heading { min-height: 64px }
+@media (max-width: 760px) {
+  .live-stage { --stage-tail: 280px; padding-inline: 16px }
+  .live-stage[data-long=true] { --stage-tail: 312px }
+  .live-stage-banner > div + div { gap: 8px }
+  .live-stage-banner h1 { font-size: 20px; gap: 6px }
+  .live-stage-banner h1 svg { width: 22px }
+  .live-stage-banner button { padding-inline: 6px }
+  .live-round-heading { min-height: 62px; align-content: center }
+  .live-stage[data-long=true] .live-round-heading { min-height: 96px }
+  .live-stage[data-long=true] .live-round-heading :is(h2, p:first-child) { flex-basis: 100% }
+  .live-round-heading, .live-round-heading span { font-size: 12px }
+}
+/* On short screens the sticky navbar would cover either the round heading
+   or the romaji. Reserve its expanded height as it scrolls out of view. */
+@media (max-height: 540px) {
+  header:has(+ main .live-stage) {
+    position: static;
+    min-height: calc(20 * var(--spacing) + 1px);
+  }
+  .live-stage { scroll-margin-top: 8px }
+}
+@media (max-height: 420px) {
+  .live-stage { --stage-cue: 72px }
+  .live-stage :is(.start-countdown, .live-timer) { font-size: var(--stage-cue) }
+  .live-stage .tracking-wider { margin-top: 4px }
+}
+@media (max-height: 420px) and (min-width: 480px) and (max-width: 760px) {
+  .live-stage[data-long=true] .live-round-heading { min-height: 68px; padding-block: 4px; row-gap: 2px }
+}

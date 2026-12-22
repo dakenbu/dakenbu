@@ -32,7 +32,7 @@ describe("耐久練習の表示", () => {
     expect(html).not.toMatch(/15分|30分/);
     expect(html).toContain("全1528問をランダムに出題します。一巡するまで同じお題は出ません。");
     expect(html).not.toMatch(/Q\.01|prompt-japanese|prompt-reading|prompt-guide|next-prompt/);
-    expect(html).toContain("3秒のカウントダウン後にお題が出ます");
+    expect(html).toContain("3秒のカウントダウン後に出題します");
     expect(html).toContain("スタート");
     expect(html).toContain("練習条件・完走記録・応援と残り時間のお知らせの設定を消す");
     expect(html).toContain("キー別の集計を消す");

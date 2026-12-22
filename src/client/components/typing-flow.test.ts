@@ -214,16 +214,23 @@ it.each(["firstKey", "countdown"] as const)("cancels %s without a start, score o
 
 it("reveals the room prompt, reading, romaji and next word together at the start instant", () => {
   act(() => root.render(createElement(TypingGame, { packTitle: "個人プレイ", words, onComplete: vi.fn() })));
+  const board = host.querySelector(".room-stage");
+  expect(board?.querySelector(".stage-title")?.textContent).toBe("個人プレイ");
+  expect(board?.querySelector(".start-countdown")).toBeNull();
   expectNoPrompt();
   expect(host.textContent).not.toContain("読み込み中");
   press(" ");
   for (const seconds of [3, 2, 1]) {
     expectNoPrompt();
+    expect(host.querySelector(".room-stage")).toBe(board);
+    expect(board?.querySelector(".stage-title")).toBeNull();
     expect(host.querySelector(".start-countdown")?.textContent).toBe(`開始まで${seconds}秒`);
     advance(seconds === 1 ? 999 : 1000);
   }
   expectNoPrompt();
   advance(1);
+  expect(host.querySelector(".room-stage")).toBe(board);
+  expect(board?.querySelector(".stage-cue")?.textContent).toBe("一つ");
   expect(host.querySelector(".start-countdown")).toBeNull();
   expect(host.textContent).toContain("一つひとつ");
   expect(host.querySelector(".tracking-wider")?.textContent).toBe("hitotsu");
@@ -255,15 +262,20 @@ it("hides the prompt through session creation and countdown while keeping the fi
   const input = field();
   const guide = () => host.querySelector(".prompt-guide")!.textContent;
   expectNoPrompt();
+  expect(host.querySelector(".stage-title")?.textContent).toBe("腕試し");
+  expect(host.querySelector(".start-countdown")).toBeNull();
   expect(host.querySelector<HTMLButtonElement>(".exercise-start")?.disabled).toBe(false);
   click(".exercise-start");
   advance(5000);
   expect(host.textContent).toContain("準備中");
+  expect(host.querySelector(".stage-title")?.textContent).toBe("腕試し");
+  expect(host.querySelector(".start-countdown")).toBeNull();
   expectNoPrompt();
   expect(document.activeElement).toBe(input);
   await act(async () => resolve());
   for (const seconds of [3, 2, 1]) {
     expect(host.textContent).toContain(`開始まで${seconds}秒`);
+    expect(host.querySelector(".stage-title")).toBeNull();
     expect(host.querySelector(".exercise-stats")?.textContent).toContain("60.0 秒");
     expectNoPrompt();
     expect(document.activeElement).toBe(input);
@@ -405,6 +417,8 @@ it("reveals a fixed endurance opening at the deadline and saves all ten minutes 
     act(() => button.click());
   }
   expect(host.textContent).toContain("全512問");
+  expect(host.querySelector(".stage-title")?.textContent).toBe("日常　10分");
+  expect(host.querySelector(".start-countdown")).toBeNull();
   const prompt = () => host.querySelector(".prompt-japanese")!.textContent;
   expectNoPrompt();
   const input = field();
@@ -891,7 +905,25 @@ it("accepts hardware keydown alone after a dialog and leaves software input and 
   expect(down).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the board controls visible when a software keyboard reduces the viewport", () => {
+it("clears the compact layout on cancellation before restarting while zoomed in", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 310, scale: 1, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "コース", words, onComplete: vi.fn() })));
+  const board = host.querySelector<HTMLElement>(".exercise")!;
+  click(".exercise-start");
+  expect(board.dataset.compact).toBe("true");
+  press("Escape", field());
+  expect(board.dataset.playing).toBe("false");
+  viewport.height = 600;
+  viewport.scale = 1.5;
+  click(".exercise-start");
+  expect(board.dataset.playing).toBe("true");
+  expect(board.dataset.compact).toBe("false");
+  expect(board.querySelector(".start-countdown")).not.toBeNull();
+});
+
+it.each([-20, -390])("restores the controls when the keyboard opens with the board at y=%i", top => {
   const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, offsetTop: 0 });
   vi.stubGlobal("visualViewport", viewport);
   const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
@@ -900,15 +932,35 @@ it("keeps the board controls visible when a software keyboard reduces the viewpo
   })));
   click(".exercise-start");
   const board = host.querySelector<HTMLElement>(".exercise")!;
-  vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -20, 350, 280));
-  vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 133, 310, 72));
+  vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 350, 280));
+  vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(0, top + 153, 310, 72));
+  field().scrollIntoView = vi.fn();
   viewport.height = 400;
   act(() => { viewport.dispatchEvent(new Event("resize")); });
   expect(board.dataset.compact).toBe("true");
-  expect(scroll).toHaveBeenCalledWith({ top: -28, behavior: "instant" });
+  expect(scroll).toHaveBeenCalledWith({ top: top - 8, behavior: "instant" });
+  expect(field().scrollIntoView).not.toHaveBeenCalled();
   viewport.scale = 2;
   act(() => { viewport.dispatchEvent(new Event("resize")); });
   expect(scroll).toHaveBeenCalledOnce();
+});
+
+it("centres an ordered input when the board and its keyboard margins cannot both fit", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  click(".exercise-start");
+  const board = host.querySelector<HTMLElement>(".exercise")!;
+  vi.spyOn(board, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 350, 480));
+  vi.spyOn(field(), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 424, 310, 72));
+  field().scrollIntoView = vi.fn();
+  viewport.height = 400;
+  act(() => { viewport.dispatchEvent(new Event("resize")); });
+  expect(field().scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "instant" });
+  expect(scroll).not.toHaveBeenCalled();
 });
 
 it("keeps settings keys out of play, restores input, and counts elapsed time in a timed run", () => {
@@ -983,7 +1035,8 @@ it("does not start twice or notify a parent after leaving during a pending reque
   })));
   click(".exercise-start");
   press("Escape");
-  press(" ", document.body);
+  expect(press(" ", document.body).defaultPrevented).toBe(true);
+  expect(press(" ", field()).defaultPrevented).toBe(false);
   expect(host.textContent).toContain("準備中");
   expect(onStartSession).toHaveBeenCalledOnce();
   act(() => root.render(null));

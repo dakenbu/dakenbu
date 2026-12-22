@@ -45,7 +45,7 @@ export function FinishRoom({ session }: { session: LiveSession }) {
   const [confirm, setConfirm] = useState(false);
   const disabled = busy || status !== "online";
   const action = "min-h-11 cursor-pointer rounded-md px-4 py-2 text-sm font-bold disabled:opacity-50";
-  return confirm ? <div role="group" aria-labelledby="finish-room" className="shrink-0 border-l-2 border-shu bg-shu-tint p-3 text-sm sm:max-w-xs">
+  return confirm ? <div role="group" aria-labelledby="finish-room" className="max-w-full shrink-0 border-l-2 border-shu bg-shu-tint p-3 text-sm sm:max-w-xs">
     <p id="finish-room" className="font-bold">一時ルームを終了しますか？</p>
     <p className="mt-1">全員の成績と履歴が消えます。この招待URLも使えなくなります。</p>
     <div className="mt-3 flex flex-wrap gap-2">

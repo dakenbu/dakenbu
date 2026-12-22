@@ -38,7 +38,6 @@
 .prompt-cursor { border-bottom: 2px solid var(--pine); font-weight: 700; color: var(--ink); background: #e2ede6 }
 .prompt-roman[data-miss=true] .prompt-cursor { color: #b83b2a; background: #fbece9; border-color: #b83b2a }
 .prompt-start { position: relative; display: grid; place-items: center; min-height: 2.5rem }
-.exercise[data-playing=true] .prompt-start { min-height: clamp(130px, 22vh, 200px) }
 .exercise[data-playing=false] .prompt input { pointer-events: none }
 .exercise[data-playing=true] .prompt-roman { background: #f7f6f0; cursor: text }
 .exercise-ready { text-align: center; margin-top: clamp(25px, 4.8vh, 48px) }
@@ -96,5 +95,63 @@
 .exercise[data-compact=true] .exercise-track { margin: 0 0 6px }
 .exercise[data-compact=true] .next-prompt { padding-top: 6px }
 .exercise[data-compact=true] .prompt-start { min-height: 96px }
-.exercise[data-compact=true] .start-countdown { font-size: 64px }
+.exercise[data-compact=true] .start-countdown { font-size: 60px }
+.exercise[data-compact=true][data-timed=true] { min-height: 352px }
+.exercise[data-compact=true][data-timed=true] :is(.prompt-start, .prompt-japanese) {
+  display: grid;
+  place-items: center;
+  min-height: 60px;
+}
+.exercise[data-compact=true][data-timed=true] .prompt { min-height: 150px; padding-top: 4px }
+/* Leave room below the guide for the clock on a very short keyboard viewport. */
+.exercise[data-compact=true]:has(.exercise-bottom .exercise-status) {
+  & .prompt { min-height: 124px; padding-top: 2px }
+  & .prompt-reading { margin-top: 0; font-size: 12px; line-height: 1.25; letter-spacing: 0 }
+  & .prompt-roman { padding-block: 3px; margin-top: 3px }
+  /* A long vowel's hyphen need not force an early line break. */
+  & .prompt-guide { font-size: 16px; line-height: 1.3; letter-spacing: .02em; line-break: anywhere }
+  & .exercise-bottom { margin-top: 2px }
+  & .exercise-track { margin-bottom: 2px }
+}
 .exercise-bottom .exercise-status { margin-bottom: 8px }
+.exercise.typing-stage { padding: 16px 32px 24px }
+.exercise.typing-stage .prompt { padding: 0 }
+.exercise.typing-stage .prompt-reading { margin-top: 0 }
+.exercise.typing-stage .prompt-start { min-height: var(--stage-cue) }
+.exercise.typing-stage .exercise-ready { margin-top: 0 }
+/* Keep the same centre when scrolling the button into view, with room
+   beneath it when a browser aligns it to the bottom of the viewport. */
+.exercise.typing-stage .exercise-start { scroll-margin-block: calc(min(220px, 52vh) + 8px) 8px }
+.exercise.typing-stage .exercise-bottom { margin-top: 20px }
+@media (max-width: 760px) {
+  .exercise.typing-stage { padding: 12px 16px 20px }
+}
+/* Starting with Space leaves the input unfocused. Fit two lines of both
+   the reading and the guide in the space reserved below the countdown. */
+@media (max-height: 640px), (max-width: 640px) and (pointer: fine) {
+  .exercise.typing-stage .prompt-reading { line-height: 1.35 }
+  .exercise.typing-stage .prompt-roman { margin-top: 8px; padding-block: 4px }
+  .exercise.typing-stage .prompt-guide {
+    font-size: clamp(16px, 3.3vw, 22px);
+    line-height: 1.3;
+    letter-spacing: .02em;
+    line-break: anywhere;
+  }
+}
+/* If the full upper margin no longer fits, keep the board and cue in
+   place. Bring the controls closer to the cue and scroll only the gap. */
+@media (max-height: 348px) and (pointer: fine) {
+  .exercise.typing-stage { --stage-cue: 80px }
+  .exercise.typing-stage[data-playing=true] .start-countdown {
+    font-size: var(--stage-cue);
+    scroll-margin-block: min(calc(var(--stage-head) + 8px), calc(100svh - var(--stage-cue) - 96px)) 96px;
+  }
+  .exercise.typing-stage[data-playing=true] .stage-head {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+    padding-bottom: 8px;
+  }
+  .exercise.typing-stage .exercise-track { margin-block: 0 }
+  .exercise.typing-stage[data-playing=true] .exercise-stats { margin-top: 4px }
+}

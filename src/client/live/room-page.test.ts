@@ -53,6 +53,70 @@ const past = (number: number): LiveResult => ({
   rows: [{ me: true, name: "佐藤", rank: 1, score: 100, correctKeys: 10, accuracy: 100 }],
 });
 
+it.each([false, true])("keeps the host's rematch controls in place as players join and leave (temporary %s)", async temporary => {
+  const slug = "s".repeat(22);
+  if (temporary) {
+    new TemporaryAccess(slug, "original");
+    vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+    await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  } else {
+    vi.mocked(api.live).mockResolvedValueOnce({ ticket: "initial" });
+    await visit();
+  }
+  const result = past(1);
+  let board: Element | null = null;
+  for (const [index, count] of [0, 2, 1].entries()) {
+    const roster = Array.from({ length: count }, (_, i) => ({ name: "部員" + i, ready: true, me: false }));
+    await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+      owner: true, nickname: "佐藤", result, version: 3 + index,
+      temporary: temporary ? { expiresAt: Date.now() + 3600000, hasHistory: true } : undefined,
+      round: { kind: "lobby", id: "next", number: 2, title: result.title, packId: result.packId, count,
+        seat: null, readyCount: count, ready: false, canStart: count >= 2, expiresAt: Date.now() + 600000, roster },
+    } }));
+    board ??= host.querySelector(".live-stage");
+    expect(board).not.toBeNull();
+    expect(host.querySelector(".live-stage")).toBe(board);
+    expect(board!.contains(button("準備OKの人でスタート")!)).toBe(true);
+    expect(button("準備OKの人でスタート")?.disabled).toBe(count < 2);
+    expect(button("次も参加する")?.getAttribute("aria-describedby")).toBe("live-again");
+    expect(host.textContent).toMatch(/今回の番付.*次の募集.*次も参加する/);
+    if (temporary) expect(!!host.querySelector("select")).toBe(count === 0);
+    else expect(button("募集を閉じる")).toBeDefined();
+  }
+});
+
+it("keeps the rematch above the old standings between the roster and the delayed order", async () => {
+  vi.mocked(api.live).mockResolvedValueOnce({ ticket: "initial" });
+  await visit();
+  const socket = PageSocket.current;
+  const now = Date.now();
+  const result = past(1);
+  const info = { id: "next", number: 2, title: result.title, packId: result.packId, count: 2, seatVersion: 1 };
+  const member = { owner: false, nickname: "佐藤" };
+  await act(async () => {
+    socket.deliver({ type: "state", now, view: { ...member, version: 2, result,
+      round: { ...info, kind: "lobby", seat: "here", ready: true, readyCount: 2, canStart: false, expiresAt: now + 600000 },
+    } });
+    socket.deliver({ type: "pack", id: info.id, version: 2, words: [{ id: "hello", display: "秘密", reading: "ひみつ" }] });
+    for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", now, sent: performance.now() });
+  });
+  const first = () => host.querySelector(".live-sheet");
+  expect(first()?.getAttribute("aria-label")).toBe("全体練習の開始待ち");
+  expect(host.querySelector("#live-results")).not.toBeNull();
+  await act(async () => socket.deliver({ type: "state", now, view: { ...member, version: 3,
+    round: { ...info, kind: "game", startsAt: now + 4000, endsAt: now + 64000, canPlay: true, participant: true },
+  } }));
+  expect(first()?.querySelector(".stage-notice")?.textContent).toBe("2人で始めます");
+  expect(host.querySelector("#live-results")).not.toBeNull();
+  const space = () => new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+  expect(window.dispatchEvent(space())).toBe(false);
+  expect(host.querySelector("a")!.dispatchEvent(space())).toBe(true);
+  await act(async () => socket.deliver({ type: "order", id: info.id, version: 3, order: [0] }));
+  expect(first()?.getAttribute("aria-label")).toBe("全体練習の打鍵画面");
+  expect(host.querySelector("#live-results")).toBeNull();
+  expect(host.textContent).not.toMatch(/秘密|ひみつ|himitu/);
+});
+
 it.each([false, true])("starts each recruitment unchecked and sends only the selected setting (%s)", async saveHistory => {
   const pack = { id: "letters", roomId: null, title: "英字", description: "", visibility: "preset" as const,
     isActive: true, wordCount: 10, createdAt: 0 };

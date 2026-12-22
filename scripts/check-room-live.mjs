@@ -7,7 +7,8 @@ import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDa
 import { chromium } from "playwright-core";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { createRecoveryCheck } from "./check-room-live-recovery.mjs";
-import { checkLiveStart } from "./check-live-start.mjs";
+import { checkLiveStart, lobbyGeometry } from "./check-live-start.mjs";
+import { checkStage, stageGeometry } from "./typing-stage.mjs";
 
 assert.equal(config.exports.RoomLive.storage, "sqlite");
 const mf = localWorker();
@@ -17,7 +18,8 @@ async function seed(db) {
   await db.batch([
     db.prepare("INSERT INTO users(id, email, name, created_at) VALUES ('teacher', 'test@example.org', '先生', 0)"),
     db.prepare("INSERT INTO rooms(id, owner_id, slug, name, notify_config_json, created_at) VALUES ('room', 'teacher', 'lab', '物理研究室', '{}', 0)"),
-    db.prepare("INSERT INTO word_packs(id, room_id, title, created_at) VALUES ('letters', 'room', '研究室のアルファベット', 0)"),
+    db.prepare("INSERT INTO word_packs(id, room_id, title, created_at) VALUES ('letters', 'room', ?, 0)")
+      .bind("研究室のアルファベット練習用問題集　春学期の輪講に向けた準備と復習　専門用語と人名・地名の読みを含む"),
     ...["a", "b", "c"].map((key, i) => db.prepare("INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES (?1,'letters',?1,?1,?2)").bind(key, i)),
   ]);
 }
@@ -103,7 +105,9 @@ async function browserCheck(origin, session, db) {
   };
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   async function visit(i, overflow = false) {
-    const context = await browser.newContext({ locale: "ja-JP", viewport: { width: 1200, height: 860 }, serviceWorkers: "block" });
+    const small = !interruptions && !recovery && [[320, 690], [800, 420], [640, 400], [640, 360]][i - 1];
+    const viewport = small ? { width: small[0], height: small[1] } : { width: 1200, height: 860 };
+    const context = await browser.newContext({ locale: "ja-JP", viewport, serviceWorkers: "block" });
     const page = await context.newPage();
     checks.watch(page);
     if (!overflow) pages[i] = page;
@@ -224,10 +228,11 @@ async function browserCheck(origin, session, db) {
       if (count === 20 && !overflow) overflow = await visit(20, true);
       await capture(host, "lobby");
       console.log(`Round ${n + 1}: ${count} players ready.`);
+      const waiting = await lobbyGeometry(pages);
       await start.click();
       await Promise.all(pages.map(p => p.getByText("半角英数に切り替えてください", { exact: true }).waitFor()));
       if (n) await host.getByText(/手元の記録/).waitFor();
-      const prompts = await checkLiveStart(pages, () => capture(host, "countdown"));
+      const prompts = await checkLiveStart(pages, () => capture(host, "countdown"), waiting);
       const next = await Promise.all(pages.map(async (page, i) => {
         await page.keyboard.type(prompts[i]);
         const current = page.locator('[aria-label="全体練習の打鍵画面"] .tracking-wider');
@@ -410,11 +415,13 @@ async function verifyInterruptions({ pages, origin, db, start, button, capture }
   await Promise.all([first, second, dropout, retiring].map(p => p.locator(game).waitFor()));
   assert.equal(await host.locator(game).count(), 0);
   await bystander.getByText("次の回をお待ちください。").waitFor();
+  const beforeSpace = await stageGeometry(first.locator(game));
   const [opening] = await checkLiveStart([first, second, dropout, retiring], async () => {
     await first.keyboard.press("Space");
     await first.keyboard.press("x");
     assert.equal(await first.locator(game + " .start-countdown").count(), 1);
   });
+  await checkStage(first.locator(game), beforeSpace);
   await dropout.reload();
   await dropout.getByText("参加したタブでのみ打てます。", { exact: false }).waitFor();
   assert.equal(await dropout.locator(game).count(), 0);
@@ -442,8 +449,15 @@ async function verifyInterruptions({ pages, origin, db, start, button, capture }
     }
     await route.fulfill({ response });
   });
+  const beforeDisconnect = await stageGeometry(first.locator(game));
   await evict("close");
-  await first.getByText("通信が切れています。", { exact: false }).waitFor();
+  const warning = first.getByText("通信が切れています。", { exact: false });
+  await warning.waitFor();
+  await checkStage(first.locator(game), beforeDisconnect);
+  assert.ok(await warning.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }), "通信断の案内が隠れています");
   await first.keyboard.type(letter);
   await second.getByText("通信が切れています。", { exact: false }).waitFor({ state: "hidden" });
   await capture(first, "disconnected");

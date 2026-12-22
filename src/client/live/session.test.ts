@@ -377,6 +377,19 @@ it("offers a rematch even after an empty result and removes the open result afte
   expect(session.snapshot().view?.result).toBeUndefined();
 });
 
+it.each([false, true])("reserves the board for the title until the host starts, owner=%s", owner => {
+  const ready = { ...lobby, ready: true, canStart: owner };
+  socket.deliver({ type: "state", now: start, view: { version: 3, owner, round: ready } });
+  const root = document.createElement("div");
+  root.innerHTML = renderToStaticMarkup(createElement(Lobby, { session, lobby: ready }));
+  const board = root.querySelector(".live-stage");
+  expect(board?.querySelector(".stage-cue")?.textContent).toBe(lobby.title);
+  expect(board?.textContent?.includes("準備OKの人でスタート")).toBe(owner);
+  if (!owner) expect(board?.textContent).toContain("人数の表示後、3秒のカウントダウンが始まります。");
+  expect(root.querySelector(".start-countdown, .tracking-wider")).toBeNull();
+  expect(root.textContent).toContain("試し打ち");
+});
+
 it("hides readiness and trial input on network loss, including after several failed ticket requests", async () => {
   const ready = { ...lobby, ready: true, roster: [{ me: true, name: "佐藤", ready: true }] };
   state(3, ready);

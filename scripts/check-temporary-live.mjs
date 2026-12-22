@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 import { checkReturningHost, delayGuestClosure, holdFirstJoin } from "./check-temporary-recovery.mjs";
-import { checkLiveStart } from "./check-live-start.mjs";
+import { checkHostSignal, checkLiveStart, lobbyGeometry } from "./check-live-start.mjs";
 
 assert.ok(config.exports.TemporaryLive);
 assert.ok(config.exports.TemporaryQuota);
@@ -79,6 +79,15 @@ try {
   await button(host, "一時ルームを作る").waitFor();
   await capture(host, "temporary-start");
   await button(host, "一時ルームを作る").click();
+  await host.setViewportSize({ width: 320, height: 568 });
+  await button(host, "一時ルームを終了").click();
+  const confirm = host.getByRole("group", { name: "一時ルームを終了しますか？" });
+  await confirm.getByText(/全員の成績と履歴が消えます/).waitFor();
+  assert.equal(await confirm.getByRole("button").count(), 2);
+  assert.ok(await confirm.evaluate(el => document.documentElement.scrollWidth === innerWidth &&
+    Array.from(el.querySelectorAll("p, button")).every(item => item.getBoundingClientRect().right <= innerWidth)));
+  await button(host, "キャンセル").click();
+  await host.setViewportSize({ width: 1160, height: 860 });
   await button(host, "招待URLをコピー").click();
   const invite = await host.evaluate(() => window.invite);
   assert.equal(invite, host.url());
@@ -183,9 +192,16 @@ try {
   assert.ok([1, 2].includes(rounds));
   for (let n = 1; n <= rounds; n++) {
     if (n > 1) await Promise.all(players.map(page => button(page, "次も参加する").click()));
+    if (hostOnly && n === 2) await host.setViewportSize({ width: 640, height: 360 });
     await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
-    await button(host, "準備OKの人でスタート").click();
-    const opening = await checkLiveStart(players);
+    const start = button(host, "準備OKの人でスタート");
+    await start.scrollIntoViewIfNeeded();
+    const waiting = await lobbyGeometry(hostOnly ? [...players, host] : players);
+    await start.click();
+    const [opening] = await Promise.all([
+      checkLiveStart(players, undefined, waiting),
+      hostOnly && checkHostSignal(host, waiting.at(-1)),
+    ]);
     await Promise.all(players.map((page, i) => page.keyboard.type(opening[i])));
     console.log("Temporary round", n, "started for", count, "players.");
     await Promise.all(players.map(page => page.locator("#live-results").waitFor({ timeout: 75000 })));

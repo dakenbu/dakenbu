@@ -296,6 +296,9 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
       ) : null
     ) : null;
 
+  const title = challenge.titleBreakAfter
+    ? <>{challenge.titleBreakAfter}<wbr />{challenge.title.slice(challenge.titleBreakAfter.length)}</>
+    : challenge.title;
   const brand = <Wordmark icon={standaloneIcon} />;
   return (
     <div className="challenge" data-topic={topic} data-playing={playing}>
@@ -331,11 +334,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             <p className="topic-index">
               物理の特別問題 <span>{challengeNumber(topic)}</span>
             </p>
-            <h1>
-              {challenge.titleBreakAfter ? (
-                <>{challenge.titleBreakAfter}<wbr />{challenge.title.slice(challenge.titleBreakAfter.length)}</>
-              ) : challenge.title}
-            </h1>
+            {(result || playing) && <h1 className={playing ? "sr-only" : "topic-title"}>{title}</h1>}
             <p className="topic-intro">{challenge.intro}</p>
           </div>
           <PhysicsFigure topic={topic} />
@@ -358,7 +357,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
         ) : (
           <TypingGame
             board={ChallengeBoard}
-            packTitle={challenge.title}
+            packTitle={title}
             words={words}
             onStartSession={online ? handleStartSession : undefined}
             onFocusModeChange={setPlaying}
@@ -366,7 +365,8 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             onComplete={handleComplete}
           />
         )}
-        {!playing && (
+        {/* Keep the scroll range when a player starts after reading the rankings. */}
+        <div className={`challenge-extras${playing ? " invisible" : ""}`} inert={playing}>
           <div className="challenge-caption">
             <span>
               <Timer size={15} aria-hidden />
@@ -378,19 +378,19 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               {online ? "完走後に公開番付へ任意登録できます" : "スコアは送信されません"}
             </span>
           </div>
-        )}
-        {!playing && online && (
-          <OpenRanking
-            title={challenge.label}
-            ranking={ranking}
-            loading={rankingLoading}
-            error={rankingError}
-            myPlayerId={myPlayerId}
-            scope={rankingScope}
-            onScopeChange={setRankingScope}
-            onRetryFetch={() => void loadRanking()}
-          />
-        )}
+          {online && (
+            <OpenRanking
+              title={challenge.label}
+              ranking={ranking}
+              loading={rankingLoading}
+              error={rankingError}
+              myPlayerId={myPlayerId}
+              scope={rankingScope}
+              onScopeChange={setRankingScope}
+              onRetryFetch={() => void loadRanking()}
+            />
+          )}
+        </div>
       </main>
     </div>
   );

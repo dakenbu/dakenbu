@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:training-layout": "node --test scripts/check-training-layout.mjs",
+    "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
     "test:room-live": "node scripts/check-room-live.mjs",
     "test:temporary-live": "node scripts/check-temporary-live.mjs",
     "test:watch": "vitest",
