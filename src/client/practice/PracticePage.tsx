@@ -14,6 +14,7 @@ import { PassageBoard } from "./PassageBoard";
 import "./passage.css";
 
 const EndurancePractice = lazy(() => import("./EndurancePractice"));
+const OvertimePractice = lazy(() => import("./OvertimePractice"));
 const row = "block border-b border-rule bg-paper-white p-5 hover:bg-pine-tint focus-visible:outline-pine";
 
 function PassageList() {
@@ -138,8 +139,10 @@ export function PassageResult({ passage, result, onRetry }: {
 export default function PracticePage({ route }: { route: NonNullable<ReturnType<typeof practiceRoute>> }) {
   const passage = route.page === "passage" ? passages.find(item => item.id === route.id) : undefined;
   const endurance = route.page === "endurance";
+  const overtime = route.page === "overtime";
+  const practiceClass = overtime ? " overtime-page" : endurance ? " endurance-page" : "";
   return (
-    <div className={`mx-auto px-5 py-8 sm:py-12 ${passage ? "max-w-[908px] passage-page" : "max-w-3xl"}${endurance ? " endurance-page" : ""}`}>
+    <div className={`mx-auto px-5 py-8 sm:py-12 ${passage ? "max-w-[908px] passage-page" : "max-w-3xl"}${practiceClass}`}>
       <nav aria-label="現在の位置" className="mb-4 flex gap-2 text-sm font-bold text-pine">
         <Link to="/">打鍵部</Link>
         {route.page !== "menu" && <> / <Link to="/practice">自主練</Link></>}
@@ -160,6 +163,7 @@ export default function PracticePage({ route }: { route: NonNullable<ReturnType<
       {route.page === "list" && <PassageList />}
       {passage && <PassageRun key={passage.id} passage={passage} />}
       {endurance && <EndurancePractice />}
+      {overtime && <OvertimePractice />}
       {(endurance || (!previewOnly && (passage || route.page === "list"))) && <UsageNotice page="practice" />}
     </div>
   );

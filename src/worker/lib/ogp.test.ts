@@ -122,6 +122,7 @@ describe("Slack link previews", () => {
     ["/demo", "タイピング体験", "demo"],
     ["/practice", "自主練", "practice"],
     ["/practice/endurance", "耐久練習", "endurance"],
+    ["/practice/overtime", "延長戦", "overtime"],
     ["/practice/long-text", "長文打ち", "long-text"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text"],
     ["/guide/start", "研究室・チームで打鍵部を始める", "room"],
