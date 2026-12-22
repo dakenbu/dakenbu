@@ -27,6 +27,9 @@ const START_NOTES = [
   { hz: 523.25, offset: 0, level: 0.10, duration: 0.08 },
   { hz: 783.99, offset: 0.055, level: 0.12, duration: 0.105 },
 ];
+const BONUS_NOTES = [
+  { hz: 1046.5, offset: 0, level: 0.12, duration: 0.11 },
+];
 type KeySound = "hit" | "miss" | "clear";
 type HeldKey = { timer: number; release: () => void };
 
@@ -157,7 +160,8 @@ class SoundEngine {
   private readonly banks = new Map<KeyboardSound, KeyBank>();
   private readonly preview: AudioScheduledSourceNode[] = [];
   private previewId = 0;
-  private startCue: GainNode | null = null;
+  private activeCue: { node: GainNode; stopOnKey: boolean } | null = null;
+  private bonusId = 0;
   private reflections = audioFile(REFLECTIONS);
   private retryKeysAt = 0;
   private lastAudioTime = -1;
@@ -353,17 +357,40 @@ class SoundEngine {
   }
 
   public playStart() {
+    this.playCue(START_NOTES, true);
+  }
+
+  public playBonus() {
+    if (!this.enabled) return;
+    this.checkOutput();
+    // A bonus may be the first key after a device change or a suspended tab.
+    // Resume now, but never replay a stale award after a slow recovery.
+    const resume = this.output?.ctx.state === "running" ? undefined : this.prepareOutput()?.resumed;
+    const id = ++this.bonusId;
+    if (!resume) {
+      if (this.output?.ctx.state === "running") this.playCue(BONUS_NOTES, false);
+      return;
+    }
+    const deadline = performance.now() + 80;
+    void resume.then(() => {
+      if (id === this.bonusId && performance.now() <= deadline && this.output?.ctx.state === "running") {
+        this.playCue(BONUS_NOTES, false);
+      }
+    });
+  }
+
+  private playCue(notes: typeof START_NOTES, stopOnKey: boolean) {
     this.stopPreview();
     if (!this.enabled || !this.output) return;
     const { ctx, master } = this.output;
-    this.fadeStart();
+    this.fadeCue();
     try {
       // Synthesize the cue even when the keyboard samples are still loading.
       const cue = ctx.createGain();
       cue.connect(master);
-      this.startCue = cue;
+      this.activeCue = { node: cue, stopOnKey };
       const now = ctx.currentTime;
-      for (const { hz, offset, level, duration } of START_NOTES) {
+      for (const { hz, offset, level, duration } of notes) {
         const start = now + offset;
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -377,25 +404,25 @@ class SoundEngine {
         osc.stop(start + duration);
       }
     } catch {
-      // The first question must remain playable even if audio is unavailable.
-      this.fadeStart();
+      // Keep accepting input even if the audio device is unavailable.
+      this.fadeCue();
     }
   }
 
-  private fadeStart() {
-    if (!this.startCue || !this.output) return;
-    // Fade both notes together, including a second note that hasn't started yet.
+  private fadeCue() {
+    if (!this.activeCue || !this.output) return;
+    // Fade the entire cue, including any note that has not started yet.
     try {
-      this.startCue.gain.setTargetAtTime(0, this.output.ctx.currentTime, 0.002);
+      this.activeCue.node.gain.setTargetAtTime(0, this.output.ctx.currentTime, 0.002);
     } catch {
       // The previous device may be gone by the time the first key arrives.
     }
-    this.startCue = null;
+    this.activeCue = null;
   }
 
   public press(code: string, key: string, kind: KeySound) {
     this.stopPreview();
-    this.fadeStart();
+    if (this.activeCue?.stopOnKey) this.fadeCue();
     if (!this.enabled) return;
     try {
       this.playKey(code, key, kind);
@@ -460,8 +487,9 @@ class SoundEngine {
   }
 
   public cancelPending() {
+    this.bonusId++;
     this.stopPreview();
-    this.fadeStart();
+    this.fadeCue();
     for (const held of this.held.values()) window.clearTimeout(held.timer);
     this.held.clear();
   }
