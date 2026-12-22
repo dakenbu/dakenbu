@@ -1,5 +1,5 @@
 import { Check, Settings, Volume2, VolumeX, X } from "lucide-react";
-import { memo, useId, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
+import { memo, useId, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { missSounds, soundEngine, type KeyboardSound, type MissSound } from "../lib/sound";
 import "./practice-settings.css";
 
@@ -35,6 +35,7 @@ interface Props {
   children?: ReactNode;
   stopVoice?: () => void;
   onDismiss?: () => void;
+  resumeInput?: RefObject<HTMLInputElement | null>;
 }
 
 function readSelection() {
@@ -43,7 +44,7 @@ function readSelection() {
 
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
-  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice, onDismiss,
+  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice, onDismiss, resumeInput,
 }: Props) {
   // Even a repeat click can fail to save. Refresh the status on every selection.
   const [{ keyboard, miss }, setSelection] = useState(readSelection);
@@ -57,12 +58,15 @@ export const PracticeSettings = memo(function PracticeSettings({
     soundEngine.stopPreview();
     onDismiss?.();
     dialog.current.close();
+    // Only after close() can the input outside the modal accept focus.
+    resumeInput?.current?.focus({ preventScroll: true });
   }
 
   return <>
     <div className="practice-tools">
       {!settingsOnly && (
-        <button type="button" aria-pressed={enabled} onMouseDown={onMouseDown} onClick={onClick}>
+        <button type="button" aria-pressed={enabled} data-keep-typing-focus={resumeInput ? "" : undefined}
+          onMouseDown={onMouseDown} onClick={onClick}>
           {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
           <span>打鍵音 {enabled ? "ON" : "OFF"}</span>
         </button>

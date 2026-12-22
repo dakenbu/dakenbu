@@ -906,9 +906,9 @@ it("accepts hardware keydown alone after a dialog and leaves software input and 
 });
 
 it("clears the compact layout on cancellation before restarting while zoomed in", () => {
-  const viewport = Object.assign(new EventTarget(), { height: 310, scale: 1, offsetTop: 0 });
+  const viewport = Object.assign(new EventTarget(), { height: 310, scale: 1, pageTop: 0, offsetTop: 0 });
   vi.stubGlobal("visualViewport", viewport);
-  vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "コース", words, onComplete: vi.fn() })));
   const board = host.querySelector<HTMLElement>(".exercise")!;
   click(".exercise-start");
@@ -924,9 +924,9 @@ it("clears the compact layout on cancellation before restarting while zoomed in"
 });
 
 it.each([-20, -390])("restores the controls when the keyboard opens with the board at y=%i", top => {
-  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, offsetTop: 0 });
+  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, pageTop: 0, offsetTop: 0 });
   vi.stubGlobal("visualViewport", viewport);
-  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   act(() => root.render(createElement(TypingGame, {
     mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
   })));
@@ -946,9 +946,9 @@ it.each([-20, -390])("restores the controls when the keyboard opens with the boa
 });
 
 it("centres an ordered input when the board and its keyboard margins cannot both fit", () => {
-  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, offsetTop: 0 });
+  const viewport = Object.assign(new EventTarget(), { height: 844, scale: 1, pageTop: 0, offsetTop: 0 });
   vi.stubGlobal("visualViewport", viewport);
-  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   act(() => root.render(createElement(TypingGame, {
     mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
   })));
