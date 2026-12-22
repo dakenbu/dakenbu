@@ -458,7 +458,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
             packId={selectedPack.id}
             words={packWords}
             onStartSession={handleStartSession}
-            onPlayingChange={setIsPlaying}
+            onFocusModeChange={setIsPlaying}
             onComplete={(s) => void handleComplete(s)}
           />
         ) : null}
@@ -470,7 +470,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
 type RoomGameProps = Extract<React.ComponentProps<typeof TypingGame>, { mode?: "timed" }> & { packId: string };
 
 function RoomGame({ packId, words, ...props }: RoomGameProps) {
-  // Freeze the preview until the next pack selection or retry.
+  // Keep the greeting fixed across time boundaries until the next selection or retry.
   const [round] = useState(() => roomRound(packId, words, Date.now()));
   return <TypingGame {...props} {...round} />;
 }

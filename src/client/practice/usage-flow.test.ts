@@ -45,12 +45,29 @@ function select(label: string) {
   act(() => button.click());
 }
 
+it("does not count or save a cancelled countdown as an endurance attempt", async () => {
+  await act(async () => root.render(createElement(EndurancePractice)));
+  select("3分");
+  await click(".exercise-start");
+  await act(async () => { vi.advanceTimersByTime(2999); });
+  await click(".exercise-buttons > button");
+  await act(async () => { vi.advanceTimersByTime(185_000); });
+  expect(host.querySelector(".exercise-start")).toBeTruthy();
+  expect(host.querySelector(".endurance-result")).toBeNull();
+  expect(events).toEqual([{ event: "view", page: "endurance" }]);
+  select("5分");
+  await click(".exercise-start");
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(events[1]).toMatchObject({ event: "start", page: "endurance", minutes: 5 });
+});
+
 it("keeps one first choice across a 9:59 abort, a pack change and a timed finish", async () => {
   await act(async () => root.render(createElement(EndurancePractice)));
   select("10分");
   select("日常");
   expect(events).toEqual([{ event: "view", page: "endurance" }]);
   await click(".exercise-start");
+  await act(async () => { vi.advanceTimersByTime(3000); });
   act(() => { vi.advanceTimersByTime(599000); });
   await act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -61,6 +78,7 @@ it("keeps one first choice across a 9:59 abort, a pack change and a timed finish
   select("3分");
   select("すべて");
   await click(".exercise-start");
+  await act(async () => { vi.advanceTimersByTime(3000); });
   await act(async () => { vi.advanceTimersByTime(180000); });
   expect(events.slice(1)).toEqual(["start", "finish"].map(event => ({
     event, id, page: "endurance", item: "preset-ja-daily", minutes: 10,
@@ -68,12 +86,13 @@ it("keeps one first choice across a 9:59 abort, a pack change and a timed finish
 });
 
 it("still counts completion when Escape is pressed at the timer deadline before the next frame", async () => {
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   await act(async () => root.render(createElement(EndurancePractice)));
   select("3分");
   await click(".exercise-start");
+  expect(events.map(e => e.event)).toEqual(["view"]);
+  await act(async () => { vi.advanceTimersByTime(3000); });
   expect(events.map(e => e.event)).toEqual(["view", "start"]);
-  clock.mockReturnValue(180000);
+  vi.spyOn(performance, "now").mockReturnValue(performance.now() + 180000);
   await act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });

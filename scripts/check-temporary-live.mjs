@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
 import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 import { checkReturningHost, delayGuestClosure, holdFirstJoin } from "./check-temporary-recovery.mjs";
+import { checkLiveStart } from "./check-live-start.mjs";
 
 assert.ok(config.exports.TemporaryLive);
 assert.ok(config.exports.TemporaryQuota);
@@ -184,13 +185,8 @@ try {
     if (n > 1) await Promise.all(players.map(page => button(page, "次も参加する").click()));
     await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
     await button(host, "準備OKの人でスタート").click();
-    const prompt = '[aria-label="全体練習の打鍵画面"] .tracking-wider';
-    const opening = await Promise.all(players.map(page => page.locator(prompt).innerText()));
-    assert.equal(new Set(opening).size, 1);
-    await Promise.all(players.map(async (page, i) => {
-      await page.getByText("打/秒", { exact: false }).first().waitFor();
-      await page.keyboard.type(opening[i].replace(/\s/g, ""));
-    }));
+    const opening = await checkLiveStart(players);
+    await Promise.all(players.map((page, i) => page.keyboard.type(opening[i])));
     console.log("Temporary round", n, "started for", count, "players.");
     await Promise.all(players.map(page => page.locator("#live-results").waitFor({ timeout: 75000 })));
     if (hostOnly) {

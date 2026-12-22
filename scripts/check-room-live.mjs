@@ -7,6 +7,7 @@ import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDa
 import { chromium } from "playwright-core";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { createRecoveryCheck } from "./check-room-live-recovery.mjs";
+import { checkLiveStart } from "./check-live-start.mjs";
 
 assert.equal(config.exports.RoomLive.storage, "sqlite");
 const mf = localWorker();
@@ -226,11 +227,8 @@ async function browserCheck(origin, session, db) {
       await start.click();
       await Promise.all(pages.map(p => p.getByText("半角英数に切り替えてください", { exact: true }).waitFor()));
       if (n) await host.getByText(/手元の記録/).waitFor();
-      await capture(host, "countdown");
-      const prompts = await Promise.all(pages.map(page => page.locator('[aria-label="全体練習の打鍵画面"] .tracking-wider').innerText()));
-      assert.equal(new Set(prompts).size, 1);
+      const prompts = await checkLiveStart(pages, () => capture(host, "countdown"));
       const next = await Promise.all(pages.map(async (page, i) => {
-        await page.getByText("打/秒", { exact: false }).first().waitFor();
         await page.keyboard.type(prompts[i]);
         const current = page.locator('[aria-label="全体練習の打鍵画面"] .tracking-wider');
         const answer = (await current.innerText()).replace(/\s/g, "");
@@ -412,10 +410,11 @@ async function verifyInterruptions({ pages, origin, db, start, button, capture }
   await Promise.all([first, second, dropout, retiring].map(p => p.locator(game).waitFor()));
   assert.equal(await host.locator(game).count(), 0);
   await bystander.getByText("次の回をお待ちください。").waitFor();
-  const opening = await first.locator(game + " .tracking-wider").innerText();
-  await first.keyboard.press("Space");
-  await first.keyboard.press("x");
-  await Promise.all([first, second, dropout, retiring].map(p => p.getByText("打/秒").first().waitFor()));
+  const [opening] = await checkLiveStart([first, second, dropout, retiring], async () => {
+    await first.keyboard.press("Space");
+    await first.keyboard.press("x");
+    assert.equal(await first.locator(game + " .start-countdown").count(), 1);
+  });
   await dropout.reload();
   await dropout.getByText("参加したタブでのみ打てます。", { exact: false }).waitFor();
   assert.equal(await dropout.locator(game).count(), 0);

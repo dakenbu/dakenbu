@@ -37,6 +37,46 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("hides both prompts through the player notice and each second of the shared countdown", () => {
+  const roundWords = [
+    { id: "day", display: "日差し", reading: "ひざし" },
+    { id: "station", display: "駅", reading: "えき" },
+  ];
+  const render = () => act(() => root.render(createElement(TypingGame, {
+    packTitle: "共通", words: roundWords, scheduled, onComplete: finished,
+  })));
+  function checkHidden() {
+    expect(host.textContent).not.toMatch(/日差し|ひざし|hizasi|hizashi|駅|えき|eki|次　/);
+    expect(host.querySelector(".tracking-wider")).toBeNull();
+  }
+  render();
+  expect(host.textContent).toContain("3人で始めます");
+  checkHidden();
+  tick(1000);
+  for (const seconds of [3, 2, 1]) {
+    render();
+    checkHidden();
+    expect(host.querySelector(".start-countdown")?.textContent).toBe(`開始まで${seconds}秒`);
+    tick(seconds === 1 ? 999 : 1000);
+  }
+  checkHidden();
+  tick(1);
+  expect(host.querySelector(".start-countdown")).toBeNull();
+  expect(host.textContent).toContain("日差しひざし");
+  expect(host.querySelector(".tracking-wider")?.textContent).toBe("hizashi");
+  expect(host.textContent).toContain("次　駅");
+});
+
+it("accepts the first shared key at T before the scheduled callback runs", () => {
+  vi.spyOn(performance, "now").mockReturnValue(scheduled.startMs);
+  key("a", {}, scheduled.startMs - 1);
+  expect(host.textContent).toContain("次　B");
+  key("a", {}, scheduled.startMs);
+  expect(host.textContent).toContain("次　C");
+  tick(1);
+  expect(host.textContent).toContain("次　C");
+});
+
 it("has no manual start, guards the first key and keeps the announced order across renders", () => {
   expect(host.textContent).toContain("3人で始めます");
   expect(host.textContent).not.toContain("で開始");
@@ -95,6 +135,7 @@ it("skips a page hidden at T, including after it becomes visible", () => {
   key("a");
   expect(skipped).toHaveBeenCalledTimes(1);
   expect(host.textContent).not.toContain("打/秒");
+  expect(host.querySelector(".tracking-wider")).toBeNull();
   expect(finished).not.toHaveBeenCalled();
 });
 

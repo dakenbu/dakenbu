@@ -2,18 +2,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { chromium } from "playwright-core";
-import worker from "../.cloudflare/output/v1/workers/default/bundle/index.js";
+import { assets, localWorker } from "./local-worker.mjs";
 
-const assets = ".cloudflare/output/v1/workers/default/assets";
+const worker = localWorker();
+after(() => worker.dispose());
 const index = readFileSync(join(assets, "index.html"));
 
 // Like the SPA fallback, ASSETS returns the entry page even for unknown paths.
 function publicPage(path) {
-  return worker.fetch(new Request("http://localhost" + path), {
-    ASSETS: { fetch: () => new Response(index, { headers: { "Content-Type": "text/html" } }) },
-  });
+  return worker.dispatchFetch("http://localhost" + path, { headers: { Accept: "text/html" } });
 }
 
 test("本番用 Worker は耐久練習を配信する", async () => {
@@ -30,8 +29,10 @@ test("スクロール位置の自動補正がなくてもヘッダー縮小後�
   checkKeyboard(t, { height: 844, available: 260, anchor: false }));
 test("長いお題の途中でキーボードを閉じても操作ボタンが隠れない", t =>
   checkKeyboard(t, { height: 568, available: 310, anchor: false, dismiss: true }));
+test("応援を有効にした小画面でカウント後に長いお題と残り時間が収まる", t =>
+  checkKeyboard(t, { height: 568, available: 260, anchor: false, dismiss: true, cheers: true }));
 
-async function checkKeyboard(t, { height, available, anchor, dismiss = false }) {
+async function checkKeyboard(t, { height, available, anchor, dismiss = false, cheers = false }) {
   const browser = await chromium.launch({ channel: "chrome" });
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -48,11 +49,12 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false }) 
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
-  await page.addInitScript(longPrompt => {
+  await page.addInitScript(({ longPrompt, cheers }) => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
+    if (cheers) localStorage.setItem("dakenbu_endurance_cheers_v1", JSON.stringify({ cheer: true, time: true }));
     // Pick a wrapped prompt for dismissal, otherwise leave the pack in order.
     Math.random = () => longPrompt ? 0.428 : 0.99999;
-  }, dismiss);
+  }, { longPrompt: dismiss, cheers });
   await page.goto("http://localhost/practice");
   const link = page.locator('a[href="/practice/endurance"]');
   await link.waitFor();
@@ -60,13 +62,27 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false }) 
   if (!anchor) await page.addStyleTag({ content: "html { overflow-anchor: none }" });
   const navbarHeight = () => page.getByRole("banner").evaluate(h => h.firstElementChild.offsetHeight);
   const expanded = await navbarHeight();
+  const input = await page.getByLabel("ローマ字入力").elementHandle();
+  const hidden = ".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt";
+  assert.equal(await page.locator(hidden).count(), 0);
   await page.locator(".exercise-start").tap();
   await page.locator(".exercise[data-playing=true] input:focus").waitFor();
   if (!anchor && !dismiss) assert.equal(await page.evaluate(() => scrollY), 0);
   await page.setViewportSize({ width: 320, height: available });
   await page.locator(".exercise[data-compact=true]").waitFor();
   await checkControls(page, available);
+  assert.equal(await page.locator(hidden).count(), 0);
+  assert.ok(await input.evaluate(el => el === document.activeElement && !el.hasAttribute("aria-describedby")));
+  const signal = await page.locator(".start-countdown").boundingBox();
+  assert.ok(signal.height >= 56 && Math.abs(signal.x + signal.width / 2 - 160) < 1, "カウントダウンを中央に大きく表示します");
   if (!anchor && !dismiss) assert.ok(await navbarHeight() < expanded, "ヘッダーが縮小していません");
+  await page.locator(".prompt-cursor").waitFor();
+  await checkControls(page, available);
+  assert.ok(await input.evaluate(el => el === document.activeElement && !!document.getElementById(el.getAttribute("aria-describedby"))));
+  assert.equal(await page.locator(".start-countdown").count(), 0);
+  assert.ok(await page.locator(".prompt-japanese").textContent());
+  const timer = await page.locator(".exercise-stats").boundingBox();
+  assert.ok(timer.y >= 0 && timer.y + timer.height <= available, "残り時間が隠れています");
   if (dismiss) {
     const wrapped = await page.locator(".prompt-guide").evaluate(el =>
       el.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(el).lineHeight));
@@ -80,6 +96,7 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false }) 
   assert.equal(await page.getByRole("banner").evaluate(el => getComputedStyle(el).position), "sticky");
   await page.getByRole("button", { name: "もう一度" }).tap();
   await page.locator(".exercise-start:focus").waitFor();
+  assert.equal(await page.locator(hidden).count(), 0);
   await page.getByRole("button", { name: "条件を変える" }).tap();
   await page.locator(".endurance-times [aria-pressed=true]:focus").waitFor();
 }
@@ -102,8 +119,8 @@ async function checkControls(page, available) {
     });
     assert.ok(reachable, name + "が隠れています");
   }
-  const guide = await page.locator(".prompt-guide").boundingBox();
-  assert.ok(guide.y >= 0 && guide.y + guide.height <= available);
+  const content = await page.locator(".start-countdown, .prompt-guide").boundingBox();
+  assert.ok(content.y >= 0 && content.y + content.height <= available, "数字またはローマ字が隠れています");
 }
 
 async function openWithClock(t) {
@@ -258,11 +275,13 @@ test("耐久練習は応援と時間案内を別々に保存し、練習を続�
   assert.equal(await toggle("応援").getAttribute("aria-checked"), "false");
   assert.equal(await button("女性A").getAttribute("aria-pressed"), "true");
   await button("完了").click();
-  const word = await page.locator(".prompt-japanese").textContent();
-  await page.evaluate(() => { window.gameStart = window.gameMs = performance.now(); });
+  assert.equal(await page.locator(".prompt-japanese").count(), 0);
   await page.locator(".exercise-start").click();
-  await page.locator(".exercise[data-playing=true]").waitFor();
-  assert.equal(await page.locator(".prompt-japanese").textContent(), word);
+  await page.locator(".start-countdown").filter({ hasText: "開始まで3秒" }).waitFor();
+  assert.equal(await page.locator(".prompt-guide").count(), 0);
+  await page.locator(".prompt-cursor").waitFor();
+  await page.evaluate(() => { window.gameStart = window.gameMs = performance.now(); });
+  assert.ok(await page.locator(".prompt-japanese").textContent());
   await page.keyboard.press(await page.locator(".prompt-cursor").textContent());
   await setElapsed(60);
   await page.getByText("あと2分です！", { exact: true }).waitFor();
@@ -297,7 +316,9 @@ test("耐久練習は応援と時間案内を別々に保存し、練習を続�
   assert.equal(await result.textContent(), message);
   assert.equal(await page.evaluate(() => window.played.length), 2);
   await button("もう一度").click();
+  await page.evaluate(() => { delete window.gameMs; });
   await page.locator(".exercise-start").click();
+  await page.locator(".prompt-cursor").waitFor();
   await button("終了").click();
   assert.match(await page.locator(".endurance-result").textContent(), /途中終了/);
   assert.equal(await page.locator(".endurance-result [role=status]").count(), 0);

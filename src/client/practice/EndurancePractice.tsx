@@ -1,7 +1,7 @@
 import { Timer } from "lucide-react";
 import { type MouseEvent, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
-import { TypingGame, type GameBoardProps } from "../components/TypingGame";
+import { inFocusMode, TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { useUsage, type AdvanceUsage } from "../lib/usage";
 import { shuffle } from "../lib/typing-queue";
 import { enduranceLog, gapBinMs, timeLabel } from "./endurance-stats";
@@ -33,16 +33,17 @@ export function EnduranceBoard(props: GameBoardProps) {
     cheers.tick(schedule, seconds, durationSec * 1000 - timeLeftMs);
   }, [context, phase, seconds]);
   const board = useRef<HTMLDivElement>(null);
+  const active = inFocusMode(phase);
   useLayoutEffect(() => {
-    if (phase === "playing") board.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
-  }, [phase]);
+    if (active) board.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [active]);
 
   return (
     <div ref={board} className="endurance-board scroll-mt-24">
       <TypingExercise
         board={props}
         settings={cheers && { ...cheers.settings, onDismiss }}
-        number={phase === "playing" ? `Q.${String(completed + 1).padStart(2, "0")}` : "Q.01"}
+        number={`Q.${String(completed + 1).padStart(2, "0")}`}
         nextLabel="次"
         abortLabel="終了"
         status={
@@ -75,7 +76,7 @@ function EnduranceRun({ conditions, cheers, onResult, usage }: {
 }) {
   const { minutes, pack } = conditions;
   const selected = packs.find(item => item.id === pack)!;
-  // Choose Q1 once. The shared timed queue keeps the preview when play begins.
+  // Choose Q1 once, even if the countdown is cancelled and restarted.
   const [words] = useState(() => shuffle(selected.words));
   const [log] = useState(() => enduranceLog(minutes));
 

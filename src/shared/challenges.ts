@@ -18,7 +18,7 @@ const catalog = {
   quantum: {
     title: "量子力学タイピング",
     label: "量子力学",
-    intro: "波動関数から量子もつれまで。60秒で何語打てる？",
+    intro: "60秒で何語打てる？　結果画面で用語の解説も読めます。",
     path: "/open/quantum",
     sample: "シュレーディンガー方程式 ／ 量子もつれ",
     wordCount: 200,
@@ -34,7 +34,7 @@ const catalog = {
   physics: {
     title: "物理学者なら打てるタイピング",
     label: "物理あるある",
-    intro: "「あとは自明である」など、講義やゼミで耳にするひと言を60秒で。",
+    intro: "講義やゼミで耳にするひと言を、60秒でいくつ打てる？",
     path: "/open/often",
     sample: "あとは自明である ／ 摩擦は無視する",
     wordCount: 200,

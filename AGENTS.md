@@ -38,7 +38,8 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - **Navbar alignment**: Float the `だけんぶ` ruby above `打鍵部` (`position: absolute`) so the emblem, title, and nav buttons share the exact vertical center. Keep scroll shrink hysteresis (`y > 60` shrink, `y <= 12` expand) to prevent height oscillation.
 - **Typing flow invariants**:
   - Keep `<TypingGame>` in a fixed JSX tree position when entering/exiting focus mode (do not conditionally unmount/remount it on `isPlaying`).
-  - Keep the pre-start preview word identical to Q1, and keep the "次" preview identical to the actual next word (including across shuffle wraparound).
+  - For countdown starts (solo rooms, public courses, endurance, and both kinds of group practice), keep Q1, its reading, romaji, and the next word out of the DOM until timing starts. Keep the same mobile input mounted through the countdown.
+  - Keep the demo and ordered practice previews identical to Q1. Always keep the "次" preview identical to the actual next word (including across shuffle wraparound).
   - Never hijack `Enter` or `Space` when focus is on links, buttons, inputs, or switches.
   - Keep copy concrete and natural Japanese (avoid generic SaaS buzzwords and avoid surfacing internal crypto specs on public LP copy).
 

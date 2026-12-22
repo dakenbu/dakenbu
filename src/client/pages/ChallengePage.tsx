@@ -162,11 +162,6 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     }
   }, [online, topic]);
 
-  const handlePlaying = useCallback((active: boolean) => {
-    setPlaying(active);
-    if (active) visit("start");
-  }, [visit]);
-
   const handleComplete = useCallback((summary: TypingRunSummary) => {
     visit("finish");
     setLastSummary(summary);
@@ -366,7 +361,8 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             packTitle={challenge.title}
             words={words}
             onStartSession={online ? handleStartSession : undefined}
-            onPlayingChange={handlePlaying}
+            onFocusModeChange={setPlaying}
+            onPlayingChange={active => { if (active) visit("start"); }}
             onComplete={handleComplete}
           />
         )}

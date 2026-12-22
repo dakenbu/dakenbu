@@ -16,6 +16,10 @@ let root: Root;
 let host: HTMLDivElement;
 const button = (label: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes(label));
 const click = (label: string) => act(async () => { button(label)!.click(); });
+function expectNoOpening() {
+  expect(host.textContent).not.toMatch(/おはようございます|こんにちは|ohayou|konnichi|南|北/);
+  expect(host.querySelector(".tracking-wider")).toBeNull();
+}
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -36,7 +40,8 @@ beforeEach(async () => {
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => { root.render(createElement(RoomPlayPage, { slug: "lab" })); });
-  expect(host.textContent).toContain("おはようございます");
+  expect(button("で開始")?.disabled).toBe(false);
+  expectNoOpening();
 });
 
 afterEach(() => {
@@ -54,11 +59,19 @@ it("shows the highest dan ahead of the grade on the room's training link", () =>
   expect(link?.textContent).not.toContain("1級");
 });
 
-it("keeps the preview across the JST boundary and shows the selected pack next", async () => {
+it("keeps the greeting across the JST boundary but reveals it and the selected pack only at the signal", async () => {
   vi.spyOn(api, "startSession").mockResolvedValue({ sessionId: "first", startedAt: 0 });
   vi.advanceTimersByTime(1000);
   await click("で開始");
+  for (const seconds of [3, 2, 1]) {
+    expect(host.textContent).toContain(`開始まで${seconds}秒`);
+    expectNoOpening();
+    act(() => { vi.advanceTimersByTime(seconds === 1 ? 999 : 1000); });
+  }
+  expectNoOpening();
+  act(() => { vi.advanceTimersByTime(1); });
   expect(host.textContent).toContain("おはようございます");
+  expect(host.querySelector(".tracking-wider")?.textContent).toBe("ohayougozaimasu");
   expect(host.textContent).toContain("南");
 });
 
@@ -69,17 +82,20 @@ it("keeps a delayed start for the previous pack out of the current score", async
   const submit = vi.spyOn(api, "submitScore").mockImplementation(() => new Promise(() => {}));
   await click("で開始");
   expect(host.textContent).toContain("準備中");
+  expectNoOpening();
   await click("乙の問題集");
-  expect(host.textContent).toContain("おはようございます");
+  expectNoOpening();
   await click("で開始");
   await act(async () => { finish({ sessionId: "first", startedAt: 0 }); });
+  expectNoOpening();
+  act(() => { vi.advanceTimersByTime(3000); });
   act(() => {
     for (const key of "ohayougozaimasukita") window.dispatchEvent(new KeyboardEvent("keydown", { key }));
     vi.advanceTimersByTime(60_000);
   });
   expect(submit).toHaveBeenCalledOnce();
-  expect(submit.mock.calls[0][1]).toMatchObject({ sessionId: "second", correctKeys: "ohayougozaimasukita".length,
-    completedWords: 2, wordLogs: [{ wordId: "room-greeting:morning" }, { wordId: "乙" }] });
+  expect(submit.mock.calls[0][1]).toMatchObject({ sessionId: "second", durationMs: 60_000, correctKeys: "ohayougozaimasukita".length,
+    completedWords: 2, wordLogs: [{ wordId: "room-greeting:morning", completedAtMs: 0 }, { wordId: "乙" }] });
   expect(button("甲の問題集")?.disabled).toBe(true);
 });
 
@@ -92,7 +108,7 @@ it("keeps the new pack ready when an old start succeeds before the next attempt"
   expect(button("甲の問題集")?.disabled).toBe(false);
   expect(button("乙の問題集")?.disabled).toBe(false);
   expect(button("で開始")?.disabled).toBe(false);
-  expect(host.textContent).toContain("おはようございます");
+  expectNoOpening();
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -116,8 +132,14 @@ it("removes stale words on load failure and retries when the pack is selected ag
   expect(button("で開始")).toBeUndefined();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("読み込めませんでした");
   await click("乙の問題集");
-  expect(host.textContent).toContain("こんにちは");
+  expectNoOpening();
   expect(host.querySelector('[role="alert"]')).toBeNull();
+  vi.spyOn(api, "startSession").mockResolvedValue({ sessionId: "retry", startedAt: 0 });
+  await click("で開始");
+  expectNoOpening();
+  act(() => { vi.advanceTimersByTime(3000); });
+  expect(host.textContent).toContain("こんにちは");
+  expect(host.textContent).toContain("北");
 });
 
 it.each(["offline", "empty"])("shows a failed start and permits a fresh attempt (%s)", async failure => {
@@ -127,7 +149,9 @@ it.each(["offline", "empty"])("shows a failed start and permits a fresh attempt 
   start.mockResolvedValueOnce({ sessionId: "retry", startedAt: 0 });
   await click("で開始");
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("開始できませんでした");
+  expectNoOpening();
   await click("で開始");
+  expectNoOpening();
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(button("終了")).toBeTruthy();
 });
