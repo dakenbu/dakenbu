@@ -9,6 +9,7 @@ export function passageId(filename: string) {
 
 export const longTextPath = "/practice/long-text";
 export const endurancePath = "/practice/endurance";
+export const overtimePath = "/practice/overtime";
 export const practiceMenus = [
   {
     path: longTextPath,

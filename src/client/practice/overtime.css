@@ -1,0 +1,240 @@
+.overtime-page { padding-top: clamp(16px, 3vh, 34px) }
+.overtime-page > nav { margin-bottom: 8px }
+.overtime-page > p { margin-block: 4px 16px }
+.overtime-page :is(button, summary, a):focus-visible { outline: 2px solid var(--color-pine); outline-offset: 4px }
+.overtime-options { font-size: 14px; line-height: 1.8; margin-bottom: 16px; text-wrap: pretty }
+.overtime-options strong { color: var(--color-pine) }
+.overtime-options fieldset { margin-block: 14px 8px; scroll-margin-top: 62px }
+.overtime-options legend { float: left; min-width: 76px; line-height: 42px; font-weight: 700 }
+.overtime-options fieldset div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+.overtime-options button {
+  cursor: pointer;
+  scroll-margin-block-start: 92px;
+  min-height: 42px;
+  padding: 4px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: 4px;
+  background: var(--color-paper-white);
+  font-weight: 600;
+  text-wrap: balance;
+}
+.overtime-options button small { display: block; font: 500 12px/1.4 "JetBrains Mono", "Zen Kaku Gothic New", monospace }
+.overtime-options button:hover { background: var(--color-paper-sub) }
+.overtime-options button[aria-pressed=true] {
+  border-color: var(--color-pine);
+  box-shadow: inset 0 0 0 1px var(--color-pine);
+  background: var(--color-pine-tint);
+  color: var(--color-pine);
+  font-weight: 700;
+}
+.overtime-record { color: var(--color-ink-muted); font-size: 13px }
+.overtime-options [role=status]:not(:empty) { margin-top: 6px; font-weight: 700 }
+.overtime-storage { margin-top: 15px; line-height: 1.8; font-size: 13px; color: var(--color-ink-muted) }
+.overtime-storage :is(summary, button) { width: fit-content; cursor: pointer; padding: 8px 0 }
+.overtime-storage button { text-decoration: underline; text-underline-offset: 3px }
+.overtime-storage button:disabled { cursor: wait }
+.overtime-clear { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; scroll-margin-block: 92px 8px }
+.overtime-clear [role=status] { min-width: min(100%, 16em); min-height: 1.8em; font-weight: 700 }
+
+/* Put a second, silent cue in the gap below the guide when space permits. */
+.overtime-earned { display: none }
+.typing-stage .overtime-earned {
+  display: block;
+  position: absolute;
+  top: 100%;
+  right: 4px;
+  color: var(--pine);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  pointer-events: none;
+}
+
+.overtime-board .exercise { scroll-margin-top: 88px; overflow-wrap: anywhere; overflow-anchor: none }
+.overtime-board .exercise[data-playing=false] { --stage-head: 48px; --stage-tail: 242px }
+.overtime-board .exercise[data-playing=false] .exercise-ready { margin-top: 18px }
+.overtime-board .exercise[data-playing=true] { --stage-head: 162px }
+.overtime-board .exercise-number { letter-spacing: .02em }
+.overtime-status { margin-top: 8px; line-height: 1.5 }
+.overtime-clock { justify-content: space-between; gap: 0 14px; font-size: 14px; flex-wrap: wrap }
+.overtime-clock b { font-size: 22px; color: var(--pine) }
+.overtime-clock span:first-child b { min-width: 4ch; font-size: 30px; text-align: right; font-weight: 500; color: var(--ink) }
+.overtime-clock span:first-child b[data-low=true] { font-weight: 700; text-decoration: underline; text-underline-offset: .12em }
+.overtime-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: 1;
+  min-height: 26px;
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--pine);
+}
+/* Size the row with the longest pair of messages. A browser minimum font
+   size can wrap the actual text without affecting an em-based width query. */
+.overtime-feedback::before, .overtime-messages { grid-area: 1 / 1 }
+.overtime-feedback::before { content: "獲得 ＋2秒　次は30打　この区間は延長なし"; visibility: hidden }
+.overtime-messages { display: flex; align-items: center; justify-content: space-between; gap: 4px }
+.overtime-notice, .overtime-missed { text-align: center; text-wrap: balance }
+.overtime-missed { color: var(--ink); font-size: 14px }
+.overtime-interval {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5em 14em;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 9px;
+  font-size: 14px;
+  color: var(--mute);
+}
+.overtime-interval span { font-variant-numeric: tabular-nums; white-space: nowrap }
+.overtime-interval b { font: 700 16px var(--mono); color: var(--ink) }
+.overtime-interval strong { color: var(--pine); text-align: right; font-size: 15px }
+.overtime-board .overtime-interval .exercise-track { margin: 0; height: 7px }
+.overtime-interval .exercise-track div { transition: none }
+.overtime-page:has([data-compact=true]) { padding-top: 8px }
+.overtime-page:has([data-compact=true]) > :is(nav, p, h1) { display: none }
+header:has(+ main .overtime-board [data-compact=true]) { position: static; min-height: calc(20 * var(--spacing) + 1px) }
+.overtime-board .exercise[data-compact=true] { scroll-margin-top: 8px }
+.overtime-board .exercise[data-compact=true] .overtime-status { margin-top: 0 }
+.overtime-board .exercise[data-compact=true] .overtime-interval { margin-top: 1px }
+.overtime-board .exercise[data-compact=true] .overtime-clock span:first-child b { font-size: 19px }
+.overtime-board .exercise[data-compact=true] .overtime-feedback { min-height: 20px; font-size: 13px }
+.overtime-board .exercise[data-compact=true]:has(.exercise-bottom .exercise-status) {
+  & .prompt { min-height: 0 }
+  & .prompt-japanese { min-height: 24px; font-size: 20px; line-height: 1.2 }
+  & .prompt-japanese[data-long=true] { font-size: 18px }
+  & .prompt-guide { line-height: 1.2 }
+  & .overtime-status { margin-bottom: 4px; line-height: 1.18 }
+  & .overtime-feedback { line-height: 1.18 }
+}
+
+/* With the keyboard up, both the reading and the guide can wrap at a
+   16px minimum font size. Give the clock and its messages two shared rows. */
+@media (max-width: 420px) {
+  .overtime-board .exercise[data-compact=true]:has(.exercise-bottom .exercise-status) {
+    padding-inline: 6px;
+    & .prompt { padding-top: 0 }
+    & .prompt-japanese { line-height: 1.14; min-height: 22px }
+    & .prompt-reading { line-height: 1.14; text-wrap: balance }
+    & .prompt-roman { margin-top: 2px; padding-block: 2px }
+    & .prompt-guide { line-height: 1.16; text-wrap: balance }
+    & .exercise-bottom { margin-top: 1px }
+    & .overtime-clock { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 4px; line-height: 1.14 }
+    & .overtime-clock span { grid-column: 1; gap: 2px; justify-content: space-between }
+    & .overtime-clock b { font-size: 17px; line-height: 1.14 }
+    & .overtime-feedback, & .overtime-messages { display: contents }
+    & .overtime-feedback::before { content: none }
+    & .overtime-notice, & .overtime-missed { grid-column: 2; line-height: 1.15; text-align: right }
+    & .overtime-notice { grid-row: 1 / 3 }
+    & .overtime-notice:has(+ .overtime-missed) { grid-row: 1 }
+    & .overtime-missed { grid-row: 2 }
+    & .overtime-interval { row-gap: 1px; line-height: 1.1 }
+    & .overtime-interval b { line-height: 1.12 }
+    & .overtime-interval .exercise-track { height: 4px }
+  }
+}
+
+.overtime-result {
+  scroll-margin-top: 54px;
+  padding: 22px clamp(14px, 4vw, 32px) 30px;
+  border-block: 2px solid var(--color-ink);
+  background: var(--color-paper-white);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.overtime-result h2 { margin-block: 6px 12px; padding-left: 12px; font-size: 23px; font-weight: 700 }
+.overtime-result h2:focus { outline: none; box-shadow: -4px 0 var(--color-pine) }
+.overtime-result h2[data-scored=true] { font: 700 clamp(26px, 5vw, 40px)/1.4 "JetBrains Mono", "Zen Kaku Gothic New", monospace; text-wrap: balance }
+.overtime-breakdown, .overtime-best, .overtime-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px }
+.overtime-breakdown span:first-child { font-weight: 700 }
+.overtime-best { color: var(--color-pine); min-height: 24px; margin-top: 8px }
+.overtime-result dl { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; padding-block: 16px; margin-top: 12px; border-block: 1px solid var(--color-rule) }
+.overtime-result dt { color: var(--color-ink-muted); font-size: 12px }
+.overtime-result dd { font: 700 19px/1.6 "JetBrains Mono", "Zen Kaku Gothic New", monospace }
+.overtime-actions { align-items: center; gap: 16px 24px; color: var(--color-pine); font-weight: 700; margin-top: 24px }
+
+@media (pointer: coarse) {
+  .overtime-options button, .overtime-storage :is(summary, button),
+  .overtime-result :is(button, a) { min-height: 44px }
+  .overtime-result .overtime-actions { row-gap: 6px }
+  .overtime-actions a { display: inline-flex; align-items: center }
+  .overtime-board .practice-settings button { min-height: 44px; min-width: 44px }
+  .overtime-board :is(.practice-tools > button, .exercise-buttons > button) {
+    min-width: 44px;
+    min-height: 44px;
+    margin-block: -2px;
+  }
+}
+@media (pointer: coarse) and (max-width: 390px) {
+  /* Ending the round is immediate. Separate it from the settings button. */
+  .overtime-board .exercise-buttons > button:last-child { position: relative; margin-left: 8px }
+  .overtime-board .exercise-buttons > button:last-child::before {
+    content: "";
+    position: absolute;
+    inset: 11px auto 11px -7px;
+    border-left: 1px solid var(--line);
+    pointer-events: none;
+  }
+}
+@media (max-width: 760px) {
+  .overtime-feedback { order: 3; flex-basis: 100% }
+  .overtime-messages { justify-content: center; gap: 8px }
+}
+@media (max-width: 620px) {
+  .overtime-page { padding-inline: 12px }
+  .overtime-options { font-size: 13px; line-height: 1.6 }
+  .overtime-options legend { float: none; line-height: 1.6; margin-bottom: 5px }
+  .overtime-options fieldset div { gap: 4px }
+  .overtime-options button { font-size: 12px; padding-inline: 2px }
+  .overtime-record { font-size: 12px }
+  .overtime-board .exercise[data-playing=true] { --stage-head: 154px }
+  .overtime-clock { font-size: 12px; gap: 0 4px }
+  .overtime-clock b { font-size: 17px }
+  .overtime-clock span:first-child b { font-size: 23px }
+  .overtime-feedback, .overtime-missed { font-size: 13px }
+  .overtime-feedback { min-height: 22px }
+  .overtime-messages { gap: 6px }
+  .overtime-interval { grid-template-columns: auto 1fr; margin-top: 5px; font-size: 12px; text-align: left; gap: 3px 4px }
+  .overtime-interval b, .overtime-interval strong { font-size: 13px }
+  .overtime-board .overtime-interval .exercise-track { grid-column: 1 / -1; height: 5px }
+  .overtime-actions { gap: 18px; font-size: 13px }
+  .overtime-result dl { display: grid; grid-template-columns: repeat(2, 1fr) }
+  .overtime-result dd { font-size: 16px }
+}
+@media (max-width: 390px) {
+  .overtime-board .exercise-buttons { gap: 8px }
+  .overtime-board .exercise-number { font-size: 14px }
+  .overtime-board .exercise { padding-inline: 10px }
+  .overtime-notice, .overtime-missed { font-size: 12px }
+}
+@media (max-width: 360px) {
+  .overtime-board .exercise-buttons, .overtime-board .practice-tools { gap: 4px }
+  .overtime-board .exercise-buttons > button { gap: 4px; white-space: nowrap }
+  .overtime-board .exercise-number { white-space: nowrap }
+  header:has(+ main .overtime-board) > div { column-gap: 6px }
+  header:has(+ main .overtime-board) nav .btn-keycap { white-space: normal; text-wrap: balance; line-height: 1.05; min-height: 30px }
+}
+@media (max-height: 420px) {
+  .overtime-result { padding-top: 14px }
+  .overtime-result h2 { margin-block: 4px 8px }
+  .overtime-result dl { padding-block: 10px }
+  .overtime-actions { margin-top: 16px }
+}
+@media (max-height: 540px) {
+  header:has(+ main .overtime-board [data-playing=true]) { position: static; min-height: calc(20 * var(--spacing) + 1px) }
+  .overtime-board .exercise[data-playing=true] { scroll-margin-top: 8px; --stage-cue: 68px; --stage-head: 144px }
+}
+@media (max-width: 450px) and (max-height: 700px) {
+  .overtime-page { padding-top: 8px }
+  .overtime-page > nav { margin-bottom: 4px }
+  .overtime-page > h1, .overtime-page > p { display: inline-block }
+  .overtime-page > p { margin: 0 0 8px 12px; font-size: 12px }
+  .overtime-options { margin-bottom: 8px; line-height: 1.45 }
+  .overtime-options fieldset { margin-block: 7px 5px }
+  .overtime-options legend { margin-bottom: 2px }
+  .overtime-board .exercise[data-playing=false] { --stage-head: 40px; --stage-cue: 54px; padding-top: 2px }
+  .overtime-board .exercise[data-playing=false] .prompt-roman { margin-top: 4px; padding-block: 3px }
+  .overtime-board .exercise[data-playing=false] .exercise-ready { margin-top: 10px }
+}

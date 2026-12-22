@@ -241,6 +241,21 @@ const DIGRAPH_KANA_MAP: Record<string, string[]> = {
   いぇ: ["ye"],
 };
 
+// A mobile IME can show several consonants (e.g. "ky" or "sh") before
+// replacing them with kana. Keep these prefixes in sync with the spellings.
+// Some IMEs also convert xka/lka (ヵ), xke/lke (ヶ) or wyi/wye (ゐ/ゑ).
+// Holding those prefixes must not add new spellings to the game itself.
+const kanaPrefixes = new Set(["xk", "lk", "wy"]);
+for (const options of [...Object.values(BASE_KANA_MAP), ...Object.values(DIGRAPH_KANA_MAP)]) {
+  for (const spelling of options) {
+    for (let end = 1; end < spelling.length; end++) kanaPrefixes.add(spelling.slice(0, end));
+  }
+}
+
+export function isKanaPrefix(letters: string) {
+  return kanaPrefixes.has(letters.toLowerCase());
+}
+
 const DOUBLEABLE_CONSONANTS = new Set([
   "b",
   "c",
