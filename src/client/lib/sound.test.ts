@@ -430,6 +430,53 @@ describe("keyboard playback", () => {
     expect(tone).toHaveBeenCalledTimes(2);
   });
 
+  it("plays one short bonus cue, respects mute and never schedules a key release for it", async () => {
+    const { sound, taps, tone, stopTone, pitch } = await setup();
+    await sound.prepare();
+    sound.playBonus();
+    sound.release("KeyS");
+    sound.setEnabled(false);
+    sound.playBonus();
+    vi.advanceTimersByTime(300);
+    expect(tone).toHaveBeenCalledOnce();
+    expect(stopTone.mock.calls[0][0]).toBeCloseTo(1.11);
+    expect(pitch.mock.calls).toEqual([[1046.5, 1]]);
+    expect(taps).toEqual([]);
+  });
+
+  it("lets a bonus ring through the next key but fades it immediately on cancel", async () => {
+    const { sound, contexts, tone, taps, fade } = await setup();
+    await sound.prepare();
+    sound.playBonus();
+    contexts[0].currentTime += 0.032;
+    sound.press("KeyD", "d", "hit");
+    expect(tone).toHaveBeenCalledOnce();
+    expect(taps).toHaveLength(1);
+    expect(fade).not.toHaveBeenCalled();
+    sound.cancelPending();
+    expect(fade).toHaveBeenCalledWith(0, 1.032, 0.002);
+  });
+
+  it.each(["prompt", "slow", "cancel", "mute"])("handles a suspended device on a bonus (%s)", async mode => {
+    const { sound, contexts, tone } = await setup();
+    await sound.prepare();
+    const ctx = contexts[0];
+    ctx.state = "suspended";
+    let resume!: () => void;
+    ctx.resume.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resume = () => { ctx.state = "running"; resolve(); };
+    }));
+    sound.playBonus();
+    expect(ctx.resume).toHaveBeenCalledOnce();
+    expect(tone).not.toHaveBeenCalled();
+    if (mode === "cancel") sound.cancelPending();
+    if (mode === "mute") sound.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(mode === "slow" ? 500 : 10);
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tone).toHaveBeenCalledTimes(mode === "prompt" ? 1 : 0);
+  });
+
   it("fades the cue on the first keystroke and on abort, without dropping the first tap", async () => {
     const { sound, taps, tone, fade } = await setup();
     await sound.prepare();
