@@ -22,8 +22,8 @@
 | [量子力学タイピング](https://dakenbu.com/open/quantum) | 波動関数、量子もつれなど、量子力学の用語 |
 | [物理学者なら打てるタイピング](https://dakenbu.com/open/often) | 「あとは自明である」など、講義やゼミで耳にするひと言 |
 
-PC ではスペースキー、スマホでは「スタート」を押すと、3秒のカウントダウンが始まります。
-「3、2、1」のあと、第1問が出たら打ち始めてください。カウントダウン中の入力は採点しません。
+PC ではスペースキー、スマホでは「スタート」を押すと、コース名の位置に「3、2、1」と表示されます。
+同じ位置に第1問が出たら打ち始めてください。カウントダウン中の入力は採点しません。
 半角英字で入力し、長音「ー」にはハイフン `-` を使います。
 「し」は `shi` と `si`、「つ」は `tsu` と `tu` のどちらでも入力できます。
 
@@ -158,6 +158,7 @@ npm run typecheck       # TypeScript の型チェック
 npm test                # 入力判定・採点・問題集の取り込み・Worker API などのテスト
 npm run build           # クライアントと Worker の本番ビルド
 npm run test:training-layout  # ビルド後にローカルの Chrome で基礎練習の小画面表示を確認
+npm run test:typing-layout  # 耐久練習・公開コース・通常ルームの個人プレイで、開始前から第1問までの表示を確認
 npm run test:room-live  # ビルド後に一時DBと Chrome で全体練習を2人で1回確認
 LIVE_SAVE=1 npm run test:room-live  # 保存を選んで募集し、閉じた後に履歴を確認
 npm run test:temporary-live  # 登録なしで2回打ち、履歴の閲覧範囲と終了時の消去を確認

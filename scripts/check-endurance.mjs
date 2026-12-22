@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
 import { assets, localWorker } from "./local-worker.mjs";
+import { checkStage, stageGeometry } from "./typing-stage.mjs";
 
 const worker = localWorker();
 after(() => worker.dispose());
@@ -31,6 +32,8 @@ test("長いお題の途中でキーボードを閉じても操作ボタンが�
   checkKeyboard(t, { height: 568, available: 310, anchor: false, dismiss: true }));
 test("応援を有効にした小画面でカウント後に長いお題と残り時間が収まる", t =>
   checkKeyboard(t, { height: 568, available: 260, anchor: false, dismiss: true, cheers: true }));
+test("キーボードの上が220pxでも操作・ガイド・残り時間が収まる", t =>
+  checkKeyboard(t, { height: 568, available: 220, anchor: false, dismiss: true, cheers: true }));
 
 async function checkKeyboard(t, { height, available, anchor, dismiss = false, cheers = false }) {
   const browser = await chromium.launch({ channel: "chrome" });
@@ -49,12 +52,13 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false, ch
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
-  await page.addInitScript(({ longPrompt, cheers }) => {
+  await page.addInitScript(({ longPrompt, cheers, available }) => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
     if (cheers) localStorage.setItem("dakenbu_endurance_cheers_v1", JSON.stringify({ cheer: true, time: true }));
     // Pick a wrapped prompt for dismissal, otherwise leave the pack in order.
-    Math.random = () => longPrompt ? 0.428 : 0.99999;
-  }, { longPrompt: dismiss, cheers });
+    // At 220px, exercise a two-line reading and a guide with a long vowel.
+    Math.random = () => available === 220 ? 1 / 1019.5 : longPrompt ? 0.428 : 0.99999;
+  }, { longPrompt: dismiss, cheers, available });
   await page.goto("http://localhost/practice");
   const link = page.locator('a[href="/practice/endurance"]');
   await link.waitFor();
@@ -73,16 +77,21 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false, ch
   await checkControls(page, available);
   assert.equal(await page.locator(hidden).count(), 0);
   assert.ok(await input.evaluate(el => el === document.activeElement && !el.hasAttribute("aria-describedby")));
+  const compact = await stageGeometry(page.locator(".exercise"));
   const signal = await page.locator(".start-countdown").boundingBox();
   assert.ok(signal.height >= 56 && Math.abs(signal.x + signal.width / 2 - 160) < 1, "カウントダウンを中央に大きく表示します");
   if (!anchor && !dismiss) assert.ok(await navbarHeight() < expanded, "ヘッダーが縮小していません");
   await page.locator(".prompt-cursor").waitFor();
   await checkControls(page, available);
+  await checkStage(page.locator(".exercise"), compact);
   assert.ok(await input.evaluate(el => el === document.activeElement && !!document.getElementById(el.getAttribute("aria-describedby"))));
   assert.equal(await page.locator(".start-countdown").count(), 0);
   assert.ok(await page.locator(".prompt-japanese").textContent());
-  const timer = await page.locator(".exercise-stats").boundingBox();
-  assert.ok(timer.y >= 0 && timer.y + timer.height <= available, "残り時間が隠れています");
+  if (available === 220) {
+    assert.ok(await page.locator(".prompt-reading").evaluate(el =>
+      el.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(el).lineHeight)));
+    assert.match(await page.locator(".prompt-guide").innerText(), /-/);
+  }
   if (dismiss) {
     const wrapped = await page.locator(".prompt-guide").evaluate(el =>
       el.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(el).lineHeight));
@@ -121,6 +130,8 @@ async function checkControls(page, available) {
   }
   const content = await page.locator(".start-countdown, .prompt-guide").boundingBox();
   assert.ok(content.y >= 0 && content.y + content.height <= available, "数字またはローマ字が隠れています");
+  const timer = await page.locator(".exercise-stats").boundingBox();
+  assert.ok(timer.y >= 0 && timer.y + timer.height <= available, "残り時間が隠れています");
 }
 
 async function openWithClock(t) {

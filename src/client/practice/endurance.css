@@ -1,9 +1,9 @@
-.endurance-page:has(.exercise[data-playing=true]) { padding-top: 16px }
-.endurance-page:has(.exercise[data-playing=true]) > :is(nav, p, .endurance-options, .endurance-records) { display: none }
-.endurance-page:has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
+.endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) { padding-top: 16px }
+.endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) > :is(nav, p, .endurance-options, .endurance-records) { display: none }
+.endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
 /* Keep the controls clear as the keyboard opens and closes. Reserve the
-   expanded navbar height (h-20 plus border) throughout the timed run. */
-header:has(+ main .endurance-board .exercise[data-playing=true]) {
+   expanded navbar height (h-20 plus border) in the short viewport. */
+header:has(+ main .endurance-board [data-compact=true]) {
   position: static;
   min-height: calc(20 * var(--spacing) + 1px);
 }
@@ -51,8 +51,8 @@ header:has(+ main .endurance-board .exercise[data-playing=true]) {
   .endurance-page > p { margin-block: 4px 14px }
   .endurance-options { margin-bottom: 14px }
   .endurance-options fieldset + fieldset { margin-top: 10px }
-  .endurance-page .exercise[data-playing=false] .prompt { padding-top: 12px }
-  .endurance-page .exercise-ready { margin-top: 20px }
+  .endurance-page .exercise:not(.typing-stage)[data-playing=false] .prompt { padding-top: 12px }
+  .endurance-page .exercise:not(.typing-stage) .exercise-ready { margin-top: 20px }
   .endurance-page .keyboard-tip { margin-top: 16px }
 }
 
@@ -142,4 +142,90 @@ header:has(+ main .endurance-board .exercise[data-playing=true]) {
 }
 @media (pointer: coarse) {
   .endurance-switch button, .endurance-page summary, .endurance-options fieldset button { min-height: 44px }
+}
+
+/* The controls live outside the keyed run. Keep their focus and live region
+   when changing packs, while sharing the same space as the in-play stats. */
+.endurance-board {
+  --stage-head: 192px;
+  --stage-tail: 256px;
+  --side: 32px;
+}
+.endurance-board:has([data-compact=true]) { min-height: 0 }
+/* A visual-viewport-only keyboard still needs scroll space below the board. */
+.endurance-page:has(.endurance-board [data-compact=true]) { min-height: 100vh }
+.endurance-board .typing-stage { --stage-head: inherit; --stage-cue: inherit; --stage-tail: inherit; scroll-margin-top: 84px }
+/* Include the sticky navbar above and a wrapped reading and guide below. */
+.endurance-board .typing-stage .start-countdown { scroll-margin-block: calc(var(--stage-head) + 64px) 96px }
+/* Allow two lines for longer prompts without moving the centre of the cue. */
+.endurance-board .typing-stage .prompt-japanese[data-long=true] { font-size: clamp(22px, 4.15vw, 34px) }
+.endurance-board:has(.exercise[data-playing=false]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* The first track accounts for the board border and padding. Then the
+     conditions, sound settings, title and start button follow Tab order. */
+  grid-template-rows: auto auto auto auto 1fr;
+}
+.endurance-board > .exercise[data-playing=false] {
+  display: grid;
+  grid-area: 1 / 1 / 6;
+  grid-template-rows: subgrid;
+}
+.endurance-board .exercise[data-playing=false] .stage-head { grid-row: 3; min-height: 40px }
+.endurance-board .exercise[data-playing=false] .prompt { grid-row: 4 }
+.endurance-board .exercise[data-playing=false] .exercise-ready { grid-row: 5 }
+.endurance-board .endurance-options {
+  grid-area: 2 / 1;
+  z-index: 1;
+  min-height: calc(var(--stage-head) - 40px);
+  margin: 0 calc(var(--side) + 1px);
+  padding-top: 8px;
+}
+.endurance-board:has(.exercise[data-playing=true]) .endurance-options,
+.endurance-board:has(.exercise[data-playing=true]) + .endurance-records { display: none }
+.endurance-board .typing-stage .exercise-stats { margin-top: 18px }
+@media (max-width: 760px) {
+  .endurance-board { --side: 16px; --stage-head: 212px }
+}
+@media (max-width: 600px) {
+  .endurance-board { --stage-head: 216px }
+  .endurance-board .endurance-packs { grid-template-columns: 1fr 1.4fr 1.4fr 1fr; gap: 4px }
+  .endurance-board .endurance-packs button { font-size: 12px; padding-inline: 2px; text-wrap: balance }
+  .endurance-board .endurance-options legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .endurance-board .endurance-options > p { font-size: 12px }
+}
+@media (max-width: 385px) {
+  .endurance-board { --stage-tail: 264px }
+}
+@media (max-width: 760px) and (max-height: 690px), (max-height: 640px) {
+  .endurance-page:has(.endurance-board) { padding-top: 8px }
+  .endurance-page:has(.endurance-board) > nav { float: right; margin: 4px 0 0; font-size: 12px }
+  .endurance-page:has(.endurance-board) > p { display: none }
+  .endurance-page:has(.endurance-board) > h1 { font-size: 18px; margin-bottom: 10px }
+  .endurance-board { clear: both }
+}
+@media (max-height: 540px) {
+  header:has(+ main .endurance-board) {
+    position: static;
+    min-height: calc(20 * var(--spacing) + 1px);
+  }
+  .endurance-board .typing-stage { scroll-margin-top: 8px }
+  .endurance-board .typing-stage .start-countdown { scroll-margin-top: calc(var(--stage-head) + 8px) }
+}
+@media (max-height: 540px) and (pointer: fine) {
+  .endurance-board { --stage-head: 164px; --stage-cue: 80px }
+  .endurance-board .endurance-options { padding-top: 0 }
+  .endurance-board .endurance-options fieldset + fieldset { margin-top: 6px }
+  .endurance-board .endurance-options fieldset button { min-height: 36px }
+  .endurance-board .endurance-options legend { line-height: 36px }
+  .endurance-board .endurance-options > p:not(:empty) { margin-top: 6px; font-size: 12px; line-height: 18px }
+  .endurance-board .typing-stage .exercise-start { scroll-margin-top: min(304px, 82vh) }
+  .endurance-board .typing-stage .start-countdown { font-size: 80px }
+  .endurance-board .typing-stage .prompt-japanese[data-long=true] { font-size: clamp(22px, 4.15vw, 27px) }
 }

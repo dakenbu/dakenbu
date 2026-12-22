@@ -81,7 +81,9 @@ it("has no manual start, guards the first key and keeps the announced order acro
   expect(host.textContent).toContain("3人で始めます");
   expect(host.textContent).not.toContain("で開始");
   expect(key("Enter").defaultPrevented).toBe(false);
-  expect(key(" ").defaultPrevented).toBe(false);
+  expect(key(" ").defaultPrevented).toBe(true);
+  expect(key(" ", { isComposing: true }).defaultPrevented).toBe(false);
+  expect(key(" ", { ctrlKey: true }).defaultPrevented).toBe(false);
   tick(1000);
   expect(host.querySelector('[role="status"]')!.textContent).toContain("3");
   tick(2999);
@@ -112,12 +114,18 @@ it("has no manual start, guards the first key and keeps the announced order acro
 });
 
 it("lets controls keep Enter and Space and makes Esc a one-time withdrawal", () => {
-  tick(4000);
-  for (const tag of ["a", "button", "input", "select", "span"]) {
+  const controls = ["a", "button", "input", "select", "span"].map(tag => {
     const el = host.appendChild(document.createElement(tag));
     if (tag === "span") el.setAttribute("role", "switch");
-    expect(key(" ", {}, 5000, el).defaultPrevented).toBe(false);
-    expect(key("Enter", {}, 5000, el).defaultPrevented).toBe(false);
+    return el;
+  });
+  for (const elapsed of [1000, 3000]) {
+    tick(elapsed);
+    expect(key(" ", { repeat: true }).defaultPrevented).toBe(true);
+    for (const el of controls) {
+      expect(key(" ", {}, performance.now(), el).defaultPrevented).toBe(false);
+      expect(key("Enter", {}, performance.now(), el).defaultPrevented).toBe(false);
+    }
   }
   key("Escape");
   key("Enter");

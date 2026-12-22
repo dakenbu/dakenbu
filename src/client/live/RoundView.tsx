@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
-import { TypingGame } from "../components/TypingGame";
+import { GroupStartCue, preventCountdownScroll, TypingGame } from "../components/TypingGame";
 import type { Attempt, LiveSession } from "./session";
 
 function Total({ game }: { game: LiveGame }) {
@@ -94,18 +94,32 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   const ended = now >= game.endsAt || game.received !== undefined;
   const seconds = Math.ceil((Math.min(game.endsAt, Math.max(now, game.startsAt)) - game.startsAt) / 1000);
   const countdown = Math.ceil((game.startsAt - now) / 1000);
-  return <section className="live-sheet px-4 py-12 text-center sm:py-16">
-    <p className="break-all font-bold text-ink-muted">第{game.number}回　{game.title}</p>
+  const awaitingOrder = game.canPlay && !own && countdown > 0;
+  useEffect(() => {
+    if (!awaitingOrder) return;
+    window.addEventListener("keydown", preventCountdownScroll);
+    return () => window.removeEventListener("keydown", preventCountdownScroll);
+  }, [awaitingOrder]);
+  return <section className="live-sheet typing-stage live-stage live-watch text-center" data-long={game.title.length > 14}>
+    <div className="live-round-heading">
+      <p>第{game.number}回　{game.title}</p>
+      <span>{game.count}人</span>
+    </div>
     {ended ? <div role="status">
-      <h2 className="mt-6 text-3xl font-bold text-pine">{involved ? "そこまで！" : "練習が終わりました"}</h2>
+      <div className="stage-head" />
+      <h2 className="stage-cue text-3xl font-bold text-pine">{involved ? "そこまで！" : "練習が終わりました"}</h2>
       <p className="mt-4 text-xl font-bold">集計中{involved && `　${game.received ?? 0}人／${game.count}人`}</p>
     </div> : <>
-      <h2 className="mt-6 text-xl font-bold">{countdown > 0 ? `${game.count}人で始めます` : "練習中"}</h2>
-      <p className={`my-6 font-mono text-6xl font-bold text-pine sm:text-8xl ${countdown > 3 ? "invisible" : ""}`}>
-        {countdown > 0 ? countdown : Math.ceil((game.endsAt - now) / 1000)}
-        <span className="ml-2 text-lg">秒</span>
-      </p>
-      {involved && countdown <= 0 && <p className="text-lg font-bold"><Total game={game} /></p>}
+      <div className="stage-head">
+        {countdown <= 0 && <h2 className="text-xl font-bold">練習中</h2>}
+      </div>
+      <div className="stage-cue">
+        {countdown > 0 ? <GroupStartCue seconds={countdown} count={game.count} /> :
+          <p className="live-timer font-mono text-7xl font-bold leading-none text-pine sm:text-8xl">
+            {Math.ceil((game.endsAt - now) / 1000)}<span className="ml-1 text-xl">秒</span>
+          </p>}
+      </div>
+      {involved && countdown <= 0 && <p className="mt-5 text-lg font-bold"><Total game={game} /></p>}
       <div className="mx-auto mt-7 h-1 max-w-sm bg-rule" aria-hidden>
         <div className="h-full bg-pine" style={{ width: `${100 * (1 - seconds * 1000 / (game.endsAt - game.startsAt))}%` }} />
       </div>
@@ -119,18 +133,15 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
 
 export function RoundView({ game, session }: { game: LiveGame; session: LiveSession }) {
   const { run, status } = session.snapshot();
-  useEffect(() => {
-    if (run) window.scrollTo({ top: 0, behavior: "instant" });
-  }, [run]);
   if (!run) return <Watch game={game} session={session} />;
-  return <section className="live-sheet px-4 pb-5 sm:px-8" aria-label="全体練習の打鍵画面">
-    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule py-3 text-sm font-bold">
-      <h2 className="break-all">第{game.number}回　{run.title}</h2>
-      <p className="text-pine"><Total game={game} /></p>
+  return <section className="live-sheet typing-stage live-stage" data-long={run.title.length > 14} aria-label="全体練習の打鍵画面">
+    <div className="live-round-heading">
+      <h2 className={status === "online" ? undefined : "sr-only"}>第{game.number}回　{run.title}</h2>
+      {status === "online" ? <p className="text-pine"><Total game={game} /></p> :
+        <p className="w-full text-center text-sm font-bold text-shu" role="status">
+          通信が切れています。そのまま打ち続けてください。
+        </p>}
     </div>
-    {status !== "online" && <p className="mt-3 text-center text-sm font-bold text-shu" role="status">
-      通信が切れています。そのまま打ち続けてください。
-    </p>}
     <TypingGame words={run.words} scheduled={run} packTitle={run.title}
       onPlayingChange={session.playing} onKeyJudged={session.judge} onComplete={session.finish} onAbort={session.abort} />
   </section>;

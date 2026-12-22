@@ -1,0 +1,77 @@
+/* The title, signal and Japanese prompt share one sightline. Reserve the
+   space before play, but let long custom prompts and zoom grow naturally. */
+:where(.typing-stage, .stage-size) {
+  --stage-head: clamp(120px, 15vh, 144px);
+  --stage-cue: 96px;
+  --stage-tail: 224px;
+  min-height: calc(var(--stage-head) + var(--stage-cue) + var(--stage-tail));
+  overflow-wrap: anywhere;
+}
+.stage-head { display: flow-root; min-height: var(--stage-head) }
+.start-countdown { scroll-margin-block: 96px }
+/* Space can start with the controls above the viewport. Include those
+   controls, and the sticky navbar on pages that have one. */
+.typing-stage .start-countdown { scroll-margin-top: calc(var(--stage-head) + 2px) }
+.room-stage .start-countdown { scroll-margin-block: calc(var(--stage-head) + 64px) 84px }
+.stage-cue {
+  min-height: var(--stage-cue);
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.stage-title {
+  font-size: clamp(24px, 3.3vw, 36px);
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: .015em;
+  text-wrap: balance;
+}
+.room-stage {
+  padding: 16px 32px 24px;
+  border: 1px solid var(--color-rule);
+  border-top: 3px solid var(--color-pine);
+  border-radius: 0 0 9px 9px;
+  background: var(--color-paper-white);
+  box-shadow: 0 3px 0 #e9e6dc;
+}
+.room-stage .btn-keycap { scroll-margin-top: min(180px, 30vh) }
+@media (max-height: 790px) {
+  :where(.typing-stage, .stage-size) { --stage-head: 104px }
+}
+/* Leave room for a longer entry from the pack after the opening greeting. */
+@media (max-height: 640px) {
+  .room-stage .room-word { font-size: clamp(22px, 4.15vw, 32px); line-height: 1.35 }
+  .room-stage .room-word + div { font-size: clamp(13px, 2.75vw, 16px); line-height: 1.25 }
+  .room-stage .tracking-wider {
+    /* Keep the guide's bottom padding for the current key's underline. */
+    margin-top: 2px;
+    font-size: clamp(16px, 3.3vw, 22px);
+    line-height: 1.25;
+    letter-spacing: .02em;
+    line-break: anywhere;
+  }
+}
+@media (max-height: 540px) {
+  .room-stage .btn-keycap { scroll-margin-top: min(304px, 85vh) }
+}
+@media (max-height: 356px) {
+  header:has(+ main .room-stage) {
+    position: static;
+    min-height: calc(20 * var(--spacing) + 1px);
+  }
+  .room-stage .start-countdown { scroll-margin-top: calc(var(--stage-head) + 4px) }
+}
+@media (max-width: 760px) {
+  :where(.typing-stage, .stage-size) { --stage-head: 108px }
+  .exercise .start-countdown { scroll-margin-top: calc(var(--stage-head) + 4px); scroll-margin-bottom: 84px }
+  .room-stage { padding: 12px 16px 20px }
+}
+@media (max-width: 639px) {
+  :where(.typing-stage, .stage-size) { --stage-cue: 80px }
+  .stage-title { font-size: clamp(20px, 6vw, 26px) }
+  .room-stage { --stage-tail: 272px }
+  .room-stats { gap: 10px; font-size: 12px }
+  .room-stats strong { font-size: 16px }
+  .room-stage, .live-stage { --stage-head: 112px }
+}
+.stage-title[data-long=true] { font-size: clamp(14px, 2.5vw, 23px); word-break: break-all }

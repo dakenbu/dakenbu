@@ -347,8 +347,8 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8 sm:px-6">
-      {/* Room header — hidden during active play for focus */}
-      {!isPlaying && (
+      {/* Keep the header and selected pack in place while the board changes. */}
+      <div inert={isPlaying} className="wrap-anywhere inert:opacity-50">
         <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
           <div>
             <h1 className="text-2xl font-bold text-[#202622]">{room.name}</h1>
@@ -387,7 +387,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
             </Link>
           </div>
         </div>
-      )}
+      </div>
 
       {error && (
         <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
@@ -395,43 +395,40 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
         </div>
       )}
 
-      {/* Pack selector — hidden during active play */}
-      {!isPlaying && (
-        <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#D6D3C7] text-sm">
-          {room.packs.map((pack) => {
-            const active = pack.id === selectedPackId;
-            return (
-              <button
-                key={pack.id}
-                type="button"
-                disabled={submittingScore}
-                onClick={() => {
-                  startRequest.current++;
-                  activeSessionIdRef.current = null;
-                  setError(null);
-                  setPackWords([]);
-                  setSelection({ id: pack.id });
-                  setLastResult(null);
-                  setRunKey((k) => k + 1);
-                }}
-                className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
-                  active
-                    ? "border-[#176448] font-bold text-[#202622]"
-                    : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
-                }`}
-              >
-                {pack.title}
-                {pack.roomId !== null && (
-                  <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      <div inert={isPlaying} className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#D6D3C7] text-sm wrap-anywhere inert:opacity-50">
+        {room.packs.map((pack) => {
+          const active = pack.id === selectedPackId;
+          return (
+            <button
+              key={pack.id}
+              type="button"
+              disabled={submittingScore}
+              onClick={() => {
+                startRequest.current++;
+                activeSessionIdRef.current = null;
+                setError(null);
+                setPackWords([]);
+                setSelection({ id: pack.id });
+                setLastResult(null);
+                setRunKey((k) => k + 1);
+              }}
+              className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
+                active
+                  ? "border-[#176448] font-bold text-[#202622]"
+                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+              }`}
+            >
+              {pack.title}
+              {pack.roomId !== null && (
+                <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Typing Stage or Score Slip — stays mounted in the exact same tree position */}
-      <div className={isPlaying ? "" : "mt-4"}>
+      <div className="mt-4">
         {submittingScore ? (
           <div className="py-16 text-center text-sm text-[#58605A]">記録を集計中…</div>
         ) : lastResult && selectedPack ? (

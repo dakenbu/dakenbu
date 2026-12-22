@@ -27,9 +27,21 @@ export function useTypingInput({
   const [focused, setFocused] = useState(false);
   const [compact, setCompact] = useState(false);
   const [statusBelow, setStatusBelow] = useState(false);
+  const wasCompact = useRef(false);
   // Keep the same field through the countdown. The game checks the start
   // deadline even if the first input arrives before the timer callback.
   const active = inFocusMode(phase);
+
+  // When the keyboard closes, the sticky navbar returns. Only reposition
+  // a board whose controls would be covered, even if the field just blurred.
+  useLayoutEffect(() => {
+    const board = exercise.current;
+    if (wasCompact.current && !compact && active && mode === "timed" && board &&
+        board.getBoundingClientRect().top < parseFloat(getComputedStyle(board).scrollMarginTop)) {
+      board.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    wasCompact.current = compact;
+  }, [active, compact, mode]);
 
   // Mobile browsers need a focus call in the original tap event. Keep this
   // input mounted across ready → playing and never focus it from a timer.
@@ -50,6 +62,7 @@ export function useTypingInput({
     if (phase === "starting") return;
     if (phase === "ready") {
       field.current?.blur();
+      setCompact(false);
       setStatusBelow(false);
       clear();
       return;
@@ -61,26 +74,46 @@ export function useTypingInput({
       if (viewport && viewport.scale !== 1) return;
       const height = viewport?.height ?? window.innerHeight;
       // Measure after compact styles take effect, not with the old prompt size.
-      if (compact !== (height <= 440)) {
-        setCompact(height <= 440);
+      const short = mode === "ordered" ? height <= 440 :
+        (height <= 440 && window.matchMedia("(pointer: coarse)").matches) ||
+        (height < 600 && height < window.innerHeight - 80);
+      if (compact !== short) {
+        setCompact(short);
+        if (!short) setStatusBelow(false);
         return;
       }
       const rect = field.current?.getBoundingClientRect();
-      if (!rect || document.activeElement !== field.current) return;
+      if (!rect) return;
       const top = viewport?.offsetTop ?? 0;
+      if (document.activeElement !== field.current) {
+        // A physical keyboard can start before the short layout takes effect.
+        if (mode === "timed" && compact && phase === "countdown" && exercise.current) {
+          const box = exercise.current.getBoundingClientRect();
+          if (box.top < top || rect.bottom + 120 > top + height) {
+            window.scrollBy({ top: box.top - top - 8, behavior: "instant" });
+          }
+        }
+        return;
+      }
       if (compact && exercise.current) {
         const box = exercise.current.getBoundingClientRect();
-        // The first prompt can wrap. Measure it when it actually appears,
-        // before paint, then keep the timer below it if space is tight.
-        if (phase === "playing" && mode === "timed" && !statusBelow && rect.bottom - box.top > height - 16) {
+        // On short screens place the clock below the prompt from the first
+        // tick. A long wrapped prompt may need this on taller screens too.
+        if (mode === "timed" && !statusBelow &&
+            (height < 300 || (phase === "playing" && rect.bottom - box.top > height - 16))) {
           setStatusBelow(true);
           return;
         }
-        // Keep the controls as well as the input above the keyboard when they fit.
-        if (rect.bottom - box.top <= height - 16) {
+        // The clock may follow a wrapped input. Include it in the visible
+        // region, using the outer padding only if there is enough space.
+        const clock = statusBelow ? exercise.current.querySelector(".exercise-stats") : null;
+        const clockBottom = clock?.getBoundingClientRect().bottom ?? rect.bottom;
+        // If a long guide leaves no room for the clock, keep the controls
+        // and the guide together instead of centring the input alone.
+        const last = clockBottom <= box.top + height ? Math.max(rect.bottom, clockBottom) : rect.bottom;
+        if (last - box.top <= height - (statusBelow ? 0 : 16)) {
           const bottom = Math.min(box.bottom, box.top + height - 16);
-          const offset = box.top - top - 8;
-          // Leave room for the timer below the field on short screens.
+          const offset = box.top - top - Math.min(8, height - (last - box.top));
           const delta = statusBelow ? offset : Math.min(0, offset) || Math.max(0, bottom - (top + height - 8));
           if (delta) window.scrollBy({ top: delta, behavior: "instant" });
           return;

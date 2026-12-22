@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { name, sessionSecret } from "./local-worker.mjs";
 import { checkLiveStart } from "./check-live-start.mjs";
+import { checkStage, stageGeometry } from "./typing-stage.mjs";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -107,7 +108,8 @@ async function checkAccountRemoval(mf, db, origin, browser, button) {
 export function createRecoveryCheck() {
   const sockets = [];
   const posts = Array(6).fill(0);
-  let delayedReady, held = false, statusBeforeOrder = false, offline = false, paused = false;
+  let delayedReady, statusBeforeOrder = false, offline = false, paused = false;
+  let pendingOrder = [];
   let spectatorPolls = 0;
   const alerts = [];
   async function route(page, i) {
@@ -125,12 +127,8 @@ export function createRecoveryCheck() {
       server.onMessage(message => {
         const frame = JSON.parse(message);
         if (frame.type === "error") alerts.push([i, frame.op]);
-        if (i === 0 && (held || frame.type === "order")) {
-          held = true;
-          setTimeout(() => {
-            if (frame.type === "order") held = false;
-            client.send(message);
-          }, 450);
+        if (i === 0 && pendingOrder && (pendingOrder.length || frame.type === "order")) {
+          pendingOrder.push(() => client.send(message));
         } else client.send(message);
       });
     });
@@ -145,11 +143,11 @@ export function createRecoveryCheck() {
     await page.route("**/live/status", async request => {
       if (i === 4 && offline) return request.abort();
       if (i === 5) spectatorPolls++;
-      if (i !== 0 || !held) return request.continue();
+      if (i !== 0 || !pendingOrder?.length) return request.continue();
       const response = await request.fetch();
       assert.equal((await response.json()).view.round.canPlay, true);
       await request.fulfill({ response });
-      statusBeforeOrder = held;
+      statusBeforeOrder = !!pendingOrder?.length;
     });
     await page.route("**/live/scores", async request => {
       posts[i]++;
@@ -307,15 +305,37 @@ export function createRecoveryCheck() {
     await host.getByText("田中（3）", { exact: true }).waitFor();
     for (const n of [1, 2, 3]) assert.equal(await host.getByText("田中（" + n + "）", { exact: true }).count(), 1);
     assert.equal(await retired.getByText("みんなの準備").count(), 0);
+    const originalSize = host.viewportSize();
+    await host.setViewportSize({ width: 800, height: 360 });
     await start.click();
     await waiting.getByText("次の回をお待ちください。").waitFor();
     assert.ok(delayedReady);
     delayedReady();
+    // The HTTP snapshot has announced the start but the socket still owes
+    // the host its order. Only that participant should consume a page Space.
+    const pending = host.locator(".live-watch");
+    await pending.locator(".stage-notice, .start-countdown").waitFor();
+    const signal = await stageGeometry(pending);
+    const pageSpace = page => page.evaluate(() => document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })));
+    assert.equal(await pageSpace(waiting), true);
+    assert.equal(await pageSpace(host), false);
+    await host.keyboard.press("Space");
+    await checkStage(pending, signal);
+    // Simulate moving the page manually before the order arrives.
+    await host.evaluate(() => scrollBy(0, 200));
+    assert.ok((await stageGeometry(pending)).y < signal.y - 100);
+    for (const release of pendingOrder) release();
+    pendingOrder = null;
     await Promise.all(players.map(p => p.locator(board).waitFor()));
+    await checkStage(host.locator(board), signal);
     assert.ok(statusBeforeOrder);
     assert.equal((await delayedLeave()).canPlay, true);
     console.log("A delayed HTTP cancellation cannot remove a replacement seat or withdraw its player.");
     const prompts = await checkLiveStart(players);
+    await checkStage(host.locator(board), signal);
+    assert.ok(await host.locator(board + " .tracking-wider").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+    await host.setViewportSize(originalSize);
     await Promise.all(players.map((page, i) => page.keyboard.type(prompts[i])));
     const starts = await Promise.all(players.map(p => p.evaluate(() => window.marks.play)));
     assert.ok(starts.every(times => times.length === 1));

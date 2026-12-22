@@ -27,8 +27,8 @@
 .topic-index { gap: 10px; font-size: 13px; color: var(--pine); letter-spacing: .02em; font-weight: 700 }
 .topic-index::before { content: ""; height: 2px; width: 23px; background: currentColor }
 .topic-index span { font: 700 14px var(--mono) }
-.challenge h1 { font-size: clamp(26px, 3.9vw, 40px); font-weight: 900; line-height: 1.38; letter-spacing: .015em; margin: 9px 0 10px; word-break: keep-all }
-.challenge[data-topic=physics] h1 { font-size: clamp(26px, 3.7vw, 36px) }
+.topic-title { font-size: clamp(26px, 3.9vw, 40px); font-weight: 900; line-height: 1.38; letter-spacing: .015em; margin: 9px 0 10px; word-break: keep-all }
+.challenge[data-topic=physics] .topic-title { font-size: clamp(26px, 3.7vw, 36px) }
 .topic-intro { font-size: 15px; line-height: 1.85; color: var(--mute); text-wrap: pretty }
 .physics-figure { width: 29%; flex: none; color: var(--pine) }
 .challenge[data-topic=physics] .physics-figure { width: 26% }
@@ -38,12 +38,6 @@
 .challenge-caption .caption-privacy { margin-left: auto; font-size: 12px }
 .challenge-result > div { max-width: none; scroll-margin-top: 16px }
 .challenge-result li { line-height: 1.8; font-size: 13px }
-.challenge[data-playing=true] .challenge-heading { display: block; margin-bottom: 18px }
-.challenge[data-playing=true] .challenge-heading h1 { font-size: 19px; margin: 0; max-width: none; font-weight: 700 }
-.challenge[data-playing=true] .physics-figure,
-.challenge[data-playing=true] .topic-index,
-.challenge[data-playing=true] .topic-intro { display: none }
-.challenge[data-playing=true] .challenge-main { padding-top: 32px }
 @media (min-width: 761px) and (max-height: 790px) {
   .challenge-main { padding: 24px 0 20px }
   .challenge-bar > div { height: 70px }
@@ -51,10 +45,6 @@
 }
 @media (pointer: coarse), (max-width: 640px) {
   .challenge-result button kbd { display: none }
-  .challenge[data-playing=true] .challenge-bar { display: none }
-  .challenge[data-playing=true] .challenge-main { padding: 12px 0 20px }
-  .challenge[data-playing=true] .challenge-heading { margin-bottom: 8px }
-  .challenge[data-playing=true] .challenge-heading h1 { font-size: 14px; color: var(--pine) }
 }
 @media (max-width: 760px) {
   .challenge-width { width: min(100% - 36px, 640px) }
@@ -67,7 +57,7 @@
   .challenge-main { padding: 29px 0 30px }
   .challenge-heading { margin-bottom: 21px }
   .physics-figure, .challenge[data-topic=physics] .physics-figure { width: 132px }
-  .challenge h1, .challenge[data-topic=physics] h1 { font-size: clamp(23px, 5.8vw, 32px) }
+  .topic-title, .challenge[data-topic=physics] .topic-title { font-size: clamp(23px, 5.8vw, 32px) }
   .topic-intro { font-size: 14px }
   .challenge-caption { font-size: 12px }
 }
@@ -76,8 +66,8 @@
   .challenge[data-topic=physics] .physics-figure { width: 119px; top: 0 }
   .topic-index { font-size: 12px; gap: 8px }
   .topic-index span { font-size: 13px }
-  .challenge h1 { font-size: clamp(22px, 6.4vw, 30px); margin-top: 16px }
-  .challenge[data-topic=physics] h1 { font-size: clamp(23px, 6.4vw, 30px); max-width: 10em; margin-top: 10px }
+  .topic-title { font-size: clamp(22px, 6.4vw, 30px); margin-top: 16px }
+  .challenge[data-topic=physics] .topic-title { font-size: clamp(23px, 6.4vw, 30px); max-width: 10em; margin-top: 10px }
   .topic-intro { font-size: 13px; line-height: 1.7 }
   .challenge-caption { justify-content: center }
   .challenge-caption .caption-privacy { width: 100%; margin-left: 0; justify-content: center }
@@ -88,7 +78,16 @@
   .challenge-bar nav { gap: 12px; font-size: 12px }
   .challenge[data-topic=physics] .physics-figure { width: 105px }
 }
-.challenge:has(.exercise[data-compact=true]) .challenge-bar { display: none }
+.challenge .stage-title { word-break: keep-all }
+.challenge-main:has(.exercise) { padding-top: clamp(18px, 4vh, 40px) }
+.challenge-main:has(.exercise) .challenge-heading { margin-bottom: 20px }
+.challenge-main:has(.exercise) .topic-intro { margin-top: 10px }
+.challenge-main:has(.exercise) .physics-figure { width: 18% }
+@media (max-width: 590px) {
+  .challenge-main:has(.exercise) .physics-figure { width: 78px; top: -5px }
+  .challenge-main:has(.exercise) .topic-intro { margin-top: 18px }
+}
+.challenge:has(.exercise[data-compact=true]) :is(.challenge-bar, .challenge-extras) { display: none }
 .challenge:has(.exercise[data-compact=true]) .challenge-main { padding: 6px 0 }
 .challenge:has(.exercise[data-compact=true]) .challenge-heading { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
 

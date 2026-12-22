@@ -126,8 +126,14 @@ function Participate({ lobby, session, ownerName }: { lobby: LiveLobby; session:
   </form>;
 }
 
-export function Lobby({ lobby, session, ownerName }: { lobby: LiveLobby; session: LiveSession; ownerName?: string }) {
-  const { view, status, busy, paused, hidden } = session.snapshot();
+export function waitingAtBoard(lobby: LiveLobby, owner: boolean) {
+  return lobby.seat === "here" || owner;
+}
+
+export function Lobby({ lobby, session, ownerName, beforeStart }: {
+  lobby: LiveLobby; session: LiveSession; ownerName?: string; beforeStart?: () => void;
+}) {
+  const { view, status, busy, paused, hidden, issue } = session.snapshot();
   if (status !== "online" || hidden) return <section className="live-sheet px-5 py-6 sm:px-7">
     <h2 className="break-all text-lg font-bold">第{lobby.number}回　{lobby.title}</h2>
     <p className="mt-2 text-sm" role="status">{status === "online" ? "ルームの状態を確認しています…" :
@@ -142,69 +148,95 @@ export function Lobby({ lobby, session, ownerName }: { lobby: LiveLobby; session
   const waiting = lobby.count - lobby.readyCount;
   const disable = busy;
   const rematch = result?.participant && view?.nickname && !lobby.seat && lobby.count < LIVE_CAPACITY;
-  return <section className="live-sheet">
-    <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-7">
-      <h2 className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-lg font-bold">
-        <span className="text-sm text-pine">{result ? "次の募集" : "募集中"}　第{lobby.number}回</span>
-        <span className="break-all">{lobby.title}</span>
-      </h2>
-      <div className="flex flex-wrap items-center gap-3 text-sm font-bold">
-        <span>{!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}60秒・待機 {lobby.count}人</span>
-        {rematch && <button type="button" className="btn-keycap mb-1 px-5 py-2.5" disabled={disable}
-          aria-describedby="live-again" onClick={session.join}>次も参加する</button>}
+  const staged = waitingAtBoard(lobby, !!view?.owner);
+  const manage = view?.owner && (!view.temporary || !lobby.count);
+  const hasActions = manage || !rematch;
+  const start = <>
+    <p className="mb-3 min-h-12 text-sm leading-6 sm:min-h-6" role="status">
+      {lobby.readyCount < 2 ? "準備OKが2人そろうと始められます。" :
+        !lobby.canStart ? "自分の準備を終えるか、待機を取り消してください。" :
+        waiting ? `今始めると、準備中の${waiting}人は次の回から参加できます。` :
+        `${lobby.readyCount}人の準備ができました。`}
+    </p>
+    <button type="button" className={submit} disabled={!lobby.canStart || disable}
+      onClick={() => { beforeStart?.(); void session.manage("start"); }}>
+      <Play size={15} fill="currentColor" aria-hidden />準備OKの人でスタート
+    </button>
+  </>;
+  const readiness = <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>;
+  const details = <span className="text-sm font-bold">
+    {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}60秒・待機 {lobby.count}人
+  </span>;
+  const again = rematch && <button type="button" className="btn-keycap mb-1 px-5 py-2.5 text-sm font-bold" disabled={disable}
+    aria-describedby="live-again" onClick={session.join}>次も参加する</button>;
+  return <>
+    {staged && <section className="live-sheet typing-stage live-stage" data-long={lobby.title.length > 14} aria-label="全体練習の開始待ち">
+      <div className="live-round-heading">
+        <span>{result ? "次の募集" : "募集中"}　第{lobby.number}回</span>
+        {details}
       </div>
-    </header>
-    {rematch && <p id="live-again" className="px-5 pb-4 text-xs leading-5 text-ink-muted sm:px-7">
-      {view?.temporary ? "次の回の成績も一時ルームが終了するまで見られます。" : lobby.saveHistory ? recording(lobby.number) :
-        `${result.saveHistory ? "新しく募集した" : ""}第${lobby.number}回の番付は履歴に残りません。`}
-      参加すると、{view?.temporary ? "主催者" : "管理者"}の合図で自動的に始まります。
-    </p>}
-    {(!rematch || lobby.roster) && <div className="border-t border-rule">
-    <div className={lobby.roster ? "grid md:grid-cols-[minmax(0,1fr)_20rem]" : "mx-auto max-w-lg"}>
-      {lobby.roster && <div className="min-w-0 border-b border-rule px-5 py-5 sm:px-7 md:border-r md:border-b-0">
-        <div className="flex flex-wrap items-baseline justify-between gap-1">
-          <h3 className="font-bold">みんなの準備</h3>
-          <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>
-        </div>
-        {lobby.count === 0 && <p className="mt-5 text-sm leading-6 text-ink-muted">
-          参加者を待っています。招待URLを共有してください。進行だけをする場合は、参加の操作は不要です。
+      <div className="stage-head live-readiness">
+        {readiness}
+        {issue && <p role="alert" className="text-center text-sm text-shu">{issue}</p>}
+      </div>
+      <div className="stage-cue"><h2 className="stage-title" data-long={lobby.title.length > 24}>{lobby.title}</h2></div>
+      <div className="mx-auto max-w-xs text-center">
+        {view?.owner ? start : <p className="text-sm leading-6 text-ink-muted">
+          {paused ? "離席中です。待機に戻ると参加できます。" :
+            lobby.ready ? "人数の表示後、3秒のカウントダウンが始まります。" : "開始の準備をしています…"}
         </p>}
-        <ul className="mt-3 max-h-80 divide-y divide-rule overflow-y-auto">
-          {lobby.roster.map((s, i) => <li key={i} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-            <span className="min-w-0 break-all font-medium">{s.name}{s.me && <small className="ml-2 font-bold text-pine">自分</small>}</span>
-            <div className="flex shrink-0 items-center gap-3">
-              {s.ready ? <span className="flex items-center gap-1 font-bold text-pine">
-                <Check size={16} aria-hidden />準備OK
-              </span> : <span className="text-ink-muted">準備中</span>}
-              {view?.temporary && view.owner && (!s.me || lobby.seat === "elsewhere") && s.seatVersion && <button type="button"
-                aria-label={s.me ? "別のタブの自分を待機から外す" : `${s.name}を待機から外す`}
-                disabled={busy} className="cursor-pointer text-xs text-ink-muted underline"
-                onClick={() => void session.manage("remove", { seatVersion: s.seatVersion })}>外す</button>}
-            </div>
-          </li>)}
-        </ul>
-      </div>}
-      <div className="min-w-0 px-5 py-5 sm:px-7">
-        {view?.owner && <div className={rematch ? "" : "mb-5 border-b border-rule pb-5"}>
-          {view.temporary && !lobby.count && <div className="mb-4">
-            <PresetSelect selected={lobby.packId} disabled={busy} choose={packId => void session.manage("pack", { packId })} />
-          </div>}
-          <p className="mb-3 text-sm leading-6" role="status">
-            {lobby.readyCount < 2 ? "準備OKが2人そろうと始められます。" :
-              !lobby.canStart ? "自分の準備を終えるか、待機を取り消してください。" :
-              waiting ? `今始めると、準備中の${waiting}人は次の回から参加できます。` :
-              `${lobby.readyCount}人の準備ができました。`}
-          </p>
-          <button type="button" className={submit} disabled={!lobby.canStart || disable}
-            onClick={() => void session.manage("start")}>
-            <Play size={15} fill="currentColor" aria-hidden />準備OKの人でスタート
-          </button>
-          {!view.temporary &&
-            <button type="button" className="mt-5 block w-full cursor-pointer text-xs text-ink-muted underline underline-offset-4"
-              disabled={disable} onClick={() => void session.manage("close")}>募集を閉じる</button>}
-        </div>}
-        {!rematch && <Participate session={session} lobby={lobby} ownerName={ownerName} />}
       </div>
-    </div></div>}
-  </section>;
+    </section>}
+    <section className={staged ? "mt-4" : "live-sheet"}>
+      {!staged && <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-7">
+        <h2 className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-lg font-bold">
+          <span className="text-sm text-pine">{result ? "次の募集" : "募集中"}　第{lobby.number}回</span>
+          <span className="break-all">{lobby.title}</span>
+        </h2>
+          <div className="flex flex-wrap items-center gap-3 text-sm font-bold">{details}{again}</div>
+      </header>}
+      {staged && again && <div className="px-5 pb-3 pt-2 sm:px-7">{again}</div>}
+      {rematch && <p id="live-again" className="px-5 pb-4 text-xs leading-5 text-ink-muted sm:px-7">
+        {view?.temporary ? "次の回の成績も一時ルームが終了するまで見られます。" : lobby.saveHistory ? recording(lobby.number) :
+          `${result.saveHistory ? "新しく募集した" : ""}第${lobby.number}回の番付は履歴に残りません。`}
+        参加すると、{view?.temporary ? "主催者" : "管理者"}の合図で自動的に始まります。
+      </p>}
+      {(!rematch || lobby.roster) && <div className="border-t border-rule">
+        <div className={lobby.roster && hasActions ? "grid md:grid-cols-[minmax(0,1fr)_20rem]" : "mx-auto max-w-lg"}>
+          {lobby.roster && <div className={`min-w-0 border-rule px-5 py-5 sm:px-7${hasActions ? " border-b md:border-r md:border-b-0" : ""}`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-1">
+              <h3 className="font-bold">みんなの準備</h3>
+              {!staged && readiness}
+            </div>
+            {lobby.count === 0 && <p className="mt-5 text-sm leading-6 text-ink-muted">
+              参加者を待っています。招待URLを共有してください。進行だけをする場合は、参加の操作は不要です。
+            </p>}
+            <ul className="mt-3 max-h-80 divide-y divide-rule overflow-y-auto">
+              {lobby.roster.map((s, i) => <li key={i} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                <span className="min-w-0 break-all font-medium">{s.name}{s.me && <small className="ml-2 font-bold text-pine">自分</small>}</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  {s.ready ? <span className="flex items-center gap-1 font-bold text-pine">
+                    <Check size={16} aria-hidden />準備OK
+                  </span> : <span className="text-ink-muted">準備中</span>}
+                  {view?.temporary && view.owner && (!s.me || lobby.seat === "elsewhere") && s.seatVersion && <button type="button"
+                    aria-label={s.me ? "別のタブの自分を待機から外す" : `${s.name}を待機から外す`}
+                    disabled={busy} className="cursor-pointer text-xs text-ink-muted underline"
+                    onClick={() => void session.manage("remove", { seatVersion: s.seatVersion })}>外す</button>}
+                </div>
+              </li>)}
+            </ul>
+          </div>}
+          {hasActions && <div className="min-w-0 px-5 py-5 sm:px-7">
+            {manage && <div className={rematch ? "" : "mb-5 border-b border-rule pb-5"}>
+              {view.temporary ?
+                <PresetSelect selected={lobby.packId} disabled={busy} choose={packId => void session.manage("pack", { packId })} /> :
+                <button type="button" className="block w-full cursor-pointer text-xs text-ink-muted underline underline-offset-4"
+                  disabled={disable} onClick={() => void session.manage("close")}>募集を閉じる</button>}
+            </div>}
+            {!rematch && <Participate session={session} lobby={lobby} ownerName={ownerName} />}
+          </div>}
+        </div>
+      </div>}
+    </section>
+  </>;
 }
