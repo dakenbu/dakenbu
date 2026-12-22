@@ -19,6 +19,7 @@ export const pageCards = new Map<string, Card>([
   ["/practice", "practice"],
   ["/practice/long-text", "long-text"],
   ["/practice/endurance", "endurance"],
+  ["/practice/overtime", "overtime"],
   ["/guide/start", "room"],
   ["/guide/room", "settings"],
   ["/guide/teams", "teams"],

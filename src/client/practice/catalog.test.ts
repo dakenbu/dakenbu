@@ -21,13 +21,15 @@ const sample: Passage = {
 };
 
 describe("自主練", () => {
-  it("本番の自主練メニューから耐久練習を開ける", async () => {
+  it("本番の自主練メニューから耐久練習と延長戦を開ける", async () => {
     vi.stubEnv("DEV", false);
     vi.resetModules();
     try {
       const { practiceRoute, practiceMenus } = await import("./routes");
       expect(practiceRoute("/practice/endurance")?.page).toBe("endurance");
+      expect(practiceRoute("/practice/overtime")).toEqual({ page: "overtime", title: "延長戦" });
       expect(practiceMenus.map(item => item.path)).toContain("/practice/endurance");
+      expect(practiceMenus.map(item => item.path)).toContain("/practice/overtime");
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -38,6 +40,8 @@ describe("自主練", () => {
     expect(practiceRoute("/practice/")?.page).toBe("menu");
     expect(practiceRoute("/practice/endurance/")?.page).toBe("endurance");
     expect(practiceRoute("/practice/endurance/unknown")).toBeNull();
+    expect(practiceRoute("/practice/overtime/")?.page).toBe("overtime");
+    expect(practiceRoute("/practice/overtime/unknown")).toBeNull();
     expect(practiceRoute("/practice/long-text")?.page).toBe("list");
     expect(practiceRoute("/practice/long-text/unknown/path")).toBeNull();
     expect(practiceRoute("/training")).toBeNull();
@@ -45,6 +49,8 @@ describe("自主練", () => {
     expect(menu).toContain('href="/practice/long-text"');
     expect(menu).toContain("長文打ち");
     expect(menu).toContain('href="/practice/endurance"');
+    expect(menu).toContain('href="/practice/overtime"');
+    expect(menu).toContain("持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。");
     expect(menu).toContain("耐久練習");
     expect(menu).toContain("3分・5分・10分");
     expect(menu).not.toMatch(/15分|30分/);
