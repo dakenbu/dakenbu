@@ -1,27 +1,10 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { GAME_DURATION_SEC } from "../../shared/scoring";
-import type { AuthUser, WordPackDetail } from "../../shared/types";
+import type { ReactNode } from "react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
-import { ScoreResult } from "../components/ScoreResult";
-import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
-import { api } from "../lib/api";
-import { CHALLENGES } from "../lib/challenges";
-import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
-import { useVisit } from "../lib/useVisit";
 import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
-import { PublicCourses, RoomIntro } from "./home/Intro";
-
-interface HomePageProps {
-  user: AuthUser | null;
-}
-
-const PACK_TAB_LABELS: Record<string, string> = {
-  "preset-ja-academic": "論文・レポート",
-  "preset-ja-it-ai": "情報科学・AI",
-  "preset-ja-daily": "日常",
-};
+import { HomeDemo, type DemoProps } from "./home/HomeDemo";
+import { RoomIntro } from "./home/Intro";
 
 const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
@@ -92,131 +75,13 @@ function PassagePreview() {
   );
 }
 
-export function HomePage({ user }: HomePageProps) {
-  const visit = useVisit("home");
-  const [packs, setPacks] = useState<WordPackDetail[]>([]);
-  const [selectedPackId, setSelectedPackId] = useState<string>("preset-ja-academic");
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [runKey, setRunKey] = useState(0);
-  const [lastResult, setLastResult] = useState<PracticeResult | null>(null);
-
-  useEffect(() => {
-    void api.getDemoPacks().then((res) => {
-      const order = ["preset-ja-academic", "preset-ja-it-ai", "preset-ja-daily"];
-      const sorted = [...res.packs].sort((a, b) => {
-        const ai = order.indexOf(a.id);
-        const bi = order.indexOf(b.id);
-        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-      });
-      setPacks(sorted);
-      if (sorted[0]) setSelectedPackId(sorted[0].id);
-    });
-  }, []);
-
-  const selectedPack = packs.find((p) => p.id === selectedPackId) ?? packs[0] ?? null;
-
-  const handleComplete = (summary: TypingRunSummary) => {
-    visit("finish");
-    setLastResult(practiceResult(summary));
-  };
-
+export function HomePage(props: DemoProps) {
+  const { user, focused } = props;
   return (
-    <div className="mx-auto max-w-3xl px-5 py-6 sm:px-6 sm:py-9">
-      {!isPlaying && (
-        <header className="mb-5 max-sm:-mt-3 sm:mb-10">
-          <h1 className="text-2xl font-bold text-ink sm:text-3xl">
-            チームでタイピングの<span className="inline-block">週間番付をつける</span>
-          </h1>
-          <div className="mt-2 flex flex-wrap items-end justify-between gap-2 text-sm sm:mt-3 sm:gap-3 sm:text-base">
-            <ul className="list-disc space-y-0.5 pl-5 text-ink-muted marker:text-pine sm:space-y-1">
-              <li>登録はルームを作る人だけ。<span className="inline-block">参加者は招待リンクから参加</span></li>
-              <li>同じ問題集で仲間と<span className="inline-block">今週のベストスコアを競う</span></li>
-              <li>自己ベストの更新をチャットに自動通知</li>
-              <li>ひとりでもタッチタイピングを<span className="inline-block">基礎から練習</span></li>
-              <li>「あとは自明である」など、<span className="inline-block">物理あるあるで公開番付に挑戦</span></li>
-            </ul>
-            <a href="#room-guide" className="font-bold text-pine underline-offset-4 hover:underline">ルームの使い方 ↓</a>
-          </div>
-        </header>
-      )}
-
-      {/* Keep TypingGame mounted in the same tree position while playing. */}
-      <section>
-        {!isPlaying && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
-                {GAME_DURATION_SEC}秒の腕試し
-              </h2>
-              <Link
-                to={CHALLENGES.physics.path}
-                className="-my-2.5 inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine underline-offset-4 hover:underline sm:text-base"
-              >
-                {CHALLENGES.physics.label}に挑戦 <PageLinkIcon />
-              </Link>
-            </div>
-
-            <div className="mt-3 flex items-center justify-center gap-6 border-b border-[#D6D3C7] pb-2.5 text-sm sm:mt-5">
-              {packs.map((pack) => {
-                const active = pack.id === selectedPack?.id;
-                const shortLabel = PACK_TAB_LABELS[pack.id] ?? pack.title;
-                return (
-                  <button
-                    key={pack.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedPackId(pack.id);
-                      setLastResult(null);
-                      setRunKey((k) => k + 1);
-                    }}
-                    className={`-mb-[11px] border-b-2 pb-2.5 transition cursor-pointer ${
-                      active
-                        ? "border-[#176448] font-bold text-[#202622]"
-                        : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
-                    }`}
-                  >
-                    {shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        )}
-
-        <div className={isPlaying ? "" : "sm:pt-2"}>
-          {selectedPack &&
-            (lastResult ? (
-              <div className="py-6">
-                <ScoreResult
-                  packTitle={selectedPack.title}
-                  result={lastResult.result}
-                  maxCombo={lastResult.maxCombo}
-                  missKeyCounts={lastResult.missKeyCounts}
-                  completedHints={lastResult.completedHints}
-                  isDemo
-                  onRetry={() => {
-                    setLastResult(null);
-                    setRunKey((k) => k + 1);
-                  }}
-                />
-              </div>
-            ) : (
-              <TypingGame
-                key={`${selectedPack.id}-${runKey}`}
-                packTitle={selectedPack.title}
-                words={selectedPack.words}
-                startMode="firstKey"
-                onFocusModeChange={setIsPlaying}
-                onPlayingChange={playing => { if (playing) visit("start"); }}
-                onComplete={handleComplete}
-              />
-            ))}
-        </div>
-      </section>
-
-      {!isPlaying && (
+    <div className="home-page mx-auto max-w-[57rem] px-4 pt-5 sm:px-6 sm:pt-8">
+      <HomeDemo {...props} />
+      {!focused && (
         <>
-          <PublicCourses />
           <RoomIntro user={user} />
           <section className="mt-10 pt-2" aria-labelledby="training">
             <div aria-hidden="true" className="wavy-divider mb-10" />

@@ -1,7 +1,29 @@
-.home-scene {
+.home-page :is(a, button):focus-visible { outline: 2px solid var(--color-pine); outline-offset: 3px }
+.home-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-areas: "definition picture" "question picture" "demo picture" "courses courses";
+  column-gap: 2%;
+  align-items: center;
+}
+.home-definition { grid-area: definition }
+.home-question {
+  grid-area: question;
+  margin-top: 1rem;
+  font-size: clamp(1.55rem, 3.9vw, 2.25rem);
+}
+.home-picture, .home-scene {
   mix-blend-mode: multiply;
   filter: brightness(1.1) saturate(.86);
 }
+.home-picture {
+  grid-area: picture;
+  width: 100%;
+  max-width: 22rem;
+  justify-self: end;
+  align-self: start;
+}
+.home-demo { grid-area: demo; margin-block: 1.25rem .75rem; min-height: 6rem }
 .home-courses { grid-area: courses }
 .home-heading {
   font-size: clamp(1.0625rem, 2.4vw, 1.3125rem);
@@ -54,7 +76,33 @@
   stroke-width: 1.5;
 }
 
+.home-start[data-courses-first] {
+  grid-template-areas: "definition picture" "question picture" "courses courses" "demo demo";
+}
+[data-courses-first] .home-demo { margin: 0; border-top: 1px dashed var(--color-rule); padding-block: .3rem }
+@media (pointer: coarse) {
+  .home-shortcut { display: none }
+}
+[data-courses-first] .home-try.btn-keycap {
+  color: var(--color-pine);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding-inline: 0;
+  font-size: .875rem;
+}
+[data-courses-first] .home-try.btn-keycap:hover:not(:disabled) { background: transparent; text-decoration: underline }
+[data-courses-first] .home-try.btn-keycap:active:not(:disabled) { transform: none; box-shadow: none }
+
 @media (width < 40rem) {
+  .home-start[data-courses-first] {
+    grid-template-columns: minmax(0, 1fr) 40%;
+    grid-template-areas: "definition definition" "question picture" "courses courses" "demo demo";
+  }
+  .home-definition span { display: block }
+  .home-question { font-size: clamp(1.35rem, 6.5vw, 1.85rem); margin: 0 }
+  .home-question span { display: block }
+  .home-picture { margin-block: .6rem 1rem }
   .home-course { padding: .6rem .8rem }
   .home-steps {
     --picture-size: min(25vw, 6rem);
@@ -70,4 +118,33 @@
     width: 1.2rem;
     transform: translate(-50%, -50%) rotate(90deg);
   }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (height <= 30rem) {
+  .home-page { padding-top: .5rem }
+  .home-start[data-courses-first] {
+    grid-template-columns: minmax(0, 1fr) 26%;
+    grid-template-areas: "definition picture" "question picture" "courses courses" "demo demo";
+  }
+  .home-definition { font-size: .875rem }
+  .home-definition span, .home-question span { display: inline-block }
+  .home-question { margin-top: .25rem; font-size: 1.5rem }
+  .home-picture { margin: 0 0 .5rem; max-width: 8rem }
+  .home-courses { padding-block: .625rem }
+  .home-courses > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .home-course { padding: .5rem .7rem }
+}
+
+/* Keep the full guide above the fold with an external keyboard in landscape. */
+@media (height <= 30rem) {
+  .home-page:has(.demo-stage) { padding-top: .25rem }
+  .demo-stage { padding-block: 0 }
+  .demo-head > :first-child { margin-bottom: .25rem }
+  .demo-stats { margin-top: .25rem }
+  .demo-prompt { padding-block: .375rem }
+  .demo-prompt > :first-child { font-size: clamp(1.375rem, 3.6vw, 2rem); line-height: 1.3 }
+  .demo-prompt > div + div { margin-top: 0 }
+  .demo-prompt .tracking-wider { font-size: clamp(1.125rem, 3.2vw, 1.5rem) }
+  .demo-hint { padding-top: .25rem }
+  .demo-hint p + p { margin-top: 0 }
 }

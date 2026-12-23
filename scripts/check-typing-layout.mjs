@@ -27,6 +27,254 @@ after(async () => {
   await worker.dispose();
 });
 
+const homeSnapshots = process.env.HOME_LAYOUT_SNAPSHOTS;
+
+async function openHome(t, { touch = false, clock = false } = {}) {
+  const page = await browser.newPage({ locale: "ja-JP", hasTouch: touch, isMobile: touch });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  if (clock) await page.clock.install();
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.goto(origin + "/");
+  const trial = page.getByRole("button", { name: "日常のことばで試す" });
+  const course = page.locator('main a[href="/open/often"]');
+  await trial.waitFor();
+  await page.locator(".home-picture").evaluate(image => image.decode());
+  return { page, trial, course };
+}
+
+async function resizeHome(page, width, height) {
+  await page.setViewportSize({ width, height });
+  // Check for overflow even during the wordmark transition, then let the
+  // browser deliver matchMedia changes before checking visual and Tab order.
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function captureIntro(page, prefix, width, height) {
+  if (!homeSnapshots) return;
+  const room = await page.locator("#room-guide").boundingBox();
+  const clip = { x: 0, y: 0, width, height: Math.ceil(room.y + room.height) + 8 };
+  // Keep the crop in one viewport to avoid repeating the sticky header across screenshot tiles.
+  await page.setViewportSize({ width, height: clip.height + 120 });
+  await page.screenshot({ path: `${homeSnapshots}/${prefix}-${width}.jpg`, clip, animations: "disabled", quality: 90 });
+  await page.setViewportSize({ width, height });
+}
+
+test("トップの腕試しと公開コースが画面に収まり、藤本研の説明をたどれる", async t => {
+  const { page, trial, course } = await openHome(t);
+  const art = await page.locator(".home-scene").evaluateAll(steps => steps.map(step => getComputedStyle(step).backgroundImage));
+  assert.equal(art.length, 3);
+  assert.ok(art.every(image => image.includes(".webp")));
+  for (const [width, height] of [[1280, 720], [768, 900], [640, 800], [639, 800], [390, 844], [360, 740], [320, 568]]) {
+    await resizeHome(page, width, height);
+    const card = await course.boundingBox();
+    const button = await trial.boundingBox();
+    assert.ok(card.y + card.height <= height, `幅${width}pxで物理あるあるが画面外`);
+    assert.equal(card.y < button.y, width < 640);
+    assert.ok(await course.locator("span span").evaluate(el => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
+      `幅${width}pxで短いお題が折り返します`);
+    assert.ok(await page.locator(".home-shortcut").isVisible());
+    await captureIntro(page, "home", width, height);
+  }
+  await page.getByRole("link", { name: "仲間と使う" }).click();
+  await page.waitForURL(origin + "/#room-guide");
+  const heading = await page.locator("#room-heading").boundingBox();
+  assert.ok(heading.y >= (await page.locator("header").first().boundingBox()).height && heading.y < 180);
+  await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).click();
+  await page.waitForURL(origin + "/");
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  await trial.click();
+  await page.getByText("最初の1打で計測開始").waitFor();
+  assert.equal(await page.locator(".tracking-wider").innerText(), "ohayougozaimasu");
+  await page.keyboard.press("Escape");
+  await trial.waitFor();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const options = page.getByRole("button", { name: "お題を選ぶ・設定" });
+  await options.click();
+  const academic = page.getByRole("button", { name: "論文・レポート", exact: true });
+  await academic.click();
+  const preview = await page.locator(".home-demo [aria-live] .font-mono").innerText();
+  await page.keyboard.press("Space");
+  await page.getByText("最初の1打で計測開始").waitFor();
+  assert.equal(await page.locator(".tracking-wider").innerText(), preview);
+  await page.keyboard.press("Escape");
+  await options.focus();
+  await page.keyboard.press("Space");
+  await academic.waitFor();
+  await academic.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  assert.equal(await academic.getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "練習設定" }).press("Enter");
+  const settings = page.getByRole("dialog");
+  await settings.waitFor();
+  for (const width of [639, 640, 390, 1280]) {
+    await resizeHome(page, width, 800);
+    assert.ok(await settings.evaluate(el => el.matches(":modal") && el.contains(document.activeElement)),
+      `幅${width}pxで設定ダイアログの外に操作が移りました`);
+  }
+  await settings.getByRole("switch").first().press("Space");
+  await settings.getByRole("switch").first().press("Enter");
+  await page.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  assert.equal(await options.getAttribute("aria-expanded"), "true");
+  for (const name of [/打鍵音/, "練習設定"]) {
+    await page.getByRole("button", { name }).click();
+    if (name === "練習設定") await page.getByRole("button", { name: "設定を閉じる" }).click();
+    await page.keyboard.press("Space");
+    await page.getByText("最初の1打で計測開始").waitFor();
+    await page.keyboard.press("Escape");
+    await options.click();
+  }
+  await page.getByRole("button", { name: "このお題で試す" }).press("Enter");
+  await page.getByText("最初の1打で計測開始").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator(".tracking-wider").innerText(), preview, "画面を回転しても第1問を保ちます");
+});
+
+test("トップは横向きのスマホでも公開タイピングを先に表示し、Tabでも順にたどれる", async t => {
+  const { page, trial, course } = await openHome(t, { touch: true });
+  for (const [width, height] of [[390, 844], [844, 390], [640, 360], [568, 320], [320, 568]]) {
+    await resizeHome(page, width, height);
+    await page.locator("[data-courses-first]").waitFor();
+    const card = await course.boundingBox();
+    assert.ok(card.y + card.height <= height, `${width}×${height}で物理あるあるの下端が${card.y + card.height}px`);
+    assert.ok(card.y < (await trial.boundingBox()).y);
+    assert.equal(await page.locator(".home-shortcut").isVisible(), false);
+    if (height > width) await captureIntro(page, "phone", width, height);
+    else if (homeSnapshots) {
+      await page.screenshot({ path: `${homeSnapshots}/touch-${width}.jpg`, animations: "disabled", quality: 90 });
+    }
+    await page.locator('nav a[href="/login"]').focus();
+    await page.keyboard.press("Tab");
+    assert.ok(await course.evaluate(el => el === document.activeElement));
+  }
+  await page.getByRole("button", { name: "お題を選ぶ・設定" }).tap();
+  await page.getByRole("button", { name: "論文・レポート", exact: true }).tap();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  if (homeSnapshots) {
+    const options = page.locator(".home-demo");
+    await options.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await options.screenshot({ path: `${homeSnapshots}/options-320.jpg`, quality: 90 });
+  }
+  await page.getByRole("button", { name: "このお題で試す" }).tap();
+  await page.getByText("最初の1打で計測開始").waitFor();
+  await page.waitForFunction(() => document.querySelector("header").offsetHeight >= 80);
+  if (homeSnapshots) await page.screenshot({ path: `${homeSnapshots}/demo-320.jpg`, quality: 90 });
+  const close = page.getByRole("button", { name: /終了/ });
+  const target = await close.boundingBox();
+  assert.ok(target.width >= 44 && target.height >= 44);
+  assert.ok(target.y >= (await page.locator("header").first().boundingBox()).height);
+  assert.ok(await page.locator(".tracking-wider").evaluate(guide => guide.scrollWidth <= guide.clientWidth));
+  for (const [width, height] of [[844, 390], [640, 360], [568, 320]]) {
+    await resizeHome(page, width, height);
+    const hint = await page.getByText("最初の1打で計測開始").boundingBox();
+    if (homeSnapshots) await page.screenshot({ path: `${homeSnapshots}/demo-${width}.jpg`, quality: 90 });
+    assert.ok(hint.y + hint.height <= height, `${width}×${height}で初打の案内が${hint.y + hint.height}px`);
+    assert.ok((await close.boundingBox()).y >= (await page.locator("header").first().boundingBox()).height);
+  }
+  await close.tap();
+  await page.getByRole("button", { name: "論文・レポートで試す" }).waitFor();
+});
+
+test("トップでSpaceの案内を隠すタッチ端末では、外付けキーボードのSpaceもスクロールに使える", async t => {
+  const { page, trial } = await openHome(t, { touch: true });
+  await resizeHome(page, 390, 844);
+  const button = await trial.boundingBox();
+  assert.ok(button.height >= 44);
+  assert.ok(button.y >= 80 && button.y + button.height <= 844);
+  assert.equal(await page.locator(".home-shortcut").isVisible(), false);
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => scrollY > 50);
+  assert.ok(await trial.isVisible());
+  await trial.press("Space");
+  await page.getByText("最初の1打で計測開始").waitFor();
+});
+
+test("トップの設定をマウスで操作しホイールで読み進めても、Spaceは画面外の操作を起動しない", async t => {
+  const { page, trial } = await openHome(t);
+  await page.getByRole("button", { name: "お題を選ぶ・設定" }).click();
+  await page.getByRole("button", { name: "日常", exact: true }).click();
+  await page.mouse.wheel(0, 850);
+  await page.waitForFunction(() => scrollY > 600);
+  assert.ok((await trial.boundingBox()).y < 0);
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => scrollY > 950);
+  assert.ok(await trial.isVisible());
+  assert.equal(await page.getByText("最初の1打で計測開始").count(), 0);
+});
+
+test("トップの説明欄ではSpaceでスクロールでき、記録票から問題集を選び直せる", async t => {
+  const { page, trial } = await openHome(t, { clock: true });
+  async function readRoomGuide() {
+    // Test the actual fragment landing. Clicking a locator here can scroll it
+    // back into a different position before the key event.
+    await page.waitForFunction(() => document.querySelector("header").offsetHeight <= 53);
+    const heading = await page.locator("#room-heading").boundingBox();
+    assert.ok(heading.y >= 53 && heading.y < 180);
+    assert.ok(await page.evaluate(() => document.activeElement === document.body));
+    const before = await page.evaluate(() => scrollY);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(y => scrollY > y + 50, before);
+    assert.equal(await page.getByText("最初の1打で計測開始").count(), 0);
+  }
+  await page.getByRole("link", { name: "仲間と使う" }).click();
+  await readRoomGuide();
+  await trial.click();
+  await page.keyboard.type("ohayougozaimasu");
+  await page.clock.fastForward(61_000);
+  const choose = page.getByRole("button", { name: "お題を選び直す" });
+  await choose.waitFor();
+  const summary = page.getByRole("heading", { level: 1 });
+  assert.equal((await summary.textContent()).replace(/\s/g, ""), "腕試しの結果、60秒で1問、150点");
+  assert.ok(await summary.evaluate(el => el === document.activeElement));
+  if (homeSnapshots) {
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+    await page.screenshot({ path: `${homeSnapshots}/result-1280.jpg`, animations: "disabled", quality: 90 });
+  }
+  await page.getByRole("link", { name: "ルームの使い方", exact: true }).click();
+  await readRoomGuide();
+  await choose.click();
+  const choices = page.getByRole("group", { name: "腕試しのお題" });
+  assert.ok(await choices.evaluate(el => el === document.activeElement));
+  const shortcut = await page.locator(".home-shortcut kbd").boundingBox();
+  assert.ok(shortcut.y >= (await page.locator("header").first().boundingBox()).height);
+  await page.getByRole("button", { name: "論文・レポート", exact: true }).click();
+  await page.keyboard.press("Space");
+  await page.getByText("最初の1打で計測開始").waitFor();
+  await page.getByText("本研究の目的は", { exact: true }).waitFor();
+});
+
+test("トップの記録票は幅320pxでも再挑戦とお題の選び直しが横にはみ出さない", async t => {
+  const { page, trial } = await openHome(t, { touch: true, clock: true });
+  await resizeHome(page, 320, 568);
+  await trial.tap();
+  await page.getByText("最初の1打で計測開始").waitFor();
+  await page.keyboard.type("ohayougozaimasu");
+  await page.clock.fastForward(61_000);
+  const result = page.getByRole("region", { name: "腕試しの記録票" });
+  await result.waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  const retry = result.getByRole("button", { name: /もう一度打つ/ });
+  const pick = result.getByRole("button", { name: "お題を選び直す" });
+  for (const action of [retry, pick]) {
+    const box = await action.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 320);
+  }
+  if (homeSnapshots) {
+    await page.setViewportSize({ width: 320, height: 880 });
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+    const box = await result.boundingBox();
+    const clip = { x: 0, y: 0, width: 320, height: Math.ceil(box.y + box.height) };
+    await page.screenshot({ path: `${homeSnapshots}/result-320.jpg`, clip, animations: "disabled", quality: 90 });
+    await page.setViewportSize({ width: 320, height: 568 });
+  }
+  await retry.tap();
+  await page.getByText("最初の1打で計測開始").waitFor();
+});
+
 test("公開の基礎練習を直接開くときだけ、アプリの起動前から練習用のJSを読み込む", async t => {
   const page = await browser.newPage({ javaScriptEnabled: false });
   t.after(() => page.close());
