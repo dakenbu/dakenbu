@@ -1,3 +1,4 @@
+import { JapaneseTypingEngine } from "./typing-engine";
 import { parseChallengeCsv } from "./challenge-csv";
 import { describe, expect, it } from "vitest";
 import { generateAiWordListPrompt, parseWordListText } from "./csv-import";
@@ -47,6 +48,22 @@ API連携,APIレンケイ,外部システムと通信
     expect(res.errorCount).toBe(1);
     expect(res.items[0].error).toContain("漢字");
     expect(res.items[1].error).toBeNull();
+  });
+
+  it.each(["ゐ", "ゑ", "ゕ", "ゖ", "ヰ", "ヱ", "ヵ", "ヶ", "研究", "😊"])("rejects an unsupported reading %s", reading => {
+    expect(parseWordListText("例," + reading).errorCount).toBe(1);
+  });
+
+  it.each([
+    ["Ｇｉｔ　Ｃｏｍｍｉｔ", "git commit"], ["ＡＰＩ　れん けい、。・", "apiれんけい、。・"], ["っんヴ", "っんゔ"],
+  ])("normalizes %s and accepts its complete typing guide", (input, normalized) => {
+    const [word] = parseWordListText("例," + input).items;
+    expect(word).toMatchObject({ error: null, reading: normalized });
+    const engine = new JapaneseTypingEngine(word.reading);
+    const guide = engine.getDisplayState().remainingRomaji;
+    expect(guide).toMatch(/^[ -~]+$/);
+    for (const key of guide) expect(engine.inputKey(key).accepted).toBe(true);
+    expect(engine.isCompleted()).toBe(true);
   });
 
   it("generates an actionable AI prompt", () => {

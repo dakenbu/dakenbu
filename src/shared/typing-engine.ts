@@ -320,6 +320,13 @@ function getBaseOptionsForChar(ch: string): string[] {
   return [ch.toLowerCase()];
 }
 
+// Unmapped characters are typed literally. Only printable ASCII can be
+// entered that way from the game keyboard.
+export function isTypeableReading(reading: string): boolean {
+  return reading.length > 0 && Array.from(reading).every(ch =>
+    getBaseOptionsForChar(ch).some(keys => /^[ -~]+$/.test(keys)));
+}
+
 function getCandidatesAt(reading: string, pos: number): Candidate[] {
   if (pos >= reading.length) return [];
 
