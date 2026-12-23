@@ -73,6 +73,23 @@ function compose(type: "compositionstart" | "compositionend", data = "") {
   act(() => { input().dispatchEvent(new CompositionEvent(type, { bubbles: true, data })); });
 }
 
+function visibility(hidden: boolean, at = performance.now()) {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
+  const event = new Event("visibilitychange");
+  Object.defineProperty(event, "timeStamp", { value: at });
+  act(() => { document.dispatchEvent(event); });
+}
+
+function openCountdownSettings() {
+  const dialog = get("dialog") as HTMLDialogElement;
+  dialog.showModal = () => { dialog.open = true; button("完了").focus(); };
+  dialog.close = () => { dialog.open = false; button("練習設定").focus(); };
+  click(button("練習設定"));
+  expect(dialog.open).toBe(true);
+  expect(get(".settings-timing")).toBeNull();
+  return dialog;
+}
+
 // Hold a real operation, including its storage error, until after the next UI action.
 function holdStorage() {
   const waiting: (() => void)[] = [];
@@ -188,17 +205,153 @@ it.each(["Escape", "終了", "非表示"])("カウントダウン中の%sで出�
   expect(time()).toBe("30.0");
 });
 
-it("開始直前に発生して遅れて届いたキーを除き、合図と同時の打鍵から数える", () => {
+it.each([
+  ["keydown", 2999, ""], ["keydown", 3000, "a"],
+  ["input", 2999, ""], ["input", 3000, "a"],
+])("画面更新を待たずに届く初打（%s、%dミリ秒）を発生時刻で判定する", (kind, at, typed) => {
   mount();
   countdown();
   vi.spyOn(performance, "now").mockReturnValue(3000);
-  for (const at of [2999, 3000]) {
-    const event = new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true, cancelable: true });
-    Object.defineProperty(event, "timeStamp", { value: at });
-    act(() => { input().dispatchEvent(event); });
-    expect(get(".prompt-done").textContent).toBe(at === 3000 ? "a" : "");
+  expectNoPrompt();
+  const event = kind === "keydown"
+    ? new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true, cancelable: true })
+    : new InputEvent("input", { bubbles: true, data: "a", inputType: "insertText" });
+  if (kind === "input") input().value = "a";
+  Object.defineProperty(event, "timeStamp", { value: at });
+  act(() => { input().dispatchEvent(event); });
+  expect(get(".prompt-done").textContent).toBe(typed);
+  expect(hint()).toBe(typed ? "あと14打で＋2秒" : "あと15打で＋2秒");
+});
+
+it.each([
+  [2999, false], [3000, false], [3001, false], [2999, true], [3000, true], [3001, true],
+] as const)("最後のタイマーより先に%dミリ秒で非表示になったら、予定時刻より前だけ取り消す（設定中=%s）", (at, settings) => {
+  const cue = vi.spyOn(soundEngine, "playStart");
+  mount();
+  countdown();
+  const dialog = settings ? openCountdownSettings() : null;
+  // Even a late callback must use when the tab became hidden.
+  const now = vi.spyOn(performance, "now").mockReturnValue(3500);
+  visibility(true, at);
+  now.mockReturnValue(10_000);
+  visibility(false);
+  if (at < 3000) {
+    expectNoPrompt();
+    expect(document.activeElement).toBe(get(".exercise-start"));
+    if (dialog) expect(dialog.open).toBe(false);
+  } else {
+    expect(time()).toBe("23.0");
+    expect(get(".prompt-japanese").textContent).toBe("最初");
+    if (dialog) {
+      expect(dialog.open).toBe(true);
+      expect(get(".settings-timing").textContent).toContain("計測は続きます");
+      click(button("完了"));
+      expect(document.activeElement).toBe(input());
+    }
   }
-  expect(hint()).toBe("あと14打で＋2秒");
+  expect(cue).not.toHaveBeenCalled();
+});
+
+it.each(["最終タイマー", "非表示の通知"])("設定を開いたまま%sが期限を過ぎたら、設定を閉じて無音で結果に進む", first => {
+  const cue = vi.spyOn(soundEngine, "playStart");
+  const finish = vi.spyOn(soundEngine, "playFinish");
+  mount();
+  countdown();
+  const dialog = openCountdownSettings();
+  vi.spyOn(performance, "now").mockReturnValue(35_000);
+  if (first === "最終タイマー") advance(1000);
+  else {
+    visibility(true, 3000);
+    visibility(false);
+  }
+  expect(dialog.isConnected).toBe(false);
+  expect(get("h2").textContent).toBe("時間切れ");
+  expect(document.activeElement).toBe(get("h2"));
+  expect(cue).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
+  expect(localStorage.getItem(overtimeKey)).toBeNull();
+});
+
+it.each(["a", "Escape"])("最終タイマーが期限ちょうどまで遅れ、先に%sが届いても出題せず時間切れにする", key => {
+  const cue = vi.spyOn(soundEngine, "playStart");
+  const finish = vi.spyOn(soundEngine, "playFinish");
+  mount();
+  countdown();
+  advance(2000);
+  vi.spyOn(performance, "now").mockReturnValue(33_000);
+  press(key);
+  advance(1000);
+  expect(get(".prompt")).toBeNull();
+  expect(get("h2").textContent).toBe("時間切れ");
+  expect(host.textContent).toContain("正打0打ミス0回");
+  expect(cue).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
+  expect(localStorage.getItem(overtimeKey)).toBeNull();
+});
+
+it("最終タイマーが先なら、非表示から戻っても合図を繰り返さず同じ期限で計時する", () => {
+  const cue = vi.spyOn(soundEngine, "playStart");
+  mount();
+  start();
+  visibility(true);
+  advance(7000);
+  visibility(false);
+  expect(time()).toBe("23.0");
+  expect(cue).toHaveBeenCalledOnce();
+});
+
+it.each([[8000, "25.0"], [32_999, "0.1"], [33_000, ""], [35_000, ""]])(
+  "最終タイマーが%dミリ秒まで遅れても最初の表示で残り時間と期限を反映する", (at, left) => {
+    const cue = vi.spyOn(soundEngine, "playStart");
+    mount();
+    countdown();
+    advance(2000);
+    vi.spyOn(performance, "now").mockReturnValue(at);
+    advance(1000);
+    if (left) {
+      expect(time()).toBe(left);
+      expect(cue).toHaveBeenCalledOnce();
+    } else {
+      expect(get(".prompt")).toBeNull();
+      expect(get("h2").textContent).toBe("時間切れ");
+      expect(host.textContent).toContain("正打0打ミス0回");
+      expect(cue).not.toHaveBeenCalled();
+      expect(localStorage.getItem(overtimeKey)).toBeNull();
+    }
+  },
+);
+
+it.each(["初回", "再挑戦"])("%sのカウント中に設定を開いたままタブを離れたら、設定を閉じ開始ボタンに戻る", from => {
+  mount();
+  if (from === "再挑戦") {
+    start();
+    press("Escape");
+    click(button("もう一度"));
+  } else countdown();
+  const dialog = openCountdownSettings();
+  const stop = vi.spyOn(soundEngine, "cancelPending");
+  advance(2500);
+  visibility(true);
+  advance(3000);
+  visibility(false);
+  expect(dialog.open).toBe(false);
+  expect(stop).toHaveBeenCalled();
+  expect(document.activeElement).toBe(get(".exercise-start"));
+  expectNoPrompt();
+  expect(get(".overtime-result")).toBeNull();
+});
+
+it("設定を開いたまま出題を迎えたら計時中の案内に変え、閉じると入力を再開する", () => {
+  mount();
+  countdown();
+  const dialog = openCountdownSettings();
+  advance(3400);
+  expect(get(".settings-timing").textContent).toContain("計測は続きます");
+  expect(dialog.open).toBe(true);
+  click(button("完了"));
+  expect(document.activeElement).toBe(input());
+  press("a");
+  expect(get(".prompt-done").textContent).toBe("a");
 });
 
 it("出題後の最初のミスを数え、繰り返しと非表示中の入力は無視する", () => {

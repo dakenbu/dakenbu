@@ -41,7 +41,8 @@ async function open(t, width, height, { random = 0.99999, zoom = 1, pack, defer 
     if (request.method() !== "GET") writes.push(request.url());
     return new URL(request.url()).origin === origin ? route.continue() : route.abort();
   });
-  // Keep keyboard event timestamps on the same clock as performance.now().
+  // Drive timers and the game's performance clock independently. Set the
+  // event timestamp explicitly when checking delayed visibility changes.
   await page.clock.install();
   await page.addInitScript(random => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
@@ -151,6 +152,55 @@ async function checkTouchTargets(page, selector, count) {
     const { width, height } = await target.boundingBox();
     assert.ok(width >= 44 && height >= 44, `${await target.innerText()} (${width}×${height})`);
   }
+}
+
+for (const at of [2999, 3000, 3001]) {
+  test(`非表示の通知が開始処理より先に届いても、タブを離れた時刻で判定する（${at}ms）`, async t => {
+    const { page } = await open(t, 1280, 800, { defer: true });
+    await page.evaluate(at => {
+      // Deliver the visibility event late, before the countdown timer runs.
+      const event = new Event("visibilitychange");
+      Object.defineProperty(event, "timeStamp", { value: window.gameMs + at });
+      window.gameMs += 3500;
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(event);
+    }, at);
+    await page.locator(at < 3000 ? ".exercise-start" : ".prompt-japanese").waitFor();
+    await page.evaluate(() => {
+      window.gameMs += 6500;
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    if (at < 3000) {
+      assert.equal(await page.locator(prompts).count(), 0);
+      assert.equal(await page.locator(".exercise-start:focus").count(), 1);
+    } else {
+      await page.locator(".overtime-clock b").first().filter({ hasText: "23.0" }).waitFor();
+      assert.equal(await page.locator(".prompt-japanese").count(), 1);
+    }
+  });
+}
+
+for (const key of ["Space", "Enter"]) {
+  test(`設定を開いてタブを離れたら、復帰後すぐ${key}で開始できる`, async t => {
+    const { page, button } = await open(t, 1280, 800, { defer: true });
+    await button("練習設定").click();
+    await page.locator("dialog[open]").waitFor();
+    assert.equal(await page.locator(".settings-timing").count(), 0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator(".exercise-start").waitFor();
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    assert.equal(await page.locator("dialog[open]").count(), 0);
+    assert.equal(await page.locator(".exercise-start:focus").count(), 1);
+    await page.keyboard.press(key);
+    await finishCountdown(page);
+  });
 }
 
 for (const [width, height, available, shortcut] of [

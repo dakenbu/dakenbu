@@ -216,6 +216,7 @@ export function TypingGame({
   const engineRef = useRef<WordEngine | null>(null);
   const currentWordRef = useRef<WordItem | null>(null);
   const startTimeRef = useRef(0);
+  const silentStart = useRef(false);
   const heldBeforeStart = useRef(new Set<string>());
   const correctRef = useRef(0);
   const missRef = useRef(0);
@@ -416,21 +417,38 @@ export function TypingGame({
 
   // Use the same deadline for the displayed number, the first key and Escape.
   // The browser can dispatch input before the final timeout gets a turn.
-  const checkCountdown = useCallback((now: number) => {
+  const checkCountdown = useCallback((now: number, hiddenAt = now) => {
     if (phaseRef.current !== "countdown") return;
+    const start = startTimeRef.current;
     if (document.hidden) {
       if (timeBonus) soundEngine.cancelPending();
-      leaveGame();
-    } else if (now >= startTimeRef.current) beginPlay(startTimeRef.current);
-  }, [beginPlay, leaveGame, timeBonus]);
+      if (!timeBonus || hiddenAt < start) {
+        leaveGame();
+        return;
+      }
+    }
+    if (now < start) return;
+    if (timeBonus) {
+      // A stalled timer can miss some or all of the round. Don't render
+      // a fresh 30 seconds, or play a cue for an already expired round.
+      if (timedOut(now)) {
+        finishGame();
+        return;
+      }
+      setElapsedMs(now - start);
+      silentStart.current = document.hidden;
+    }
+    beginPlay(start);
+  }, [beginPlay, finishGame, leaveGame, timeBonus, timedOut]);
 
   useEffect(() => {
     if (phase !== "countdown") return;
     let timer: number;
-    const update = () => {
+    const update = (event?: Event) => {
       window.clearTimeout(timer);
       const now = performance.now();
-      checkCountdown(now);
+      // A visibility event may be delivered after the start deadline.
+      checkCountdown(now, event ? Math.min(event.timeStamp, now) : now);
       if (phaseRef.current !== "countdown") return;
       const remaining = startTimeRef.current - now;
       const seconds = Math.ceil(remaining / 1000);
@@ -505,7 +523,7 @@ export function TypingGame({
   }, [mode, resetGame]);
 
   useEffect(() => {
-    if (phase === "playing" && !(overtime && document.hidden)) {
+    if (phase === "playing" && !(overtime && (silentStart.current || document.hidden))) {
       soundEngine.playStart({ skipIfSuspended: overtime });
     }
   }, [phase, overtime]);

@@ -1,5 +1,5 @@
 import { Check, Settings, Volume2, VolumeX, X } from "lucide-react";
-import { memo, useId, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
+import { memo, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { missSounds, soundEngine, type KeyboardSound, type MissSound } from "../lib/sound";
 import "./practice-settings.css";
 
@@ -61,6 +61,12 @@ export const PracticeSettings = memo(function PracticeSettings({
     // Only after close() can the input outside the modal accept focus.
     resumeInput?.current?.focus({ preventScroll: true });
   }
+
+  // A cancelled countdown removes the input as a focus destination.
+  // Release the native modal before the parent focuses the start button.
+  useLayoutEffect(() => {
+    if (!resumeInput) closeSettings();
+  }, [resumeInput]);
 
   return <>
     <div className="practice-tools">
