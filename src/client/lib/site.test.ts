@@ -87,6 +87,9 @@ describe("public links", () => {
     vi.stubEnv("APP_URL", appUrl);
     vi.stubGlobal("location", new URL(origin + "/about"));
     expect(isOfficialSite()).toBe(official);
+    const privacy = renderToStaticMarkup(createElement(PrivacyPage));
+    expect(privacy.includes("お問い合わせへの返信")).toBe(official);
+    expect(privacy.includes("公開窓口に届いたメールは運営者に転送")).toBe(official);
   });
 
   it.each([undefined, "", "invalid", "/contact", "javascript:void(0)", "http://example.org", "https://name@example.org/"])(

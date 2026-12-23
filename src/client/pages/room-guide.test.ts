@@ -75,6 +75,8 @@ it("links the footer and privacy notice to the operator and private contact on t
   const { host, unmount } = await renderAt("/privacy");
   try {
     expect(host.querySelector('main a[href="/about#contact"]')?.textContent).toBe("お問い合わせ先");
+    expect(host.textContent).toContain("送信元のメールアドレスとお問い合わせの内容");
+    expect(host.textContent).toContain("お問い合わせへの返信");
     const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
     expect(about.textContent).toBe("打鍵部について");
     await act(async () => about.click());
