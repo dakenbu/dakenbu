@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { soundEngine } from "../lib/sound";
@@ -145,6 +145,31 @@ function expectNoPrompt() {
   expect(host.querySelector(".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt, .tracking-wider")).toBeNull();
   expect(host.querySelector('input[aria-describedby]')).toBeNull();
 }
+
+it("uses a visible trial shortcut, preserves the preview and cancels without a score", () => {
+  const abortRef = createRef<() => void>();
+  const onComplete = vi.fn();
+  const onPlayingChange = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    startMode: "firstKey", packTitle: "デモ", words, abortRef, onComplete, onPlayingChange,
+    renderFirstKeyPreview: ({ word, romaji, shortcutRef }) =>
+      createElement("kbd", { ref: shortcutRef, "aria-label": word.display }, romaji),
+  })));
+  const hint = host.querySelector("kbd")!;
+  expect(hint.getAttribute("aria-label")).toBe("一つ");
+  const preview = hint.textContent;
+  const bounds = vi.spyOn(hint, "getBoundingClientRect");
+  bounds.mockReturnValue(new DOMRect());
+  expect(press(" ").defaultPrevented).toBe(false);
+  bounds.mockReturnValue(new DOMRect(20, 120, 52, 24));
+  expect(press(" ").defaultPrevented).toBe(true);
+  expect(host.querySelector(".tracking-wider")?.textContent).toBe(preview);
+  expect(onPlayingChange).not.toHaveBeenCalled();
+  act(() => abortRef.current!());
+  expect(host.querySelector("kbd")?.textContent).toBe(preview);
+  advance(60_000);
+  expect(onComplete).not.toHaveBeenCalled();
+});
 
 it.each(["h", "x"])("starts the demo clock on the first judged key (%s), including a mistake", first => {
   const onComplete = vi.fn();

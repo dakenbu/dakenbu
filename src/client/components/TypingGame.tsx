@@ -1,4 +1,7 @@
-import { type ComponentType, type ReactNode, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentType, type ReactNode, type Ref,
+  useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+} from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
@@ -144,6 +147,14 @@ export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: bool
   };
 }
 
+export interface FirstKeyPreview {
+  word: WordItem;
+  romaji: string;
+  sound: ReturnType<typeof soundButtonProps>;
+  onStart: () => void;
+  shortcutRef: Ref<HTMLElement>;
+}
+
 type TypingGameProps = {
   packTitle: ReactNode;
   words: WordItem[];
@@ -156,6 +167,8 @@ type TypingGameProps = {
   | {
       mode?: "timed";
       startMode?: "countdown" | "firstKey";
+      renderFirstKeyPreview?: (preview: FirstKeyPreview) => ReactNode;
+      abortRef?: Ref<() => void>;
       openingWord?: WordItem;
       board?: ComponentType<GameBoardProps>;
       durationSec?: number;
@@ -171,6 +184,8 @@ type TypingGameProps = {
   | {
       mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never;
       onKeyJudged?: never; onInputBreak?: never; onAbort?: never; scheduled?: never; startMode?: never; timeBonus?: never;
+      renderFirstKeyPreview?: never;
+      abortRef?: never;
     }
 );
 
@@ -178,6 +193,8 @@ export function TypingGame({
   packTitle,
   mode = "timed",
   startMode = "countdown",
+  renderFirstKeyPreview,
+  abortRef,
   board: Board,
   words,
   openingWord,
@@ -206,6 +223,7 @@ export function TypingGame({
   const [imeWarning, setImeWarning] = useState(false);
 
   const abortDialog = useRef<HTMLDialogElement>(null);
+  const shortcutRef = useRef<HTMLElement>(null);
   const phaseRef = useRef(phase);
   const changePhase = useCallback((next: TypingBoardProps["phase"]) => {
     phaseRef.current = next;
@@ -523,6 +541,7 @@ export function TypingGame({
     }
     resetGame();
   }, [mode, resetGame]);
+  useImperativeHandle(abortRef, () => abortGame, [abortGame]);
 
   useEffect(() => {
     if (phase === "playing" && !(overtime && (silentStart.current || document.hidden))) {
@@ -679,6 +698,13 @@ export function TypingGame({
 
       const action = typingKey(e, phaseRef.current !== "ready", mode === "ordered");
       if (action === "ignore") return;
+      // Only claim a page shortcut when its key hint is visible. This also
+      // leaves Space available for scrolling on touch devices with keyboards.
+      if (action === "start" && shortcutRef.current) {
+        const { top, bottom, height } = shortcutRef.current.getBoundingClientRect();
+        const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+        if (!height || top < header || bottom > window.innerHeight) return;
+      }
       if (action === "ime") {
         if (phaseRef.current !== "countdown") warnIme();
         return;
@@ -758,6 +784,11 @@ export function TypingGame({
 
   if (!active && scheduled) return <StartSignal {...scheduled} />;
 
+  const sound = soundButtonProps(phase, soundOn, toggleSound);
+  if (phase === "ready" && !usesCountdown && previewWord && renderFirstKeyPreview) {
+    return renderFirstKeyPreview({ word: previewWord, romaji: previewRomaji, sound, onStart: startGame, shortcutRef });
+  }
+
   const startControls = !active && (
     <div className="flex flex-col items-center gap-4">
       <button
@@ -771,7 +802,7 @@ export function TypingGame({
       </button>
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">
         <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
-        {!usesCountdown && <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} />}
+        {!usesCountdown && <PracticeSettings {...sound} />}
       </div>
       <p className="text-[11px] font-medium text-ink-muted">半角英数（直接入力）で打ってください</p>
       <p className="text-[11px] font-medium text-ink-muted sm:hidden">
@@ -798,16 +829,16 @@ export function TypingGame({
   const restChars = displayState?.remainingRomaji.slice(1) ?? "";
 
   return (
-    <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "mx-auto max-w-3xl py-6 sm:py-10"}>
-      <div className={usesCountdown ? "stage-head" : undefined}>
-        <div className="mb-3 flex items-center justify-between text-xs text-[#7E857F]">
+    <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "demo-stage mx-auto max-w-3xl py-6 [overflow-wrap:anywhere] sm:py-10"}>
+      <div className={usesCountdown ? "stage-head" : "demo-head"}>
+        <div className="mb-3 flex items-center justify-between text-xs text-ink-muted">
           <span className="font-mono">{durationSec}s</span>
           <div className="flex items-center gap-4">
-            <PracticeSettings {...soundButtonProps(phase, soundOn, toggleSound)} timing={phase === "playing"} />
+            <PracticeSettings {...sound} timing={phase === "playing"} />
             {active && <button
               type="button"
               onClick={abortGame}
-              className="inline-flex items-center gap-1.5 hover:text-[#202622] cursor-pointer"
+              className={`inline-flex cursor-pointer items-center gap-1.5 hover:text-ink ${usesCountdown ? "" : "min-h-11 px-1"}`}
             >
               <kbd className="keycap-badge">Esc</kbd>
               <span>終了</span>
@@ -825,7 +856,7 @@ export function TypingGame({
             />
           </div>
 
-          <div className={`${usesCountdown ? "room-stats mt-4" : "mt-7"} flex flex-wrap items-baseline justify-center gap-4 font-mono text-sm text-ink-muted sm:gap-10 sm:text-base`}>
+          <div className={`${usesCountdown ? "room-stats mt-4" : "demo-stats mt-7"} flex flex-wrap items-baseline justify-center gap-4 font-mono text-sm text-ink-muted sm:gap-10 sm:text-base`}>
             <span>
               <strong className="text-lg font-bold text-[#202622]">
                 {(timeLeftMs / 1000).toFixed(1)}
@@ -855,7 +886,7 @@ export function TypingGame({
         </div>
       ) : startSignal ? (
         <div className="stage-cue">{startSignal}</div>
-      ) : <div className={`text-center ${usesCountdown ? "pb-7" : "py-14 sm:py-16"} ${missFlash ? "animate-shake" : ""}`}>
+      ) : <div className={`text-center ${usesCountdown ? "pb-7" : "demo-prompt py-8 sm:py-16"} ${missFlash ? "animate-shake" : ""}`}>
         <div className={`${usesCountdown ? "stage-cue room-word " : ""}text-3xl font-bold text-ink sm:text-5xl`}>
           {currentWord?.display}
         </div>
@@ -879,9 +910,10 @@ export function TypingGame({
       </div>}
 
       {phase === "waiting" ? (
-        <p role="status" className="border-t border-rule pt-4 text-center font-bold text-pine">
-          最初の1打で計測開始
-        </p>
+        <div className="demo-hint border-t border-rule pt-4 text-center">
+          <p role="status" className="font-bold text-pine">最初の1打で計測開始</p>
+          <p className="mt-1 text-sm text-ink-muted">パソコンか外付けキーボードで、半角英数を入力してください。</p>
+        </div>
       ) : phase === "playing" && nextWord && (
         <div className="border-t border-[#D6D3C7] pt-4 text-center text-sm text-[#7E857F]">
           次　<span className="text-[#58605A]">{nextWord.display}</span>

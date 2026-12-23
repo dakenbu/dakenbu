@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import type { ScoreResultData } from "../../shared/types";
 import { scoreWeekLabel } from "../lib/practice";
 import { Link } from "../lib/router";
@@ -7,6 +7,7 @@ import { PageLinkIcon } from "./PageLinkIcon";
 
 interface ScoreResultProps {
   packTitle: string;
+  heading?: ReactNode;
   result: ScoreResultData;
   maxCombo?: number;
   missKeyCounts: Record<string, number>;
@@ -19,8 +20,18 @@ interface ScoreResultProps {
   onRetry?: () => void;
 }
 
+export function RetryButton({ onRetry, shortcutRef }: { onRetry: () => void; shortcutRef?: Ref<HTMLElement> }) {
+  return (
+    <button type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
+      <span>もう一度打つ</span>
+      <kbd ref={shortcutRef} className="keycap-badge-on-pine">Space</kbd>
+    </button>
+  );
+}
+
 export function ScoreResult({
   packTitle,
+  heading,
   result,
   maxCombo,
   missKeyCounts,
@@ -70,6 +81,7 @@ export function ScoreResult({
         <span className="text-xs font-bold tracking-[0.06em] text-[#58605A]">
           記録票　{packTitle}
         </span>
+        {heading}
         {!isDemo && (
           <span className="font-mono text-xs text-[#58605A]">
             {weekLabel} {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
@@ -120,7 +132,7 @@ export function ScoreResult({
             {result.completedWords}
             <span className="text-xs font-normal text-[#58605A]">問</span>
             {typeof maxCombo === "number" && (
-              <span className="ml-1.5 text-xs font-normal text-[#7E857F]">({maxCombo}打)</span>
+              <span className="ml-1.5 text-xs font-normal text-ink-muted">({maxCombo}打)</span>
             )}
           </dd>
         </div>
@@ -160,12 +172,7 @@ export function ScoreResult({
       )}
 
       <div className="mt-7 flex flex-wrap items-center gap-3">
-        {onRetry && (
-          <button type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
-            <span>もう一度打つ</span>
-            <kbd className="keycap-badge-on-pine">Space</kbd>
-          </button>
-        )}
+        {onRetry && <RetryButton onRetry={onRetry} />}
 
         {rankingHref ? (
           <Link to={rankingHref} className="btn-keycap-light px-5 py-2.5 text-sm font-bold">
