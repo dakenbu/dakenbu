@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { IssueNotice } from "../components/IssueNotice";
 import { CHALLENGES } from "../lib/challenges";
 import { Link, restoreArticlePosition } from "../lib/router";
 import { contactPageUrl, isOfficialSite } from "../lib/site";
@@ -88,11 +89,7 @@ export default function AboutPage() {
             <ContactEmail />
           </>
         ) : <SiteContact />}
-        <p className="mt-3">
-          不具合の報告やご要望は、
-          <a className={link} href="https://github.com/dakenbu/dakenbu/issues" rel="noreferrer">GitHub Issues</a>
-          でも受け付けています。投稿は公開されます。個人情報やルームの招待URL、合言葉は書かないでください。
-        </p>
+        <IssueNotice />
       </section>
     </article>
   );
