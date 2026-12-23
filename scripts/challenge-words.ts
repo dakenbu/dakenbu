@@ -11,16 +11,28 @@ import { compileTrainingCourse, checkPublicReadings } from "../src/shared/traini
 export function challengeWords(): Plugin {
   const name = "virtual:challenge-words";
   const cheers = "virtual:training-cheers";
+  const clips = "virtual:cheer-clips";
   const training = "virtual:training-course";
   const exams = "virtual:training-exams";
   const index = "virtual:practice-index";
+  const modules = new Set([name, training, exams, cheers, clips, index]);
   return {
     name: "challenge-words",
     resolveId(id) {
-      if (id === name || id === training || id === exams || id === cheers || id === index) return "\0" + id;
+      if (modules.has(id)) return "\0" + id;
     },
     load(id) {
-      if (!id.startsWith("\0") || ![name, training, exams, cheers, index].includes(id.slice(1))) return;
+      if (!id.startsWith("\0") || !modules.has(id.slice(1))) return;
+      if (id === "\0" + clips) {
+        // Vite can expand Object.keys(glob) at transform time and still watch
+        // additions/removals. Avoid thousands of ?url module requests in dev.
+        const pattern = '"/src/client/audio/cheers/*/*-*.{mp3,wav}"';
+        if (this.environment.config.command === "serve") {
+          return `const paths = Object.keys(import.meta.glob(${pattern}));
+            export default Object.fromEntries(paths.map(path => [path, import.meta.env.BASE_URL + path.slice(1)]));`;
+        }
+        return `export default import.meta.glob(${pattern}, { eager: true, query: "?url&no-inline", import: "default" });`;
+      }
       const read = (path: string) => {
         this.addWatchFile(resolve(path));
         return readFileSync(path, "utf8");
