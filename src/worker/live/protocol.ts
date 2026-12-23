@@ -19,6 +19,18 @@ export function quotaRequest(exports: Cloudflare.Exports, id: string, action?:
   });
 }
 
+export type DirectoryCommand =
+  | { op: "assign"; id: string; assignment: string; expiresAt: number }
+  | { op: "release"; assignment: string }
+  | { op: "lookup"; code?: string; bucket: string; device: string }
+  | { op: "accepted"; bucket: string; device: string; window: number };
+
+export function directoryRequest(exports: Cloudflare.Exports, command: DirectoryCommand) {
+  return exports.TemporaryDirectory.getByName("numbers").fetch("https://directory.internal/", {
+    method: "POST", body: JSON.stringify(command),
+  });
+}
+
 // Only for internal acknowledgements. The status is authoritative even if
 // releasing the unused body fails. Never discard responses sent to browsers.
 export async function statusOnly({ ok, status, body }: Response) {

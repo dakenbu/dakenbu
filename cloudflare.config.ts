@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
         RoomLive: workerExports.durableObject({ storage: "sqlite" }),
         TemporaryLive: workerExports.durableObject({ storage: "sqlite" }),
         TemporaryQuota: workerExports.durableObject({ storage: "sqlite" }),
+        TemporaryDirectory: workerExports.durableObject({ storage: "sqlite" }),
       },
       compatibilityDate: config.compatibility_date,
       observability: { ...config.observability, ...local.observability },

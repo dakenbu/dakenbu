@@ -63,13 +63,17 @@ export async function sha256Base64Url(input: string): Promise<string> {
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
-/** Keep temporary room quotas separate from login signatures and raw IPs. */
-export async function temporaryNetworkKey(network: string, secret: string): Promise<string> {
+/** Domain-separated keys for short-lived room operations. */
+export async function temporaryKey(purpose: "network" | "invite" | "phrase" | "attempt", input: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw", textEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
   );
-  const value = textEncoder.encode(`dakenbu-temporary-network-v1\0${network}`);
+  const value = textEncoder.encode(`dakenbu-temporary-${purpose}-v1\0${input}`);
   return bytesToBase64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, value)));
+}
+
+export function temporaryNetworkKey(network: string, secret: string) {
+  return temporaryKey("network", network, secret);
 }
 
 async function deriveAesKey(secret: string): Promise<CryptoKey> {

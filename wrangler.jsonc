@@ -5,7 +5,8 @@
   "compatibility_date": "2026-12-08",
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["RoomLive"] },
-    { "tag": "v2", "new_sqlite_classes": ["TemporaryLive", "TemporaryQuota"] }
+    { "tag": "v2", "new_sqlite_classes": ["TemporaryLive", "TemporaryQuota"] },
+    { "tag": "v3", "new_sqlite_classes": ["TemporaryDirectory"] }
   ],
   "observability": {
     "enabled": true,

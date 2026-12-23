@@ -130,8 +130,8 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 フロントエンドは React 19、TypeScript 7、Vite 8、Tailwind CSS v4、API は Cloudflare Workers 上の Hono で構築しています。
 データベースには Cloudflare D1（SQLite）と Drizzle ORM を使っています。
 全体練習では、ルームごとの開始時刻や番付を Durable Object で管理し、WebSocket で配信します。
-[`cloudflare.config.ts`](cloudflare.config.ts) に登録した3クラスを同じ Worker の `ctx.exports` から呼び出します。`RoomLive` は通常ルームを担当し、保存を選んだ回の履歴をルームごとの SQLite に記録します。ログアウトやアカウント削除の際に配信を止めるため、D1 にログインの識別子と接続先のルームを記録します。
-`TemporaryLive` は一時ルームの進行と成績をメモリだけで扱います。`TemporaryQuota` は作成数の制限専用で、ニックネームや成績を受け取りません。
+[`cloudflare.config.ts`](cloudflare.config.ts) に登録した4クラスを同じ Worker の `ctx.exports` から呼び出します。`RoomLive` は通常ルームを担当し、保存を選んだ回の履歴をルームごとの SQLite に記録します。ログアウトやアカウント削除の際に配信を止めるため、D1 にログインの識別子と接続先のルームを記録します。
+`TemporaryLive` は一時ルームの進行と成績をメモリだけで扱います。`TemporaryQuota` は作成枠と作成結果の確認に使います。`TemporaryDirectory` は部屋番号の割り当てと照合回数の管理を担います。作成枠と部屋番号を管理する2クラスには、合言葉やニックネーム、成績を渡しません。
 
 Node.js 24 系（24.22.0 以降）と npm を推奨します。リポジトリのルートで以下を実行してください。
 
