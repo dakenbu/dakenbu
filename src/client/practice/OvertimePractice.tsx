@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { flushSync } from "react-dom";
 import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
+import { soundEngine } from "../lib/sound";
 import { shuffle } from "../lib/typing-queue";
 import { createOvertime, initialSeconds, timeLabel, type OvertimeReport } from "./overtime";
 import { clearOvertime, overtimeKey, overtimePacks, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
@@ -210,6 +211,8 @@ export default function OvertimePractice() {
   }
 
   function onActive(next: boolean) {
+    // One accepted start, including a retry, regardless of the input device.
+    if (next) soundEngine.playStartKey();
     // Retrying skips the selection screen. Keep a delayed notice until
     // the player actually starts from that screen again.
     if (next && !active) {
