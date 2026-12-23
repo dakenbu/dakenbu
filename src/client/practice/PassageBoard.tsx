@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef } from "react";
-import type { TypingBoardProps } from "../components/TypingGame";
+import { LiveAccuracy, type TypingBoardProps } from "../components/TypingGame";
 import { TypingExercise } from "../components/TypingExercise";
 import { passageScroller } from "./passage-scroll";
 
@@ -69,7 +69,7 @@ export function PassageBoard(props: TypingBoardProps) {
               </div>
               <div className="exercise-stats">
                 <span><span className="sr-only">スコア</span><b>{score.toLocaleString("ja-JP")}</b> pt</span>
-                <span><span className="sr-only">正確率</span><b>{accuracy}</b> %</span>
+                <LiveAccuracy value={accuracy} />
               </div>
             </div>
           }

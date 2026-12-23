@@ -1,7 +1,7 @@
 import { Timer } from "lucide-react";
 import { type MouseEvent, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
-import { TypingGame, type GameBoardProps } from "../components/TypingGame";
+import { LiveAccuracy, TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { useUsage, type AdvanceUsage } from "../lib/usage";
 import { shuffle } from "../lib/typing-queue";
 import { enduranceLog, gapBinMs, timeLabel } from "./endurance-stats";
@@ -49,7 +49,7 @@ export function EnduranceBoard(props: GameBoardProps) {
           </div>
           <div className="exercise-stats">
             <span><Timer size={17} aria-hidden />残り <b>{timeLabel(seconds)}</b></span>
-            <span>正確率 <b>{accuracy}</b> %</span>
+            <LiveAccuracy value={accuracy} showLabel />
           </div>
           {cheers && (cheers.options.cheer || cheers.options.time) && (
             <div className="min-h-5 text-center text-sm font-bold text-pine" role="status">

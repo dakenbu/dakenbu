@@ -8,6 +8,10 @@
   overflow-wrap: anywhere;
 }
 .stage-head { display: flow-root; min-height: var(--stage-head) }
+/* Reserve the width of 100.0 % so the timer stays put on the first key. */
+.live-accuracy b { display: inline-block; min-width: 5ch; letter-spacing: 0; text-align: right }
+.live-accuracy[data-empty=true] b { text-align: center }
+.live-accuracy[data-empty=true]::after { content: " %"; visibility: hidden }
 .start-countdown { scroll-margin-block: 96px }
 /* Space can start with the controls above the viewport. Include those
    controls, and the sticky navbar on pages that have one. */
@@ -71,7 +75,7 @@
   .stage-title { font-size: clamp(20px, 6vw, 26px) }
   .room-stage { --stage-tail: 272px }
   .room-stats { gap: 10px; font-size: 12px }
-  .room-stats strong { font-size: 16px }
+  .room-stats :is(strong, b) { font-size: 16px }
   .room-stage, .live-stage { --stage-head: 112px }
 }
 .stage-title[data-long=true] { font-size: clamp(14px, 2.5vw, 23px); word-break: break-all }
