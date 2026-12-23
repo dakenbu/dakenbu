@@ -5,7 +5,30 @@ import { PageLinkIcon } from "../../components/PageLinkIcon";
 import { PhysicsFigure } from "../../components/PhysicsFigure";
 import { CHALLENGES, CHALLENGE_IDS } from "../../lib/challenges";
 import { Link } from "../../lib/router";
+import typingImage from "./typing.webp";
 import "./home.css";
+
+export function Introduction() {
+  return (
+    <>
+      <p className="home-definition text-[15px] leading-relaxed sm:text-base md:text-[17px]">
+        <span className="inline-block">打鍵部は、ひとりでも仲間とも楽しめる</span>
+        <span className="inline-block"><strong className="text-pine">タイピング練習サイト</strong>です。</span>
+      </p>
+      <h1 className="home-question font-black leading-snug">
+        <span className="inline-block">{GAME_DURATION_SEC}秒で、</span><span className="inline-block">何問打てる？</span>
+      </h1>
+      <img
+        src={typingImage}
+        width={1038}
+        height={630}
+        fetchPriority="high"
+        className="home-picture"
+        alt="机に向かい、楽しそうにキーボードを打つ部員"
+      />
+    </>
+  );
+}
 
 // Lead with the familiar phrases on the home page without renumbering the courses.
 const courses = ["physics", ...CHALLENGE_IDS.filter(id => id !== "physics")] as const;

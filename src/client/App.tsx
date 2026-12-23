@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { isTrainingPath, trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
@@ -50,6 +50,9 @@ export function App() {
 }
 
 function Site({ path }: { path: string }) {
+  const isHome = path === "/" || path === "/demo";
+  const [demoFocused, setDemoFocused] = useState(false);
+  const resetDemo = useRef<() => void>(null);
   const practice = practiceRoute(path);
   const isRoomIntro = path === "/guide/start";
   const isRoomGuide = path === roomGuidePath;
@@ -88,7 +91,7 @@ function Site({ path }: { path: string }) {
   }, []);
 
   useEffect(() => {
-    if (path === "/" || path === "" || path === "/demo") {
+    if (isHome) {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
     } else if (practice) {
       // PassageRun sets its own title when the selected manuscript opens.
@@ -144,8 +147,8 @@ function Site({ path }: { path: string }) {
   }, [authLoaded, path, user]);
 
   const renderPage = () => {
-    if (path === "/" || path === "" || path === "/demo") {
-      return <HomePage user={user} />;
+    if (isHome) {
+      return <HomePage user={user} focused={demoFocused} onFocusModeChange={setDemoFocused} resetDemo={resetDemo} />;
     }
 
     if (practice) return <PracticePage route={practice} />;
@@ -234,7 +237,8 @@ function Site({ path }: { path: string }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={user} onLogout={signedOutHere} />
+      <Navbar user={user} onLogout={signedOutHere}
+        home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />
       <main className="flex-1">{renderPage()}</main>
       <Footer />
     </div>
