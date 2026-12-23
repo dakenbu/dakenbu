@@ -1,7 +1,7 @@
 // This module runs in the Vite loader and tests. Neither the CSV parser nor
 // the definition validator is needed in the browser.
 import { z } from "zod";
-import { splitCsvLine } from "./csv-import.ts";
+import { splitCsvLine } from "./split-csv.ts";
 import { JapaneseTypingEngine, keystrokeRanges } from "./typing-engine.ts";
 import { readingParts } from "./reading-variants.ts";
 import { physicalKey } from "./training-keyboard.ts";

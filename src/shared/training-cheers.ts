@@ -1,4 +1,4 @@
-import { splitCsvLine } from "./csv-import.ts";
+import { splitCsvLine } from "./split-csv.ts";
 
 export const heckleKinds = ["heckle", "taunt", "comeback", "respect", "bow"] as const;
 const kinds = ["good", "great", "amazing", "rare", "close", "easy", "recovery", "last", "perfect", "improved", "done", "time", ...heckleKinds] as const;
