@@ -234,6 +234,18 @@ export function useTypingInput({
       // scrollY and the client rects. Subtract it only once, or every
       // new prompt scrolls the board back to the previous position.
       const top = viewport ? Math.max(0, viewport.pageTop - window.scrollY) : 0;
+      if (overtime && !compact && phase === "countdown" && exercise.current && rect.height) {
+        // Large text can wrap both the navbar and the controls beyond the
+        // countdown's scroll margins. Move only enough to reveal the buttons.
+        const controls = exercise.current.querySelector(".exercise-controls");
+        const header = exercise.current.closest("main")?.previousElementSibling;
+        const edge = Math.max(top, header?.getBoundingClientRect().bottom ?? 0);
+        const delta = controls ? controls.getBoundingClientRect().top - edge - 4 : 0;
+        if (delta < 0 && rect.bottom - delta <= top + height) {
+          window.scrollTo({ top: window.scrollY + delta, behavior: "instant" });
+          return;
+        }
+      }
       if (document.activeElement !== field.current) {
         // A physical keyboard can start before the short layout takes effect.
         if (mode === "timed" && compact && phase === "countdown" && exercise.current) {

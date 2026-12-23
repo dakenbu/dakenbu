@@ -125,8 +125,18 @@ export default function OvertimePractice() {
         setGeneration(id => id + 1);
       });
     };
+    // The measured selector height only applies at its original width.
+    // Opening the on-screen keyboard can change just the height.
+    const width = window.innerWidth;
+    const resize = () => {
+      if (window.innerWidth !== width) board.current?.style.removeProperty("--overtime-ready-head");
+    };
+    window.addEventListener("resize", resize);
     window.addEventListener("pagehide", discard);
-    return () => window.removeEventListener("pagehide", discard);
+    return () => {
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("pagehide", discard);
+    };
   }, [active, report]);
 
   useEffect(() => {
@@ -213,9 +223,17 @@ export default function OvertimePractice() {
   function onActive(next: boolean) {
     // One accepted start, including a retry, regardless of the input device.
     if (next) soundEngine.playStartKey();
+    else board.current?.style.removeProperty("--overtime-ready-head");
     // Retrying skips the selection screen. Keep a delayed notice until
     // the player actually starts from that screen again.
     if (next && !active) {
+      // Capture the actual heights before the pack selector disappears.
+      // Records, storage errors and a minimum font size can all add lines.
+      const options = board.current?.querySelector<HTMLElement>(".overtime-options");
+      const controls = board.current?.querySelector<HTMLElement>(".stage-head");
+      if (options && controls) {
+        board.current?.style.setProperty("--overtime-ready-head", `${options.offsetHeight + controls.offsetHeight}px`);
+      }
       dismissEraseNotice();
       setChoiceError(false);
       // Starting unmounts the disclosure. While waiting on a lock,
