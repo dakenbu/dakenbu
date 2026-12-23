@@ -1,8 +1,11 @@
-export function Wordmark({ scrolled = false, icon = "/icon-512.png" }: { scrolled?: boolean; icon?: string }) {
+export function Wordmark({ scrolled = false, icon }: { scrolled?: boolean; icon?: string }) {
   return (
     <>
       <img
-        src={icon}
+        src={icon ?? "/favicon.png"}
+        srcSet={icon ? undefined : "/favicon.png 2x, /apple-touch-icon.png 3x"}
+        width={30}
+        height={30}
         alt=""
         className={`shrink-0 rounded-[4px] transition-all duration-200 ${
           scrolled ? "h-[20px] w-[20px]" : "h-[24px] w-[24px] sm:h-[30px] sm:w-[30px]"
