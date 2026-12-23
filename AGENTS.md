@@ -27,6 +27,7 @@ npm run db:migrate:remote # Apply D1 migrations to production D1
 npm run typecheck         # TypeScript check
 npm test                  # Run Vitest unit tests
 npm run build             # Type-check + build Worker & client bundle
+npm run deploy:dry-run    # Build and validate without deploying
 npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 ```
 > Note: On macOS non-login shells, ensure `/opt/homebrew/bin` is in `PATH` if `node`/`npm` is not found.
@@ -50,6 +51,12 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - Choose one to three suitable levels per topic from 教養編, 学部編 and 専門編, unless the user specifies the audience. Each passage stands alone and answers a distinct question. Any single level is valid.
 - Keep drafts and review notes in `data/practice-drafts/`. Every JSON file directly under `data/practice/` enters the public catalog and supplies a page title. Preserve published IDs.
 - Check drafts with `npm run practice:check -- <file>...` and generate each review prompt with `npm run --silent practice:review -- <file>`. Verify the sources, Japanese, readings and typing experience separately. Report any checks still outstanding. A generated prompt alone does not constitute a review.
+
+## Official X video posts
+
+- For video posts to the official 打鍵部 X account (`@dakenbu`), previews, or delivery checks, use `$dakenbu-x-post` (`~/.codex/skills/dakenbu-x-post/SKILL.md`). Use the existing API workflow without redeploying.
+- Publish only on an explicit posting request. Preserve the selected copy and video revision. If either is unclear, ask even when only one candidate exists. Use the current checkout. If the skill or CLI is missing, stop.
+- Never retry automatically. If delivery is uncertain, ask the operator to compare the operations history and official X account. Wait for confirmation of non-delivery and an explicit retry request. Never bypass duplicate or budget checks.
 
 ## Security & Operations Rules
 - **Secrets**: `.dev.vars` is gitignored. Never commit, log, or print secret values.
