@@ -136,6 +136,10 @@ it("names the passage, focuses the result and retries from the first segment", (
 
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
+function expectAccuracy(value: string) {
+  expect(host.querySelector(".live-accuracy")?.textContent?.replaceAll(" ", "")).toBe("正確率" + value);
+}
+
 function expectNoPrompt() {
   expect(host.textContent).not.toMatch(/一つ|ひとつ|hitotu|hitotsu|明日|あした|ashita/);
   expect(host.querySelector(".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt, .tracking-wider")).toBeNull();
@@ -166,10 +170,12 @@ it.each(["h", "x"])("starts the demo clock on the first judged key (%s), includi
   press("c", document.body, { metaKey: true });
   advance(90_000);
   expect(host.textContent).toContain("60.0 秒");
+  expectAccuracy("—");
   expect(onKeyJudged).not.toHaveBeenCalled();
   expect(onPlayingChange).not.toHaveBeenCalled();
   expect(cue).not.toHaveBeenCalled();
   press(first);
+  expectAccuracy(first === "h" ? "100.0%" : "0.0%");
   expect(onPlayingChange.mock.calls).toEqual([[true]]);
   expect(cue).toHaveBeenCalledOnce();
   expect(onKeyJudged).toHaveBeenCalledWith(first, expect.objectContaining({ accepted: first === "h" }), 0, expect.any(Number));
@@ -222,6 +228,7 @@ it("reveals the room prompt, reading, romaji and next word together at the start
   press(" ");
   for (const seconds of [3, 2, 1]) {
     expectNoPrompt();
+    expectAccuracy("—");
     expect(host.querySelector(".room-stage")).toBe(board);
     expect(board?.querySelector(".stage-title")).toBeNull();
     expect(host.querySelector(".start-countdown")?.textContent).toBe(`開始まで${seconds}秒`);
@@ -235,6 +242,26 @@ it("reveals the room prompt, reading, romaji and next word together at the start
   expect(host.textContent).toContain("一つひとつ");
   expect(host.querySelector(".tracking-wider")?.textContent).toBe("hitotsu");
   expect(host.textContent).toContain("次　明日");
+  expectAccuracy("—");
+});
+
+it("distinguishes no input from a first miss and clears accuracy on restart", () => {
+  act(() => root.render(createElement(TypingGame, { packTitle: "個人プレイ", words, onComplete: vi.fn() })));
+  press(" ");
+  advance(3000);
+  advance(15_000);
+  expectAccuracy("—");
+  press("x");
+  expectAccuracy("0.0%");
+  press("h");
+  expectAccuracy("50.0%");
+  press("Escape");
+  press(" ");
+  expectAccuracy("—");
+  advance(3000);
+  expectAccuracy("—");
+  press("h");
+  expectAccuracy("100.0%");
 });
 
 it("keeps an empty pack disabled even though a loaded pack also has no preview", () => {
@@ -277,6 +304,7 @@ it("hides the prompt through session creation and countdown while keeping the fi
     expect(host.textContent).toContain(`開始まで${seconds}秒`);
     expect(host.querySelector(".stage-title")).toBeNull();
     expect(host.querySelector(".exercise-stats")?.textContent).toContain("60.0 秒");
+    expectAccuracy("—");
     expectNoPrompt();
     expect(document.activeElement).toBe(input);
     press(" ", document.body);
@@ -300,7 +328,9 @@ it("hides the prompt through session creation and countdown while keeping the fi
   expect(host.querySelector(".next-prompt")?.textContent).toContain("明日");
   press("h", input, { code: "KeyH", repeat: true });
   expect(onKeyJudged).not.toHaveBeenCalled();
+  expectAccuracy("—");
   press("h", input, { code: "KeyH" });
+  expectAccuracy("100.0%");
   expect(onKeyJudged).toHaveBeenCalledOnce();
   expect(onKeyJudged.mock.calls[0][2]).toBe(0);
   advance(59_999);
@@ -425,6 +455,7 @@ it("reveals a fixed endurance opening at the deadline and saves all ten minutes 
   click(".exercise-start");
   advance(2999);
   expectNoPrompt();
+  expectAccuracy("—");
   expect(document.activeElement).toBe(input);
   advance(1);
   expect(document.activeElement).toBe(input);
@@ -432,7 +463,9 @@ it("reveals a fixed endurance opening at the deadline and saves all ten minutes 
   expect(prompt()).toBe("おはようございます");
   const next = host.querySelector(".next-prompt")!.textContent!.slice(1);
   const guide = host.querySelector(".prompt-guide")!.textContent!;
+  expectAccuracy("—");
   type(guide);
+  expectAccuracy("100.0%");
   expect(prompt()).toBe(next);
   act(() => { vi.advanceTimersByTime(599_950); });
   expect(readEndurance().records).toEqual({});
@@ -834,7 +867,7 @@ it.each([
   if (finish === "delete-after-end") remove("deleteByComposition");
   if (finish === "commit-last" || finish === "delete-after-end") commit();
   expect(host.querySelector(".prompt-done")?.textContent).toBe(finish === "cancel" ? "" : "1");
-  expect(host.querySelector(".exercise-stats")?.textContent).toContain("100.0");
+  expectAccuracy(finish === "cancel" ? "—" : "100.0%");
   type(finish === "cancel" ? "hitotsu" : "tsu");
   expect(host.querySelector(".prompt-japanese")?.textContent).toBe("明日");
 });

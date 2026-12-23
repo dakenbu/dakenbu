@@ -1,6 +1,6 @@
 import { Timer } from "lucide-react";
 import { TypingExercise } from "./TypingExercise";
-import type { GameBoardProps } from "./TypingGame";
+import { LiveAccuracy, type GameBoardProps } from "./TypingGame";
 
 export function ChallengeBoard(props: GameBoardProps) {
   const { completed, timeLeftMs, durationSec, accuracy, kps } = props;
@@ -19,7 +19,7 @@ export function ChallengeBoard(props: GameBoardProps) {
           <div className="exercise-stats">
             <span><Timer size={17} aria-hidden /><b>{(timeLeftMs / 1000).toFixed(1)}</b> 秒</span>
             <span><b>{kps}</b> 打/秒</span>
-            <span><b>{accuracy}</b> %</span>
+            <LiveAccuracy value={accuracy} />
             <span><b>{completed}</b> 問</span>
           </div>
         </div>

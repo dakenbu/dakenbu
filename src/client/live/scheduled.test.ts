@@ -95,7 +95,9 @@ it("has no manual start, guards the first key and keeps the announced order acro
   key("a", { repeat: true });
   key("a", {}, 3999);
   expect(host.textContent).toContain("次　B");
+  expect(host.querySelector(".live-accuracy")?.textContent).toBe("正確率—");
   key("a", {}, 4000);
+  expect(host.querySelector(".live-accuracy")?.textContent).toBe("正確率100.0 %");
   expect(host.textContent).toContain("次　C");
   act(() => root.render(game()));
   key("b");

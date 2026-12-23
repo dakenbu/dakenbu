@@ -38,7 +38,7 @@ export interface TypingBoardProps {
   words: WordItem[];
   completed: number;
   score: number;
-  accuracy: string;
+  accuracy: string | null;
   missFlash: boolean;
   imeWarning: boolean;
   soundOn: boolean;
@@ -86,6 +86,15 @@ export function GroupStartCue({ seconds, count }: { seconds: number; count: numb
 
 export function StartHint() {
   return <p className="mb-5 text-balance text-[13px] text-ink-muted sm:text-sm">{COUNTDOWN_SEC}秒のカウントダウン後に出題します</p>;
+}
+
+export function LiveAccuracy({ value, showLabel = false }: { value: string | null; showLabel?: boolean }) {
+  return (
+    <span className="live-accuracy" data-empty={value === null}>
+      {showLabel ? "正確率 " : <span className="sr-only">正確率</span>}
+      <b className="text-lg font-bold text-ink">{value ?? "—"}</b>{value !== null && " %"}
+    </span>
+  );
 }
 
 export function inFocusMode(phase: TypingBoardProps["phase"]) {
@@ -666,7 +675,7 @@ export function TypingGame({
   const elapsedSec = Math.max(0.5, elapsedMs / 1000);
   const liveKps = mode === "timed" && phase === "playing" ? (correctKeys / elapsedSec).toFixed(1) : "0.0";
   const metrics = practiceMetrics(correctKeys, missKeys, elapsedMs);
-  const liveAcc = correctKeys + missKeys > 0 ? formatAccuracy(metrics.accuracy) : "100.0";
+  const liveAcc = correctKeys + missKeys > 0 ? formatAccuracy(metrics.accuracy) : null;
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / durationMs) * 100));
 
   const active = inFocusMode(phase);
@@ -804,9 +813,7 @@ export function TypingGame({
             <span>
               <strong className="text-lg font-bold text-[#202622]">{liveKps}</strong> 打/秒
             </span>
-            <span>
-              <strong className="text-lg font-bold text-[#202622]">{liveAcc}</strong> %
-            </span>
+            <LiveAccuracy value={liveAcc} />
           </div>
 
           {imeWarning && (
