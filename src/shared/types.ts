@@ -161,6 +161,7 @@ export interface WordPlayLog {
 
 export interface ScoreSubmissionPayload {
   sessionId: string;
+  submissionId?: string;
   durationMs: number;
   correctKeys: number;
   missKeys: number;
@@ -179,6 +180,10 @@ export interface ScoreResultData {
   correctKeys: number;
   missKeys: number;
   completedWords: number;
+  /** The saved score's JST week. Local practice results have no ranking. */
+  weekKey?: string;
+  /** The Worker's current JST week when returning this receipt, including on a retry. */
+  serverWeekKey?: string;
   weeklyRank: number;
   allTimeRank: number;
   isPersonalBest: boolean;

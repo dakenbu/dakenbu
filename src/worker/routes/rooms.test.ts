@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { RoomRankingResponse, RoomSummary, WordPackDetail } from "../../shared/types";
+import * as roomPacks from "../db/room-packs";
 import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import { signSessionToken } from "../lib/crypto";
@@ -311,6 +312,79 @@ it.each([500, 501, 1080, 1081])("bounds short words by feasible keystrokes (%i w
   if (count <= 1080) expect(await response.json()).toMatchObject({ result: { completedWords: count } });
 });
 
+it("can retry a failed insert and recovers only the exact committed request without replaying a webhook", async () => {
+  addScores();
+  seedSession("a");
+  const send = watchLeaderNotifications();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const body = { ...scoreData("a", 120), submissionId: "a".repeat(32) };
+  const submit = () => playerRequest("scores", body);
+  db.sqlite.exec("CREATE TRIGGER reject_score BEFORE INSERT ON scores BEGIN SELECT RAISE(ABORT, 'test'); END");
+  expect((await submit()).status).toBe(500);
+  expect(db.sqlite.prepare("SELECT consumed FROM play_sessions").get()?.consumed).toBe(0);
+  db.sqlite.exec("DROP TRIGGER reject_score");
+  const results = await Promise.all([submit(), submit()]);
+  const ids = await Promise.all(results.map(async response => {
+    expect(response.status).toBe(200);
+    return (await response.json() as { result: { id: string } }).result.id;
+  }));
+  expect(ids[0]).toBe(ids[1]);
+  expect((await submit()).status).toBe(200);
+  expect(send).toHaveBeenCalledOnce();
+  expect(db.sqlite.prepare("SELECT * FROM scores WHERE member_id='a' AND score=1200").all()).toHaveLength(1);
+  for (const change of [{ submissionId: undefined }, { submissionId: "b".repeat(32) }, { wordLogs: [] }]) {
+    expect((await playerRequest("scores", { ...body, ...change })).status).toBe(400);
+  }
+  seedSession("a", "unsubmitted");
+  vi.mocked(Date.now).mockReturnValue(now + 60_001);
+  expect(await (await submit()).json()).toMatchObject({ result: { id: ids[0] } });
+  expect((await playerRequest("scores", { ...body, sessionId: "unsubmitted" })).status).toBe(400);
+  expect(send).toHaveBeenCalledOnce();
+  vi.mocked(Date.now).mockReturnValue(now + 60_001 + 3_600_000);
+  expect((await submit()).status).toBe(400);
+});
+
+it.each([false, true])("does not announce a Sunday leader on Monday (crosses midnight: %s)", async crosses => {
+  const at = Date.parse("2026-12-20T23:59:59.999+09:00");
+  db.sqlite.exec("INSERT INTO room_members (id,room_id,anonymous_token,nickname,created_at) VALUES ('d','room','token-for-d','D',0)");
+  seedSession("d", "run", at);
+  const send = watchLeaderNotifications();
+  vi.mocked(Date.now).mockReturnValue(at);
+  const prepare = db.d1.prepare.bind(db.d1);
+  vi.spyOn(db.d1, "prepare").mockImplementation(sql => {
+    if (crosses && sql.includes("UPDATE play_sessions SET consumed")) vi.mocked(Date.now).mockReturnValue(at + 1);
+    return prepare(sql);
+  });
+  const response = await playerRequest("scores", scoreData("d", 2));
+  expect(await response.json()).toMatchObject({ result: {
+    weekKey: "2026-W51", isNewWeeklyLeader: true, notifiedReason: crosses ? null : "週間1位獲得",
+  } });
+  expect(send).toHaveBeenCalledTimes(crosses ? 0 : 1);
+});
+
+it.each([false, true])("derives the week and record time from one clock read (Monday: %s)", async monday => {
+  addScores();
+  const at = Date.parse("2026-12-21T00:00:00+09:00") - (monday ? 0 : 1);
+  seedSession("z", "run", at);
+  vi.mocked(Date.now).mockReturnValue(at);
+  const prepare = db.d1.prepare.bind(db.d1);
+  vi.spyOn(db.d1, "prepare").mockImplementation(sql => {
+    if (sql.includes("UPDATE play_sessions SET consumed")) vi.mocked(Date.now).mockReturnValue(at + 1);
+    return prepare(sql);
+  });
+  const data = { ...scoreData("z", 2), submissionId: "c".repeat(32) };
+  const response = await playerRequest("scores", data);
+  expect(response.status).toBe(200);
+  const weekKey = monday ? "2026-W52" : "2026-W51";
+  expect(await response.json()).toMatchObject({ result: { weekKey } });
+  vi.mocked(Date.now).mockReturnValue(at + 120_000);
+  expect(await (await playerRequest("scores", data)).json()).toMatchObject({
+    result: { weekKey, serverWeekKey: "2026-W52", weeklyRank: 1 },
+  });
+  expect(db.sqlite.prepare("SELECT week_key,created_at FROM scores WHERE score=20").get())
+    .toEqual({ week_key: monday ? "2026-W52" : "2026-W51", created_at: at });
+});
+
 it.each([
   ["z", 104, true, "every_play"], ["z", 105, true, "personal_best"],
   ["z", 105, false, "every_play"], ["a", 105, true, "new_leader"],
@@ -427,4 +501,26 @@ it("saves only one complete version from concurrent editors and rejects stale me
   expect((await save(packPath + "/z", "PUT", { editVersion, title: "stale" })).status).toBe(409);
   expect((await save(packPath + "/z", "PUT", { title: "old client", words: editWords })).status).toBe(409);
   expect(await detail()).toEqual(pack);
+});
+
+it("recovers a competing save even if the pack changes between the session read and word validation", async () => {
+  addScores();
+  seedSession("a");
+  const send = watchLeaderNotifications();
+  const data = { ...scoreData("a", 120), submissionId: "e".repeat(32) };
+  const original = roomPacks.sessionWords;
+  let firstId: string | undefined;
+  vi.spyOn(roomPacks, "sessionWords").mockImplementationOnce(async (...args) => {
+    const first = await playerRequest("scores", data);
+    expect(first.status).toBe(200);
+    firstId = (await first.json() as { result: { id: string } }).result.id;
+    expect((await save(packPath + "/z", "PUT", { title: "changed", words: editWords })).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT * FROM play_session_words").get()).toBeUndefined();
+    return original(...args);
+  });
+  const delayed = await playerRequest("scores", data);
+  expect(delayed.status).toBe(200);
+  expect(await delayed.json()).toMatchObject({ result: { id: firstId, score: 1200 } });
+  expect(send).toHaveBeenCalledOnce();
+  expect((await playerRequest("scores", { ...data, wordLogs: [] })).status).toBe(400);
 });

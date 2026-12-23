@@ -12,10 +12,13 @@ import type {
   ScoreResultData,
 } from "../../shared/types";
 import * as schema from "../db/schema";
+import { saveOpenScore } from "../db/solo-scores";
 import type { AppBindings, OpenRankingUpdate } from "../lib/env";
 import { toRankingEntries, type BestScoreRow } from "../lib/leaderboard";
 import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
-import { scoreTimingError, soloScoreFields, verifySoloScore } from "../lib/score-submission";
+import {
+  SCORE_RECOVERY_MS, scoreSessionExpired, scoreTimingError, soloScoreFields, submissionScoreId, verifySoloScore,
+} from "../lib/score-submission";
 
 const openRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -192,7 +195,7 @@ export async function pruneOpenSessions(db: D1Database, now = Date.now()): Promi
   await ensureOpenTables(db);
   await db
     .prepare("DELETE FROM open_play_sessions WHERE expires_at < ?1")
-    .bind(now - 3_600_000)
+    .bind(now - SCORE_RECOVERY_MS)
     .run();
 }
 
@@ -259,12 +262,12 @@ openRoutes.post("/:topic/scores", async (c) => {
       eq(schema.openPlaySessions.topic, topic),
     ),
   });
-  if (!session || session.consumed) {
+  if (!session || (session.consumed && !parsed.data.submissionId)) {
     return c.json({ error: "セッションが無効または登録済みです" }, 400);
   }
 
   const now = Date.now();
-  if (now > session.expiresAt) {
+  if (scoreSessionExpired(session, now)) {
     return c.json(
       { error: "登録の有効期限が切れました。もう一度プレイしてから登録してください。" },
       400,
@@ -274,13 +277,14 @@ openRoutes.post("/:topic/scores", async (c) => {
   const timingError = scoreTimingError(now - session.startedAt, parsed.data.durationMs);
   if (timingError) return c.json({ error: timingError }, 400);
 
-  const wordMap = WORD_MAPS[topic];
-  const verified = verifySoloScore(parsed.data.wordLogs, id => wordMap.get(id), keyCounts);
-  if ("error" in verified) return c.json(verified, 400);
-  const { metrics, totals } = verified;
-
-  if (metrics.score <= 0) {
-    return c.json({ error: "1文字以上入力した記録のみ登録できます" }, 400);
+  let verified;
+  if (!session.consumed) {
+    const wordMap = WORD_MAPS[topic];
+    verified = verifySoloScore(parsed.data.wordLogs, id => wordMap.get(id), keyCounts);
+    if ("error" in verified) return c.json(verified, 400);
+    if (verified.metrics.score <= 0) {
+      return c.json({ error: "1文字以上入力した記録のみ登録できます" }, 400);
+    }
   }
 
   // Look up existing anonymous player if token was provided
@@ -302,54 +306,13 @@ openRoutes.post("/:topic/scores", async (c) => {
     }
   }
 
-  // Atomically mark session consumed to prevent concurrent replay (TOCTOU)
-  const consumeRes = await c.env.DB.prepare(
-    "UPDATE open_play_sessions SET consumed = 1 WHERE id = ?1 AND topic = ?2 AND consumed = 0",
-  )
-    .bind(session.id, topic)
-    .run();
-  if ((consumeRes.meta?.changes ?? 0) !== 1) {
-    return c.json({ error: "セッションが無効または登録済みです" }, 400);
-  }
+  const scoreId = await submissionScoreId("open", topic, parsed.data);
+  const saved = await saveOpenScore(c.env.DB, session, scoreId, now, verified,
+    Boolean(parsed.data.submissionId), parsed.data.nickname, existingPlayer);
+  if (!saved) return c.json({ error: "セッションが無効または登録済みです" }, 400);
+  const { playerId, playerToken, weekKey, metrics, totals } = saved;
 
-  let playerId: string;
-  let playerToken: string;
-
-  if (existingPlayer) {
-    playerId = existingPlayer.id;
-    playerToken = existingPlayer.playerToken;
-    await db
-      .update(schema.openPlayers)
-      .set({ nickname: parsed.data.nickname, updatedAt: now })
-      .where(eq(schema.openPlayers.id, existingPlayer.id));
-  } else {
-    // Always mint a fresh server-generated token for new players
-    playerId = crypto.randomUUID();
-    playerToken = crypto.randomUUID();
-    await db.insert(schema.openPlayers).values({
-      id: playerId,
-      playerToken,
-      nickname: parsed.data.nickname,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
-
-  const weekKey = getJstWeekKey(new Date(now));
-  const scoreId = crypto.randomUUID();
-  await db.insert(schema.openScores).values({
-    id: scoreId,
-    topic,
-    playerId,
-    score: metrics.score,
-    keysPerSec: metrics.keysPerSec,
-    accuracy: metrics.accuracy,
-    ...totals,
-    weekKey,
-    createdAt: now,
-  });
-
-  const shareOnX = parsed.data.shareOnX && canAnnounceNickname(parsed.data.nickname);
+  const shareOnX = saved.created && parsed.data.shareOnX && canAnnounceNickname(parsed.data.nickname);
   const { ranking, update } = await buildRankingSnapshot(c.env.DB, topic, weekKey,
     shareOnX ? { id: scoreId, updatedAt: now, nickname: parsed.data.nickname } : undefined);
   const notify = c.env.onOpenRankingUpdate;
@@ -376,6 +339,8 @@ openRoutes.post("/:topic/scores", async (c) => {
     id: scoreId,
     ...metrics,
     ...totals,
+    weekKey,
+    serverWeekKey: getJstWeekKey(new Date(Date.now())),
     weeklyRank,
     allTimeRank,
     isPersonalBest,
