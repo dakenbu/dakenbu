@@ -75,7 +75,7 @@ try {
 
   const host = await visit("/");
   await capture(host, "home");
-  await host.getByRole("link", { name: "一時ルームを作る" }).click();
+  await host.getByRole("link", { name: "全体練習を開く（全員登録不要）", exact: true }).click();
   await button(host, "一時ルームを作る").waitFor();
   await capture(host, "temporary-start");
   await button(host, "一時ルームを作る").click();
