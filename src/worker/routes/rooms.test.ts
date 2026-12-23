@@ -47,7 +47,8 @@ async function request(path: string, admin = false, init: RequestInit = {}) {
     const token = await signSessionToken({ uid: "owner", exp: now + 60_000 }, sessionSecret);
     headers.set("Cookie", "dakenbu_session=" + token);
   }
-  return worker.fetch(new Request(origin + "/api" + path, { ...init, headers }), env);
+  return worker.fetch(new Request(origin + "/api" + path, { ...init, headers }), env,
+    { waitUntil: vi.fn() } as unknown as ExecutionContext);
 }
 
 function save(path: string, method: "POST" | "PUT", body: unknown) {
@@ -114,18 +115,29 @@ it("uses the same owner-only totals for list and detail, including drafts and or
   expect((await request("/rooms/foreign", true)).status).toBe(404);
 });
 
-async function submitScore(memberId: string, correctKeys: number) {
-  db.sqlite.prepare("INSERT INTO play_sessions VALUES ('run','room',?,'z',?,?,0)")
-    .run(memberId, now - 60_000, now + 60_000);
-  const wordLogs = Array.from({ length: correctKeys }, (_, i) => ({
-    wordId: i % 2 ? "one" : "two", completedAtMs: i * 300, correctKeys: 1, missKeys: 0, completed: true,
-  }));
-  const context = { waitUntil: vi.fn() } as unknown as ExecutionContext;
-  const response = await worker.fetch(new Request(origin + "/api/r/lab/scores", {
+function playerRequest(path: "sessions" | "scores", body: object) {
+  return request("/r/lab/" + path, false, {
     method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
-    body: JSON.stringify({ anonymousToken: "token-for-" + memberId, sessionId: "run", durationMs: 60_000,
-      correctKeys, missKeys: 0, completedWords: wordLogs.length, wordLogs }),
-  }), env, context);
+    body: JSON.stringify(body),
+  });
+}
+
+function seedSession(memberId: string, id = "run", time = now) {
+  db.sqlite.prepare("INSERT INTO play_sessions VALUES (?,'room',?,'z',?,?,0)")
+    .run(id, memberId, time - 60_000, time + 60_000);
+}
+
+function scoreData(memberId: string, correctKeys: number, sessionId = "run") {
+  const wordLogs = Array.from({ length: correctKeys }, (_, i) => ({
+    wordId: i % 2 ? "one" : "two", completedAtMs: i * 50, correctKeys: 1, missKeys: 0, completed: true,
+  }));
+  return { anonymousToken: "token-for-" + memberId, sessionId, durationMs: 60_000,
+    correctKeys, missKeys: 0, completedWords: wordLogs.length, wordLogs };
+}
+
+async function submitScore(memberId: string, correctKeys: number) {
+  seedSession(memberId);
+  const response = await playerRequest("scores", scoreData(memberId, correctKeys));
   expect(response.status).toBe(200);
   return response.json();
 }
@@ -211,4 +223,16 @@ it("applies free plan limits only to the owner's rooms and the custom packs in t
   const body = { title: "Last pack", notifyOnCreate: false, words: Array(3).fill({ display: "A", reading: "a" }) };
   expect((await save("/rooms/room/packs", "POST", body)).status).toBe(201);
   expect((await save("/rooms/room/packs", "POST", body)).status).toBe(403);
+});
+
+it.each([500, 501, 1080, 1081])("bounds short words by feasible keystrokes (%i words)", async count => {
+  addScores();
+  seedSession("z");
+  const data = scoreData("z", count);
+  if (count === 1080) data.wordLogs.push({
+    wordId: "one", completedAtMs: 60_000, correctKeys: 0, missKeys: 1, completed: false,
+  });
+  const response = await playerRequest("scores", data);
+  expect(response.status).toBe(count > 1080 ? 400 : 200);
+  if (count <= 1080) expect(await response.json()).toMatchObject({ result: { completedWords: count } });
 });

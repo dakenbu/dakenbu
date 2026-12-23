@@ -31,3 +31,9 @@ describe("solo score validation", () => {
     expect(verifySoloScore([...logs, partial], find)).toHaveProperty("error");
   });
 });
+
+it("checks total misses from logs even when each word and the client's reported sum fit", () => {
+  const half = { ...log, missKeys: 1500 };
+  expect(verifySoloScore([half, half], find)).toMatchObject({ totals: { missKeys: 3000 } });
+  expect(verifySoloScore([half, { ...half, missKeys: 1501 }], find)).toHaveProperty("error");
+});
