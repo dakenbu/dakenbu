@@ -166,6 +166,7 @@ npm run dev
 npm run typecheck       # TypeScript の型チェック
 npm test                # 入力判定・採点・問題集の取り込み・Worker API などのテスト
 npm run build           # クライアントと Worker の本番ビルド
+npm run test:about  # ビルド後にローカルの Chrome でお問い合わせへの移動と別ドメインの表示を確認
 npm run test:training-layout  # ビルド後にローカルの Chrome で基礎練習の小画面表示を確認
 npm run test:typing-layout  # 耐久練習・公開コース・通常ルームの個人プレイで、開始前から第1問までの表示を確認
 npm run test:overtime       # ビルド後にChromeで、延長戦のカウントダウン、IME、履歴復元、延長、再挑戦、狭い画面の表示を確認

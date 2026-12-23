@@ -26,6 +26,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run test:about
       - run: npm run test:training-layout
       - run: npx --no-install cf deploy --prebuilt --dry-run
       - run: node scripts/pack-physics.mjs

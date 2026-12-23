@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:about": "node --test scripts/check-about.mjs",
     "test:training-layout": "node --test scripts/check-training-layout.mjs",
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
     "test:overtime": "node --test scripts/check-overtime.mjs",
