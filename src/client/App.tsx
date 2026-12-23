@@ -14,7 +14,7 @@ import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { roomGuidePath, roomGuideTitle, roomIntroTitle } from "./pages/room-guide";
 import {
-  GoogleChatGuidePage, PrivacyPage, RankingApiPage, roomAdminPage, RoomGuidePage, RoomIntroPage, TeamsGuidePage, TermsPage,
+  AboutPage, GoogleChatGuidePage, PrivacyPage, RankingApiPage, roomAdminPage, RoomGuidePage, RoomIntroPage, TeamsGuidePage, TermsPage,
 } from "./pages/routes";
 import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
@@ -111,6 +111,8 @@ function Site({ path }: { path: string }) {
       document.title = "週間番付表 | 打鍵部";
     } else if (/^\/r\/[^/]+$/.test(path)) {
       document.title = "ルームプレイ | 打鍵部";
+    } else if (path === "/about") {
+      document.title = "打鍵部について | 打鍵部";
     } else if (path === "/terms") {
       document.title = "利用規約 | 打鍵部";
     } else if (isRoomIntro) {
@@ -149,6 +151,8 @@ function Site({ path }: { path: string }) {
     if (practice) return <PracticePage route={practice} />;
 
     if (isTrainingPath(path)) return <trainingPage.Page />;
+
+    if (path === "/about") return <AboutPage />;
 
     if (path === "/terms") {
       return <TermsPage />;
