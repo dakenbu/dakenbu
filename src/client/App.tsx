@@ -92,7 +92,7 @@ function Site({ path }: { path: string }) {
 
   useEffect(() => {
     if (isHome) {
-      document.title = "打鍵部 — チームでタイピングの週間番付をつける";
+      document.title = "打鍵部 — ひとりでも仲間とも楽しめるタイピング練習";
     } else if (practice) {
       // PassageRun sets its own title when the selected manuscript opens.
       if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";
