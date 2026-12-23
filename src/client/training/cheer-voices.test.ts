@@ -34,6 +34,383 @@ function audioDevice() {
   return { player: createCheerPlayer(), clips };
 }
 
+function previewDevice(resume?: Promise<void>) {
+  const device = audioDevice();
+  const fetchClip = vi.fn(async (_url: string, _options: RequestInit) => new Response("sample"));
+  const buffer = { duration: 0.86 };
+  const decode = vi.fn(async () => buffer);
+  const start = vi.fn();
+  const stop = vi.fn();
+  const close = vi.fn(async () => {});
+  const outputs: Output[] = [];
+  class Output {
+    constructor() { outputs.push(this); }
+    state = resume ? "suspended" : "running";
+    created = performance.now();
+    frozenAt?: number = resume ? 0 : undefined;
+    get currentTime() { return this.frozenAt ?? (performance.now() - this.created) / 1000; }
+    destination = {};
+    close = close;
+    suspend() { this.frozenAt = this.currentTime; this.state = "suspended"; }
+    resume = vi.fn(async () => {
+      await resume;
+      this.created = performance.now() - this.currentTime * 1000;
+      this.frozenAt = undefined;
+      this.state = "running";
+    });
+    decodeAudioData = decode;
+    createBufferSource = () => ({ connect: vi.fn(), start, stop, buffer: null });
+  }
+  vi.stubGlobal("AudioContext", Output);
+  vi.stubGlobal("fetch", fetchClip);
+  const options = { kind: "preview", onError: vi.fn(), onLoading: vi.fn() } as const;
+  return { ...device, options, outputs, fetchClip, decode, start, stop, close };
+}
+
+describe("応援の試聴", () => {
+  it.each([false, true])("クリックで出力を再開し、先にデコード済みでも再開まで鳴らさない（途中で閉じる %s）", async cancel => {
+    let resume!: () => void;
+    const suspended = new Promise<void>(resolve => { resume = resolve; });
+    const { player, options, outputs, decode, start } = previewDevice(suspended);
+    player.play("sample.mp3", options);
+    expect(outputs[0].resume).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(decode).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    if (cancel) player.stop();
+    resume();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(start).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    if (!cancel) expect(start).toHaveBeenCalledWith(0.25, 0);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(options.onError).not.toHaveBeenCalled();
+  });
+
+  it("初回は出力の立ち上がりを待ち、再試聴は同じ音源の先頭からすぐ始める", async () => {
+    const { player, clips, options, fetchClip, outputs, decode, start, stop, close } = previewDevice();
+    expect(outputs).toHaveLength(0);
+    player.play("a.mp3", options);
+    expect(options.onLoading).toHaveBeenCalledWith(true);
+    expect(start).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clips).toHaveLength(0);
+    expect(start).toHaveBeenCalledWith(0.25, 0);
+    expect(start.mock.contexts[0]).toMatchObject({ buffer: { duration: 0.86 } });
+    expect(options.onLoading).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchClip).toHaveBeenCalledOnce();
+    expect(decode).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenLastCalledWith(1.8, 0);
+    expect(stop).toHaveBeenCalledOnce();
+    player.onStrike(true);
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("読み込み中の連打で取り直さず、1.5秒を過ぎてもデコード完了後に一度だけ先頭から流す", async () => {
+    const { player, options, fetchClip, decode, start } = previewDevice();
+    let finish!: () => void;
+    decode.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ duration: 2 }); }));
+    player.play("slow.mp3", options);
+    await vi.advanceTimersByTimeAsync(1800);
+    player.play("slow.mp3", options);
+    expect(fetchClip).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    finish();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(start).toHaveBeenCalledExactlyOnceWith(1.8, 0);
+    expect(options.onError).not.toHaveBeenCalled();
+  });
+
+  it("話者変更時は古い取得を中止し、遅れて届く失敗で新しい声を止めない", async () => {
+    const { player, options, fetchClip, start, close } = previewDevice();
+    let reject!: () => void;
+    fetchClip.mockImplementationOnce(() => new Promise((_, fail) => { reject = () => fail(new Error("cancelled")); }));
+    player.play("a.mp3", options);
+    player.play("b.mp3", options);
+    expect(fetchClip.mock.calls[0][1].signal?.aborted).toBe(true);
+    reject();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(start).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(options.onError).not.toHaveBeenCalled();
+  });
+
+  it("通信の時間切れで古い処理を破棄し、次のクリックで再取得できる", async () => {
+    const { player, options, fetchClip, start, close } = previewDevice();
+    fetchClip.mockImplementationOnce(() => new Promise(() => {}));
+    player.play("slow.mp3", options);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchClip.mock.calls[0][1].signal?.aborted).toBe(true);
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(close).toHaveBeenCalledOnce();
+    player.play("slow.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchClip).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledOnce();
+  });
+
+  it.each(["進む", "止まる", "閉じる"])("読込期限の10ms前に予約し、出力時計が30ms刻みで動く場合（%s）", async mode => {
+    const { player, options, fetchClip, outputs, start, stop } = previewDevice();
+    fetchClip.mockImplementationOnce(() => new Promise(resolve => {
+      setTimeout(() => resolve(new Response("sample")), 4990);
+    }));
+    player.play("a.mp3", options);
+    vi.spyOn(outputs[0], "currentTime", "get").mockImplementation(() =>
+      Math.floor(Math.min(performance.now(), mode === "進む" ? Infinity : 4990) / 30) * 0.03);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(start).toHaveBeenCalledOnce();
+    expect(options.onError).not.toHaveBeenCalled();
+    if (mode === "閉じる") player.stop();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(options.onError).toHaveBeenCalledTimes(mode === "止まる" ? 1 : 0);
+    expect(stop).toHaveBeenCalledTimes(mode === "進む" ? 0 : 1);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("出力再開が期限直前でも、予約した冒頭の0.25秒を待つ", async () => {
+    let resume!: () => void;
+    const { player, options, start } = previewDevice(new Promise<void>(resolve => { resume = resolve; }));
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(4990);
+    resume();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(start).toHaveBeenCalledExactlyOnceWith(0.25, 0);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(options.onError).not.toHaveBeenCalled();
+  });
+
+  it.each(["fetch", "HTTP", "body"])("出力の再開待ちに %s が失敗しても、再試行は Web Audio で取得する", async failure => {
+    const { player, clips, options, fetchClip, outputs } = previewDevice(new Promise<void>(() => {}));
+    const error = new Error("offline");
+    if (failure === "fetch") fetchClip.mockRejectedValueOnce(error);
+    else {
+      const response = new Response(null, { status: failure === "HTTP" ? 503 : 200 });
+      if (failure === "body") vi.spyOn(response, "arrayBuffer").mockRejectedValueOnce(error);
+      fetchClip.mockResolvedValueOnce(response);
+    }
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(options.onError).toHaveBeenCalledOnce();
+    player.play("a.mp3", options);
+    expect(fetchClip).toHaveBeenCalledTimes(2);
+    expect(outputs).toHaveLength(2);
+    expect(clips).toHaveLength(0);
+    player.stop();
+  });
+
+  it("再試聴時の読み込み表示は出力が止まったときだけ出し、時間切れで解除する", async () => {
+    const { player, options, outputs } = previewDevice();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(1200);
+    options.onLoading.mockClear();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(options.onLoading).not.toHaveBeenCalled();
+    outputs[0].frozenAt = 2.4;
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(options.onLoading).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(70);
+    expect(options.onLoading).toHaveBeenCalledExactlyOnceWith(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(options.onError).toHaveBeenCalledOnce();
+  });
+
+  it("running でも時計が再生時刻まで進まなければ予約を止めて、再試行に音声要素を使う", async () => {
+    const { player, clips, options, outputs, start, stop, close } = previewDevice();
+    player.play("a.mp3", options);
+    outputs[0].frozenAt = 0;
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(start).toHaveBeenCalledExactlyOnceWith(0.25, 0);
+    expect(options.onLoading).toHaveBeenCalledExactlyOnceWith(true);
+    expect(options.onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    player.play("a.mp3", options);
+    expect(clips[0].play).toHaveBeenCalledOnce();
+  });
+
+  it("出力が中断された後は保存した音源を再開から0.25秒待って流す", async () => {
+    const { player, options, outputs, fetchClip, start } = previewDevice();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(2000);
+    outputs[0].suspend();
+    await vi.advanceTimersByTimeAsync(1000);
+    player.play("a.mp3", options);
+    expect(outputs[0].resume).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(start).toHaveBeenLastCalledWith(2.25, 0);
+    expect(options.onLoading).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(fetchClip).toHaveBeenCalledOnce();
+  });
+
+  it("出力再開の通知を受けても停止状態なら、次の操作まで流さない", async () => {
+    const { player, clips, options, outputs, start } = previewDevice();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(1200);
+    outputs[0].suspend();
+    outputs[0].resume.mockResolvedValueOnce(undefined);
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledOnce();
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(clips).toHaveLength(0);
+    player.play("a.mp3", options);
+    expect(clips[0].play).toHaveBeenCalledOnce();
+    player.stop();
+  });
+
+  it("時間切れのデコードが再試行後に成功しても、古い声は鳴らさない", async () => {
+    const { player, clips, options, decode, start } = previewDevice();
+    let finish!: () => void;
+    decode.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ duration: 1 }); }));
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(5000);
+    player.play("a.mp3", options);
+    clips[0].resolve();
+    finish();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(start).not.toHaveBeenCalled();
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(clips[0].pause).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["iPhone", 5, true], ["iPad", 5, true], ["Macintosh", 5, true],
+    ["Macintosh", 0, false], ["Windows NT 10.0; Win64; x64", 10, false],
+  ] as const)("%s（タッチ点数 %i）で試聴に音声要素を使うかを選ぶ", async (userAgent, maxTouchPoints, media) => {
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints });
+    const { player, clips, options, outputs, fetchClip } = previewDevice();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clips).toHaveLength(media ? 1 : 0);
+    expect(outputs).toHaveLength(media ? 0 : 1);
+    expect(fetchClip).toHaveBeenCalledTimes(media ? 0 : 1);
+    player.stop();
+  });
+
+  it.each(["resume", "decode", "stalled"] as const)("%s 失敗時は自動再生せず、同じ声の再試行から音声要素を使う", async failure => {
+    const resume = failure === "resume" ? Promise.reject(new Error("blocked"))
+      : failure === "stalled" ? new Promise<void>(() => {}) : undefined;
+    const { player, clips, options, outputs, decode, close } = previewDevice(resume);
+    if (failure === "decode") decode.mockRejectedValueOnce(new Error("decode failed"));
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(5500);
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(close).toHaveBeenCalledOnce();
+    expect(clips).toHaveLength(0);
+    player.play("a.mp3", options);
+    expect(clips[0].play).toHaveBeenCalledOnce();
+    clips[0].onended!();
+    player.play("a.mp3", options);
+    expect(clips[1].play).toHaveBeenCalledOnce();
+    player.stop();
+    expect(clips[1].pause).toHaveBeenCalledOnce();
+    player.play("a.mp3", options);
+    expect(clips[2].play).toHaveBeenCalledOnce();
+    player.reset();
+    player.play("a.mp3", options);
+    expect(outputs).toHaveLength(2);
+    player.stop();
+  });
+
+  it.each(["error", "timeout", "construct", "play"])("音声要素の %s 失敗後も、閉じるまでは同じ声を音声要素で再試行する", async failure => {
+    const { player, clips, options, outputs, decode } = previewDevice();
+    decode.mockRejectedValueOnce(new Error("unsupported"));
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    const Audio = globalThis.Audio;
+    if (failure === "construct") vi.stubGlobal("Audio", class { constructor() { throw new Error("unavailable"); } });
+    if (failure === "play") vi.stubGlobal("Audio", class extends Audio {
+      override play = () => { throw new Error("blocked"); };
+    });
+    player.play("a.mp3", options);
+    if (failure === "error") clips[0].onerror!();
+    if (failure === "timeout") await vi.advanceTimersByTimeAsync(5000);
+    if (failure === "construct" || failure === "play") vi.stubGlobal("Audio", Audio);
+    expect(options.onError).toHaveBeenCalledTimes(2);
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    expect(vi.getTimerCount()).toBe(0);
+    const count = clips.length;
+    player.play("a.mp3", options);
+    expect(outputs).toHaveLength(1);
+    expect(clips[count].play).toHaveBeenCalledOnce();
+    player.reset();
+    player.play("a.mp3", options);
+    expect(outputs).toHaveLength(2);
+    player.stop();
+  });
+
+  it("HTTPエラーは次の試聴で再取得し、再生の予約中に練習に戻れば声は重ならない", async () => {
+    const { player, clips, options, fetchClip, start, stop, close } = previewDevice();
+    fetchClip.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(options.onError).toHaveBeenCalledOnce();
+    player.play("a.mp3", options);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchClip).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledExactlyOnceWith(0.25, 0);
+    player.play("time.mp3", { kind: "time" });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(clips[0].src).toBe("time.mp3");
+    expect(clips[0].play).toHaveBeenCalledOnce();
+  });
+
+  it("Web Audio を開けないときは音声要素で試聴し、読み込み表示を再生開始と中止で消す", async () => {
+    const { player, clips } = audioDevice();
+    vi.stubGlobal("AudioContext", class { constructor() { throw new Error("unavailable"); } });
+    const onLoading = vi.fn();
+    const onError = vi.fn();
+    player.play("a.mp3", { kind: "preview", onLoading, onError });
+    player.play("a.mp3", { kind: "preview", onLoading, onError });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(clips).toHaveLength(1);
+    expect(clips[0].play).toHaveBeenCalledOnce();
+    expect(onLoading).toHaveBeenCalledExactlyOnceWith(true);
+    clips[0].onplaying!();
+    expect(onLoading).toHaveBeenLastCalledWith(false);
+    clips[0].onwaiting!();
+    expect(onLoading).toHaveBeenLastCalledWith(true);
+    player.stop();
+    expect(onLoading).toHaveBeenLastCalledWith(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("Web Audio 未対応では音声要素の読み込みを5秒で打ち切り、再試行後の古いエラーを無視する", async () => {
+    const { player, clips } = audioDevice();
+    vi.stubGlobal("AudioContext", undefined);
+    const options = { kind: "preview", onError: vi.fn(), onLoading: vi.fn() } as const;
+    player.play("a.wav", options);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(options.onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(options.onLoading).toHaveBeenLastCalledWith(false);
+    player.play("a.wav", options);
+    clips[0].reject(new Error("cancelled"));
+    clips[1].resolve();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(options.onError).toHaveBeenCalledOnce();
+    expect(clips[1].pause).not.toHaveBeenCalled();
+  });
+});
+
 describe("応援の話者と音声", () => {
   it.each(["男性A", "男性B", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
     const voice = voices.find(item => item.name === name);

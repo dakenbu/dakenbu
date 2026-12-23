@@ -35,7 +35,8 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
   const requests = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   const training = () => requests.filter(path => path.match(/\/TrainingPage-.*\.js$/));
-  const audio = () => requests.filter(path => path.endsWith(".mp3"));
+  const audio = () => requests.filter(path => /\.(mp3|wav)$/.test(path));
+  await page.addInitScript(() => localStorage.setItem("dakenbu_sound_enabled", "false"));
   const fonts = Promise.withResolvers();
   await page.route("https://fonts.googleapis.com/**", async route => {
     await fonts.promise;
@@ -63,10 +64,82 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
   await cheer.click();
   await button("男性A").click();
   assert.deepEqual(audio(), []);
-  const clip = page.waitForResponse(/\/good-0-.*\.mp3$/);
-  await button("男性Aを試聴").click();
+  const send = Promise.withResolvers();
+  const sample = /\/good-0-.*\.(mp3|wav)$/;
+  await page.route(sample, async route => {
+    await send.promise;
+    await route.fallback();
+  });
+  const clip = page.waitForResponse(sample);
+  const preview = button("男性Aを試聴");
+  try {
+    // Exercise two events in the same task, before React commits the busy state.
+    await preview.evaluate(el => { el.click(); el.click(); });
+    await page.getByText("読み込み中…", { exact: true }).waitFor();
+    assert.equal(await preview.getAttribute("aria-busy"), "true");
+    await preview.click();
+  } finally {
+    send.resolve();
+  }
   assert.ok((await clip).ok());
+  await page.locator('.voice-preview[aria-busy="false"]').waitFor();
+  assert.equal(await page.getByText("試聴できませんでした。").count(), 0);
+  await preview.click();
+  await button("完了").click();
   assert.equal(audio().length, 1);
+});
+
+test("打鍵音オフでも、試聴のデコードに失敗した後は再クリックで音声要素から再生できる", async t => {
+  const page = await openTraining(true);
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    AudioContext.prototype.decodeAudioData = async () => { throw new Error("Unsupported audio"); };
+    const play = HTMLMediaElement.prototype.play;
+    window.previewPlays = 0;
+    HTMLMediaElement.prototype.play = function () {
+      window.previewPlays++;
+      this.addEventListener("playing", () => { window.previewPlaying = true; });
+      return play.call(this);
+    };
+  });
+  const requests = [];
+  page.on("request", req => {
+    if (/\.(mp3|wav)$/.test(req.url())) requests.push(req.resourceType());
+  });
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("練習設定").click();
+  assert.equal(await page.getByRole("switch", { name: "打鍵音" }).getAttribute("aria-checked"), "false");
+  await button("男性A").click();
+  await button("男性Aを試聴").click();
+  const failure = page.getByText("試聴できませんでした。");
+  await failure.waitFor();
+  assert.deepEqual(requests, ["fetch"]);
+  assert.equal(await page.evaluate(() => window.previewPlays), 0);
+  await button("男性Aを試聴").press("Enter");
+  await page.waitForFunction(() => window.previewPlaying);
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.evaluate(() => window.previewPlays), 1);
+  // Hiding the tab silences the clip but keeps the playback choice for this dialog.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.previewPlaying = false;
+  });
+  await button("男性Aを試聴").click();
+  await page.waitForFunction(() => window.previewPlaying || document.body.innerText.includes("試聴できませんでした。"));
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.evaluate(() => window.previewPlays), 2);
+  // The playing event above also covers cache hits. Range requests can repeat.
+  assert.ok(requests.slice(1).every(type => type === "media"));
+  await page.keyboard.press("Escape");
+  await page.locator("dialog[open]").waitFor({ state: "detached" });
+  await button("練習設定").click();
+  await button("男性Aを試聴").click();
+  await failure.waitFor();
+  assert.equal(requests.at(-1), "fetch");
 });
 
 test("自主練のメニューで本文を取得せず、選んだ練習だけを読み込む", async t => {
