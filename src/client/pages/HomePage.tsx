@@ -1,5 +1,4 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { Users } from "lucide-react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -13,6 +12,7 @@ import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
 import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
+import { RoomIntro } from "./home/Intro";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -23,9 +23,6 @@ const PACK_TAB_LABELS: Record<string, string> = {
   "preset-ja-it-ai": "情報科学・AI",
   "preset-ja-daily": "日常",
 };
-
-const STEP_LINK_CLASS =
-  "btn-keycap-light w-full whitespace-nowrap px-4 py-2.5 text-sm font-bold text-[#202622] sm:w-auto sm:px-2 md:px-3.5 md:text-[15px]";
 
 const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
@@ -79,26 +76,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
       </span>
     </>
   );
-  // Load the temporary room with its own document-level referrer policy.
-  return to === "/live" ? <a href={to} {...props}>{content}</a> :
-    <Link to={to} {...props} {...(to === "/training" && trainingPage.intent)}>{content}</Link>;
-}
-
-function LivePreview() {
-  return (
-    <div aria-hidden="true" className="mx-auto max-w-64 text-sm">
-      <div className="flex items-center gap-2 border-b border-rule pb-2 font-bold text-pine">
-        <Users size={18} /> {SAMPLE_BOARD.length}人が参加
-        <span className="ml-auto text-xs">スタートまで</span>
-        <span className="font-mono text-2xl">3</span>秒
-      </div>
-      <div className="mt-3 flex flex-wrap justify-center gap-2">
-        {SAMPLE_BOARD.map(({ name }) => (
-          <span key={name} className="bg-pine-tint px-1 py-1 text-xs font-bold text-pine">{name}</span>
-        ))}
-      </div>
-    </div>
-  );
+  return <Link to={to} {...props} {...(to === "/training" && trainingPage.intent)}>{content}</Link>;
 }
 
 function PassagePreview() {
@@ -239,41 +217,6 @@ export function HomePage({ user }: HomePageProps) {
 
       {!isPlaying && (
         <>
-          <section className="mt-10 pt-2" aria-labelledby="training">
-            <div aria-hidden="true" className="wavy-divider mb-10" />
-            <PracticeHeading id="training" title="打鍵部へ入部" conditions="ログイン不要" />
-            <PracticeEntry
-              id="training"
-              title="はじめてのタイピング"
-              intro={<>
-                ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
-                Let's 打鍵！
-                <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
-              </>}
-              preview={<TrainingPreview />}
-              action="基礎練習を始める"
-              to="/training"
-            />
-            <PracticeEntry
-              id="practice"
-              title="自主練"
-              intro={<>目的に合わせて練習メニューを選択。<br />練習後に自分の打鍵を振り返ろう！</>}
-              preview={<PassagePreview />}
-              action="自主練メニューを見る"
-              to="/practice"
-            />
-            <PracticeEntry
-              id="live"
-              title="全体練習"
-              intro={<>
-                招待リンクで仲間を集めて、<span className="inline-block">一斉にスタート！</span><br />
-                同じお題を{GAME_DURATION_SEC}秒間打って、<span className="inline-block">みんなで結果発表。</span>
-              </>}
-              preview={<LivePreview />}
-              action="一時ルームを作る"
-              to="/live"
-            />
-          </section>
           <section className="mt-12 pt-2" aria-labelledby="special-typing">
             <div aria-hidden="true" className="wavy-divider mb-10" />
             <PracticeHeading id="special-typing" title="物理の特別問題" conditions="ログイン不要 · 公開番付あり · スマホ対応" />
@@ -324,65 +267,47 @@ export function HomePage({ user }: HomePageProps) {
               })}
             </div>
           </section>
-          <section className="mt-12 pt-2">
+          <RoomIntro user={user} />
+          <section className="mt-10 pt-2" aria-labelledby="training">
             <div aria-hidden="true" className="wavy-divider mb-10" />
-            <h2 id="room-guide" className="scroll-mt-24 border-l-4 border-pine pl-3 text-base font-bold text-pine">
-              ルームの使い方
-            </h2>
-
-            <ol
-              aria-label="打鍵部の使い方"
-              className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row sm:gap-1.5 md:gap-2.5"
-            >
-              <li className="w-full shrink-0 sm:w-auto">
-                <Link
-                  to={user ? "/dashboard" : "/login?mode=register"}
-                  className={STEP_LINK_CLASS}
-                >
-                  <span className="font-mono text-sm font-bold text-[#176448]">01</span>
-                  <span>ルーム作成</span>
-                  <PageLinkIcon className="text-pine" />
-                </Link>
-              </li>
-              <li aria-hidden="true" className="workflow-arrow" />
-              <li className="w-full shrink-0 sm:w-auto">
-                <Link
-                  to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
-                  className={STEP_LINK_CLASS}
-                >
-                  <span className="font-mono text-sm font-bold text-[#176448]">02</span>
-                  <span>チャットツールで共有</span>
-                  <PageLinkIcon className="text-pine" />
-                </Link>
-              </li>
-              <li aria-hidden="true" className="workflow-arrow" />
-              <li className="w-full shrink-0 sm:w-auto">
-                <a
-                  href="#ranking-example"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    document.getElementById("ranking-example")?.scrollIntoView({ behavior: "smooth" });
-                  }}
-                  className={STEP_LINK_CLASS}
-                >
-                  <span className="font-mono text-sm font-bold text-[#176448]">03</span>
-                  <span>週間番付を通知</span>
-                  <span className="text-xs text-[#176448]">↓</span>
-                </a>
-              </li>
-            </ol>
-
-            <div className="mt-6 space-y-12">
+            <PracticeHeading id="training" title="ひとりで練習する" conditions="登録不要" />
+            <PracticeEntry
+              id="training"
+              title="はじめてのタイピング"
+              intro={<>
+                ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
+                Let's 打鍵！
+                <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
+              </>}
+              preview={<TrainingPreview />}
+              action="基礎練習を始める"
+              to="/training"
+            />
+            <PracticeEntry
+              id="practice"
+              title="自主練"
+              intro={<>目的に合わせて練習メニューを選択。<br />練習後に自分の打鍵を振り返ろう！</>}
+              preview={<PassagePreview />}
+              action="自主練メニューを見る"
+              to="/practice"
+            />
+          </section>
+          <section className="mt-12 border-t border-rule pt-8" aria-labelledby="room-features">
+            <h2 id="room-features" className="home-heading">ルームでできること</h2>
+            <div className="mt-5 space-y-10">
               <div>
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
                   記録の更新を Slack・Discord・Teams・Google Chat に自動通知
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
-                  ルームを作って招待URLを貼るだけで、学生やチームメンバーはアカウント登録なしですぐに参加できます。
-                  1位の入れ替わり、自己ベスト更新、毎週金曜のまとめだけがチャンネルに届きます。
+                  ルームにチャットを連携すると、1位の入れ替わりや自己ベストの更新、毎週金曜のまとめを受け取れます。
                 </p>
+                <Link to={user ? "/dashboard?next=webhook" : "/login?mode=register&next=webhook"}
+                  className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
+                  チャット連携を設定する <PageLinkIcon />
+                </Link>
 
-                <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] p-5 text-sm leading-relaxed">
+                <div className="mt-3 border border-[#D6D3C7] bg-[#FCFBF7] p-5 text-sm leading-relaxed">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-[#202622]">打鍵部</span>
                     <span className="border border-[#D6D3C7] px-1.5 py-0.5 font-mono text-[11px] text-[#7E857F]">
@@ -403,7 +328,7 @@ export function HomePage({ user }: HomePageProps) {
                 </div>
               </div>
 
-              <div id="ranking-example" className="scroll-mt-24 border-t border-[#D6D3C7] pt-10">
+              <div id="ranking-example" className="scroll-mt-24">
                 <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
                   毎週リセットの番付表と、専門用語のカスタム出題
                 </h3>
@@ -412,18 +337,18 @@ export function HomePage({ user }: HomePageProps) {
                   研究室の専門用語リストを CSV や AI の出力から貼り付けて、オリジナルの問題集として出題することもできます。
                 </p>
 
-                <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-5 py-3">
-                  <div className="flex items-baseline justify-between border-b border-[#D6D3C7] pb-2 text-xs text-[#7E857F]">
-                    <span>今週の番付（イメージ）</span>
+                <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-3 py-3 sm:px-5">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-2 text-xs text-[#7E857F]">
+                    <span>藤本研の今週の番付（例）</span>
                     <span className="font-mono">論文・レポート</span>
                   </div>
                   <ol className="divide-y divide-[#D6D3C7]">
                     {SAMPLE_BOARD.map((row) => (
                       <li
                         key={row.rank}
-                        className="flex items-baseline justify-between py-3 text-sm"
+                        className="flex flex-wrap items-baseline justify-between gap-1 py-3 text-sm"
                       >
-                        <div className="flex items-baseline gap-3">
+                        <div className="flex items-baseline gap-1.5 sm:gap-3">
                           <span
                             className={`font-mono font-bold ${
                               row.rank === "01" ? "text-[#176448]" : "text-[#7E857F]"
@@ -433,7 +358,7 @@ export function HomePage({ user }: HomePageProps) {
                           </span>
                           <span className="font-bold text-[#202622]">{row.name}</span>
                         </div>
-                        <div className="flex items-baseline gap-4 font-mono">
+                        <div className="ml-auto flex items-baseline gap-2 font-mono sm:gap-4">
                           <span className="text-xs text-[#58605A]">{row.score} pt</span>
                           <span className="font-bold text-[#202622]">
                             {row.kps}{" "}
@@ -450,20 +375,20 @@ export function HomePage({ user }: HomePageProps) {
                 <p className="mt-2.5 text-sm leading-relaxed text-ink-muted sm:text-base">
                   管理者が「全体練習」から参加者を募集できます。募集前に成績の保存を選ぶと、後からみんなの結果を見返せます。
                 </p>
-                <a href="/guide/room#live" className="mt-3 inline-flex items-center gap-1 text-sm font-bold text-pine hover:underline">
+                <a href="/guide/room#live" className="mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
                   全体練習の使い方 <PageLinkIcon />
                 </a>
               </div>
             </div>
           </section>
-
           <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-[#D6D3C7] pt-8">
-            <div className="text-sm text-[#58605A]">
-              参加するメンバーのアカウント登録は不要です。招待URLを貼るだけで始められます。
-            </div>
+            <p id="room-invite" className="text-sm leading-relaxed text-ink-muted">
+              アカウント登録はルームを作る人だけ。<span className="inline-block">仲間は招待リンクから登録なしで参加できます。</span>
+            </p>
             <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:gap-2 max-[360px]:[&>a]:px-2">
               <Link
                 to={user ? "/dashboard" : "/login?mode=register"}
+                aria-describedby="room-invite"
                 className="btn-keycap px-3 py-3 text-sm font-bold sm:px-6"
               >
                 {user ? "管理画面を開く" : "ルームを作る"}

@@ -1,0 +1,55 @@
+import { ArrowRight } from "lucide-react";
+import type { AuthUser } from "../../../shared/types";
+import { PageLinkIcon } from "../../components/PageLinkIcon";
+import { Link } from "../../lib/router";
+import "./home.css";
+
+const steps = [
+  ["ルームに名前をつける", "たとえば「藤本研」"],
+  ["招待リンクを送る", "仲間はニックネームで参加"],
+  ["今週の番付を見る", "好きな時間に打って順位を確認"],
+];
+
+export function RoomIntro({ user }: { user: AuthUser | null }) {
+  return (
+    <section id="room-guide" aria-labelledby="room-heading" className="scroll-mt-20 border-y border-rule pt-5">
+      <h2 id="room-heading" className="home-heading">仲間と使う「ルーム」って？</h2>
+      <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-[15px]">
+        研究室や職場の仲間で使う練習ページです。<span className="inline-block">同じ問題集で、毎週の最高得点を競えます。</span>
+      </p>
+      <ol className="home-steps">
+        {steps.map(([name, detail], index) => (
+          <li key={name}>
+            <div className="home-scene" aria-hidden="true" />
+            <div>
+              <div className="text-[15px] font-bold md:text-base">
+                <span className="mr-2 font-mono text-[13px] text-pine" aria-hidden="true">0{index + 1}</span>
+                {name}
+              </div>
+              <span className="mt-0.5 block text-[13px] text-ink-muted">{detail}</span>
+            </div>
+            {index < steps.length - 1 && <ArrowRight className="home-step-arrow" aria-hidden="true" />}
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-col-reverse items-center justify-center gap-3 pb-5 sm:flex-row sm:gap-5">
+        <Link to={user ? "/dashboard" : "/login?mode=register"} aria-describedby="room-accounts"
+          className="btn-keycap-light w-full px-5 py-2.5 text-[15px] font-bold sm:w-auto">
+          {user ? "管理画面を開く" : "ルームを作る"} <PageLinkIcon />
+        </Link>
+        <p id="room-accounts" className="text-center text-[13px] text-ink-muted sm:text-sm">
+          <strong className="text-pine">登録は作る人だけ。</strong>参加者は登録不要です。
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-4 border-t border-dashed border-rule py-3 text-center text-sm">
+        <span className="text-ink-muted">
+          パソコンで一斉に打てる一時ルーム。<span className="inline-block">招待リンクで参加できます。</span>
+        </span>
+        {/* Load /live with its own document-level referrer policy. */}
+        <a id="live-guide" href="/live" className="inline-flex min-h-11 scroll-mt-28 items-center gap-1 font-bold text-pine hover:underline">
+          全体練習を開く（全員登録不要） <PageLinkIcon />
+        </a>
+      </div>
+    </section>
+  );
+}
