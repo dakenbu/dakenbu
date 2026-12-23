@@ -125,18 +125,23 @@ it("waits for a successful creation after a timeout and counts one view through 
   vi.useFakeTimers();
   const create = vi.spyOn(api, "temporary").mockImplementationOnce((_op, _data, signal) => new Promise((_, reject) => {
     signal?.addEventListener("abort", () => reject(new Error("timeout")));
-  })).mockResolvedValueOnce({ id: "real-invitation", host: "test-only", expiresAt: Date.now() + 3_720_000, now: Date.now() });
+  })).mockResolvedValueOnce({ id: "a".repeat(22), host: crypto.randomUUID(), guest: "b".repeat(32), expiresAt: Date.now() + 3_720_000, now: Date.now() });
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+  await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "招待方法へ")!.click());
+  await act(async () => host.querySelector<HTMLInputElement>('[value="link"]')!.click());
   const button = host.querySelector<HTMLButtonElement>("button[aria-describedby=temporary-policy]")!;
   await act(async () => button.click());
   expect(button.disabled).toBe(true);
   await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
-  expect(button.disabled).toBe(false);
+  const check = [...host.querySelectorAll("button")].find(b => b.textContent === "作成結果を確認する")!;
+  expect(check.disabled).toBe(false);
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
   expect(payloads().map(v => v.event)).toEqual(["view"]);
-  await act(async () => button.click());
-  expect(create).toHaveBeenCalledTimes(2);
-  expect(location.pathname).toBe("/live/real-invitation");
+  await act(async () => check.click());
+  expect(create.mock.calls.map(c => c[0])).toEqual(["create", "recover"]);
+  expect(create.mock.calls[1][1]).toEqual({ key: (create.mock.calls[0][1] as { key: string }).key });
+  expect(location.pathname).toBe("/live/" + "a".repeat(22));
   expect(payloads().map(v => v.event)).toEqual(["view", "created"]);
   expect(payloads()[1]).toEqual({ event: "created", id });
 });

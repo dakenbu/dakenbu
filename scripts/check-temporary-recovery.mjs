@@ -13,7 +13,16 @@ export async function holdFirstJoin(guest, button) {
     WebSocket.prototype.send = function(data) {
       if (JSON.parse(data).type !== "join") return send.call(this, data);
       WebSocket.prototype.send = send;
-      window.releaseJoin = () => send.call(this, data);
+      window.releaseJoin = () => {
+        const onReply = event => {
+          const reply = JSON.parse(event.data);
+          if (reply.type !== "error" || reply.requestedId !== JSON.parse(data).id) return;
+          this.removeEventListener("message", onReply);
+          window.oldJoinRejected = true;
+        };
+        this.addEventListener("message", onReply);
+        send.call(this, data);
+      };
     };
   });
   await guest.getByLabel("ニックネーム").fill("参加太郎");
@@ -21,7 +30,9 @@ export async function holdFirstJoin(guest, button) {
   await guest.waitForFunction(() => !!window.releaseJoin);
   return async () => {
     await guest.evaluate(() => window.releaseJoin());
-    await guest.getByText(/問題集を確認して、もう一度参加/).waitFor();
+    await guest.waitForFunction(() => window.oldJoinRejected);
+    await guest.getByText(/問題集が「論文・レポート」に変わりました/).waitFor();
+    assert.equal(await guest.getByText(/募集内容が変わりました/).count(), 0);
     assert.equal(await guest.getByLabel("ニックネーム").inputValue(), "参加太郎");
     console.log("Changing packs rejected the delayed join and preserved the nickname for a retry.");
   };
@@ -104,7 +115,7 @@ export async function checkReturningHost(host, button, mf) {
   assert.equal((await (await response).json()).view.owner, false);
   await host.getByText(/再接続しています/).waitFor();
   await host.getByText(/一時ルーム · 主催者/).waitFor();
-  for (const label of ["参加して待機", "一時ルームを終了", "準備OKの人でスタート"]) {
+  for (const label of ["自分も打つ", "参加して待機", "一時ルームを終了", "準備OKの人でスタート"]) {
     assert.equal(await button(host, label).count(), 0);
   }
   grant.resolve();

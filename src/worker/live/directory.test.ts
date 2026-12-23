@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TEMP_LIFETIME, TEMP_PACKS } from "../../shared/room-live";
-import { ROOM_ALPHABET, roomCode, roomPhrase, validLiveName, validPhrase, validRoomCode, type Creation } from "../../shared/temporary-entry";
+import { ROOM_ALPHABET, roomCode, roomPhrase, validLiveName, validPhrase, validRoomCode, WRONG_ENTRY, type Creation } from "../../shared/temporary-entry";
 import type { AppBindings } from "../lib/env";
 import { temporaryRoutes } from "../routes/temporary";
 import { TemporaryDirectory } from "./directory";
 import { TemporaryQuota } from "./quota";
 import { sqliteFixture } from "./storage.test-helper";
 import { TemporaryLive } from "./temporary";
+import { TemporaryPractice } from "./temporary-practice";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class { constructor(public ctx: unknown) {} },
@@ -83,6 +84,94 @@ it("normalizes only the specified characters and counts Unicode code points", ()
   expect(validLiveName("田\n中")).toBe(false);
 });
 
+it("requires explicit link-only creation and never falls back to it on a bad passphrase", async () => {
+  const { post, numbers, leases } = setup();
+  for (const payload of [{ ...input, method: undefined }, { ...input, key: "" }, { ...input, method: "link" },
+    ...["", "　 ", "AB", undefined, "a".repeat(33)].map(passcode => ({ ...input, passcode }))]) {
+    expect((await post("create", payload)).status).toBe(400);
+  }
+  expect(leases()).toEqual([]);
+  const link = await post("create", { ...input, method: "link", passcode: undefined });
+  expect(link.status).toBe(201);
+  const created = await link.json<Creation>();
+  expect(created.code).toBeUndefined();
+  expect(numbers()).toEqual([]);
+  expect((await post(created.id + "/ticket", { guest: id(7), tab: id(9) })).ok).toBe(true);
+});
+
+it("requires a room-bound admission on every protected operation including invitation tickets", async () => {
+  const { post, create, numbers, leases } = setup();
+  const a = await create(), b = await create(id(2));
+  expect(validRoomCode(a.code!)).toBe(true);
+  expect(a.code).not.toBe(b.code);
+  expect(JSON.stringify([a, numbers(), leases()])).not.toMatch(/がっこう|か\u3099っこう|verifier|passcode/);
+  expect(JSON.stringify(leases())).not.toContain(a.id);
+  expect(JSON.stringify(numbers())).not.toContain(a.host);
+  const round = crypto.randomUUID();
+  const stranger = { guest: id(8), tab: id(9), host: a.host, id: round, seatVersion: 2, wordLogs: [], packId: input.packId };
+  for (const op of ["ticket", "status", "history", "scores", "leave", "start", "remove", "pack", "close"]) {
+    const response = await post(a.id + "/" + op, stranger);
+    expect(response.status, op).toBe(401);
+    expect(await response.json()).toEqual({ code: "passcode", error: "合言葉を入力してください。" });
+  }
+  for (const op of ["admit", "recover"]) expect((await post(a.id + "/" + op, stranger)).status).toBe(400);
+  const guest = id(3);
+  for (const code of [a.code, ["abc", "def", "jkm"].find(c => c !== a.code && c !== b.code)]) {
+    const failed = await post("enter", { code, guest, passcode: "ちがう" });
+    expect(failed.status).toBe(401);
+    expect(await failed.json()).toEqual({ error: WRONG_ENTRY });
+  }
+  const admitted = await post("enter", { code: a.code!.toUpperCase(), guest, passcode: "がっこう" });
+  expect(admitted.ok).toBe(true);
+  const access = await admitted.json<{ guest: string; id: string }>();
+  expect(access).toMatchObject({ availability: "open" });
+  expect(access.id).toBe(a.id);
+  expect(access.guest).not.toBe(guest);
+  const credentials = { guest: access.guest, tab: id(9) };
+  expect((await post(b.id + "/status", credentials)).status).toBe(401);
+  const status = await post(a.id + "/status", credentials);
+  expect(await status.json()).toMatchObject({ view: { owner: false, round: { count: 0, seat: null }, temporary: { code: a.code } } });
+  const joined = await post("enter", { id: a.id, guest, passcode: "がっこう" });
+  expect(joined.status).toBe(200);
+  expect(await joined.json()).not.toHaveProperty("host");
+  expect((await post(a.id + "/ticket", { ...credentials, host: a.host })).status).toBe(200);
+  expect(await (await post(a.id + "/ticket", { ...credentials, host: a.host })).json()).not.toHaveProperty("nextHost");
+});
+
+it("checks the phrase at the last round, but issues no new credential after recruitment closes", async () => {
+  const { create, post } = setup();
+  const room = await create();
+  const first = await post("enter", { code: room.code, guest: id(2), passcode: input.passcode });
+  const { guest } = await first.json<{ guest: string }>();
+  // The timing of the real last-round transition is exercised separately.
+  vi.spyOn(TemporaryPractice.prototype, "closedForEntry", "get").mockReturnValue(true);
+  const denied = await post("enter", { code: room.code, guest: id(3), passcode: "ちがう" });
+  expect(denied.status).toBe(401);
+  expect(await denied.json()).toEqual({ error: WRONG_ENTRY });
+  const last = await post("enter", { code: room.code, guest: id(3), passcode: input.passcode });
+  expect(await last.json()).toEqual({ id: room.id, availability: "closed" });
+  const ticket = (key: string) => post(room.id + "/ticket", { guest: key, tab: id(4) });
+  expect((await ticket(id(3))).status).toBe(401);
+  expect((await ticket(guest)).status).toBe(200);
+});
+
+it("allows an entire classroom on one network, and backs off failed checks independently", async () => {
+  const { create, post } = setup();
+  const { code } = await create();
+  const enter = (guest: string, passcode: string) => post("enter", { code, guest, passcode });
+  const replies = await Promise.all(Array.from({ length: 20 }, (_, i) => enter(id(i), "がっこう")));
+  expect(replies.every(r => r.ok)).toBe(true);
+  expect(new Set(await Promise.all(replies.map(async r => (await r.json<Creation>()).guest))).size).toBe(20);
+  for (let i = 0; i < 5; i++) expect((await enter(id(8), "ちがう")).status).toBe(401);
+  const limited = await enter(id(8), "がっこう");
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get("Retry-After")).toBe("1");
+  expect(await limited.json()).toEqual({ error: "1秒後にもう一度お試しください。" });
+  expect((await enter(id(9), "がっこう")).status).toBe(200);
+  vi.setSystemTime(base + 1000);
+  expect((await enter(id(8), "がっこう")).status).toBe(200);
+});
+
 it("keeps a classroom retry local to its room and minute while corrections are in flight", async () => {
   const { directory } = setup();
   const lookup = (device: number, bucket = "classroom") =>
@@ -141,4 +230,35 @@ it("reserves a code exactly once, quarantines it after close and ignores stale r
   vi.setSystemTime(base + 7200000 + TEMP_LIFETIME);
   directory.alarm();
   expect(numbers()).toEqual([]);
+});
+
+it("recovers the original receipt without recreating a room and fences a delayed create", async () => {
+  const { create, leases, post, numbers, tasks } = setup();
+  const created = await create();
+  const again = await post("recover", { key: input.key });
+  expect(await again.json()).toEqual(created);
+  expect((await post("create", input)).status).toBe(409);
+  expect(await (await post("recover", { key: id(9) })).json()).toEqual({ absent: true });
+  expect((await post("create", { ...input, key: id(9) })).status).toBe(409);
+  expect(numbers()).toHaveLength(1);
+  expect(leases().filter(r => r.active === 1)).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(120000);
+  await Promise.all(tasks);
+  expect(numbers()[0].room).toBeNull();
+  expect(await (await post("recover", { key: input.key })).json()).toEqual({ ended: true });
+  expect((await post("enter", { code: created.code, guest: id(4), passcode: input.passcode })).status).toBe(401);
+});
+
+it("reports a lost room separately from a creation request that never arrived", async () => {
+  const { create, rooms, leases, post } = setup();
+  await create();
+  vi.clearAllTimers();
+  rooms.clear(); // the original instance can no longer release its slot
+  expect(leases()[0].active).toBe(1);
+  expect(await (await post("recover", { key: input.key })).json()).toEqual({ ended: true });
+  vi.setSystemTime(base + 300000);
+  expect(await (await post("recover", { key: input.key })).json()).toEqual({ ended: true });
+  expect(leases()[0].active).toBe(0);
+  expect(await (await post("recover", { key: id(2) })).json()).toEqual({ absent: true });
+  expect((await post("create", input)).status).toBe(409);
 });

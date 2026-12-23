@@ -209,6 +209,13 @@ function Site({ path }: { path: string }) {
           <TemporaryStart signedIn={signedIn} />}
       </Suspense>;
     }
+    if (path.startsWith("/live/")) {
+      return <section className="mx-auto max-w-xl px-5 py-12 text-center">
+        <h1 className="text-2xl font-bold">全体練習</h1>
+        <p className="mt-4">この招待リンクは使えません。</p>
+        <a className="btn-keycap mt-6 min-h-11 px-5 py-3 font-bold" href="/live">全体練習に戻る</a>
+      </section>;
+    }
 
     const liveMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)\/live\/?$/);
     if (liveMatch) {

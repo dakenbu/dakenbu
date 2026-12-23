@@ -10,6 +10,8 @@ import { checkHostSignal, checkLiveStart, lobbyGeometry } from "./check-live-sta
 assert.ok(config.exports.TemporaryLive);
 assert.ok(config.exports.TemporaryQuota);
 assert.ok(config.exports.TemporaryDirectory);
+const numbered = process.env.LIVE_LINK_ONLY !== "1";
+const phrase = "あおぞら";
 const mf = localWorker();
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -50,7 +52,7 @@ try {
       }
       if (url.origin !== origin || url.pathname === "/api/visits" || url.pathname === "/api/usage") {
         const sent = [url.href, request.headers().referer, request.postData()].join(" ");
-        if ((inviteId && sent.includes(inviteId)) || /live(?:\/|%2f)[\w-]{22}/i.test(sent)) {
+        if ((inviteId && sent.includes(inviteId)) || /live(?:\/|%2f)[\w-]{22}/i.test(sent) || sent.includes(phrase)) {
           errors.push("Invitation in an external or analytics request");
         }
       }
@@ -70,16 +72,25 @@ try {
       assert.equal(response.headers()["x-robots-tag"], "noindex");
       assert.equal(response.headers()["referrer-policy"], "no-referrer");
       assert.equal(response.headers()["cache-control"], "no-store");
+      if (numbered) {
+        await page.getByLabel("合言葉", { exact: true }).fill(phrase);
+        await button(page, "部屋を確認する").click();
+      }
     }
     return page;
   }
 
   const host = await visit("/");
   await capture(host, "home");
-  await host.getByRole("link", { name: "全体練習を開く（全員登録不要）", exact: true }).click();
-  await button(host, "一時ルームを作る").waitFor();
+  await host.getByRole("link", { name: /^(?:一時ルームを作る|全員登録不要の一時ルームへ|全体練習を開く(?:（全員登録不要）)?)$/ }).click();
+  await button(host, "参加する").waitFor();
   await capture(host, "temporary-start");
+  await button(host, "作る").click();
+  await button(host, "招待方法へ").click();
+  if (numbered) await host.getByLabel("合言葉", { exact: true }).fill(phrase);
+  else await host.getByLabel("招待リンクだけで招待").check();
   await button(host, "一時ルームを作る").click();
+  if (numbered) assert.match(await host.locator("[data-room-code]").innerText(), /^[a-hjkm-np-z2-9]{3}$/);
   await host.setViewportSize({ width: 320, height: 568 });
   await button(host, "一時ルームを終了").click();
   const confirm = host.getByRole("group", { name: "一時ルームを終了しますか？" });
@@ -115,6 +126,14 @@ try {
   await copy.getByLabel("ニックネーム").waitFor();
   await join(guest, "参加太郎");
   await button(copy, "このタブに移す").waitFor();
+  await button(copy, "このタブに移す").click();
+  await copy.getByText("準備OK・開始待ち").waitFor();
+  await guest.getByText("別のタブへ移しました。").waitFor();
+  assert.equal(await button(guest, "待機をやめる").count(), 0);
+  await button(guest, "このタブに移す").click();
+  await guest.getByText("準備OK・開始待ち").waitFor();
+  await copy.getByText("別のタブへ移しました。").waitFor();
+  await host.getByText("準備OK 1人／1人").waitFor();
   await button(host, "参加太郎を待機から外す").click();
   await button(guest, "参加して待機").waitFor();
   await copy.getByText("参加太郎 さん", { exact: true }).waitFor();
@@ -144,6 +163,7 @@ try {
   assert.ok(Number.isInteger(count) && count >= 2 && count <= 20);
   const players = [guest];
   if (!hostOnly) {
+    await button(host, "自分も打つ").click();
     await join(host, "主催花子");
     players.push(host);
   }
@@ -161,6 +181,15 @@ try {
   const post = async (op, data = external) => fetch(url + op, {
     method: "POST", headers: { Origin: origin, "content-type": "application/json" }, body: JSON.stringify(data),
   });
+  if (numbered) {
+    assert.equal((await post("status")).status, 401);
+    const entered = await fetch(origin + "/api/live/enter", {
+      method: "POST", headers: { Origin: origin, "content-type": "application/json" },
+      body: JSON.stringify({ guest: external.guest, code: await host.locator("[data-room-code]").innerText(), passcode: phrase }),
+    });
+    assert.equal(entered.status, 200);
+    external.guest = (await entered.json()).guest;
+  }
   const state = await post("status");
   assert.equal(state.status, 200);
   assertLiveHeaders(state.headers, "status");
@@ -198,6 +227,9 @@ try {
     const start = button(host, "準備OKの人でスタート");
     await start.scrollIntoViewIfNeeded();
     const waiting = await lobbyGeometry(hostOnly ? [...players, host] : players);
+    if (hostOnly && n === 2 && process.env.LIVE_SCREENSHOTS) {
+      await host.screenshot({ path: resolve(process.env.LIVE_SCREENSHOTS, "temporary-rematch.png") });
+    }
     await start.click();
     const [opening] = await Promise.all([
       checkLiveStart(players, undefined, waiting),
@@ -215,7 +247,7 @@ try {
       assert.equal(await page.locator(".live-ranking tbody tr").count(), count);
       await page.getByText(/このルームでの自己ベスト/).waitFor();
       const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
-      assert.doesNotMatch(stored, /主催花子|参加太郎|correctKeys|accuracy|score|dakenbu_member/);
+      assert.doesNotMatch(stored, /主催花子|参加太郎|correctKeys|accuracy|score|dakenbu_member|あおぞら/);
       const cta = page.getByRole("link", { name: /登録して通常のルームを作る/ });
       assert.equal(await cta.getAttribute("href"), "/login?mode=register");
       assert.equal(await cta.getAttribute("rel"), "noopener noreferrer");

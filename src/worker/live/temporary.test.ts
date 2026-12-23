@@ -224,7 +224,7 @@ describe("temporary creation limits", () => {
         };
         const worker = { ...ctx, exports: { ...ctx.exports, TemporaryLive: { getByName: () => ({ fetch: send }) } } };
         const res = await temporaryRoutes.fetch(new Request("http://localhost/create", {
-          method: "POST", body: JSON.stringify({ packId: TEMP_PACKS[0].id }),
+          method: "POST", body: JSON.stringify({ packId: TEMP_PACKS[0].id, key: guest.guest, method: "link" }),
         }), { SESSION_SECRET: crypto.randomUUID() } as AppBindings, worker as unknown as ExecutionContext);
         await Promise.all(tasks);
         const publicBody = await res.json();

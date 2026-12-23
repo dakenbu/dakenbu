@@ -1,8 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIVE_BUSY, LIVE_HEARTBEAT } from "../../shared/room-live";
+import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
 import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
-import { quotaRequest, statusOnly, TEMP_LEASE_TTL, type TempCancel, type TempCommand, type TempConfirmed, type TempCreate } from "./protocol";
+import { constantTimeEqual } from "../lib/crypto";
+import {
+  directoryRequest, quotaRequest, statusOnly, TEMP_LEASE_TTL, type NumberedEntry, type TempAdmit,
+  type TempCancel, type TempCommand, type TempConfirmed, type TempCreate, type TempRecover,
+} from "./protocol";
 import { LiveMeter } from "./metrics";
 import { FULL, submit, type Viewer } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
@@ -18,6 +22,7 @@ const creationFailed = () => problem("一時ルームを作れませんでした
 const busy = () => problem("接続が混み合っています。", 429, "busy");
 const RENEW_AFTER = 2 * 60_000;
 const RENEW_RETRY = 15_000;
+const encoder = new TextEncoder();
 
 async function leaseDeadline(response: Response) {
   if (!response.ok) {
@@ -45,6 +50,13 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private validUntil = 0;
   private renewAt = Infinity;
   private host?: string;
+  private creator?: string;
+  private entry?: NumberedEntry;
+  // Numbered rooms issue their own guest credentials after verifying the
+  // phrase. A client-supplied guest ID alone cannot open a protected room.
+  private admitted = new Set<string>();
+  private recovered = false;
+  private claimed = false;
   private confirmed = false;
   private tickets: HostTicket[] = [];
   private peers = new Map<WebSocket, Connection>();
@@ -61,7 +73,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     // The Worker has already validated the entire body. As in RoomLive,
     // process an on-time submission before a later deadline event.
     return this.ctx.blockConcurrencyWhile(async () => {
-      const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand>();
+      const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand | TempAdmit | TempRecover>();
       if (command.op === "confirmed") {
         if (!this.room || command.lease !== this.lease) return ended();
         this.confirmed = true;
@@ -71,16 +83,23 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       if (command.op === "cancel") {
         // Only the creating Worker knows the lease. It releases the slot
         // after cancellation, including when the original response was lost.
-        if (this.room && this.lease !== command.lease) return problem("別の作成要求です。");
+        if (this.room && (this.lease !== command.lease || this.recovered || this.claimed)) return problem("作成結果は確定済みです。");
         if (this.room) this.finish(false, true);
         return Response.json({ ok: true });
       }
       if (command.op === "create") return this.create(command);
+      if (command.op === "recover") return this.event(now, () => {
+        if (command.lease !== this.lease) return ended();
+        if (this.claimed) return problem("すでに別の画面で進行しています。", 409, "claimed");
+        this.recovered = true;
+        return Response.json({ host: this.host, guest: this.creator, code: this.entry?.code });
+      }, false);
+      if (command.op === "admit") return this.event(now, room => this.admit(room, command, now), false);
       return this.event(now, room => this.command(room, command, now));
     });
   }
 
-  private async create({ packId, lease, expiresAt }: TempCreate) {
+  private async create({ packId, lease, expiresAt, entry, guest }: TempCreate) {
     const sentAt = Date.now();
     if (this.room || expiresAt <= sentAt) return ended();
     // Leave the object empty until the reservation is confirmed. If the
@@ -93,7 +112,12 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     } catch { return creationFailed(); }
     const now = Date.now();
     if (validUntil === undefined || now >= Math.min(expiresAt, validUntil, sentAt + TEMP_LEASE_TTL)) return creationFailed();
-    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter);
+    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code);
+    this.missedUntil = 0;
+    this.entry = entry;
+    this.creator = guest;
+    this.admitted.add(guest);
+    this.claimed = this.recovered = false;
     this.confirmed = false;
     this.lease = lease;
     this.extendLease(sentAt, validUntil);
@@ -102,8 +126,24 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     return Response.json({ host: this.host });
   }
 
+  private admit(room: TemporaryPractice, cmd: TempAdmit, now: number) {
+    if (!this.entry || (cmd.assignment && cmd.assignment !== this.entry.assignment) ||
+        !constantTimeEqual(encoder.encode(this.entry.verifier), encoder.encode(cmd.verifier))) {
+      return problem("合言葉を確認してください。", 401);
+    }
+    // A correct phrase may identify a closed recruitment, but cannot
+    // mint access. An existing participant can use their original proof.
+    const round = room.state.round;
+    if (room.closedForEntry || !round) return Response.json({ availability: "closed" });
+    const availability = round.kind === "game" ? "playing" : round.seats.length >= LIVE_CAPACITY ? "full" : "open";
+    const guest = this.admitted.has(cmd.guest) ? cmd.guest : crypto.randomUUID().replaceAll("-", "");
+    this.admitted.add(guest);
+    return Response.json({ guest, now, expiresAt: room.inviteDeadline, availability });
+  }
+
   private command(room: TemporaryPractice, cmd: TempCommand, now: number) {
-    const proof = !!this.host && (cmd.host === this.host || cmd.pending === this.host);
+    if (this.entry && !this.admitted.has(cmd.guest)) return problem("合言葉を入力してください。", 401, "passcode");
+    const proof = this.creator === cmd.guest && !!this.host && (cmd.host === this.host || cmd.pending === this.host);
     const owner = [...this.peers.values()].find(peer => peer.viewer?.owner)?.viewer;
     const ownPage = proof && owner?.tab === cmd.tab && owner.member?.id === cmd.guest;
     if (cmd.op === "ticket" && proof && owner && !ownPage) {
@@ -200,6 +240,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
     if (viewer.owner) {
       this.host = ticket.nextHost;
+      this.claimed = true;
       // A valid host also proves that the create response was delivered
       // even if its internal acknowledgement was lost.
       this.confirmed = true;
@@ -256,8 +297,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       // A pack change replaces the lobby id. Scope this notice to the
       // current lobby so the client can offer a retry on the new pack.
       if (msg.type === "join" && round?.kind === "lobby" && !round.seats.some(s => s.memberId === viewer.member?.id)) {
-        send(ws, { type: "error", id: round.id, phase: "lobby", version, op: "join",
-          message: "募集内容が変わりました。問題集を確認して、もう一度参加してください。" });
+        send(ws, { type: "error", id: round.id, requestedId: msg.id, phase: "lobby", version, op: "join",
+          message: "募集内容が変わりました。回と問題集を確認してお申し込みください。" });
       }
       return;
     }
@@ -293,7 +334,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.missedUntil = missedStart ? now + 3 * LIVE_HEARTBEAT : 0;
     if (this.room && this.confirmed && !cancelled) this.meter?.close(this.room.state, now);
     const id = this.lease;
-    this.room = this.host = this.lease = undefined;
+    const assignment = this.entry?.assignment;
+    this.room = this.host = this.lease = this.creator = this.entry = undefined;
+    this.admitted.clear();
     this.tickets.length = 0;
     clearTimeout(this.timer);
     this.scheduled = undefined;
@@ -302,6 +345,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       this.drop(ws, 4004, "closed");
     }
     if (!cancelled) this.meter?.flush(now, true);
+    if (assignment) this.ctx.waitUntil(directoryRequest(this.ctx.exports, { op: "release", assignment })
+      .then(statusOnly).catch(() => undefined));
     if (id && release) this.ctx.waitUntil(quotaRequest(this.ctx.exports, id).then(statusOnly).catch(() => undefined));
   }
 

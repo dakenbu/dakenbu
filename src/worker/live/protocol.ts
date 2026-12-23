@@ -42,10 +42,10 @@ export const presetChoice = z.object({
   packId: z.string().refine(id => TEMP_PACKS.some(pack => pack.id === id)),
 });
 
-const secret = z.string().regex(/^[0-9a-f]{32}$/);
+export const temporarySecret = z.string().regex(/^[0-9a-f]{32}$/);
 const guest = z.object({
-  tab: secret,
-  guest: secret,
+  tab: temporarySecret,
+  guest: temporarySecret,
   host: z.uuid().optional(),
   pending: z.uuid().optional(),
 });
@@ -59,7 +59,10 @@ export const temporaryCommand = z.discriminatedUnion("op", [
   round.extend({ op: z.literal("scores"), wordLogs: liveWordLogs }),
 ]);
 export type TempCommand = z.infer<typeof temporaryCommand>;
-export type TempCreate = { op: "create"; lease: string; packId: string; expiresAt: number };
+export type NumberedEntry = { code: string; assignment: string; verifier: string };
+export type TempCreate = { op: "create"; lease: string; packId: string; expiresAt: number; guest: string; entry?: NumberedEntry };
+export type TempAdmit = { op: "admit"; verifier: string; assignment?: string; guest: string };
+export type TempRecover = { op: "recover"; lease: string };
 export type TempCancel = { op: "cancel"; lease: string };
 // Internal acknowledgement only. Never accepted by temporaryCommand.
 export type TempConfirmed = { op: "confirmed"; lease: string; openedAt?: number };
