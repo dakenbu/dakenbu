@@ -21,6 +21,7 @@ export const LIVE_RETRY = 4006;
 export const LIVE_MAX_KEYS = GAME_DURATION_SEC * MAX_PLAUSIBLE_KEYS_PER_SEC;
 
 export type LiveReceipt = "accepted" | "empty" | "withdrawn";
+export type SeatNotice = "expired" | "disconnected" | "removed" | "released" | "unready";
 export interface LivePack {
   id: string;
   title: string;
@@ -54,6 +55,7 @@ export interface LiveGame extends RoundInfo {
   endsAt: number;
   participant: boolean;
   canPlay: boolean;
+  playingElsewhere?: boolean;
   seatVersion?: number;
   receipt?: LiveReceipt;
   received?: number;
@@ -79,7 +81,12 @@ export interface LiveView {
   result?: LiveResult;
   // closesAt is the scheduled close if no more games start. expiresAt is
   // the latest possible close, shortened once no further start is possible.
-  temporary?: { expiresAt: number; closesAt?: number; hasHistory: boolean; best?: number };
+  temporary?: {
+    expiresAt: number; closesAt?: number; hasHistory: boolean; best?: number;
+    code?: string; closed?: boolean; hostAway?: boolean; hostingElsewhere?: boolean;
+    seatNotice?: SeatNotice;
+    missedStart?: boolean;
+  };
 }
 
 export interface LiveHistory {
@@ -90,17 +97,17 @@ export interface LiveHistory {
 export type LiveAction = "join" | "transfer" | "leave" | "away" | "ready";
 export type LiveClientMessage =
   | { type: "auth"; ticket: string }
-  | { type: "ping"; sent: number }
-  | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string }
+  | { type: "ping"; sent: number; check?: string }
+  | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string; seatVersion?: number }
   | { type: "leave"; id: string; seatVersion: number }
   | { type: "progress"; id: string; seq: number; correctKeys: number };
 
 export type LiveServerMessage =
-  | { type: "state"; view: LiveView; now: number }
+  | { type: "state"; view: LiveView; now: number; check?: string }
   | { type: "pong"; sent: number; now: number }
   | { type: "pack"; id: string; version: number; words: WordItem[] }
   | { type: "order"; id: string; version: number; order: number[] }
   | { type: "total"; id: string; total: number; at: number }
-  | { type: "error"; id: string; phase: "lobby" | "game"; version: number; op: LiveAction; message: string }
+  | { type: "error"; id: string; requestedId?: string; phase: "lobby" | "game"; version: number; op: LiveAction; message: string }
   | { type: "signed-out" }
-  | { type: "deleted" };
+  | { type: "deleted"; missedStart?: boolean };

@@ -17,7 +17,7 @@ export class LiveConnection {
   readonly access?: TemporaryAccess;
   private readonly tab = randomLiveId();
   private readonly onMessage: (message: LiveServerMessage) => void;
-  private readonly onStatus: (status: LinkState) => void;
+  private readonly onStatus: (status: LinkState, missedStart?: boolean) => void;
   private token?: string;
   private socket?: WebSocket;
   private generation = 0;
@@ -28,7 +28,7 @@ export class LiveConnection {
   private heartbeatTimer?: number;
   private lastPong = 0;
 
-  constructor(slug: string, onStatus: (status: LinkState) => void, onMessage: (message: LiveServerMessage) => void, temporary = false) {
+  constructor(slug: string, onStatus: LiveConnection["onStatus"], onMessage: (message: LiveServerMessage) => void, temporary = false) {
     this.slug = slug;
     this.onStatus = onStatus;
     this.onMessage = onMessage;
@@ -45,7 +45,7 @@ export class LiveConnection {
       return await api.live<T>(this.slug, op, { ...body, anonymousToken: this.token, tab: this.tab }, signal);
     } catch (err) {
       if (this.access && generation === this.generation && err instanceof ApiError && err.status === 410 && op !== "scores") {
-        this.end("deleted");
+        this.end("deleted", this.wasOnline && err.code === "missed-start");
       }
       // A logout can commit even if the browser never gets the cookie
       // deletion. Do not send this page through the join form on a loop.
@@ -70,21 +70,25 @@ export class LiveConnection {
     this.socket = undefined;
   }
 
-  end(status: "signed-out" | "missing" | "deleted") {
+  end(status: "signed-out" | "missing" | "deleted" | "entry", missedStart?: boolean) {
     this.close();
     if (status === "deleted" || status === "missing") this.access?.forget();
-    this.onStatus(status);
+    this.onStatus(status, missedStart);
   }
 
   private retry(reason: "connect" | "crowded" | "tabs" | "refused") {
     this.close();
+    if (this.access?.needsHostConfirmation()) return this.onStatus("host-active");
     // A duplicated tab can carry the host's sessionStorage. Do not wait in
     // the background and take control the moment the original tab closes.
     if (reason === "tabs" && this.access?.proof.host) {
       // A reload can outrun the previous socket's close notification.
       // Give only that navigation one chance after the heartbeat timeout.
       const delay = !this.wasOnline && this.access.reloadRetryDelay();
-      if (!delay) return this.onStatus("host-active");
+      if (!delay) {
+        this.access.requireHostConfirmation();
+        return this.onStatus("host-active");
+      }
       this.onStatus("reconnecting");
       this.reconnectTimer = window.setTimeout(() => void this.open(), delay);
       return;
@@ -99,17 +103,22 @@ export class LiveConnection {
     this.reconnectTimer = window.setTimeout(() => void this.open(), delay);
   }
 
-  connect(token = this.token) {
+  connect(token = this.token, takeOverOnce = false) {
     this.retries = this.initialFailures = 0;
     this.token = token;
     this.onStatus("connecting");
-    return this.open();
+    return this.open(takeOverOnce);
   }
 
-  private async open() {
+  private async open(takeOverOnce = false) {
     this.close();
     const generation = this.generation;
     if (typeof WebSocket !== "function") return this.onStatus("unsupported");
+    // A clone's very first ticket request could otherwise arrive just
+    // after the original host disconnects and silently take its place.
+    // The button authorizes this attempt only. Continuing as host across
+    // retries requires a confirmed owner state on this document.
+    if (!takeOverOnce && this.access?.needsHostConfirmation()) return this.onStatus("host-active");
     try {
       const requestedAt = Date.now();
       const info = await this.post<TempTicket>("ticket", {}, AbortSignal.timeout(8000));
@@ -127,7 +136,7 @@ export class LiveConnection {
         if (this.socket !== socket) return;
         const msg: LiveServerMessage = JSON.parse(event.data);
         if (msg.type === "deleted" || msg.type === "signed-out") {
-          return this.end(msg.type);
+          return this.end(msg.type, msg.type === "deleted" ? msg.missedStart : undefined);
         }
         const now = performance.now();
         if (!authenticated && msg.type === "state") {

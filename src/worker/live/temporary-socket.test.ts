@@ -286,6 +286,35 @@ it.each(["announced", "expired", "restarted", "empty", "absent"])("distinguishes
     .toEqual(["reveal", "close"]);
 });
 
+it("responds to a marked ping on the requesting socket only, with the guest's own view", async () => {
+  const { host, connect } = await setup();
+  const director = await connect({ ...who(0), host });
+  const guest = await connect(who(1));
+  const check = "e".repeat(32);
+  guest.receive({ type: "ping", sent: 3, check });
+  expect(guest.out.at(-1)).toMatchObject({ type: "state", check, view: { owner: false } });
+  expect(guest.view.round).not.toHaveProperty("roster");
+  expect(director.out.some(msg => msg.type === "state" && msg.check)).toBe(false);
+  guest.ping();
+  expect(guest.out.at(-1)?.type).toBe("pong");
+});
+
+it("keeps the deadline notice long enough for a concurrent HTTP check in either order", async () => {
+  const { post, connect, host } = await setup(base + TEMP_FINISH_WINDOW + 1000);
+  const director = await connect({ ...who(0), host });
+  const guest = await connect(who(1));
+  // Advance the clock without running the scheduled close first.
+  vi.setSystemTime(base + 1001);
+  const status = () => post({ ...who(1), op: "status" });
+  const first = await status();
+  expect(first.status).toBe(410);
+  expect(await first.json()).toMatchObject({ code: "missed-start" });
+  for (const peer of [director, guest]) expect(peer.out.at(-1)).toEqual({ type: "deleted", missedStart: true });
+  expect(await (await status()).json()).toMatchObject({ code: "missed-start" });
+  vi.setSystemTime(base + 30000);
+  expect(await (await status()).json()).not.toHaveProperty("code");
+});
+
 it.each([-1000, 0, 1])("measures only a confirmed last start and closes once (offset %i ms)", async offset => {
   const events: LiveMeasure[] = [];
   const { post, host, ticket, auth, connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
@@ -307,6 +336,11 @@ it.each([-1000, 0, 1])("measures only a confirmed last start and closes once (of
   await vi.advanceTimersByTimeAsync(5000 + offset);
   const started = await post({ ...credentials, id, op: "start" });
   expect(started.status).toBe(offset > 0 ? 410 : 200);
+  if (offset > 0) {
+    for (const peer of [director, ...guests]) expect(peer.out.at(-1)).toEqual({ type: "deleted", missedStart: true });
+    expect(await started.json()).toMatchObject({ code: "missed-start" });
+    expect(await (await post({ ...who(1), op: "status" })).json()).toMatchObject({ code: "missed-start" });
+  }
   if (offset <= 0) {
     const deadline = cutoff + offset + TEMP_FINISH_WINDOW;
     while (Date.now() + 5000 < deadline) {
@@ -327,13 +361,13 @@ it.each([-1000, 0, 1])("measures only a confirmed last start and closes once (of
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(["unclean", "expired", "duplicate", "clean"])("counts an authenticated temporary disconnect once (%s)", async mode => {
+it.each(["unclean", "expired", "expired-unclean", "duplicate", "clean"])("counts an authenticated temporary disconnect once (%s)", async mode => {
   const events: LiveMeasure[] = [];
   const { connect } = await setup(undefined, async (_, batch) => { events.push(...batch); });
   const peer = await connect(who(1));
-  if (mode === "expired") vi.setSystemTime(base + 11_000);
+  if (mode.startsWith("expired")) vi.setSystemTime(base + 11_000);
   if (mode === "duplicate") peer.peer.events.get("error")?.({ data: "" });
-  peer.close(mode === "unclean" ? 1005 : 1000, "test");
+  peer.close(mode.endsWith("unclean") ? 1005 : 1000, "test");
   await Promise.resolve();
   await connect(who(1));
   await Promise.resolve();
@@ -426,6 +460,29 @@ it("reports a stale join against the new lobby without applying the draft name",
     op: "join", phase: "lobby", message: expect.stringContaining("もう一度参加") });
   player.receive({ type: "join", id, nickname: "部員" });
   expect(player.view.round).toMatchObject({ id, seat: "here" });
+});
+
+it("does not transfer a replacement seat with an old or missing seat version", async () => {
+  const { connect } = await setup();
+  const player = await connect(who(1));
+  const other = await connect({ ...who(1), tab: who(3).tab });
+  const id = player.view.round!.id;
+  player.receive({ type: "join", id, nickname: "🦀".repeat(24) });
+  const first = other.view.round!.seatVersion;
+  expect(first).toBeGreaterThan(0);
+  player.receive({ type: "leave", id, seatVersion: first });
+  player.receive({ type: "join", id });
+  const second = other.view.round!.seatVersion;
+  expect(first).not.toBe(second);
+  for (let i = 0; i < 3; i++) player.ping();
+  player.receive({ type: "ready", id });
+  for (const seatVersion of [first, undefined]) {
+    other.receive({ type: "transfer", id, seatVersion });
+    expect(player.view.round).toMatchObject({ seat: "here", seatVersion: second, ready: true });
+    expect(other.view.round).toMatchObject({ seat: "elsewhere", seatVersion: second, count: 1 });
+  }
+  other.receive({ type: "transfer", id, seatVersion: second });
+  expect(other.view.round).toMatchObject({ seat: "here", ready: false, count: 1 });
 });
 
 it("renews only a live room, retries a transient failure and stops on close", async () => {
@@ -594,12 +651,21 @@ it.each(["direct", "remove", "transfer", "transfer back"] as const)("separates h
   const replacement = await auth(second.ticket);
   const start = () => post({ ...next, op: "start", host: second.nextHost, id });
   expect(replacement.view).toMatchObject({ owner: true, nickname: "部員0", round: {
-    count: 3, readyCount: 2, seat: "elsewhere", canStart: true,
+    count: 3, readyCount: 2, seat: "elsewhere", canStart: false,
   } });
   const former = await connect({ ...who(0), host: first.nextHost });
   former.ping();
   expect(former.view).toMatchObject({ owner: false, round: { seat: "here", ready: false } });
-  expect(replacement.view.round).toMatchObject({ readyCount: 2, canStart: true });
+  expect(former.view.temporary?.hostingElsewhere).toBe(true);
+  expect(replacement.view.round).toMatchObject({ readyCount: 2, canStart: false });
+  expect((await start()).status).toBe(409);
+  if (mode === "direct") {
+    for (let i = 0; i < 2; i++) {
+      for (const player of [replacement, former, ...players.slice(1)]) player.ping();
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(replacement.view.round).toMatchObject({ count: 2, seat: null, canStart: true });
+  }
   if (mode === "remove") {
     const seatVersion = former.view.round!.seatVersion;
     expect((await post({ ...next, op: "remove", host: second.nextHost, id, seatVersion })).status).toBe(200);
@@ -610,15 +676,14 @@ it.each(["direct", "remove", "transfer", "transfer back"] as const)("separates h
     expect(replacement.view.round).toMatchObject({ kind: "game", canPlay: false, participant: false, count: 2 });
     return;
   }
-  replacement.receive({ type: "transfer", id });
+  replacement.receive({ type: "transfer", id, seatVersion: replacement.view.round!.seatVersion });
   expect(replacement.view.round).toMatchObject({ seat: "here", ready: false, canStart: false });
   expect((await start()).status).toBe(409);
   if (mode === "transfer back") {
-    former.receive({ type: "transfer", id });
-    expect(replacement.view.round).toMatchObject({ seat: "elsewhere", ready: false, canStart: true });
-    expect((await start()).status).toBe(200);
-    expect(replacement.view.round).toMatchObject({ kind: "game", canPlay: false, count: 2 });
-    return;
+    former.receive({ type: "transfer", id, seatVersion: former.view.round!.seatVersion });
+    expect(replacement.view.round).toMatchObject({ seat: "here", ready: false, canStart: false });
+    expect(former.out.some(m => m.type === "error" && m.op === "transfer")).toBe(true);
+    expect((await start()).status).toBe(409);
   }
   for (let i = 0; i < 3; i++) replacement.ping();
   replacement.receive({ type: "ready", id });

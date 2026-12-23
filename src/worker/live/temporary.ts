@@ -4,7 +4,7 @@ import type { AppBindings } from "../lib/env";
 import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
 import { quotaRequest, statusOnly, TEMP_LEASE_TTL, type TempCancel, type TempCommand, type TempConfirmed, type TempCreate } from "./protocol";
 import { LiveMeter } from "./metrics";
-import { FULL, action, submit, type Viewer } from "./round";
+import { FULL, submit, type Viewer } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
 
 interface HostTicket extends Ticket {
@@ -13,7 +13,7 @@ interface HostTicket extends Ticket {
 }
 
 const problem = (error: string, status = 409, code?: string) => Response.json({ error, code }, { status });
-const ended = () => problem("この一時ルームは終了しました。", 410);
+const ended = (missed = false) => problem("この一時ルームは終了しました。", 410, missed ? "missed-start" : undefined);
 const creationFailed = () => problem("一時ルームを作れませんでした。少し待ってからもう一度お試しください。", 503);
 const busy = () => problem("接続が混み合っています。", 429, "busy");
 const RENEW_AFTER = 2 * 60_000;
@@ -51,6 +51,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private timer?: ReturnType<typeof setTimeout>;
   private scheduled?: number;
   private published = -1;
+  private missedUntil = 0;
 
   async fetch(request: Request): Promise<Response> {
     const now = Date.now();
@@ -136,7 +137,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       return "error" in result ? problem(result.error, result.status) : Response.json(result);
     }
     if (cmd.op === "leave") {
-      const error = action(room.state, cmd.id, viewer, "leave", now, cmd.seatVersion);
+      const error = room.act(viewer, cmd.id, "leave", now, cmd.seatVersion);
       return error ? problem(error) : snapshot();
     }
     if (!viewer.owner) return problem("主催者だけが操作できます。", 403);
@@ -166,6 +167,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       if (!data) return;
       const now = Date.now();
       this.event(now, () => {
+        if (!this.peers.has(ws)) return; // Already expired in this event.
         if (lost && data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
         this.drop(ws, 1000, "closed");
       }, !!data.viewer);
@@ -231,7 +233,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       data.pings++;
       data.expires = now + LIVE_HEARTBEAT * 2;
       room.ping(viewer, now);
-      return send(ws, { type: "pong", now, sent: msg.sent });
+      send(ws, { type: "pong", now, sent: msg.sent });
+      // A slow HTTP check after a tab switch can use this authenticated
+      // socket instead. Echo the marker only to the requesting viewer.
+      if (msg.check) this.push(room, ws, data, now, msg.check);
+      return;
     }
     const { state } = room;
     const { round, version } = state;
@@ -258,17 +264,17 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const error = msg.type === "ready" && (data.pack !== msg.id || data.pings < 3)
       ? "お題を読み込んで時計を合わせてください。"
       : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now)
-      : action(state, msg.id, viewer, msg.type, now, msg.type === "leave" ? msg.seatVersion : undefined);
+      : room.act(viewer, msg.id, msg.type, now, msg.seatVersion);
     if (error === FULL) this.meter?.count("full", now);
     if (error) send(ws, { type: "error", message: error, id: msg.id, phase: round.kind, op: msg.type, version });
     if (state.version === version) this.push(room, ws, data, now);
   }
 
-  private push(room: TemporaryPractice, ws: WebSocket, data: Connection, now: number) {
+  private push(room: TemporaryPractice, ws: WebSocket, data: Connection, now: number, check?: string) {
     if (!data.viewer) return;
     const view = room.view(data.viewer);
     sendPack(ws, data, view, room.state, room.pack);
-    send(ws, { type: "state", view, now });
+    send(ws, { type: "state", view, now, check });
   }
 
   private drop(ws: WebSocket, code: number, reason: string, replacing = false) {
@@ -281,6 +287,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   private finish(release = true, cancelled = false) {
     const now = Date.now();
+    const missedStart = this.room?.state.round?.kind === "lobby" && now > this.room.lastStart;
+    // HTTP status and the socket's final message can cross, even when
+    // the timer closed the room first. Keep just the reason briefly.
+    this.missedUntil = missedStart ? now + 3 * LIVE_HEARTBEAT : 0;
     if (this.room && this.confirmed && !cancelled) this.meter?.close(this.room.state, now);
     const id = this.lease;
     this.room = this.host = this.lease = undefined;
@@ -288,7 +298,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     clearTimeout(this.timer);
     this.scheduled = undefined;
     for (const [ws, data] of this.peers) {
-      if (data.viewer) send(ws, { type: "deleted" });
+      if (data.viewer) send(ws, missedStart ? { type: "deleted", missedStart: true } : { type: "deleted" });
       this.drop(ws, 4004, "closed");
     }
     if (!cancelled) this.meter?.flush(now, true);
@@ -321,10 +331,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   private event<T>(now: number, apply: (room: TemporaryPractice) => T, sample: boolean | (() => boolean) = true): T | Response {
     const room = this.room;
-    if (!room) return ended();
+    if (!room) return ended(now < this.missedUntil);
     if (now >= this.validUntil || !room.advance(now)) {
       this.finish();
-      return ended();
+      return ended(now < this.missedUntil);
     }
     this.meter?.checkReady(room.state, now);
     for (const [ws, data] of this.peers) if (data.expires <= now) {

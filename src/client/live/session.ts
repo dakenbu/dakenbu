@@ -1,7 +1,8 @@
 import {
-  LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
+  LIVE_CAPACITY, LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
 import { computeScoreMetrics } from "../../shared/scoring";
+import { LOBBY_BLOCKERS, type Admission } from "../../shared/temporary-entry";
 import type { KeyInputResult } from "../../shared/typing-engine";
 import type { WordItem } from "../../shared/types";
 import type { ScheduledStart, TypingRunSummary } from "../components/TypingGame";
@@ -18,7 +19,7 @@ interface Run extends ScheduledStart {
 
 export interface Attempt {
   id: string;
-  outcome: LiveReceipt | "checking" | "missed" | "late" | "unconfirmed";
+  outcome: LiveReceipt | "checking" | "withdrawing" | "missed" | "late" | "unconfirmed";
   number?: number;
   expiresAt?: number;
   confirmedUntil?: number;
@@ -34,8 +35,19 @@ function needsDeadlineCheck(view: LiveView, now: number) {
 }
 
 function withoutStandings(view: LiveView): LiveView {
-  const { expiresAt, closesAt } = view.temporary!;
-  return { ...view, result: undefined, temporary: { expiresAt, closesAt, hasHistory: false } };
+  return { ...view, result: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false } };
+}
+
+function resolvedHostIssue(view: LiveView | undefined, issue: string) {
+  const lobby = view?.round;
+  if (!view?.temporary || !view.owner || lobby?.kind !== "lobby") return false;
+  switch (issue) {
+    case LOBBY_BLOCKERS.elsewhere: return lobby.seat !== "elsewhere";
+    case LOBBY_BLOCKERS.preparing: return lobby.seat !== "here" || lobby.ready;
+    case LOBBY_BLOCKERS.tooFew: return lobby.readyCount >= 2;
+    case LOBBY_BLOCKERS.occupied: return lobby.count === 0;
+    default: return false;
+  }
 }
 
 // A receipt alone is not proof that the player saw the standings. Once the
@@ -54,6 +66,9 @@ function updateRecord(record: Attempt | undefined, { round, result }: LiveView):
   if (round?.kind === "game" && round.id === record.id) {
     return round.receipt ? { ...record, outcome: round.receipt } : record;
   }
+  // If the reveal is hidden on reconnect, its own receipt will be
+  // displayed when the page is validated. Never carry a pending leave.
+  if (record.outcome === "withdrawing") return undefined;
   return record.outcome === "checking" ? { ...record, outcome: "unconfirmed" } : record;
 }
 
@@ -70,10 +85,16 @@ interface Screen {
   run?: Run;
   paused: boolean;
   busy: boolean;
+  joining?: string;
+  cancellingSeat?: boolean;
+  joinIssue?: boolean;
+  missedStart?: boolean;
+  moved?: boolean;
   issue?: string;
   attempt?: Attempt;
   previous?: Attempt;
   hidden?: boolean;
+  checkDelayed?: boolean;
 }
 
 // One instance per mounted room page. The tab secret, locked schedule and any
@@ -86,6 +107,9 @@ export class LiveSession {
   private order?: Extract<LiveServerMessage, { type: "order" }>;
   private entry?: { nickname: string; key: string };
   private requestedSeat?: string;
+  private checkJoin = false;
+  private seatDeadline = Infinity;
+  private transferring = false;
   private leaving?: { id: string; seatVersion: number };
   private leaveSent = false;
   private readySent = false;
@@ -100,12 +124,16 @@ export class LiveSession {
   private nextStatus = 0;
   private refreshing?: AbortController;
   private needsValidation = false;
+  private resumeCheck?: string;
   private visibilityEpoch = 0;
   private identity = 0;
 
   constructor(slug: string, temporary = false) {
-    this.link = new LiveConnection(slug, status => {
-      if (status !== "online") this.readySent = this.leaveSent = false;
+    this.link = new LiveConnection(slug, (status, missedStart) => {
+      if (status !== "online") {
+        this.readySent = this.leaveSent = false;
+        if (this.screen.joining) this.checkJoin = true;
+      }
       if (status === "deleted" || status === "missing" || status === "entry" || status === "signed-out") {
         this.cancelRefresh();
         this.identity++;
@@ -114,14 +142,39 @@ export class LiveSession {
         this.requestedSeat = this.leaving = undefined;
         this.lastSnapshotAt = 0;
         return this.patch({ status, view: undefined, result: undefined, run: undefined, attempt: undefined, previous: undefined,
-          historyRevision: undefined, issue: undefined, paused: false });
+          historyRevision: undefined, issue: undefined, paused: false, joining: undefined, moved: false, missedStart });
       }
-      if (temporary && status !== "online") this.hideTemporaryResults();
+      if (temporary && status !== "online") {
+        this.hideTemporaryResults();
+        // connect() invalidates the old socket before receiving any more
+        // messages. A handshake requested after returning is fresh too.
+        if (status === "connecting" && !document.hidden) this.needsValidation = false;
+      }
       this.patch({ status });
     }, msg => this.message(msg), temporary);
   }
 
   get canReload() { return this.link.access?.canReload ?? true; }
+  get hasHostKey() { return !!this.link.access?.proof.host; }
+  get entryRoute() { return this.link.access?.route ?? "link"; }
+  get invitation() {
+    const access = this.link.access!;
+    return {
+      id: this.link.slug, guest: access.proof.guest,
+      enter: (data: Admission, at: number) => {
+        if (this.stopped || this.screen.status !== "entry" || data.id !== this.link.slug) return;
+        access.grant(data, "passcode", at);
+        this.reconnect();
+      },
+    };
+  }
+
+  backToPasscode = () => {
+    const { view, joining } = this.screen;
+    if (this.entryRoute !== "passcode" || view?.owner || view?.nickname || joining) return;
+    this.link.access?.resetEntry();
+    this.link.end("entry");
+  };
 
   private cancelRefresh() {
     this.refreshing?.abort();
@@ -133,11 +186,12 @@ export class LiveSession {
     this.visibilityEpoch++;
     this.cancelRefresh();
     this.nextStatus = 0;
+    this.resumeCheck = undefined;
     if (validate) this.needsValidation = true;
     const { view } = this.screen;
     if (!view?.temporary) return;
     this.patch({
-      hidden: true, result: undefined, previous: undefined,
+      hidden: true, checkDelayed: false, result: undefined, previous: undefined,
       view: withoutStandings(view),
     });
   }
@@ -151,6 +205,15 @@ export class LiveSession {
 
   private patch(changes: Partial<Screen>) {
     this.screen = { ...this.screen, ...changes };
+    // Hosts can operate the room and apply at the same time. Keep each
+    // message beside the action that produced it, including after a retry.
+    if ("issue" in changes) this.screen.joinIssue = !!changes.joinIssue;
+    this.screen.cancellingSeat = !!this.leaving && !!this.screen.view?.temporary && this.screen.view.round?.kind === "lobby";
+    // Either the status refresh or the refusal can arrive first.
+    if (this.screen.issue && resolvedHostIssue(this.screen.view, this.screen.issue)) this.screen.issue = undefined;
+    if (this.screen.view?.temporary && (changes.view || "joining" in changes)) {
+      this.link.access?.recordApplication(!!this.screen.view.nickname || !!this.screen.joining);
+    }
     this.listeners.forEach(notify => notify());
   }
 
@@ -159,12 +222,19 @@ export class LiveSession {
     void this.link.connect();
     const timer = window.setInterval(() => this.tick(), 100);
     const pagehide = (event: PageTransitionEvent) => {
-      if (!event.persisted && this.screen.status === "online" && this.screen.view?.owner) this.link.access?.leavingPage();
+      if (!event.persisted && this.screen.status !== "host-active") this.link.access?.leavingPage();
       this.hideTemporaryResults(true);
       this.link.close();
     };
     const pageshow = (event: PageTransitionEvent) => {
-      if (event.persisted && this.screen.status !== "host-active") this.reconnect();
+      if (!event.persisted) return;
+      if (this.link.access && !this.link.access.restorePage()) {
+        // Start clean when this tab discarded the admission or changed
+        // identity in a newer document. Never copy the old roster over it.
+        location.reload();
+        return;
+      }
+      this.reconnect();
     };
     const logout = (event: StorageEvent) => {
       const view = this.screen.view;
@@ -183,10 +253,22 @@ export class LiveSession {
       window.removeEventListener("pageshow", pageshow);
       window.removeEventListener("storage", logout);
       this.link.close();
+      // Going back to the chooser (including browser Back) ends an
+      // unsubmitted draft. Reloading the live page does not unmount it.
+      // Back may also arrive before the first socket snapshot. React's
+      // development effect check remounts this same session synchronously.
+      if (this.link.access && !this.screen.view?.temporary?.hostingElsewhere) {
+        queueMicrotask(() => { if (this.stopped) this.link.access?.discardDraft(); });
+      }
     };
   };
 
-  reconnect = () => { void this.link.connect(); };
+  reconnect = () => {
+    if (this.screen.status !== "host-active") void this.link.connect();
+  };
+  reconnectFromButton = () => {
+    void this.link.connect(undefined, this.screen.status === "host-active");
+  };
   markMissing = () => this.link.end("missing");
 
   private visibility = () => {
@@ -211,7 +293,7 @@ export class LiveSession {
   private prepare() {
     const { view, status, paused } = this.screen;
     const lobby = view?.round;
-    if (status !== "online" || paused || lobby?.kind !== "lobby" || lobby.seat !== "here" || this.leaving?.id === lobby.id ||
+    if (status !== "online" || paused || view?.temporary?.hostingElsewhere || lobby?.kind !== "lobby" || lobby.seat !== "here" || this.leaving?.id === lobby.id ||
         this.readySent || lobby.ready || this.pack?.id !== lobby.id || !this.link.clock.ready) return;
     if (document.hidden) return this.visibility();
     this.readySent = this.link.send({ type: "ready", id: lobby.id });
@@ -236,12 +318,23 @@ export class LiveSession {
         this.synchronize();
         break;
       }
-      case "state": this.receive(msg, "socket"); break;
+      case "state": this.receive(msg, "socket", msg.check); break;
       case "pong": this.synchronize(); break;
       case "error": {
         const view = this.screen.view;
         const round = view?.round;
-        if (!view || !round || msg.id !== round.id || msg.phase !== round.kind || msg.version < view.version) return;
+        if (!view || !round || msg.id !== round.id || msg.phase !== round.kind) return;
+        // A state for the new pack already settled the old request. Keep
+        // the change notice, and never cancel a retry on the new pack.
+        if (msg.requestedId && msg.requestedId !== this.screen.joining) return;
+        const application = msg.op === "join" || msg.op === "transfer";
+        if (application && this.screen.joining && this.transferring !== (msg.op === "transfer")) return;
+        if (msg.version < view.version) {
+          // HTTP can overtake this rejection. Settle the request but
+          // don't overwrite a more recent availability or seat notice.
+          if (application && this.screen.joining === round.id) this.patch({ joining: undefined });
+          return;
+        }
         if (msg.op === "join" && round.kind === "lobby" && round.seat) return;
         if (msg.op === "leave" && (round.kind === "lobby" ? round.seat !== "here" :
             this.screen.attempt?.id === round.id || !round.canPlay || this.now() >= round.endsAt)) return;
@@ -249,7 +342,7 @@ export class LiveSession {
           if (round.kind !== "lobby" || round.seat !== "here" || round.ready || this.screen.paused) return;
           this.readySent = false;
         }
-        this.patch({ issue: msg.message });
+        this.patch({ issue: msg.message, joinIssue: msg.op === "join", ...(application && { joining: undefined }) });
         break;
       }
       case "total": {
@@ -264,7 +357,7 @@ export class LiveSession {
     }
   }
 
-  private receive({ view, now }: Snapshot, source: "socket" | "status" | "action") {
+  private receive({ view, now }: Snapshot, source: "socket" | "status" | "action", check?: string) {
     const old = this.screen.view;
     if (this.stopped || ["entry", "missing", "deleted", "signed-out"].includes(this.screen.status)) return;
     if (old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt))) return "stale";
@@ -290,15 +383,42 @@ export class LiveSession {
     const changes: Partial<Screen> = {};
     if (view.temporary) {
       this.link.access?.limit(view.temporary.expiresAt, now);
-      // A queued socket event or action response can predate the most
-      // recent return to this tab. Only its own status check can unhide it.
+      // An ordinary queued update can predate this return. A matching
+      // check, like the HTTP snapshot, was requested after it.
       if (document.hidden) this.needsValidation = true;
-      else if (source === "status") this.needsValidation = false;
+      else if (source === "status" || (check && check === this.resumeCheck)) this.needsValidation = false;
       changes.hidden = this.needsValidation || this.screen.status !== "online" || needsDeadlineCheck(view, this.retentionTime);
+      if (!changes.hidden) {
+        this.resumeCheck = undefined;
+        changes.checkDelayed = false;
+      }
       changes.result = undefined;
       if (changes.hidden) view = withoutStandings(view);
     }
     const { round, result } = view;
+    if (view.temporary) {
+      changes.missedStart = view.temporary.missedStart;
+      changes.moved = round?.kind === "lobby" && round.seat === "elsewhere" &&
+        old?.round?.kind === "lobby" && old.round.id === round.id && (old.round.seat === "here" || this.screen.moved);
+    }
+    if (this.screen.joining && (round?.kind !== "lobby" || round.id !== this.screen.joining ||
+        round.seat === "here" || (round.seat === "elsewhere" && !this.transferring) || (this.checkJoin && source === "socket"))) {
+      // A state without our seat can predate the send. Only a fresh
+      // handshake (which replaces the old socket) proves non-delivery.
+      changes.joining = undefined;
+      this.checkJoin = false;
+      if (this.transferring && round?.kind === "lobby" && round.seat === "elsewhere" && round.id === this.screen.joining) {
+        changes.issue = "このタブには移せませんでした。もう一度お試しください。";
+      }
+      if (round?.kind === "lobby" && !round.seat && round.id === this.screen.joining) {
+        changes.joinIssue = !this.transferring;
+        // A release notice may refer to an older seat or one accepted
+        // and lost during this very outage. Only the current seat is known.
+        changes.issue = round.count >= LIVE_CAPACITY ? "今回は満員です。" : view.temporary?.seatNotice
+          ? "現在は待機していません。参加するにはもう一度お申し込みください。"
+          : "待機は受け付けられていません。募集内容を確認して、もう一度お申し込みください。";
+      }
+    }
     if (round?.kind === "game" && old?.round?.kind === "game" && round.id === old.round.id &&
         round.total !== undefined && old.round.total !== undefined) round.total = Math.max(round.total, old.round.total);
     changes.view = view;
@@ -321,8 +441,17 @@ export class LiveSession {
       this.nextStatus = 0;
     }
     if (view.temporary && old?.owner && !view.owner) {
-      changes.issue = "進行は別のタブに移りました。このタブでは参加者として続けられます。";
+      changes.issue = "進行は別のタブに移りました。";
     }
+    if (view.temporary && round?.kind === "lobby" && old?.round?.kind === "lobby" && !round.seat) {
+      if (old.round.seat === "here") changes.paused = false;
+      if (old.round.seat === "elsewhere" && !changes.issue) changes.issue = undefined;
+      if (old.round.count >= LIVE_CAPACITY && round.count < LIVE_CAPACITY) changes.issue = undefined;
+      else if (!view.owner && old.round.count < LIVE_CAPACITY && round.count >= LIVE_CAPACITY &&
+          !this.screen.issue?.includes("満員") && !changes.issue) changes.issue = undefined;
+    }
+    if (view.temporary && round?.kind === "lobby" && round.seat === "here" && !this.leaving &&
+        (old?.round?.kind !== "lobby" || old.round.seat !== "here" || (!old.round.ready && round.ready))) changes.issue = undefined;
     const keep = (data: { id: string; version: number }) => data.version > view.version ||
       (data.id === round?.id && (round.kind === "lobby" ? round.seat === "here" : round.canPlay));
     if (this.pack && !keep(this.pack)) this.pack = undefined;
@@ -403,6 +532,14 @@ export class LiveSession {
     const { view, result, run, attempt, previous, status } = this.screen;
     const now = this.now();
     const local = performance.now();
+    // A connection can still answer heartbeats while a seat update is
+    // missing. Recheck once. Only a matching seat can resume a cancellation.
+    if (status === "online" && local >= this.seatDeadline &&
+        ((this.screen.joining && !this.checkJoin) || this.screen.cancellingSeat)) {
+      this.seatDeadline = Infinity;
+      this.reconnect();
+      return;
+    }
     this.retentionTime = Math.max(this.retentionTime, now);
     if (view?.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
     if (view?.temporary && !this.screen.hidden && needsDeadlineCheck(view, this.retentionTime)) {
@@ -438,12 +575,22 @@ export class LiveSession {
     }
   }
 
+  private checkOnSocket() {
+    if (!this.link.access || !this.screen.hidden || document.hidden || this.screen.status !== "online") return;
+    if (this.resumeCheck) this.patch({ checkDelayed: true });
+    this.resumeCheck ??= randomLiveId();
+    this.link.send({ type: "ping", sent: performance.now(), check: this.resumeCheck });
+  }
+
   private async refresh(retryStale = true) {
     if (this.refreshing || (this.link.access && (this.screen.status !== "online" || document.hidden))) return;
     if (this.link.access && this.screen.hidden) this.nextStatus = this.now() + 3000;
     const control = this.refreshing = new AbortController();
     const timer = window.setTimeout(() => {
-      if (this.refreshing === control) this.cancelRefresh();
+      if (this.refreshing === control) {
+        this.cancelRefresh();
+        this.checkOnSocket();
+      }
     }, 2500);
     const identity = this.identity;
     let retry = false;
@@ -454,7 +601,10 @@ export class LiveSession {
       // hidden and repeat it once, then fall back to the regular interval.
       const outcome = this.receive(snapshot, "status");
       retry = outcome === "stale" && this.needsValidation && retryStale;
-    } catch { /* Socket recovery and the next deadline check also fetch state. */ }
+      if (outcome === "stale" && !retry) this.checkOnSocket();
+    } catch {
+      if (this.refreshing === control && !control.signal.aborted) this.checkOnSocket();
+    }
     finally {
       window.clearTimeout(timer);
       if (this.refreshing === control) this.refreshing = undefined;
@@ -548,20 +698,51 @@ export class LiveSession {
   manage = (op: "create" | "start" | "close" | "pack" | "remove",
     options: { packId?: string; saveHistory?: boolean; seatVersion?: number } = {}) => this.task(async signal => {
     const view = this.screen.view;
-    if (!view?.owner) return;
+    if (!view?.owner || this.screen.joining) return;
     const identity = this.identity;
     const epoch = this.visibilityEpoch;
     const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {
       version: view.version, id: view.round?.id, ...options,
-    }, signal);
+    }, signal).catch(err => {
+      if (op === "start" && view.temporary && !this.stopped && this.screen.view?.round?.kind === "lobby" &&
+          this.screen.view.round.id === view.round?.id && !(err instanceof ApiError && err.status < 500)) this.reconnect();
+      throw err;
+    });
     if (signal.aborted || identity !== this.identity) return;
     if ("closed" in snapshot) this.link.end("deleted");
     else if (epoch === this.visibilityEpoch) this.receive(snapshot, "action");
   });
 
+  transfer = ({ id, version }: { id: string; version?: number }) => {
+    if (version !== undefined) this.requestSeat(id, undefined, version);
+  };
+
+  requestSeat = (id: string, nickname?: string, seatVersion?: number) => {
+    const { view, status, hidden, joining, busy } = this.screen;
+    const lobby = view?.round;
+    const transfer = seatVersion !== undefined;
+    if (!view?.temporary || status !== "online" || hidden || busy || joining || view.temporary.hostingElsewhere ||
+        lobby?.kind !== "lobby" || lobby.seat === "here") return;
+    if (transfer && (lobby.seatVersion ?? lobby.roster?.find(s => s.me)?.seatVersion) !== seatVersion) {
+      this.patch({ issue: "自分の席が変わりました。最新の待機状況を確認してください。" });
+      return;
+    }
+    if (id !== lobby.id || transfer !== (lobby.seat === "elsewhere")) {
+      this.patch({ issue: "募集内容が変わりました。回と問題集を確認してお申し込みください。", joinIssue: !transfer });
+      return;
+    }
+    void soundEngine.prepare();
+    this.checkJoin = false;
+    this.transferring = transfer;
+    this.seatDeadline = performance.now() + 8000;
+    this.patch({ joining: id, paused: false, issue: undefined });
+    if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion })) this.reconnect();
+  };
+
   join = () => {
     const round = this.screen.view?.round;
     if (round?.kind !== "lobby") return;
+    if (this.link.access) return this.requestSeat(round.id, undefined, round.seatVersion);
     void soundEngine.prepare();
     this.patch({ paused: false, issue: undefined });
     this.link.send({ type: round.seat === "elsewhere" ? "transfer" : "join", id: round.id });
@@ -572,6 +753,7 @@ export class LiveSession {
     if (lobby?.kind !== "lobby" || lobby.seat !== "here" || lobby.seatVersion === undefined || this.leaveSent) return;
     this.readySent = false;
     const target = this.leaving = { id: lobby.id, seatVersion: lobby.seatVersion };
+    this.seatDeadline = performance.now() + 8000;
     this.patch({ paused: false, issue: undefined });
     this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...target });
     if (!this.leaveSent) {
@@ -587,7 +769,10 @@ export class LiveSession {
   private skip(id: string, outcome: "missed" | "withdrawn" = "missed") {
     const game = this.screen.view?.round;
     if (game?.kind !== "game" || game.id !== id) return;
-    this.patch({ run: undefined, previous: this.lastRecord(id), attempt: { id, outcome } });
+    // Stop typing immediately. A temporary room only counts withdrawal
+    // when it receives the cancellation before the end of the game.
+    const pending = outcome === "withdrawn" && this.screen.view?.temporary;
+    this.patch({ run: undefined, previous: this.lastRecord(id), attempt: { id, outcome: pending ? "withdrawing" : outcome } });
     if (game.seatVersion === undefined || this.now() >= game.endsAt || this.leaveSent) return;
     this.leaving = { id, seatVersion: game.seatVersion };
     this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...this.leaving });

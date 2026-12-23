@@ -32,7 +32,86 @@ const setup = (expiresAt = end) => {
   return { room, host, one, two, late, round };
 };
 
+function nearCutoff() {
+  // Typing ends three seconds before the last start. Until the last
+  // receipt arrives, collection can still push the reveal past it.
+  const state = setup(base + 67000 + 120000);
+  const { room, one, two } = state;
+  const id = room.state.round!.id;
+  for (const player of [one, two]) {
+    room.connect(player, base);
+    room.join(player, id, player.tab, base);
+    room.act(player, id, "ready", base);
+  }
+  expect(room.start(id, base)).toBeUndefined();
+  const logs = [{ wordId: room.pack.words[0].id, completed: false, completedAtMs: 60000, correctKeys: 1, missKeys: 0 }];
+  return { ...state, id, logs, endsAt: base + 64000 };
+}
+
 describe("temporary practice", () => {
+  it.each([-1, 0, 1])("recruits only when collection fixes a reveal before the cutoff (offset %i ms)", offset => {
+    const { room, one, two, id, logs, endsAt, late } = nearCutoff();
+    room.advance(endsAt);
+    expect(submit(room.state, id, one, room.pack, logs, endsAt)).toEqual({ receipt: "accepted" });
+    const threshold = room.lastStart - 1000;
+    expect(room.deadline).toBe(threshold);
+    room.advance(threshold - 1);
+    expect(room.closedForEntry).toBe(false);
+    const version = room.state.version;
+    room.advance(threshold + offset);
+    if (offset >= 0) expect(room.state.version).toBeGreaterThan(version);
+    expect(room.view(late).temporary?.closed).toBe(offset >= 0);
+    expect(submit(room.state, id, two, room.pack, logs, threshold + offset)).toEqual({ receipt: "accepted" });
+    expect(room.deadline).toBe(room.lastStart + offset);
+    room.advance(room.lastStart + offset);
+    expect(room.view(late).round?.kind).toBe(offset < 0 ? "lobby" : undefined);
+    expect(room.read(one).results).toHaveLength(1);
+  });
+
+  it("closes admissions even without another submission, with no timer loop or effect on the game", () => {
+    const { room, late, one, endsAt } = nearCutoff();
+    room.advance(endsAt);
+    room.advance(room.deadline);
+    expect(room.view(late).temporary?.closed).toBe(true);
+    expect(room.deadline).toBe(endsAt + 4000);
+    room.advance(room.deadline);
+    expect(room.deadline).toBe(endsAt + 5000);
+    room.advance(room.deadline);
+    expect(room.read(one).results).toHaveLength(1);
+    expect(room.read(late).results).toEqual([]);
+    expect(room.view(late).round).toBeNull();
+  });
+
+  it("keeps the fixed early reveal when everyone withdrew before collection", () => {
+    const { room, one, two, id, endsAt } = nearCutoff();
+    for (const player of [one, two]) {
+      room.act(player, id, "leave", base + 5000, room.view(player).round!.seatVersion);
+    }
+    room.advance(endsAt);
+    expect(room.deadline).toBe(endsAt + 2000);
+    expect(room.closedForEntry).toBe(false);
+    room.advance(room.deadline);
+    expect(room.state.round).toMatchObject({ kind: "lobby", number: 2 });
+  });
+
+  it("advertises a playable original tab only while its connection remains live", () => {
+    const { room, id, one, two } = nearCutoff();
+    const other = room.viewer(one.member!.id, "copy", false);
+    const elsewhere = () => room.view(other).round;
+    room.connect(other, base + 5);
+    expect(elsewhere()).toMatchObject({ participant: true, canPlay: false, playingElsewhere: true });
+    const version = room.state.version;
+    room.disconnect(one, base + 6);
+    expect(room.state.version).toBeGreaterThan(version);
+    expect(elsewhere()).not.toHaveProperty("playingElsewhere");
+    room.disconnect(two, base + 8);
+    room.connect(one, base + 10);
+    expect(elsewhere()).toMatchObject({ playingElsewhere: true });
+    room.act(one, id, "leave", base + 20, room.view(one).round!.seatVersion);
+    expect(elsewhere()).not.toHaveProperty("playingElsewhere");
+    expect(elsewhere()).toMatchObject({ receipt: "withdrawn" });
+  });
+
   it("uses the registered name and history in a tab duplicated before the first join", () => {
     const { room, host, one, late, round } = setup();
     const copy = room.viewer(one.member!.id, "copy", false);
@@ -246,6 +325,7 @@ describe("temporary practice", () => {
     expect(room.state.round?.kind).toBe("lobby");
     expect(room.advance(base + 70001)).toBe(true);
     expect(room.state.round).toBeUndefined();
+    expect(room.view(one).temporary).toMatchObject({ missedStart: true, closed: true });
     expect(room.start(id, base + 70001)).toMatch(/受付/);
     expect(room.read(host).results).toHaveLength(1);
   });
@@ -289,6 +369,64 @@ describe("temporary practice", () => {
     expect(room.read(one).results).toHaveLength(1);
     expect(room.advance(base + 720000)).toBe(true);
     expect(room.advance(base + 720001)).toBe(false);
+  });
+
+  it("distinguishes a missing player from an unready host on the actual start request", () => {
+    const { room, host, one, two } = setup();
+    const id = room.state.round!.id;
+    room.connect(host, base);
+    for (const player of [one, two]) {
+      room.join(player, id, "さくら", base);
+      room.act(player, id, "ready", base);
+    }
+    expect(room.view(host).round).toMatchObject({ canStart: true });
+    room.disconnect(two, base + 1);
+    expect(room.start(id, base + 2)).toBe("準備OKの人が2人必要です。");
+    expect(room.view(host).round).toMatchObject({ count: 2, readyCount: 1 });
+    room.connect(two, base + 3);
+    room.act(two, id, "ready", base + 4);
+    room.join(host, id, "主催者", base + 5);
+    expect(room.start(id, base + 6)).toBe("自分の準備を待つか、待機を取り消してください。");
+    expect(room.view(host).round).toMatchObject({ count: 3, readyCount: 2 });
+  });
+
+  it("confirms that the new host tab released its own seat, separately from removing a guest", () => {
+    const { room, host, one } = setup();
+    const id = room.state.round!.id;
+    room.connect(host, base);
+    room.join(host, id, "主催者", base);
+    room.join(one, id, "部員", base);
+    room.disconnect(host, base + 1);
+    const next = room.viewer(host.member!.id, "new", true);
+    room.connect(next, base + 2);
+    const lobby = room.view(next).round;
+    if (lobby?.kind !== "lobby") throw new Error("expected lobby");
+    const [own, guest] = lobby.roster!;
+    expect(room.remove(id, own.seatVersion!)).toBeUndefined();
+    expect(room.view(next).temporary?.seatNotice).toBe("released");
+    expect(room.remove(id, guest.seatVersion!)).toBeUndefined();
+    expect(room.view(one).temporary?.seatNotice).toBe("removed");
+    expect(room.join(next, id, undefined, base + 3)).toBeUndefined();
+    expect(room.view(next).temporary?.seatNotice).toBeUndefined();
+  });
+
+  it.each(["expired", "disconnected"] as const)("keeps the reason for a lost seat through a pack change (%s)", reason => {
+    const { room, one, two } = setup();
+    const id = room.state.round!.id;
+    expect(room.join(one, id, "太郎", base)).toBeUndefined();
+    expect(room.act(one, id, "ready", base)).toBeUndefined();
+    if (reason === "expired") room.act(one, id, "away", base);
+    else room.disconnect(one, base);
+    const now = base + (reason === "expired" ? 30000 : 10000);
+    room.advance(now);
+    expect(room.view(one).temporary?.seatNotice).toBe(reason);
+    expect(room.changePack(id, academic.id)).toBeUndefined();
+    const lobby = room.view(one).round!;
+    expect(lobby.packId).toBe(academic.id);
+    expect(room.view(one).temporary?.seatNotice).toBe(reason);
+    expect(room.view(two).temporary?.seatNotice).toBeUndefined();
+    expect(room.join(one, lobby.id, undefined, now)).toBeUndefined();
+    expect(room.view(one).temporary?.seatNotice).toBeUndefined();
   });
 
   it("permits only host-side seat references, rejects a stale removal and frees a disconnected seat", () => {

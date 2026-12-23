@@ -109,6 +109,81 @@ it("never starts after a cancellation even when the server locked before receivi
   expect(session.snapshot().run).toBeUndefined();
 });
 
+it.each(["same", "gone", "new"] as const)("checks a silent cancellation once, bound to the original seat (%s)", async mode => {
+  unmount();
+  const temporary = { expiresAt: start + 3600000, hasHistory: false };
+  const calls = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" }).mockResolvedValueOnce({ ticket: "back" });
+  session = new LiveSession("c".repeat(22), true);
+  unmount = session.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  attach();
+  const show = (version: number, round: LiveLobby) => socket.deliver({
+    type: "state", now: start + performance.now(), view: { owner: false, temporary, nickname: "田中", version, round },
+  });
+  show(1, lobby);
+  session.leave();
+  session.leave();
+  expect(socket.sent.filter(op => op === "leave")).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(7900);
+  calibrate();
+  expect(session.snapshot().cancellingSeat).toBe(true);
+  expect(calls).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(FakeSocket.current).not.toBe(socket);
+  attach();
+  show(2, mode === "same" ? lobby : mode === "new" ? { ...lobby, seatVersion: 2 } : { ...lobby, seat: null });
+  expect(session.snapshot().cancellingSeat).toBe(mode === "same");
+  expect(socket.packets.filter(p => p.type === "leave")).toEqual(mode === "same" ?
+    [{ type: "leave", id: lobby.id, seatVersion: 1 }] : []);
+  show(3, { ...lobby, seat: null });
+  expect(session.snapshot().cancellingSeat).toBe(false);
+});
+
+it.each(["accepted", "late", "disconnected"] as const)("checks a temporary cancellation that crossed a start (%s)", async mode => {
+  unmount();
+  const temporary = { expiresAt: start + 3600000, hasHistory: false };
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" }).mockResolvedValueOnce({ ticket: "back" });
+  session = new LiveSession("t".repeat(22), true);
+  unmount = session.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  attach();
+  const view = { owner: false, temporary, nickname: "佐藤" };
+  socket.deliver({ type: "state", now: start, view: { ...view, version: 1, round: { ...lobby, ready: true } } });
+  calibrate();
+  session.leave();
+  socket.deliver({ type: "order", id: game.id, version: 2, order: [0] });
+  socket.deliver({ type: "state", now: start, view: { ...view, version: 2, round: game } });
+  expect(socket.sent.filter(op => op === "leave")).toHaveLength(1);
+  expect(session.snapshot().run).toBeUndefined();
+  const watch = () => renderToStaticMarkup(createElement(RoundView, { game, session }));
+  expect(watch()).toContain("棄権を確認しています");
+  expect(watch()).not.toContain("棄権しました");
+  const receipt = mode === "accepted" ? "withdrawn" as const : undefined;
+  if (mode === "disconnected") {
+    socket.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1000);
+    attach();
+  } else {
+    const current = receipt ? { ...game, receipt, canPlay: false } : { ...game, received: 0 };
+    socket.deliver({ type: "state", now: receipt ? start + 1000 : game.endsAt,
+      view: { ...view, version: 3, round: current } });
+    expect(session.snapshot().run).toBeUndefined();
+    expect(watch().includes("棄権しました")).toBe(!!receipt);
+  }
+  const result = { id: game.id, number: 1, title: game.title, packId: game.packId, participant: true,
+    count: 3, revealedAt: game.endsAt + 5000, total: 8, rows: [], receipt };
+  socket.deliver({ type: "state", now: result.revealedAt,
+    view: { ...view, version: 4, round: null, result, temporary: { ...temporary, hasHistory: true } } });
+  const { attempt } = session.snapshot();
+  expect(attempt?.outcome).toBe(receipt ?? "late");
+  for (const past of [true, false]) {
+    const html = renderToStaticMarkup(createElement(Results, { result, attempt, past }));
+    expect(html).toContain(receipt ? "棄権しました" : "集計には入りませんでした");
+    expect(html).not.toContain("確認しています");
+  }
+});
+
 it("sends a single cancellation on the same connection and drops errors after it succeeded", () => {
   session.leave();
   state(3, { ...lobby, ready: true });
@@ -153,6 +228,30 @@ it("rejects delayed schedules and never uses a previous version to undo a transf
   announce();
   expect(session.snapshot().run).toBeUndefined();
   expect(session.snapshot().attempt?.outcome).toBe("missed");
+});
+
+it.each([true, false])("gives a late player a next-round hint only while another round is possible (closed %s)", async closed => {
+  const { view } = await temporaryReveal();
+  const current = { ...game, id: "two", number: 2 };
+  socket.deliver({ type: "pack", id: current.id, version: 7, words: [{ id: "hello", display: "a", reading: "a" }] });
+  socket.deliver({ type: "order", id: current.id, version: 7, order: [0] });
+  vi.advanceTimersByTime(4010);
+  socket.deliver({ type: "state", now: start + 4010, view: {
+    ...view, version: 7, round: current, temporary: { ...view.temporary!, closed },
+  } });
+  const attempt = session.snapshot().attempt;
+  expect(attempt?.outcome).toBe("missed");
+  const waiting = renderToStaticMarkup(createElement(RoundView, { game: current, session }));
+  expect(waiting).toContain("開始に間に合いませんでした。");
+  expect(waiting.includes("次の回をお待ちください。")).toBe(!closed);
+  const result = { ...view.result!, id: current.id, number: 2 };
+  const reveal = renderToStaticMarkup(createElement(Results, { result, attempt }));
+  expect(reveal).toContain("開始に間に合いませんでした。");
+  expect(reveal).not.toContain("次の回をお待ちください。");
+  const receipt = closed ? "withdrawn" as const : undefined;
+  const final = renderToStaticMarkup(createElement(Results, { result: { ...result, receipt }, attempt, temporary: true }));
+  expect(final).toContain("開始に間に合いませんでした。");
+  expect(final).toContain(receipt ? "今回は棄権扱いです。" : "今回の集計には入りませんでした。");
 });
 
 it("retains the locked board on the original page across transport loss and ignores late frames", async () => {
@@ -558,6 +657,55 @@ const finish = (correctKeys = 8) => session.finish({
   completedWords: correctKeys ? 1 : 0, maxCombo: correctKeys, completedHints: [], missKeyCounts: {},
 });
 
+it.each(["expired", "disconnected"] as const)("clarifies an unanswered reapplication after seat loss (%s)", async reason => {
+  const { view, calls } = await temporaryReveal();
+  const notice = (version: number, seatNotice: "expired" | "disconnected") => ({
+    ...view, version, temporary: { ...view.temporary!, seatNotice },
+  });
+  socket.deliver({ type: "state", now: start, view: notice(7, "expired") });
+  session.requestSeat("two");
+  expect(session.snapshot().joining).toBe("two");
+  calls.mockResolvedValueOnce({ ticket: "back" });
+  socket.onclose?.({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(1000);
+  socket = FakeSocket.current;
+  socket.deliver({ type: "state", now: start + 12000, view: notice(8, reason) });
+  expect(session.snapshot().joining).toBeUndefined();
+  expect(session.snapshot().view?.temporary?.seatNotice).toBe(reason);
+  expect(session.snapshot().issue).toContain("現在は待機していません");
+  expect(socket.sent).not.toContain("join");
+  session.requestSeat("two");
+  expect(session.snapshot().issue).toBeUndefined();
+  expect(socket.sent.filter(value => value === "join")).toHaveLength(1);
+});
+
+it.each([
+  ["start", "準備OKの人が2人必要です。", { readyCount: 1 }, { readyCount: 2 }],
+  ["start", "自分の準備を待つか、待機を取り消してください。", { seat: "here", ready: false }, { seat: null }],
+  ["start", "自分の席をこのタブに移すか、外してからスタートしてください。", { seat: "elsewhere" }, { seat: null }],
+  ["pack", "待機中の人がいるため変更できません。", { count: 1, readyCount: 0 }, { count: 0, readyCount: 0 }],
+] as const)("clears only resolved temporary host errors for %s (%s)", async (op, message, blocked, solved) => {
+  const { view, calls } = await temporaryReveal(true);
+  const snapshot = (version: number, fields: Partial<LiveLobby>) => ({
+    now: start, view: { ...view, version, round: { ...lobby, id: "two", seat: null, ...fields } },
+  });
+  const reject = async (version: number, fields: Partial<LiveLobby>) => {
+    calls.mockRejectedValueOnce(new ApiError(message, 409)).mockResolvedValueOnce(snapshot(version, fields));
+    await session.manage(op, op === "pack" ? { packId: "new-pack" } : {});
+  };
+  await reject(7, blocked);
+  expect(session.snapshot().issue).toBe(message);
+  socket.deliver({ type: "state", ...snapshot(8, blocked) });
+  expect(session.snapshot().issue).toBe(message);
+  socket.deliver({ type: "state", ...snapshot(9, solved) });
+  expect(session.snapshot().issue).toBeUndefined();
+  socket.deliver({ type: "state", ...snapshot(10, blocked) });
+  expect(session.snapshot().issue).toBeUndefined();
+  // The refresh following the refusal may already show the resolved condition.
+  await reject(11, solved);
+  expect(session.snapshot().issue).toBeUndefined();
+});
+
 async function temporaryReveal(owner = false) {
   unmount();
   const slug = "u".repeat(22);
@@ -691,6 +839,48 @@ it.each(["newer version", "newer timestamp", "two stale replies"] as const)(
   },
 );
 
+it.each([true, false])("confirms a slow tab return over the live socket only for its own check (host %s)", async owner => {
+  const { visible, view, pending } = await temporaryReveal(owner);
+  const switchTabs = async () => {
+    visible(false);
+    visible(true);
+    await vi.advanceTimersByTimeAsync(2600);
+    const last = socket.packets.at(-1);
+    if (last?.type !== "ping" || !last.check) throw new Error("missing status check");
+    return last.check;
+  };
+  const old = await switchTabs();
+  const current = await switchTabs();
+  expect(old).not.toBe(current);
+  const snapshot = { type: "state" as const, now: start + 5200, view };
+  socket.deliver({ ...snapshot, check: old });
+  socket.deliver(snapshot);
+  expect(session.snapshot().hidden).toBe(true);
+  expect(session.snapshot().view?.temporary?.best).toBeUndefined();
+  socket.deliver({ ...snapshot, check: current });
+  expect(session.snapshot().hidden).toBe(false);
+  expect(session.snapshot().view?.temporary?.best).toBe(80);
+  expect(session.snapshot().result?.id).toBe(game.id);
+  for (const answer of pending) answer({ now: start + 5300, view: { ...view, version: 8, owner: !owner } });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(session.snapshot().view?.version).toBe(6);
+  expect(session.snapshot().view?.owner).toBe(owner);
+});
+
+it("offers a manual recheck if neither the status nor the socket answers", async () => {
+  const { visible, view, calls } = await temporaryReveal();
+  visible(false);
+  visible(true);
+  await vi.advanceTimersByTimeAsync(5700);
+  expect(session.snapshot()).toMatchObject({ hidden: true, checkDelayed: true });
+  calls.mockResolvedValueOnce({ ticket: "renewed" });
+  session.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.snapshot().hidden).toBe(true);
+  FakeSocket.current.deliver({ type: "state", now: start + 5800, view });
+  expect(session.snapshot()).toMatchObject({ status: "online", hidden: false, checkDelayed: false });
+});
+
 it("retries a failed status check and ignores an old response even after a successful return", async () => {
   const { visible, view, calls, pending } = await temporaryReveal();
   visible(false);
@@ -760,7 +950,10 @@ it.each([true, false])("reauthenticates a returning host and accepts only the ne
   await vi.advanceTimersByTimeAsync(100);
   expect(session.snapshot().view?.owner).toBe(owner);
   expect(new TemporaryAccess(slug).proof.host).toBe(owner ? "new-owner" : undefined);
-  pending[2]({ now: start + 220, view: current });
+  // This connection was explicitly opened after the return to the tab.
+  // Its first authenticated state does not need a second HTTP confirmation.
+  expect(session.snapshot().hidden).toBe(false);
+  expect(pending).toHaveLength(2);
   await vi.advanceTimersByTimeAsync(3500);
   expect(session.snapshot().status).toBe("online");
   expect(session.snapshot().hidden).toBe(false);

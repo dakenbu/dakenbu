@@ -129,7 +129,7 @@ try {
   await host.evaluate(() => { window.open(location.href, "_blank"); });
   const duplicate = await popup;
   try {
-    await duplicate.getByText(/別のタブで進行中です。元のタブで続けてください/).waitFor({ timeout: 8000 });
+    await duplicate.getByText(/別のタブで進行中なら、元のタブで続けてください/).waitFor({ timeout: 8000 });
     assert.equal(await button(duplicate, "準備OKの人でスタート").count(), 0);
     await button(host, "準備OKの人でスタート").waitFor();
     if (recovery) {

@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { validLiveName } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { RoomState, Viewer } from "./round";
 
 export const socketInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("auth"), ticket: z.uuid() }),
-  z.object({ type: z.literal("ping"), sent: z.number().nonnegative() }),
+  z.object({ type: z.literal("ping"), sent: z.number().nonnegative(), check: z.string().regex(/^[a-f0-9]{32}$/).optional() }),
   z.object({ type: z.literal("progress"), id: z.uuid(), seq: z.number().int(), correctKeys: z.number().int() }),
   z.object({ type: z.enum(["join", "transfer", "away", "ready"]), id: z.uuid(),
-    nickname: z.string().trim().min(1).max(24).optional() }),
+    seatVersion: z.number().int().positive().optional(),
+    nickname: z.string().trim().refine(validLiveName).optional() }),
   z.object({ type: z.literal("leave"), id: z.uuid(), seatVersion: z.number().int().positive() }),
 ]);
 
