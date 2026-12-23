@@ -9,7 +9,7 @@ import { MinuteChart } from "../practice/MinuteChart";
 import type { KeyCounts } from "../practice/endurance-stats";
 import { clearRecord, readEndurance } from "../practice/endurance-storage";
 import { PassageBoard } from "../practice/PassageBoard";
-import { PassageRun } from "../practice/PracticePage";
+import { PassageRun } from "../practice/LongTextPage";
 import { createCheerPlayer, voices } from "../training/cheer-voices";
 import { createCheers } from "../training/cheers";
 import { begin, result, strike, type Run } from "../training/lessons";

@@ -5,7 +5,7 @@ import { corrections, minuteMs } from "./endurance-stats";
 import { durations, packs, type EnduranceReport } from "./endurance-storage";
 import { EnduranceBoard } from "./EndurancePractice";
 import { EnduranceResult } from "./EnduranceResult";
-import PracticePage from "./PracticePage";
+import PracticePage, { practicePages } from "./PracticePage";
 import { practiceRoute } from "./routes";
 
 const sample = [
@@ -24,6 +24,7 @@ const plain = (html: string) => html.replace(/<[^>]+>/g, "");
 
 describe("耐久練習の表示", () => {
   it("初回は5分・すべての選択、開始ボタンと記録の管理を表示し、お題は伏せる", async () => {
+    await practicePages["/practice/endurance"].preload();
     const stream = await renderToReadableStream(createElement(PracticePage, { route: practiceRoute("/practice/endurance")! }));
     const html = (await new Response(stream).text()).replaceAll("<!-- -->", "");
     expect(durations).toEqual([3, 5, 10]);

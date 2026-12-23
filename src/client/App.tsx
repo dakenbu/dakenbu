@@ -20,10 +20,10 @@ import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";
 
-const PracticePage = lazy(() => import("./practice/PracticePage"));
 const RoomLivePage = lazy(() => import("./live/RoomLivePage"));
 const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
@@ -95,7 +95,7 @@ function Site({ path }: { path: string }) {
     if (path === "/" || path === "" || path === "/demo") {
       document.title = "打鍵部 — チームでタイピングの週間番付をつける";
     } else if (practice) {
-      // The manuscript title is available only in the lazy-loaded PassageRun.
+      // PassageRun sets its own title when the selected manuscript opens.
       if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";
     } else if (isTrainingPath(path) || /^\/r\/[^/]+\/training$/.test(path)) {
       document.title = trainingTitle;
@@ -150,11 +150,7 @@ function Site({ path }: { path: string }) {
       return <HomePage user={user} />;
     }
 
-    if (practice) {
-      return <Suspense fallback={<p className="p-10 text-ink-muted">自主練を読み込み中…</p>}>
-        <PracticePage route={practice} />
-      </Suspense>;
-    }
+    if (practice) return <PracticePage route={practice} />;
 
     if (isTrainingPath(path)) return <trainingPage.Page />;
 

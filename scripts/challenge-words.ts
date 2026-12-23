@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Plugin } from "vite";
+import { passageSummary } from "../src/client/practice/manuscript.ts";
 import { mapChallenges } from "../src/shared/challenges.ts";
 import { parseChallengeCsv } from "../src/shared/challenge-csv.ts";
 import { rankName } from "../src/shared/training-rank.ts";
@@ -15,11 +16,22 @@ export function challengeWords(): Plugin {
   const training = "virtual:training-course";
   const exams = "virtual:training-exams";
   const index = "virtual:practice-index";
-  const modules = new Set([name, training, exams, cheers, clips, index]);
+  const summaries = "virtual:passage-summaries";
+  const modules = new Set([name, training, exams, cheers, clips, index, summaries]);
   return {
     name: "challenge-words",
     resolveId(id) {
       if (modules.has(id)) return "\0" + id;
+    },
+    hotUpdate({ type, file, modules }) {
+      // addWatchFile covers edits, but a new manuscript is not yet a dependency.
+      if (type === "update" || !file.endsWith(".json") || dirname(file) !== resolve("data/practice")) return;
+      const changed = new Set(modules);
+      for (const id of [index, summaries]) {
+        const catalog = this.environment.moduleGraph.getModuleById("\0" + id);
+        if (catalog) changed.add(catalog);
+      }
+      return [...changed];
     },
     load(id) {
       if (!id.startsWith("\0") || !modules.has(id.slice(1))) return;
@@ -37,6 +49,11 @@ export function challengeWords(): Plugin {
         this.addWatchFile(resolve(path));
         return readFileSync(path, "utf8");
       };
+      const manuscripts = () => readdirSync("data/practice").filter(file => file.endsWith(".json")).sort()
+        .map(file => ({ ...JSON.parse(read("data/practice/" + file)), id: file.slice(0, -5) }));
+      if (id === "\0" + summaries) {
+        return "export default " + JSON.stringify(manuscripts().map(passageSummary));
+      }
       if (id === "\0" + cheers) {
         return "export default " + JSON.stringify(compileCheers(read("data/training-cheers.csv")));
       }
@@ -45,10 +62,7 @@ export function challengeWords(): Plugin {
         : null;
       if (course && id === "\0" + index) {
         // Emit just the published IDs and labels. Omit all prompt text.
-        const files = readdirSync("data/practice").filter(name => name.endsWith(".json")).sort();
-        const passage = files.map(file => ({
-          id: file.slice(0, -5), title: JSON.parse(read("data/practice/" + file)).title,
-        }));
+        const passage = manuscripts().map(({ id, title }) => ({ id, title }));
         const lesson = course.flatMap(s => s.lessons.map(({ id, title }) => ({ id, title })));
         const exam = course.flatMap(s => s.exam ?
           [{ id: s.exam.id, title: (rankName(s) || s.label || s.title) + "の力だめし" }] : []);

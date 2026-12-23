@@ -6,8 +6,9 @@ import { createWordEngine } from "../../shared/word-typing";
 import { levels, passageWords, published, type Passage } from "./catalog";
 import { PassageBoard } from "./PassageBoard";
 import { preview, readingPreview } from "./preview";
-import { practiceRoute } from "./routes";
-import PracticePage, { PassageResult, PassageRun } from "./PracticePage";
+import { passageList, practiceRoute } from "./routes";
+import { PassageResult, PassageRun } from "./LongTextPage";
+import PracticePage from "./PracticePage";
 
 const sample: Passage = {
   id: "sample",
@@ -34,6 +35,12 @@ describe("自主練", () => {
       vi.unstubAllEnvs();
       vi.resetModules();
     }
+  });
+
+  it("includes only titles, categories, levels and exact character counts in the list", () => {
+    expect(passageList).toEqual(published.map(({ id, title, subject, level, segments }) => ({
+      id, title, subject, level, length: Array.from(segments.map(s => s.display).join("")).length,
+    })));
   });
 
   it("keeps menu, list and manuscript routes separate", () => {

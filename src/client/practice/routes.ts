@@ -1,7 +1,10 @@
-// Read filenames only. The manuscripts themselves load with PracticePage.
-const filenames = Object.keys(import.meta.glob("../../../data/practice/*.json"));
-export const previewOnly = import.meta.env.DEV && import.meta.env.MODE === "development" && !filenames.length;
-const ids = previewOnly ? ["preview", "readings"] : filenames.map(passageId);
+import summaries from "virtual:passage-summaries";
+import { passageSummary } from "./manuscript";
+import { preview, readingPreview } from "./preview";
+
+// Listing a passage only needs its label and character count.
+export const previewOnly = import.meta.env.DEV && import.meta.env.MODE === "development" && !summaries.length;
+export const passageList = previewOnly ? [preview, readingPreview].map(passageSummary) : summaries;
 
 export function passageId(filename: string) {
   return filename.slice(filename.lastIndexOf("/") + 1, -".json".length);
@@ -15,7 +18,7 @@ export const practiceMenus = [
     path: longTextPath,
     title: "長文打ち",
     description: "好きな文章を選んで、自分のペースで最後まで打ちます。",
-    available: ids.length > 0,
+    available: passageList.length > 0,
   },
   {
     path: endurancePath,
@@ -29,7 +32,9 @@ export const practiceMenus = [
     description: "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
     available: true,
   },
-];
+] as const;
+
+export type PracticeRoute = NonNullable<ReturnType<typeof practiceRoute>>;
 
 export function practiceRoute(path: string) {
   const clean = path.replace(/\/$/, "");
@@ -39,6 +44,6 @@ export function practiceRoute(path: string) {
   if (clean === longTextPath) return { title: "長文打ち", page: "list" } as const;
   if (!clean.startsWith(longTextPath + "/")) return null;
   const id = clean.slice(longTextPath.length + 1);
-  if (ids.includes(id)) return { title: "長文打ち", page: "passage", id } as const;
+  if (passageList.some(item => item.id === id)) return { title: "長文打ち", page: "passage", id } as const;
   return null;
 }
