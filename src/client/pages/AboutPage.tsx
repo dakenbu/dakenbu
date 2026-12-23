@@ -1,9 +1,34 @@
+import { useState } from "react";
 import { CHALLENGES } from "../lib/challenges";
 import { Link, restoreArticlePosition } from "../lib/router";
 import { siteOrigin } from "../lib/site";
 
 const link = "inline-block font-bold text-pine underline underline-offset-4 hover:text-ink";
 const heading = "mb-3 border-l-4 border-pine pl-3 text-lg font-bold text-ink";
+
+function focusAddress(anchor: HTMLAnchorElement | null) {
+  anchor?.focus({ preventScroll: true });
+}
+
+function ContactEmail() {
+  const [address, setAddress] = useState("");
+  // Keep the plain address out of static assets and create the link only on request.
+  return (
+    <div className="mt-3 flex min-h-11 flex-wrap items-center gap-2">
+      {address ? (
+        <a ref={focusAddress} className={`${link} py-2 text-base`} href={`mailto:${address}`}>{address}</a>
+      ) : (
+        <>
+          <button type="button" className="btn-keycap-light min-h-11 px-4 text-sm font-bold"
+            onClick={() => setAddress(atob("YXNrQGRha2VuYnUuY29t"))}>
+            メールアドレスを表示
+          </button>
+          <span className="text-xs text-ink-muted">（スパム対策）</span>
+        </>
+      )}
+    </div>
+  );
+}
 
 export default function AboutPage() {
   // A self-hosted instance has its own operator and handles its own users' data.
@@ -45,6 +70,23 @@ export default function AboutPage() {
           </p>
         </section>
       )}
+
+      <section id="contact" tabIndex={-1} className="mt-9 scroll-mt-28">
+        <h2 className={heading}>お問い合わせ</h2>
+        {official ? (
+          <>
+            <p>運営者へのお問い合わせ、個人情報に関するご相談、記録の削除依頼はメールでお送りください。</p>
+            <ContactEmail />
+          </>
+        ) : (
+          <p>個人情報の取り扱いに関するご相談や記録の削除依頼は、ご利用のサイトの運営者にご連絡ください。</p>
+        )}
+        <p className="mt-3">
+          不具合の報告やご要望は、
+          <a className={link} href="https://github.com/dakenbu/dakenbu/issues" rel="noreferrer">GitHub Issues</a>
+          でも受け付けています。投稿は公開されます。個人情報やルームの招待URL、合言葉は書かないでください。
+        </p>
+      </section>
     </article>
   );
 }

@@ -60,7 +60,7 @@ it.each([
   }
 });
 
-it("introduces the site and its independent operator", async () => {
+it("shows the operator and reveals the contact address only on request", async () => {
   vi.stubEnv("APP_URL", "https://dakenbu.com");
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
   const { host, unmount } = await renderAt("/about");
@@ -73,6 +73,31 @@ it("introduces the site and its independent operator", async () => {
     for (const href of ["https://jfujimo.to/", "https://spin.eeap.saitama-u.ac.jp/", "/open/often", "/guide/start", "/privacy"]) {
       expect(page.querySelector(`a[href="${href}"]`)).toBeTruthy();
     }
+    const address = ["ask", "dakenbu.com"].join("@");
+    expect(page.innerHTML).not.toContain(address);
+    expect(page.querySelector('a[href^="mailto:"]')).toBeNull();
+    const reveal = page.querySelector<HTMLButtonElement>('#contact button[type="button"]')!;
+    expect(reveal.textContent).toBe("メールアドレスを表示");
+    await act(async () => reveal.click());
+    const mail = page.querySelector('#contact a[href^="mailto:"]')!;
+    expect(mail.textContent).toBe(address);
+    expect(mail.getAttribute("href")).toBe(`mailto:${address}`);
+    expect(page.querySelector("#contact button")).toBeNull();
+    expect(page.querySelector('#contact a[href="https://github.com/dakenbu/dakenbu/issues"]')).toBeTruthy();
+    expect(page.innerHTML).not.toContain("@mail.saitama-u.ac.jp");
+  } finally {
+    unmount();
+  }
+});
+
+it("does not direct self-hosted users' personal data to the public site's operator", async () => {
+  vi.stubEnv("APP_URL", "https://typing.example.org");
+  vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
+  const { host, unmount } = await renderAt("/about/");
+  try {
+    expect(host.querySelector("#contact")?.textContent).toContain("ご利用のサイトの運営者");
+    expect(host.querySelector("#contact button")).toBeNull();
+    expect(host.querySelector("article")!.innerHTML).not.toMatch(/藤本|埼玉大学|mailto:|メールアドレスを表示/);
   } finally {
     unmount();
   }
