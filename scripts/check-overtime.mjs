@@ -21,8 +21,10 @@ after(async () => {
   await worker.dispose();
 });
 
-async function open(t, width, height, { random = 0.99999, zoom = 1, pack, defer = false, shortcut } = {}) {
-  const mobile = width <= 390;
+async function open(t, width, height, {
+  random = 0.99999, zoom = 1, pack, defer = false, shortcut, tallOptions, font = 16, readyOnly = false,
+} = {}) {
+  const mobile = width <= 450;
   const context = await browser.newContext({
     viewport: { width, height }, isMobile: mobile, hasTouch: mobile, locale: "ja-JP",
     reducedMotion: "reduce", serviceWorkers: "block",
@@ -51,12 +53,40 @@ async function open(t, width, height, { random = 0.99999, zoom = 1, pack, defer 
     performance.now = () => window.gameMs ?? now();
   }, random);
   await page.goto(origin + "/practice");
+  if (tallOptions) {
+    await page.evaluate(mode => {
+      const key = "dakenbu_overtime_v1";
+      if (mode === "最長記録") {
+        localStorage.setItem(key, JSON.stringify({
+          pack: "preset-ja-academic", best: { "preset-ja-daily": 75, "preset-ja-academic": 86, "preset-ja-it-ai": 92 },
+        }));
+      } else {
+        const read = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (name) {
+          if (name === key) throw new Error("Storage blocked");
+          return read.call(this, name);
+        };
+      }
+    }, tallOptions);
+  }
   const activate = target => mobile ? target.tap() : target.click();
   await activate(page.locator('a[href="/practice/overtime"]'));
   const start = page.locator(".exercise-start");
   await start.waitFor();
   const button = name => page.getByRole("button", { name, exact: true });
   if (pack) await activate(button(pack));
+  if (tallOptions) {
+    // Enlarge small text on both sides of the transition. Keep the title,
+    // countdown and other larger type at their original sizes.
+    await page.addStyleTag({ content: `.overtime-board :is(.overtime-options, .overtime-options *,
+      .exercise-number, .overtime-clock, .overtime-feedback, .overtime-notice, .overtime-missed,
+      .overtime-interval, .overtime-interval b, .overtime-interval strong, .practice-tools button,
+      .exercise-buttons button, .prompt-reading) { font-size: ${font}px !important }` });
+    if (font > 16) await page.addStyleTag({ content: `header:has(+ main .overtime-board) nav > *,
+      .overtime-board .overtime-clock b, .overtime-board .prompt-guide { font-size: ${font}px !important }` });
+    if (tallOptions === "最長記録") assert.equal(await page.locator(".overtime-options small").count(), 3);
+    else assert.match(await page.locator(".overtime-record").innerText(), /読み込めません/);
+  }
   if (zoom !== 1) await page.evaluate(scale => { document.documentElement.style.zoom = String(scale); }, zoom);
   assert.equal(await page.title(), "延長戦 | 打鍵部");
   const shot = async label => {
@@ -69,9 +99,12 @@ async function open(t, width, height, { random = 0.99999, zoom = 1, pack, defer 
   assert.ok(await page.locator(".stage-title").innerText());
   assert.equal(await page.locator(prompts).count(), 0);
   const board = page.locator(".exercise");
-  if (defer && !shortcut) await start.scrollIntoViewIfNeeded();
-  const title = defer && await waitingGeometry(board);
   await page.evaluate(() => { window.gameMs = 97_000; });
+  if (readyOnly) return { page, activate };
+  // Respect the button's scroll margins on both engines. Playwright's
+  // WebKit scrollIntoViewIfNeeded centres it even above a clipped header.
+  if (defer && !shortcut) await start.evaluate(el => el.scrollIntoView({ block: "nearest", behavior: "instant" }));
+  const title = defer && await waitingGeometry(board);
   if (shortcut) await page.keyboard.press(shortcut);
   else await activate(start);
   await page.locator(".exercise[data-playing=true] input:focus").waitFor();
@@ -111,7 +144,7 @@ async function checkFit(page) {
   await settleHeader(page);
   const bounds = await page.evaluate(() => {
     const checks = {};
-    for (const css of [".exercise-buttons > button:last-child", ".practice-tools button:last-child", ".prompt-guide", ".overtime-clock", ".overtime-interval"]) {
+    for (const css of [".exercise-buttons > button:last-child", ".practice-tools button:last-child", ".prompt-guide, .start-countdown", ".overtime-clock", ".overtime-interval"]) {
       const element = document.querySelector(css);
       const { x, y, width, bottom, height } = element.getBoundingClientRect();
       checks[css] = { y, bottom, reachable: !css.includes("button") || element.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
@@ -152,6 +185,84 @@ async function checkTouchTargets(page, selector, count) {
     const { width, height } = await target.boundingBox();
     assert.ok(width >= 44 && height >= 44, `${await target.innerText()} (${width}×${height})`);
   }
+}
+
+for (const [width, height, tallOptions, font = 16] of [
+  [320, 900, "最長記録"], [390, 844, "最長記録"], [1024, 900, "最長記録"], [320, 900, "記録エラー"],
+  [320, 1400, "最長記録", 24], [390, 1200, "最長記録", 24],
+  [391, 1200, "最長記録", 24], [412, 1200, "最長記録", 24], [450, 1200, "最長記録", 24],
+]) {
+  test(`選択欄が伸びても問題集名、数字、第1問の中心がそろう（${width}px・${font}px・${tallOptions}）`, async t => {
+    const { page } = await open(t, width, height, { defer: true, tallOptions, font });
+    const board = page.locator(".exercise");
+    const { centerX, centerY } = await waitingGeometry(board);
+    await checkFit(page);
+    await finishCountdown(page);
+    await checkStage(board, { centerX, centerY });
+    await checkFit(page);
+    if (font > 16) {
+      const nav = await page.locator("header nav").boundingBox();
+      const logo = await page.locator("header > div > a").boundingBox();
+      assert.ok(nav.x >= logo.x + logo.width + 6, "打鍵部のロゴとナビが密着しています");
+      for (const selector of ["header nav a", ":is(.exercise-buttons, .practice-tools) > button"]) {
+        assert.ok(await page.locator(selector).evaluateAll(buttons => buttons.length > 0 && buttons.every(el => {
+          const { left, right, top, bottom } = el.getBoundingClientRect();
+          const box = el.closest("header, .exercise").getBoundingClientRect();
+          return left >= box.left && right <= box.right && top >= box.top && bottom <= box.bottom;
+        })), selector + "が枠からはみ出しています");
+      }
+    }
+    if (width > 390 || font > 16) return;
+    await page.setViewportSize({ width, height: 230 });
+    await page.locator("[data-compact=true]").waitFor();
+    await checkFit(page);
+  });
+}
+
+test("カウント中に画面の幅を広げたら、狭い選択欄に合わせた余白を残さない", async t => {
+  const { page, field } = await open(t, 390, 900, { defer: true, tallOptions: "最長記録" });
+  const padding = () => page.locator(".stage-head").evaluate(el =>
+    el.querySelector(".exercise-controls").getBoundingClientRect().top - el.getBoundingClientRect().top);
+  assert.ok(await padding() > 0);
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await checkFit(page);
+  assert.equal(await padding(), 0);
+  const board = page.locator(".exercise");
+  const countdown = await waitingGeometry(board);
+  await finishCountdown(page);
+  await checkStage(board, countdown);
+  assert.ok(await field.evaluate(el => document.activeElement === el));
+  await checkFit(page);
+});
+
+for (const [width, height, font = 16] of [
+  [640, 360], [640, 450], [640, 600], [320, 480],
+  [320, 441, 24], [320, 480, 24], [320, 700, 24], [361, 450, 24], [390, 480, 24],
+]) {
+  test(`上部の操作が隠れるまでスクロールしても、開始時に時計と操作を表示する（${width}×${height}、${font}px）`, async t => {
+    const { page, activate } = await open(t, width, height, {
+      readyOnly: true, tallOptions: height > 540 || width <= 390 ? "最長記録" : undefined, font,
+    });
+    const title = page.locator(".stage-title");
+    await title.evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    const board = page.locator(".exercise");
+    const before = await waitingGeometry(board);
+    assert.ok(before.centerY < height / 2);
+    await activate(page.locator(".exercise-start"));
+    await page.locator(".start-countdown").waitFor();
+    const checkControls = async () => {
+      await checkFit(page);
+      const header = await page.getByRole("banner").boundingBox();
+      const controls = await page.locator(".exercise-controls").boundingBox();
+      assert.ok(controls.y >= Math.max(0, header.y + header.height) - 1, JSON.stringify({ header, controls }));
+    };
+    await checkControls();
+    const countdown = await waitingGeometry(board);
+    assert.ok(countdown.centerY > before.centerY);
+    await finishCountdown(page);
+    await checkStage(board, countdown);
+    await checkControls();
+  });
 }
 
 for (const at of [2999, 3000, 3001]) {

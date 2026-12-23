@@ -59,10 +59,24 @@
 }
 
 .overtime-board .exercise { scroll-margin-top: 88px; overflow-wrap: anywhere; overflow-anchor: none }
-.overtime-board .exercise.typing-stage { --stage-head: var(--overtime-head); --stage-tail: 230px }
+.overtime-board .exercise.typing-stage {
+  --stage-head: max(var(--overtime-head), var(--overtime-ready-head, 0px));
+  --stage-tail: 230px;
+}
+/* Let the gap above the controls shrink as the clock and buttons wrap.
+   The gap can also scroll off a short screen. */
+.overtime-board .exercise.typing-stage[data-playing=true] .stage-head {
+  display: flex;
+  flex-direction: column;
+}
+.overtime-board .exercise.typing-stage[data-playing=true] .stage-head::before {
+  content: "";
+  flex: 1 0 0;
+  max-height: calc(var(--stage-head) - var(--overtime-head));
+}
 .overtime-board .exercise[data-playing=false] { --stage-head: 40px }
 .overtime-board .exercise[data-playing=false] .exercise-ready { margin-top: 18px }
-.overtime-board .typing-stage .start-countdown { scroll-margin-block: calc(var(--stage-head) + 64px) 96px }
+.overtime-board .typing-stage .start-countdown { scroll-margin-block: calc(var(--overtime-head) + 64px) 96px }
 .overtime-board .typing-stage .prompt-japanese[data-long=true] { font-size: clamp(22px, 4.15vw, 34px) }
 .overtime-board .exercise-number { letter-spacing: .02em }
 .overtime-status { margin-top: 8px; line-height: 1.5 }
@@ -218,18 +232,39 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-result dl { display: grid; grid-template-columns: repeat(2, 1fr) }
   .overtime-result dd { font-size: 16px }
 }
+@media (max-width: 450px) {
+  header:has(+ main .overtime-board) > div { min-height: min-content; column-gap: 16px }
+  header:has(+ main .overtime-board) nav > :is(a, button):not([hidden], .hidden) {
+    display: inline-flex;
+    align-items: center;
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.1;
+    min-height: 30px;
+  }
+  .overtime-board .exercise-controls { flex-wrap: wrap }
+  .overtime-board .exercise-buttons { margin-inline-start: auto }
+  /* Reserve Q.01 before it appears, including when the buttons wrap. */
+  .overtime-board .exercise-number { font-size: 14px; min-width: 4.2ch; min-height: 1lh }
+}
 @media (max-width: 390px) {
   .overtime-board .exercise-buttons { gap: 8px }
-  .overtime-board .exercise-number { font-size: 14px }
   .overtime-board .exercise { padding-inline: 10px }
   .overtime-notice, .overtime-missed { font-size: 12px }
+  /* Allow two lines each for the reading and the guide at large font sizes
+     without making the browser centre the input over the controls on Q1. */
+  .overtime-board .typing-stage .prompt-reading,
+  .overtime-board .typing-stage .prompt-guide { line-height: 1.2 }
+  .overtime-board .typing-stage .prompt-roman { margin-top: 4px; padding-block: 3px }
 }
 @media (max-width: 360px) {
   .overtime-board .exercise-buttons, .overtime-board .practice-tools { gap: 4px }
   .overtime-board .exercise-buttons > button { gap: 4px; white-space: nowrap }
   .overtime-board .exercise-number { white-space: nowrap }
-  header:has(+ main .overtime-board) > div { column-gap: 6px }
-  header:has(+ main .overtime-board) nav .btn-keycap { white-space: normal; text-wrap: balance; line-height: 1.05; min-height: 30px }
+}
+@media (max-width: 390px) and (max-height: 600px) {
+  .overtime-board .typing-stage .overtime-status,
+  .overtime-board .typing-stage .overtime-feedback { line-height: 1.14 }
 }
 @media (max-height: 420px) {
   .overtime-result { padding-top: 14px }
@@ -243,8 +278,6 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-board .typing-stage .exercise-start { scroll-margin-top: min(304px, 82vh) }
   /* Keep the title's position and scroll just the gap above the controls. */
   .overtime-board .typing-stage[data-playing=true] .stage-head {
-    display: flex;
-    flex-direction: column;
     justify-content: end;
     padding-bottom: 6px;
   }
