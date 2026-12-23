@@ -7,21 +7,23 @@ import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-t
 const gameMs = GAME_DURATION_SEC * 1000;
 const maxDurationMs = gameMs + 10_000;
 const toleranceMs = 5_000;
+const maxCompleted = GAME_DURATION_SEC * MAX_PLAUSIBLE_KEYS_PER_SEC;
+const maxMisses = 3000;
 
 // Solo room and public challenge submissions share the same timing and log format.
 // Live rounds validate their own fixed word order and stricter timing.
 export const soloScoreFields = {
   durationMs: z.number().int().min(5000).max(maxDurationMs),
   correctKeys: z.number().int().min(0).max(3000),
-  missKeys: z.number().int().min(0).max(3000),
-  completedWords: z.number().int().min(0).max(500),
+  missKeys: z.number().int().min(0).max(maxMisses),
+  completedWords: z.number().int().min(0).max(maxCompleted),
   wordLogs: z.array(z.object({
     wordId: z.string(),
     completedAtMs: z.number().int().min(0),
     correctKeys: z.number().int().min(0),
-    missKeys: z.number().int().min(0),
+    missKeys: z.number().int().min(0).max(maxMisses),
     completed: z.boolean(),
-  })).max(500),
+  })).max(maxCompleted + 1), // The final word may have only a miss.
 };
 
 export function scoreTimingError(elapsedMs: number, durationMs: number) {
@@ -60,6 +62,7 @@ export function verifySoloScore(
     if (log.completed) completedWords++;
     correctKeys += log.correctKeys;
     missKeys += log.missKeys;
+    if (missKeys > maxMisses) return { error: "ミス数が上限を超えています" };
   }
 
   const metrics = computeScoreMetrics(correctKeys, missKeys, gameMs);
