@@ -190,6 +190,8 @@ it("does not count dashboard links or repeat the same CTA across rematches and d
     const a = host.querySelector("a");
     if (!a) return;
     expect(a.getAttribute("href")).toBe(signedIn ? "/dashboard" : "/login?mode=register");
+    expect(a.querySelector('.page-link-icon[aria-hidden="true"]')).toBeTruthy();
+    expect(a.textContent).toContain("新しいタブで開く");
     a.addEventListener("click", e => e.preventDefault());
     a.click();
     a.click();

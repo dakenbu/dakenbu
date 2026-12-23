@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useUsage } from "../lib/usage";
 import { Link } from "../lib/router";
@@ -123,7 +124,7 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
       <div className="my-6 flex flex-wrap justify-center gap-4">
-        {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<ArrowRight size={15} /></Link>}
+        {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
         {next && nextStage && (
           <button ref={advance} className={primary} aria-describedby="training-result" onClick={next === id ? repeat : () => start(next)}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>

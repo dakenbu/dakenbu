@@ -29,7 +29,10 @@ it("keeps the pre-entry ranking notice and links to help without API instruction
   try {
     const form = host.querySelector("form")!;
     expect(form.textContent).not.toContain("番付API");
-    expect(form.querySelector('a[href="/guide/room"]')?.getAttribute("target")).toBe("_blank");
+    const guide = form.querySelector('a[href="/guide/room"]')!;
+    expect(guide.getAttribute("target")).toBe("_blank");
+    expect(guide.querySelector('.page-link-icon[aria-hidden="true"]')).toBeTruthy();
+    expect(guide.textContent).toContain("新しいタブで開く");
     const notice = form.querySelector("[aria-describedby]")!.getAttribute("aria-describedby");
     expect(form.querySelector("#" + notice)?.textContent).toContain("番付は入室前でも閲覧できます");
   } finally {
@@ -103,9 +106,14 @@ it.each([false, true])("links the introduction to examples, settings and the rig
     expect(article.querySelector("section > ol")?.textContent).toContain("入室前でも番付");
     expect(Array.from(article.querySelectorAll("h2"), el => el.textContent))
       .toEqual(["ルームの活用例", "最初のプレイまで", "よくある質問"]);
-    expect(article.querySelector('a[href="/guide/room"]')?.textContent).toContain("ルーム設定ガイド");
-    expect(article.querySelector(".btn-keycap")?.getAttribute("href"))
-      .toBe(signedIn ? "/dashboard" : "/login?mode=register");
+    const guide = article.querySelector('a[href="/guide/room"]')!;
+    const account = article.querySelector(".btn-keycap")!;
+    expect(guide.textContent).toContain("ルーム設定ガイド");
+    expect(account.getAttribute("href")).toBe(signedIn ? "/dashboard" : "/login?mode=register");
+    for (const link of [demo, guide, account]) {
+      expect(link.querySelector(".page-link-icon")).toBeTruthy();
+      expect(link.textContent).not.toContain("新しいタブで開く");
+    }
   } finally {
     unmount();
   }

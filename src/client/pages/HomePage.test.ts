@@ -8,6 +8,14 @@ import { HomePage } from "./HomePage";
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
 
 describe("home practice navigation", () => {
+  it("別ページへのリンクに共通のアイコンを使い、ページ内移動と区別する", () => {
+    const html = renderToStaticMarkup(createElement(HomePage, { user: null }));
+    expect(html).not.toContain("新しいタブで開く");
+    for (const [, href, content] of html.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gs)) {
+      expect(content.match(/\bpage-link-icon\b/g) ?? [], href).toHaveLength(href.startsWith("#") ? 0 : 1);
+    }
+  });
+
   it.each([null, member])("offers the same account-free room to everyone (case %#)", user => {
     const html = renderToStaticMarkup(createElement(HomePage, { user }));
     expect(html.match(/href="\/live"/g)).toHaveLength(1);

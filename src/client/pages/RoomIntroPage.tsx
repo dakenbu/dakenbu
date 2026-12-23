@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ArrowRight, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS, ROOM_IP_RATE } from "../../shared/room-limits";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { Link } from "../lib/router";
 import { roomGuidePath, roomGuideTitle } from "./RoomGuidePage";
 
@@ -46,7 +47,7 @@ const questions = [
 ] as const;
 
 const heading = "border-l-4 border-pine pl-3 text-xl font-bold";
-const link = "inline-flex items-center gap-2 text-sm font-bold text-pine underline underline-offset-4";
+const link = "inline-flex items-center gap-1 text-sm font-bold text-pine underline underline-offset-4";
 
 export function RoomIntroPage({ user }: { user: AuthUser | null }) {
   const [current, setCurrent] = useState(0);
@@ -69,7 +70,7 @@ export function RoomIntroPage({ user }: { user: AuthUser | null }) {
         </ul>
         <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-4">
           <Link to="/demo" className="btn-keycap-light px-5 py-3 text-sm font-bold">
-            登録せずに{GAME_DURATION_SEC}秒試す <ArrowRight size={16} aria-hidden="true" />
+            登録せずに{GAME_DURATION_SEC}秒試す <PageLinkIcon />
           </Link>
           <p className="text-sm text-ink-muted">ルームと体験版のどちらも物理キーボードが必要です。パソコンのブラウザをおすすめします。</p>
         </div>
@@ -156,10 +157,10 @@ export function RoomIntroPage({ user }: { user: AuthUser | null }) {
       <div className="mt-8 flex flex-wrap items-center justify-between gap-5">
         <div>
           <p className="mb-1 text-sm text-ink-muted">通知の設定や専用の問題集の作り方は、こちらで確認できます。</p>
-          <Link to={roomGuidePath} className={link}>{roomGuideTitle} <ArrowRight aria-hidden="true" size={16} /></Link>
+          <Link to={roomGuidePath} className={link}>{roomGuideTitle} <PageLinkIcon /></Link>
         </div>
         <Link to={user ? "/dashboard" : "/login?mode=register"} className="btn-keycap px-6 py-3 text-sm font-bold">
-          {user ? "管理画面を開く" : "ルームを作る"} <ArrowRight aria-hidden="true" size={16} />
+          {user ? "管理画面を開く" : "ルームを作る"} <PageLinkIcon />
         </Link>
       </div>
     </article>
