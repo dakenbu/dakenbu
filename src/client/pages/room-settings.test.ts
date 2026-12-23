@@ -201,3 +201,12 @@ it("explains when the latest state cannot be retrieved", async () => {
 it("opens the room guide separately while editing settings", () => {
   expect(host.querySelector('a[href="/guide/room"]')?.getAttribute("target")).toBe("_blank");
 });
+
+it.each(["cancelled", "invalid_state"])("explains a callback with no matching room on the dashboard (%s)", async reason => {
+  history.replaceState({}, "", "/dashboard?integration_error=" + reason);
+  vi.spyOn(api, "listRooms").mockResolvedValue({ rooms: [] });
+  await act(async () => root.render(createElement(DashboardPage, {
+    user: { id: "user", name: "部員", email: "user@example.org", plan: "free" }, onAccountDeleted: vi.fn(),
+  })));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(reason === "cancelled" ? "キャンセル" : "通知設定");
+});

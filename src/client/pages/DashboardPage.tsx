@@ -14,7 +14,9 @@ interface DashboardPageProps {
 
 export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const { search } = useLocation();
-  const wantsWebhook = new URLSearchParams(search).get("next") === "webhook";
+  const params = new URLSearchParams(search);
+  const wantsWebhook = params.get("next") === "webhook";
+  const integrationError = params.get("integration_error");
 
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,6 +127,14 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           ＋ 新しいルームを作る
         </button>
       </div>
+
+      {integrationError && (
+        <p className="mt-4 text-sm text-[#B83B2A]" role="alert">
+          {integrationError === "cancelled"
+            ? "連携をキャンセルしました。"
+            : "連携を確認できませんでした。ルームの通知設定からもう一度お試しください。"}
+        </p>
+      )}
 
       {error && (
         <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
