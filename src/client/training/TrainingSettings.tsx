@@ -2,7 +2,7 @@ import { useState, type MouseEventHandler } from "react";
 import type { Layout } from "../../shared/training-keyboard";
 import { PracticeSettings, SettingSwitch } from "../components/PracticeSettings";
 import { soundEngine } from "../lib/sound";
-import { LayoutPicker } from "./KeyboardDiagram";
+import { LayoutPicker } from "./LayoutPicker";
 import { useCheerSettings, type CheerSettingsProps } from "./CheerSettings";
 
 export interface TrainingSettingsProps extends CheerSettingsProps {

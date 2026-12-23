@@ -1,4 +1,4 @@
-import { tilePosition } from "./hand-frames";
+import { handBox, tilePosition } from "./hand-frames";
 
 // One set of decoded sheets for both hands, released with the exercise.
 export function createSheetLoader(urls: readonly string[]) {
@@ -19,13 +19,6 @@ export function createSheetLoader(urls: readonly string[]) {
 }
 
 type Position = ReturnType<typeof tilePosition>;
-
-export function handBox({ sheet, width, height, top }: Position, right: boolean) {
-  return {
-    width: `${width}cqw`, height: `${height}cqw`, top: `${top}cqw`,
-    left: `${(right ? 64 : 0) + (76.8 - width) / 2 + (sheet === 3 ? (right ? -2.6 : 2.6) : 0)}cqw`,
-  };
-}
 
 export function handPainter(canvas: HTMLCanvasElement, right: boolean, load: ReturnType<typeof createSheetLoader>) {
   const ctx = canvas.getContext("2d");

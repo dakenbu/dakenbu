@@ -12,6 +12,7 @@ import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
 import { TrainingPreview } from "../training/TrainingPreview";
+import { trainingPage } from "../training/route";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -79,7 +80,8 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
     </>
   );
   // Load the temporary room with its own document-level referrer policy.
-  return to === "/live" ? <a href={to} {...props}>{content}</a> : <Link to={to} {...props}>{content}</Link>;
+  return to === "/live" ? <a href={to} {...props}>{content}</a> :
+    <Link to={to} {...props} {...(to === "/training" && trainingPage.intent)}>{content}</Link>;
 }
 
 function LivePreview() {

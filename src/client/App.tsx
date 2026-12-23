@@ -21,9 +21,9 @@ import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { practiceRoute } from "./practice/routes";
+import { trainingPage } from "./training/route";
 
 const PracticePage = lazy(() => import("./practice/PracticePage"));
-const TrainingPage = lazy(() => import("./training/TrainingPage"));
 const RoomLivePage = lazy(() => import("./live/RoomLivePage"));
 const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
@@ -156,11 +156,7 @@ function Site({ path }: { path: string }) {
       </Suspense>;
     }
 
-    if (isTrainingPath(path)) {
-      return <Suspense fallback={<p className="p-10 text-ink-muted">基礎練習を読み込み中…</p>}>
-        <TrainingPage />
-      </Suspense>;
-    }
+    if (isTrainingPath(path)) return <trainingPage.Page />;
 
     if (path === "/terms") {
       return <TermsPage />;

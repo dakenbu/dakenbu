@@ -3,6 +3,7 @@ import type { RoomPublicInfo, RoomRankingResponse } from "../../shared/types";
 import { api } from "../lib/api";
 import { initialPackId, packLinks } from "../../shared/pack-links";
 import { Link, useLocation } from "../lib/router";
+import { trainingPage } from "../training/route";
 
 interface RoomRankingPageProps {
   slug: string;
@@ -59,7 +60,7 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
         </div>
 
         <div className="flex flex-wrap gap-3">
-          <Link to={packLinks(`/r/${slug}/training`, selectedPackId).play} className="btn-keycap-light px-4 py-2 text-xs font-bold">
+          <Link to={packLinks(`/r/${slug}/training`, selectedPackId).play} {...trainingPage.intent} className="btn-keycap-light px-4 py-2 text-xs font-bold">
             基礎練習へ
           </Link>
           <Link to={packLinks(`/r/${slug}`, selectedPackId).play} className="btn-keycap px-4 py-2 text-xs font-bold">
