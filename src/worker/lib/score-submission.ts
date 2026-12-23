@@ -3,6 +3,15 @@ import type { ReadingPrompt } from "../../shared/reading-variants";
 import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC, computeScoreMetrics, type ComputedScoreMetrics } from "../../shared/scoring";
 import type { ScoreSubmissionPayload, WordPlayLog } from "../../shared/types";
 import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
+import { sha256Base64Url } from "./crypto";
+
+// After the normal deadline, only an exact retry of a committed score can
+// be recovered. Bound that lookup independently of the cleanup schedule.
+export const SCORE_RECOVERY_MS = 60 * 60 * 1000;
+
+export function scoreSessionExpired(session: { consumed: number; expiresAt: number }, now: number) {
+  return now > session.expiresAt + (session.consumed ? SCORE_RECOVERY_MS : 0);
+}
 
 const gameMs = GAME_DURATION_SEC * 1000;
 const maxDurationMs = gameMs + 10_000;
@@ -13,6 +22,7 @@ const maxMisses = 3000;
 // Solo room and public challenge submissions share the same timing and log format.
 // Live rounds validate their own fixed word order and stricter timing.
 export const soloScoreFields = {
+  submissionId: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   durationMs: z.number().int().min(5000).max(maxDurationMs),
   correctKeys: z.number().int().min(0).max(3000),
   missKeys: z.number().int().min(0).max(maxMisses),
@@ -26,13 +36,21 @@ export const soloScoreFields = {
   })).max(maxCompleted + 1), // The final word may have only a miss.
 };
 
+// A retry must present the same random key, session, identity, logs and
+// publication choices. Never return a player token based on a public score ID.
+export function submissionScoreId(kind: "room" | "open", scope: string, body: { submissionId?: string }) {
+  return body.submissionId
+    ? sha256Base64Url(JSON.stringify([kind, scope, body]))
+    : crypto.randomUUID();
+}
+
 export function scoreTimingError(elapsedMs: number, durationMs: number) {
   if (elapsedMs < gameMs - toleranceMs) return "経過時間が不整合のためスコアを拒否しました";
   if (durationMs > Math.min(maxDurationMs, elapsedMs + toleranceMs)) return "プレイ時間が不整合のためスコアを拒否しました";
   return null;
 }
 
-interface VerifiedScore {
+export interface VerifiedScore {
   metrics: ComputedScoreMetrics;
   totals: Pick<ScoreSubmissionPayload, "correctKeys" | "missKeys" | "completedWords">;
 }

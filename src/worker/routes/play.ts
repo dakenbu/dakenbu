@@ -14,6 +14,7 @@ import type {
 } from "../../shared/types";
 import { activeRoomPackFilter, rankingPacks, roomPackSummaries, sessionWords } from "../db/room-packs";
 import * as schema from "../db/schema";
+import { saveRoomScore } from "../db/solo-scores";
 import { getAuthenticatedSession } from "../lib/auth";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
@@ -26,7 +27,9 @@ import {
   peekSharedRateLimit,
   recordSharedRateLimitHit,
 } from "../lib/rate-limit";
-import { scoreTimingError, soloScoreFields, verifySoloScore } from "../lib/score-submission";
+import {
+  SCORE_RECOVERY_MS, scoreSessionExpired, scoreTimingError, soloScoreFields, submissionScoreId, verifySoloScore,
+} from "../lib/score-submission";
 import { canSendPersonalBestToday, dispatchRoomWebhook, type WebhookEventPayload } from "../lib/webhook";
 import { isLiveLoginRevoked } from "../live/logins";
 import { memberTraining } from "./training";
@@ -79,7 +82,7 @@ async function fetchPreviousRoomRecords(
 
 export async function pruneRoomSessions(db: D1Database, now = Date.now()): Promise<void> {
   await db.prepare("DELETE FROM play_sessions WHERE expires_at < ?1")
-    .bind(now - 3_600_000)
+    .bind(now - SCORE_RECOVERY_MS)
     .run();
 }
 
@@ -422,51 +425,36 @@ playRoutes.post("/r/:slug/scores", async (c) => {
       eq(schema.playSessions.memberId, member.id),
     ),
   });
-  if (!session || session.consumed) {
+  if (!session || (session.consumed && !parsed.data.submissionId)) {
     return c.json({ error: "セッションが無効または送信済みです" }, 400);
   }
 
   const now = Date.now();
-  if (now > session.expiresAt) {
+  if (scoreSessionExpired(session, now)) {
     return c.json({ error: "セッションの有効期限が切れました" }, 400);
   }
 
   const timingError = scoreTimingError(now - session.startedAt, parsed.data.durationMs);
   if (timingError) return c.json({ error: timingError }, 400);
 
-  const packWords = await sessionWords(c.env.DB, session.id, session.packId);
-  const wordMap = new Map(packWords.map((w) => [w.id, w]));
-  const verified = verifySoloScore(parsed.data.wordLogs, (id, index) =>
-    wordMap.get(id) ?? (index === 0 ? openingGreetingById(id) : undefined));
-  if ("error" in verified) return c.json(verified, 400);
-  const { metrics, totals } = verified;
-
-  // Mark session consumed atomically to prevent concurrent replay (TOCTOU)
-  const consumeRes = await c.env.DB.prepare(
-    "UPDATE play_sessions SET consumed = 1 WHERE id = ?1 AND room_id = ?2 AND member_id = ?3 AND consumed = 0",
-  )
-    .bind(session.id, room.id, member.id)
-    .run();
-  if ((consumeRes.meta?.changes ?? 0) !== 1) {
+  const scoreId = await submissionScoreId("room", room.id, parsed.data);
+  let verified;
+  if (!session.consumed) {
+    const packWords = await sessionWords(c.env.DB, session.id, session.packId);
+    const wordMap = new Map(packWords.map((w) => [w.id, w]));
+    verified = verifySoloScore(parsed.data.wordLogs, (id, index) =>
+      wordMap.get(id) ?? (index === 0 ? openingGreetingById(id) : undefined));
+  }
+  // An identical request may have committed after we read the session. An
+  // intervening edit then replaces the IDs without archiving a consumed run.
+  // Never insert an invalid log, but still allow a matching committed receipt.
+  const writable = verified && "metrics" in verified ? verified : undefined;
+  const saved = await saveRoomScore(c.env.DB, session, scoreId, now, writable, Boolean(parsed.data.submissionId));
+  if (!saved) {
+    if (verified && "error" in verified) return c.json(verified, 400);
     return c.json({ error: "セッションが無効または送信済みです" }, 400);
   }
-
-  const weekKey = getJstWeekKey(new Date(Date.now()));
-
-  // Insert verified score
-  const scoreId = crypto.randomUUID();
-  await db.insert(schema.scores).values({
-    id: scoreId,
-    roomId: room.id,
-    memberId: member.id,
-    packId: session.packId,
-    score: metrics.score,
-    keysPerSec: metrics.keysPerSec,
-    accuracy: metrics.accuracy,
-    ...totals,
-    weekKey,
-    createdAt: now,
-  });
+  const { metrics, totals, weekKey } = saved;
 
   // Compute updated weekly & all-time ranks (distinct best per member)
   const [weeklySorted, allTimeSorted, { previousLeader, previousPersonalBest }] =
@@ -495,7 +483,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   let notifiedReason: string | null = null;
   // A session can finish after its owner makes the pack a draft.
   // Save the score, but never publish the draft title or send a dead link.
-  const pack = metrics.score > 0 && await db
+  const pack = saved.created && metrics.score > 0 && await db
     .select({ title: schema.wordPacks.title }).from(schema.wordPacks)
     .innerJoin(schema.roomWebhooks, eq(schema.roomWebhooks.roomId, room.id))
     .where(and(eq(schema.wordPacks.id, session.packId), activeRoomPackFilter(room.id),
@@ -540,6 +528,8 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     id: scoreId,
     ...metrics,
     ...totals,
+    weekKey,
+    serverWeekKey: getJstWeekKey(new Date(Date.now())),
     weeklyRank,
     allTimeRank,
     isPersonalBest,

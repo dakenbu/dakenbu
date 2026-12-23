@@ -602,3 +602,86 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     }
   });
 });
+
+describe("atomic public score registration", () => {
+  async function newRun(playerToken?: string) {
+    const response = await apiFetch("/api/open/physics/sessions", { method: "POST", body: "{}" });
+    const { sessionId } = await response.json() as { sessionId: string };
+    currentNow += 60_000;
+    const run = buildValidWordLogs("physics", 3);
+    const payload = {
+      sessionId, playerToken, nickname: "テスト", shareOnX: true, submissionId: "a".repeat(32),
+      durationMs: 60_000, wordLogs: run.wordLogs, correctKeys: run.totalCorrect, missKeys: 0, completedWords: 3,
+    };
+    return (change = {}) => apiFetch("/api/open/physics/scores", {
+      method: "POST", body: JSON.stringify({ ...payload, ...change }),
+    });
+  }
+
+  it.each([false, true])("rolls back the player write, score and session together (existing: %s)", async existing => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    if (existing) db.sqlite.exec("INSERT INTO open_players VALUES ('p','existing-token','old',0,0)");
+    const submit = await newRun(existing ? "existing-token" : undefined);
+    db.sqlite.exec("CREATE TRIGGER reject_score BEFORE INSERT ON open_scores BEGIN SELECT RAISE(ABORT,'test'); END");
+    expect((await submit()).status).toBe(500);
+    expect(db.sqlite.prepare("SELECT nickname FROM open_players").all()).toEqual(existing ? [{ nickname: "old" }] : []);
+    expect(db.sqlite.prepare("SELECT consumed FROM open_play_sessions").get()?.consumed).toBe(0);
+    db.sqlite.exec("DROP TRIGGER reject_score");
+    expect((await submit()).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT nickname FROM open_players").all()).toEqual([{ nickname: "テスト" }]);
+    expect(db.sqlite.prepare("SELECT * FROM open_scores").all()).toHaveLength(1);
+  });
+
+  it("recovers the original anonymous identity once for simultaneous requests and a lost response", async () => {
+    const notify = vi.fn(async () => {});
+    env.onOpenRankingUpdate = notify;
+    const submit = await newRun();
+    const responses = await Promise.all([submit(), submit()]);
+    const first = await responses[0].json() as OpenScoreSubmitResponse;
+    expect(first.playerToken).toBeTruthy();
+    for (const response of [responses[1], await submit()]) {
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(first);
+    }
+    expect(notify).toHaveBeenCalledOnce();
+    for (const change of [
+      { nickname: "別の名前" }, { shareOnX: false }, { playerToken: first.playerToken },
+      { submissionId: first.result.id }, { submissionId: "b".repeat(32) }, { submissionId: undefined },
+    ]) {
+      const rejected = await submit(change);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.text()).not.toContain(first.playerToken);
+    }
+    expect(db.sqlite.prepare("SELECT nickname FROM open_players").all()).toEqual([{ nickname: "テスト" }]);
+    expect(db.sqlite.prepare("SELECT * FROM open_scores").all()).toHaveLength(1);
+    currentNow += 300_001;
+    expect(await (await submit()).json()).toEqual(first);
+    expect((await submit({ nickname: "different" })).status).toBe(400);
+    expect(notify).toHaveBeenCalledOnce();
+    currentNow += 3_600_000;
+    expect((await submit()).status).toBe(400);
+  });
+
+  it("keeps the saved week on a receipt recovered after Monday midnight in Japan", async () => {
+    currentNow = Date.parse("2026-12-20T23:58:00+09:00");
+    const submit = await newRun();
+    const first = await (await submit()).json() as OpenScoreSubmitResponse;
+    currentNow += 120_000;
+    const recovered = await (await submit()).json() as OpenScoreSubmitResponse;
+    expect(first.result).toMatchObject({ weekKey: "2026-W51", serverWeekKey: "2026-W51" });
+    expect(recovered.result).toMatchObject({ id: first.result.id, weekKey: "2026-W51", serverWeekKey: "2026-W52", weeklyRank: 1 });
+    expect(recovered.ranking).toMatchObject({ weekKey: "2026-W51", weeklyTotalPlayers: 1 });
+    const current = await apiFetch("/api/open/physics/ranking");
+    expect(await current.json()).toMatchObject({ weekKey: "2026-W52", weeklyTotalPlayers: 0 });
+  });
+
+  it("lets only the winning payload rename a returning player during competing submissions", async () => {
+    db.sqlite.exec("INSERT INTO open_players VALUES ('p','existing-token','old',0,0)");
+    const submit = await newRun("existing-token");
+    const responses = await Promise.all([submit(), submit({ nickname: "other", submissionId: "b".repeat(32) })]);
+    expect(responses.map(response => response.status).sort()).toEqual([200, 400]);
+    const winner = await responses.find(response => response.ok)!.json() as OpenScoreSubmitResponse;
+    expect(db.sqlite.prepare("SELECT nickname FROM open_players").get()?.nickname).toBe(winner.nickname);
+    expect(db.sqlite.prepare("SELECT * FROM open_scores").all()).toHaveLength(1);
+  });
+});
