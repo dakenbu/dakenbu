@@ -163,6 +163,11 @@ export default function PrivacyPage() {
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">5. データの削除・お問い合わせ</h2>
           <p className="mt-2.5 text-[#58605A]">
             管理者は管理画面からいつでもルーム・Webhook URL・アカウントをご自身で削除できます。
+            個人情報の取り扱いや記録の削除については、
+            <Link to="/about#contact" className="font-bold text-pine underline underline-offset-4">お問い合わせ先</Link>
+            をご覧ください。
+          </p>
+          <p className="mt-2.5 text-[#58605A]">
             機能に関する一般的な不具合報告やご要望は
             <a
               href="https://github.com/dakenbu/dakenbu/issues"
