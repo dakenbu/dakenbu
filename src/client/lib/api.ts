@@ -16,6 +16,7 @@ import type {
   WordItem,
   WordPackDetail,
 } from "../../shared/types";
+import { getJstWeekKey } from "../../shared/scoring";
 import type { ChallengeId } from "../../shared/challenges";
 
 export class ApiError extends Error {
@@ -74,6 +75,37 @@ function sendNotification(roomId: string, kind: "test" | "digest", version?: str
   return requestConfirmation(`/api/rooms/${roomId}/webhook/${kind}`, {
     method: "POST", headers: version ? { "X-Webhook-Version": version } : {},
   });
+}
+
+// Automatic refreshes can arrive during play or while a score awaits a retry.
+// Never replace a working view with an incomplete JSON response.
+function hasRankings(data: RoomRankingResponse | OpenRankingResponse) {
+  return typeof data?.weekKey === "string" && Number.isFinite(data.weeklyTotalKeys) &&
+    Array.isArray(data.weeklyRanking) && Array.isArray(data.allTimeRanking);
+}
+
+function hasOpenRanking(data: OpenRankingResponse) {
+  return hasRankings(data) && Number.isFinite(data.weeklyTotalPlayers) && Number.isFinite(data.allTimeTotalPlayers);
+}
+
+// A browser clock slightly ahead of the Worker can request Monday's
+// standings while the server still sees Sunday. Retry that GET once only.
+async function readWeekly<T extends RoomRankingResponse | OpenRankingResponse>(
+  path: string, confirmed: (data: T) => boolean,
+) {
+  const read = () => requestChecked<T>(path, {}, confirmed);
+  const data = await read();
+  if (data.weekKey < getJstWeekKey()) {
+    await new Promise(resolve => globalThis.setTimeout(resolve, 2000));
+    try {
+      return await read();
+    } catch (err) {
+      if (err instanceof ApiError && err.status < 500) throw err;
+      // A validated first reply still supplies the all-time standings.
+      // The views withhold last week's rows, totals and growth awards.
+    }
+  }
+  return data;
 }
 
 export const api = {
@@ -183,7 +215,10 @@ export const api = {
     request<{ ok: boolean }>(`/api/rooms/${roomId}/packs/${packId}`, { method: "DELETE" }),
 
   // Public / Student Room Play
-  getRoomPublic: (slug: string, signal?: AbortSignal) => request<{ room: RoomPublicInfo }>(`/api/r/${slug}`, { signal }),
+  getRoomPublic: (slug: string, signal?: AbortSignal) =>
+    requestChecked<{ room: RoomPublicInfo }>(`/api/r/${slug}`, { signal }, data =>
+      data?.room?.slug === slug && Number.isFinite(data.room.weeklyTotalKeys) && Array.isArray(data.room.packs) &&
+      data.room.packs.every(pack => !!pack?.id && typeof pack.title === "string")),
   live: <T>(slug: string, operation: string, payload: object, signal?: AbortSignal) =>
     request<T>(`/api/r/${slug}/live/${operation}`, { method: "POST", body: JSON.stringify(payload), signal }),
   temporary: <T>(operation: string, payload: object, signal?: AbortSignal) =>
@@ -202,8 +237,10 @@ export const api = {
       signal,
     }),
   getPackWords: (slug: string, packId: string) =>
-    request<{ pack: { id: string; title: string; description: string }; words: WordItem[] }>(
-      `/api/r/${slug}/packs/${packId}/words`,
+    requestChecked<{ pack: { id: string; title: string; description: string }; words: WordItem[] }>(
+      `/api/r/${slug}/packs/${packId}/words`, {}, data =>
+        data?.pack?.id === packId && typeof data.pack.title === "string" && Array.isArray(data.words) &&
+        data.words.every(word => !!word?.id && typeof word.reading === "string" && typeof word.display === "string"),
     ),
   saveTrainingPass: (slug: string, payload: TrainingPass & { anonymousToken: string }) =>
     request<{ status: TrainingReceipt }>(`/api/r/${slug}/training/passes`, {
@@ -221,7 +258,8 @@ export const api = {
     }),
   getRanking: (slug: string, packId?: string) => {
     const q = packId ? `?packId=${encodeURIComponent(packId)}` : "";
-    return request<RoomRankingResponse>(`/api/r/${slug}/ranking${q}`);
+    return readWeekly<RoomRankingResponse>(`/api/r/${slug}/ranking${q}`, data =>
+      hasRankings(data) && !!data.packId && typeof data.packTitle === "string" && Array.isArray(data.weeklyGrowth));
   },
 
   // Open challenges
@@ -243,5 +281,5 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getOpenRanking: (topic: ChallengeId) =>
-    request<OpenRankingResponse>(`/api/open/${topic}/ranking`),
+    readWeekly<OpenRankingResponse>(`/api/open/${topic}/ranking`, hasOpenRanking),
 };

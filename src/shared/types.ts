@@ -122,6 +122,7 @@ export interface RoomPublicInfo {
   name: string;
   hasPasscode: boolean;
   packs: WordPackSummary[];
+  weekKey?: string;
   weeklyTotalKeys: number;
   memberCount: number;
 }

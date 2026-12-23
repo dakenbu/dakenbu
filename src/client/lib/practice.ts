@@ -1,4 +1,4 @@
-import { computeScoreMetrics } from "../../shared/scoring";
+import { computeScoreMetrics, getJstWeekKey } from "../../shared/scoring";
 import type { ScoreResultData } from "../../shared/types";
 import type { TypingRunSummary } from "../components/TypingGame";
 import { siteOrigin } from "./site";
@@ -37,13 +37,24 @@ export function practiceResult(summary: TypingRunSummary) {
 
 export type PracticeResult = ReturnType<typeof practiceResult>;
 
+// A slow browser clock can still show Sunday when the Worker has already
+// recorded a score on Monday. Only an earlier ISO week is stale.
+export function isCurrentWeek(weekKey?: string, serverWeekKey?: string) {
+  return !weekKey || (weekKey >= getJstWeekKey() && (!serverWeekKey || weekKey >= serverWeekKey));
+}
+
+export function scoreWeekLabel(result: ScoreResultData) {
+  return isCurrentWeek(result.weekKey, result.serverWeekKey) ? "今週" : "記録した週";
+}
+
 export function resultText(
   title: string,
   result: ScoreResultData,
   seconds: number,
   options?: { path?: string; weeklyRank?: number },
 ) {
-  const rankSuffix = options?.weeklyRank ? `｜今週 ${options.weeklyRank}位` : "";
+  const rankSuffix = options?.weeklyRank && isCurrentWeek(result.weekKey, result.serverWeekKey)
+    ? `｜今週 ${options.weeklyRank}位` : "";
   const origin = siteOrigin();
   return [
     `「${title}」${seconds}秒で${result.completedWords}問${rankSuffix}`,

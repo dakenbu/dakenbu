@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { RoomPublicInfo, RoomRankingResponse } from "../../shared/types";
+import { useJstWeek } from "../lib/useJstWeek";
+import { isCurrentWeek } from "../lib/practice";
 import { api } from "../lib/api";
-import { initialPackId, packLinks } from "../../shared/pack-links";
+import { packLinks } from "../../shared/pack-links";
 import { Link, useLocation } from "../lib/router";
 import { trainingPage } from "../training/route";
 
@@ -11,34 +13,65 @@ interface RoomRankingPageProps {
 
 export function RoomRankingPage({ slug }: RoomRankingPageProps) {
   const { search } = useLocation();
-  const [room, setRoom] = useState<RoomPublicInfo | null>(null);
-  const [selectedPackId, setSelectedPackId] = useState<string>("");
+  return <RoomRanking key={JSON.stringify([slug, search])} slug={slug} search={search} />;
+}
+
+function RoomRanking({ slug, search }: { slug: string; search: string }) {
+  const [directory, setDirectory] = useState<{ room: RoomPublicInfo; week: string } | null>(null);
+  const [titles, setTitles] = useState(() => new Map<string, string>());
+  const [request, setRequest] = useState(() => ({ id: new URLSearchParams(search).get("packId") || "" }));
+  const week = useJstWeek();
+  const room = directory?.week === week ? directory.room : null;
   const [scope, setScope] = useState<"weekly" | "all">("weekly");
   const [ranking, setRanking] = useState<RoomRankingResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  // A pack can disappear between the room lookup and the ranking request.
+  // Keep the tabs and every link tied to the actual response in that case.
+  const target = room?.packs.find(pack => pack.id === request.id) ?? room?.packs[0];
+  const selectedPackId = ranking?.packId ?? target?.id ?? "";
+
+  function select(id: string) {
+    setRanking(null);
+    setError(null);
+    setRequest({ id });
+  }
 
   useEffect(() => {
     let cancelled = false;
-    void api.getRoomPublic(slug).then((res) => {
+    setRanking(null);
+    setError(null);
+    const load = async () => {
+      if (!room) {
+        const res = await api.getRoomPublic(slug);
+        if (cancelled) return;
+        if (!res.room.packs.length) {
+          setError("公開中の問題集がありません。");
+          return;
+        }
+        setTitles(new Map());
+        setDirectory({ room: res.room, week });
+        if (!request.id) setRequest({ id: res.room.packs[0].id });
+        return;
+      }
+      if (!target) return;
+      const res = await api.getRanking(slug, target.id);
       if (cancelled) return;
-      setRoom(res.room);
-      setSelectedPackId(initialPackId(res.room.packs, search));
+      if (!room.packs.some(pack => pack.id === res.packId)) {
+        setError("問題集の一覧が変わりました。読み込み直してください。");
+        return;
+      }
+      setTitles(previous => new Map(previous).set(res.packId, res.packTitle));
+      setRanking(res);
+    };
+    void load().catch(() => {
+      if (!cancelled) setError("番付を読み込めませんでした。");
     });
     return () => { cancelled = true; };
-  }, [slug, search]);
+  }, [request, room, slug, target, week]);
 
-  useEffect(() => {
-    if (!selectedPackId) return;
-    let cancelled = false;
-    setLoading(true);
-    void api
-      .getRanking(slug, selectedPackId)
-      .then((res) => { if (!cancelled) setRanking(res); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [selectedPackId, slug]);
-
-  const rows = scope === "weekly" ? (ranking?.weeklyRanking ?? []) : (ranking?.allTimeRanking ?? []);
+  const weekly = ranking && isCurrentWeek(ranking.weekKey) ? ranking : null;
+  const displayError = error ?? (scope === "weekly" && ranking && !weekly ? "今週の番付はまだ取得できません。歴代ベストは表示できます。" : null);
+  const rows = scope === "weekly" ? (weekly?.weeklyRanking ?? []) : (ranking?.allTimeRanking ?? []);
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
@@ -51,10 +84,10 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
           <h1 className="text-2xl font-bold text-[#202622]">
             {room?.name ?? "打鍵部"}　番付表
           </h1>
-          {ranking && (
+          {weekly && (
             <p className="mt-1 font-mono text-xs text-[#58605A]">
-              対象週 {ranking.weekKey}（毎週月曜リセット）· 今週累計{" "}
-              {ranking.weeklyTotalKeys.toLocaleString()} 打鍵（{ranking.weeklyTotalPlays} プレイ）
+              対象週 {weekly.weekKey}（毎週月曜リセット）· 今週累計{" "}
+              {weekly.weeklyTotalKeys.toLocaleString()} 打鍵（{weekly.weeklyTotalPlays} プレイ）
             </p>
           )}
         </div>
@@ -76,14 +109,15 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
             <button
               key={pack.id}
               type="button"
-              onClick={() => setSelectedPackId(pack.id)}
+              aria-pressed={pack.id === selectedPackId}
+              onClick={() => select(pack.id)}
               className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
                 pack.id === selectedPackId
                   ? "border-[#176448] font-bold text-[#202622]"
                   : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
               }`}
             >
-              {pack.title}
+              {titles.get(pack.id) ?? pack.title}
             </button>
           ))}
         </div>
@@ -117,7 +151,20 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
       {/* Two-column layout: Main Leaderboard Table + Weekly Growth sidebar */}
       <div className="mt-6 grid gap-10 lg:grid-cols-12">
         <div className="lg:col-span-8">
-          {loading ? (
+          {ranking && ranking.packId !== request.id && (
+            <p className="mb-3 text-sm text-[#58605A]" role="status">
+              選んだ問題集は現在利用できないため、{ranking.packTitle}の番付を表示しています。
+            </p>
+          )}
+          {displayError ? (
+            <div className="py-12 text-center text-sm text-[#58605A]" role="alert">
+              {displayError}
+              <button type="button" className="ml-2 font-bold text-[#176448] underline" onClick={() => {
+                setDirectory(null);
+                select(request.id);
+              }}>再読み込み</button>
+            </div>
+          ) : !ranking ? (
             <div className="py-12 text-center text-sm text-[#7E857F]">集計中…</div>
           ) : rows.length === 0 ? (
             <div className="border-b border-[#D6D3C7] py-14 text-center text-sm text-[#58605A]">
@@ -177,9 +224,9 @@ export function RoomRankingPage({ slug }: RoomRankingPageProps) {
             前週以前の自己ベストから最もスコアを伸ばしたメンバーを表彰します。
           </p>
 
-          {ranking && ranking.weeklyGrowth.length > 0 ? (
+          {weekly && weekly.weeklyGrowth.length > 0 ? (
             <ol className="mt-4 divide-y divide-[#D6D3C7] border-y border-[#D6D3C7]">
-              {ranking.weeklyGrowth.map((g, idx) => (
+              {weekly.weeklyGrowth.map((g, idx) => (
                 <li key={g.memberId} className="flex items-baseline justify-between py-2.5 text-xs">
                   <span className="font-bold text-[#202622]">
                     <span className="mr-2 font-mono text-[#7E857F]">

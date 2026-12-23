@@ -152,6 +152,7 @@ playRoutes.get("/r/:slug", async (c) => {
     name: room.name,
     hasPasscode: Boolean(room.passcodeHash),
     packs,
+    weekKey,
     weeklyTotalKeys: stats?.weeklyTotalKeys ?? 0,
     memberCount: stats?.memberCount ?? 0,
   };
