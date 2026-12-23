@@ -12,7 +12,8 @@ export const liveWordLogs = z.array(z.object({
 // Lost in-memory rooms stop renewing. Never let a stale lease tie up a
 // creation slot for the entire lifetime of the invitation.
 export const TEMP_LEASE_TTL = 5 * 60_000;
-export function quotaRequest(exports: Cloudflare.Exports, id: string, action?: { bucket: string } | { confirm: true } | { renew: true }) {
+export function quotaRequest(exports: Cloudflare.Exports, id: string, action?:
+  { bucket: string; resolve?: true } | { confirm: true } | { renew: true } | { cancel: true }) {
   return exports.TemporaryQuota.getByName("global").fetch("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id, ...action }),
   });

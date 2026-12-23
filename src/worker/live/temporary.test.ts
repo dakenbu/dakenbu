@@ -299,6 +299,69 @@ describe("temporary creation limits", () => {
     } finally { database.close(); }
   });
 
+  it("keeps only the ended receipt after the network window, until the original deadline", async () => {
+    const { database, reserve, rows, quota, setAlarm } = setup();
+    const recover = async (id: string) => (await quota.fetch(request({ id, bucket: "campus", resolve: true }))).json();
+    try {
+      await reserve("closed", "campus");
+      await reserve("failed", "campus");
+      await reserve("closed");
+      await quota.fetch(request({ id: "failed", cancel: true }));
+      await quota.fetch(request({ id: "closed", cancel: true }));
+      expect(await recover("closed")).toEqual({ ended: true });
+      expect(await recover("failed")).toEqual({ absent: true });
+      vi.setSystemTime(base + 600000);
+      quota.alarm();
+      expect(rows()).toEqual([{ id: "closed", active: 0, created: base, ended: 1, valid_until: null, bucket: null }]);
+      expect(setAlarm).toHaveBeenLastCalledWith(base + TEMP_LIFETIME);
+      vi.setSystemTime(base + 11 * 60000);
+      expect(await recover("closed")).toEqual({ ended: true });
+      expect((await reserve("closed", "elsewhere")).status).toBe(409);
+      vi.setSystemTime(base + TEMP_LIFETIME - 1);
+      expect(await recover("closed")).toEqual({ ended: true });
+      vi.setSystemTime(base + TEMP_LIFETIME);
+      quota.alarm();
+      expect(rows()).toEqual([]);
+    } finally { database.close(); }
+  });
+
+  it("fences missing receipts even at the venue limit without spending creation slots", async () => {
+    const { database, reserve, rows, quota, setAlarm } = setup();
+    const check = (id: string) => quota.fetch(request({ id, bucket: "campus", resolve: true }));
+    try {
+      expect(await (await check("missing")).json()).toEqual({ absent: true });
+      expect(setAlarm).toHaveBeenLastCalledWith(base + 600000);
+      for (let i = 0; i < 20; i++) expect((await reserve(String(i), "campus")).status).toBe(200);
+      expect((await reserve("full", "campus")).status).toBe(429);
+      expect(await (await check("full")).json()).toEqual({ absent: true });
+      expect(await (await check("0")).json()).toEqual({ expiresAt: base + TEMP_LIFETIME });
+      expect((await reserve("missing", "other")).status).toBe(409);
+      expect((await reserve("full", "other")).status).toBe(409);
+      vi.setSystemTime(base + 600000);
+      quota.alarm();
+      expect(rows()).toHaveLength(20);
+      expect(rows().every(r => r.ended === 1 && !r.active && r.bucket === null)).toBe(true);
+      expect(await (await check("0")).json()).toEqual({ ended: true });
+      expect(rows().some(r => r.id === "missing" || r.id === "full")).toBe(false);
+    } finally { database.close(); }
+  });
+
+  it("bounds new missing receipts separately and keeps existing receipts readable", async () => {
+    const { database, reserve, quota } = setup();
+    const check = (id: string) => quota.fetch(request({ id, bucket: "campus", resolve: true }));
+    try {
+      for (let i = 0; i < 100; i++) expect((await check("unused-" + i)).status).toBe(200);
+      const refused = await check("unused-overflow");
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("Retry-After")).toBe("600");
+      expect((await reserve("real", "campus")).status).toBe(200);
+      expect(await (await check("real")).json()).toEqual({ expiresAt: base + TEMP_LIFETIME });
+      expect(await (await check("unused-1")).json()).toEqual({ absent: true });
+      vi.setSystemTime(base + 600000);
+      expect((await check("unused-overflow")).status).toBe(200);
+    } finally { database.close(); }
+  });
+
   it("counts closed rooms for ten minutes and forgets network buckets at the boundary", async () => {
     const { database, reserve, renew, rows, quota, setAlarm } = setup();
     try {
@@ -319,8 +382,9 @@ describe("temporary creation limits", () => {
       expect((await reserve("22", "other")).status).toBe(200);
       vi.setSystemTime(base + 600000);
       quota.alarm();
-      expect(rows()).toHaveLength(20);
-      expect(rows().filter(r => r.bucket === null)).toHaveLength(19);
+      expect(rows().filter(r => r.active)).toHaveLength(20);
+      expect(rows().filter(r => r.bucket === null)).toHaveLength(20);
+      expect(rows().filter(r => r.bucket !== null)).toMatchObject([{ id: "22", bucket: "other" }]);
       expect((await reserve("21", "campus")).status).toBe(200);
       vi.setSystemTime(base + 600000 + TEMP_LIFETIME);
       quota.alarm();
@@ -328,7 +392,7 @@ describe("temporary creation limits", () => {
     } finally { database.close(); }
   });
 
-  it("drops a closed room after the network window and preserves the next live room's alarm", async () => {
+  it("schedules the next live room before the old receipts expire", async () => {
     const { database, reserve, renew, quota, rows, setAlarm } = setup();
     try {
       for (const id of ["a", "b"]) expect((await reserve(id, "campus")).ok).toBe(true);
@@ -342,11 +406,16 @@ describe("temporary creation limits", () => {
       expect((await renew("b")).ok).toBe(true);
       expect(setAlarm).toHaveBeenLastCalledWith(base + 780000);
       expect((await reserve("a")).ok).toBe(true);
-      expect(rows()).toMatchObject([{ id: "b", bucket: null, active: 1 }]);
+      expect(rows().filter(r => r.active)).toMatchObject([{ id: "b", bucket: null, active: 1 }]);
+      expect(rows().filter(r => r.ended)).toMatchObject([{ id: "a", bucket: null, active: 0 }]);
       vi.setSystemTime(base + 780000);
       quota.alarm();
       expect(setAlarm).toHaveBeenLastCalledWith(base + 900000);
       vi.setSystemTime(base + 900000);
+      quota.alarm();
+      expect(rows().every(r => r.ended === 1 && !r.active && r.bucket === null)).toBe(true);
+      expect(setAlarm).toHaveBeenLastCalledWith(base + TEMP_LIFETIME);
+      vi.setSystemTime(base + TEMP_LIFETIME);
       quota.alarm();
       expect(rows()).toEqual([]);
     } finally { database.close(); }
@@ -379,12 +448,14 @@ describe("temporary creation limits", () => {
         vi.setSystemTime(base + t);
         expect((await renew("0")).ok).toBe(true);
       }
-      expect(rows()).toHaveLength(1);
-      expect(rows()[0].valid_until).toBe(base + 62 * 60000);
+      expect(rows().filter(r => r.active)).toMatchObject([{ id: "0", valid_until: base + 62 * 60000 }]);
       vi.setSystemTime(base + 62 * 60000 - 1);
       expect(await (await renew("0")).json()).toMatchObject({ ok: true, validUntil: base + TEMP_LIFETIME });
       vi.setSystemTime(base + TEMP_LIFETIME);
       expect((await renew("0")).status).toBe(409);
+      expect(rows()).toMatchObject([{ id: "last", ended: 1, active: 0, bucket: null }]);
+      vi.setSystemTime(base + TEMP_LIFETIME + 300000);
+      quota.alarm();
       expect(rows()).toHaveLength(0);
     } finally { database.close(); }
   });
