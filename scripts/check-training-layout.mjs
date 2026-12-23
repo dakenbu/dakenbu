@@ -14,16 +14,40 @@ const browser = await chromium.launch({ channel: "chrome" });
 after(() => browser.close());
 
 // Exercise the built page and its real CSS without a running Worker or external requests.
-async function openTraining(cheer, firstLine = false) {
-  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, locale: "ja-JP", serviceWorkers: "block" });
+async function practiceBrowser(viewport) {
+  const page = await browser.newPage({ viewport, locale: "ja-JP", serviceWorkers: "block" });
   await page.route("**/*", route => {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== "http://localhost") return route.abort();
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
-    if (pathname === "/training") return route.fulfill({ path: join(assets, "index.html") });
+    if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
+    if (["/", "/training"].includes(pathname)) return route.fulfill({ path: join(assets, "index.html") });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
+  return page;
+}
+
+test("フォントが届く前にトップを開ける", async t => {
+  const page = await practiceBrowser();
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const fonts = Promise.withResolvers();
+  await page.route("https://fonts.googleapis.com/**", async route => {
+    await fonts.promise;
+    await route.fulfill({ contentType: "text/css", body: "" });
+  });
+  try {
+    await page.goto("http://localhost/", { waitUntil: "commit" });
+    await page.locator('main a[href="/training"]').waitFor();
+    assert.equal(await page.locator("#webfonts").getAttribute("rel"), "stylesheet");
+  } finally {
+    fonts.resolve();
+  }
+});
+
+async function openTraining(cheer, firstLine = false) {
+  const page = await practiceBrowser({ width: 320, height: 568 });
   await page.addInitScript(({ cheer, firstLine }) => {
     if (firstLine) Math.random = () => 0;
     const progress = { guide: true, cheer, completed: [], resume: null, exams: { dan4: ["solo"] } };

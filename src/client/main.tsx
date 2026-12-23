@@ -3,6 +3,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
 
+// Fetch early, but let the app start even if the external stylesheet is slow.
+const fonts = document.querySelector<HTMLLinkElement>("#webfonts");
+if (fonts) fonts.rel = "stylesheet";
+
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
