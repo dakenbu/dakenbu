@@ -274,7 +274,9 @@ export function TypingGame({
   const overtime = !!timeBonus;
   const localTimed = mode === "timed" && !scheduled;
   useEffect(() => {
-    if (!localTimed) return;
+    // Overtime already rejects every repeat. A lost keyup must never block
+    // an independent IME commit that happens to use the same key code.
+    if (!localTimed || overtime) return;
     // Capture both the page shortcut and the focused input. Ignore repeats
     // of keys held across the signal, without changing repeats during play.
     const trackKey = (e: KeyboardEvent) => {
@@ -292,7 +294,7 @@ export function TypingGame({
     };
     window.addEventListener("keydown", trackKey, true);
     return () => window.removeEventListener("keydown", trackKey, true);
-  }, [localTimed, usesCountdown]);
+  }, [localTimed, usesCountdown, overtime]);
 
   useEffect(() => {
     soundEngine.preload();
