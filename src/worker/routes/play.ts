@@ -27,7 +27,7 @@ import {
   recordSharedRateLimitHit,
 } from "../lib/rate-limit";
 import { scoreTimingError, soloScoreFields, verifySoloScore } from "../lib/score-submission";
-import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
+import { canSendPersonalBestToday, dispatchRoomWebhook, type WebhookEventPayload } from "../lib/webhook";
 import { isLiveLoginRevoked } from "../live/logins";
 import { memberTraining } from "./training";
 
@@ -453,8 +453,6 @@ playRoutes.post("/r/:slug/scores", async (c) => {
 
   const weekKey = getJstWeekKey(new Date(Date.now()));
 
-  const packRow = await db.query.wordPacks.findFirst({ where: eq(schema.wordPacks.id, session.packId) });
-
   // Insert verified score
   const scoreId = crypto.randomUUID();
   await db.insert(schema.scores).values({
@@ -494,111 +492,47 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   const isFirstWeeklyLeader = metrics.score > 0 && previousLeader === null;
   const isNewWeeklyLeader = isDethroningLeader || isFirstWeeklyLeader;
 
-  // Check if an enabled webhook actually exists before setting notifiedReason or dispatching
-  const activeWebhook = await db.query.roomWebhooks.findFirst({
-    where: and(eq(schema.roomWebhooks.roomId, room.id), eq(schema.roomWebhooks.enabled, 1)),
-  });
-
-  // Decide notification event (avoid spamming: pick single highest-priority event)
-  const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
-  const packTitle = packRow?.title ?? "お題パック";
-  const { play: roomUrl, ranking: rankingUrl } = packLinks(
-    `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`, session.packId,
-  );
   let notifiedReason: string | null = null;
-
-  if (metrics.score > 0 && activeWebhook) {
-    if (isNewWeeklyLeader && notifyCfg.onNewLeader) {
-      notifiedReason = isDethroningLeader
-        ? "王座交代を通知しました！"
-        : "今週の1位獲得を通知しました！";
-      c.executionCtx.waitUntil(
-        dispatchRoomWebhook({
-          db,
-          encryptionKey: getWebhookEncryptionKey(c.env),
-          teamsBot: getTeamsBotCredentials(c.env),
-          roomId: room.id,
-          memberId: member.id,
-          packId: session.packId,
-          event: {
-            type: "new_leader",
-            rankingUrl,
-            top3: weeklySorted.slice(0, 3).map(({ nickname, score }) => ({ nickname, score })),
-            roomName: room.name,
-            roomUrl,
-            packTitle,
-            nickname: member.nickname,
-            previousLeader: previousLeader?.nickname ?? null,
-            score: metrics.score,
-            rankGrade: metrics.rankGrade,
-            keysPerSec: metrics.keysPerSec,
-            accuracy: metrics.accuracy,
-          },
-        }),
-      );
-    } else if (isPersonalBest && notifyCfg.onPersonalBest) {
-      const isFirstRecord = previousPersonalBest === null;
-      const isSignificantGain =
-        previousPersonalBest !== null &&
-        previousPersonalBest > 0 &&
-        (metrics.score - previousPersonalBest) / previousPersonalBest >= 0.05;
-      const withinDailyCooldown = await canSendPersonalBestToday(
-        db,
-        room.id,
-        member.id,
-        session.packId,
-      );
-
-      if (isFirstRecord || (isSignificantGain && withinDailyCooldown)) {
-        notifiedReason = isFirstRecord
-          ? "初記録の達成を通知しました！"
-          : "自己ベスト更新を通知しました！";
-        c.executionCtx.waitUntil(
-          dispatchRoomWebhook({
-            db,
-            encryptionKey: getWebhookEncryptionKey(c.env),
-            teamsBot: getTeamsBotCredentials(c.env),
-            roomId: room.id,
-            memberId: member.id,
-            packId: session.packId,
-            event: {
-              type: "personal_best",
-              roomName: room.name,
-              roomUrl,
-              packTitle,
-              nickname: member.nickname,
-              score: metrics.score,
-              diff: personalBestDiff,
-              rankGrade: metrics.rankGrade,
-              keysPerSec: metrics.keysPerSec,
-              accuracy: metrics.accuracy,
-            },
-          }),
-        );
-      }
-    } else if (notifyCfg.onEveryPlay) {
-      notifiedReason = "プレイ結果を通知しました";
-      c.executionCtx.waitUntil(
-        dispatchRoomWebhook({
-          db,
-          encryptionKey: getWebhookEncryptionKey(c.env),
-          teamsBot: getTeamsBotCredentials(c.env),
-          roomId: room.id,
-          memberId: member.id,
-          packId: session.packId,
-          event: {
-            type: "every_play",
-            roomName: room.name,
-            roomUrl,
-            packTitle,
-            nickname: member.nickname,
-            score: metrics.score,
-            rankGrade: metrics.rankGrade,
-            keysPerSec: metrics.keysPerSec,
-            accuracy: metrics.accuracy,
-          },
-        }),
-      );
+  // A session can finish after its owner makes the pack a draft.
+  // Save the score, but never publish the draft title or send a dead link.
+  const pack = metrics.score > 0 && await db
+    .select({ title: schema.wordPacks.title }).from(schema.wordPacks)
+    .innerJoin(schema.roomWebhooks, eq(schema.roomWebhooks.roomId, room.id))
+    .where(and(eq(schema.wordPacks.id, session.packId), activeRoomPackFilter(room.id),
+      eq(schema.roomWebhooks.enabled, 1))).get();
+  if (pack) {
+    const config = parseNotifyConfig(room.notifyConfigJson);
+    const { play: roomUrl, ranking: rankingUrl } = packLinks(
+      `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`, session.packId,
+    );
+    const common = {
+      roomName: room.name, roomUrl, packTitle: pack.title, nickname: member.nickname,
+      score: metrics.score, rankGrade: metrics.rankGrade, keysPerSec: metrics.keysPerSec, accuracy: metrics.accuracy,
+    };
+    let event: WebhookEventPayload | undefined;
+    // The leaderboard can finish loading after the saved week has ended.
+    if (isNewWeeklyLeader && config.onNewLeader && weekKey === getJstWeekKey(new Date(Date.now()))) {
+      notifiedReason = isDethroningLeader ? "王座交代" : "週間1位獲得";
+      event = {
+        ...common, type: "new_leader", rankingUrl, previousLeader: previousLeader?.nickname ?? null,
+        top3: weeklySorted.slice(0, 3).map(({ nickname, score }) => ({ nickname, score })),
+      };
+    } else if (isPersonalBest && config.onPersonalBest && (
+      previousPersonalBest === null ||
+      (previousPersonalBest > 0 && (metrics.score - previousPersonalBest) / previousPersonalBest >= 0.05 &&
+        await canSendPersonalBestToday(db, room.id, member.id, session.packId))
+    )) {
+      notifiedReason = previousPersonalBest === null ? "初記録" : "自己ベスト更新";
+      event = { ...common, type: "personal_best", diff: personalBestDiff };
+    } else if (config.onEveryPlay) {
+      notifiedReason = "プレイ結果";
+      event = { ...common, type: "every_play" };
+    }
+    if (event) {
+      c.executionCtx.waitUntil(dispatchRoomWebhook({
+        db, encryptionKey: getWebhookEncryptionKey(c.env), teamsBot: getTeamsBotCredentials(c.env),
+        roomId: room.id, memberId: member.id, packId: session.packId, event,
+      }));
     }
   }
 

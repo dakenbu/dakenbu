@@ -106,7 +106,7 @@ export function ScoreResult({
 
       {result.notifiedReason && !isDemo && (
         <div className="mt-5 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2 text-xs font-medium text-[#114D37]">
-          通知送信済み：{result.notifiedReason}
+          {result.notifiedReason}の通知を依頼しました
         </div>
       )}
 

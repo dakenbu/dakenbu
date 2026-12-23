@@ -311,6 +311,20 @@ it.each([500, 501, 1080, 1081])("bounds short words by feasible keystrokes (%i w
   if (count <= 1080) expect(await response.json()).toMatchObject({ result: { completedWords: count } });
 });
 
+it.each([
+  ["z", 104, true, "every_play"], ["z", 105, true, "personal_best"],
+  ["z", 105, false, "every_play"], ["a", 105, true, "new_leader"],
+] as const)("selects one notification for %s at %i keys (can send PB: %s)", async (id, keys, canSend, expected) => {
+  addScores();
+  const send = watchLeaderNotifications().mockResolvedValue({ ok: false, error: "unavailable" });
+  vi.spyOn(webhook, "canSendPersonalBestToday").mockResolvedValue(canSend);
+  db.sqlite.exec(`UPDATE rooms SET notify_config_json='{"onNewLeader":true,"onEveryPlay":true,"onPersonalBest":true}'`);
+  const response = await submitScore(id, keys) as { result: { notifiedReason: string } };
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0].event.type).toBe(expected);
+  expect(response.result.notifiedReason).not.toContain("通知しました");
+});
+
 it("uses first achievement for tied digest ranks and counts every play across packs", async () => {
   addScores();
   const send = watchLeaderNotifications();
@@ -362,6 +376,17 @@ it("keeps legacy spellings and IDs intact when the owner hides or renames a pack
   expect((await request("/r/lab/packs/z/words")).status).toBe(404);
   expect((await save(packPath + "/z", "PUT", { editVersion: (await detail()).editVersion, title: "publish", isActive: true })).status).toBe(400);
   expect(read()).toEqual(before);
+});
+
+it("does not announce a hidden pack or disclose its new draft title in a weekly digest", async () => {
+  addScores();
+  const send = watchLeaderNotifications();
+  db.sqlite.exec("UPDATE word_packs SET is_active=0, title='draft title' WHERE id='z'");
+  expect(await submitScore("a", 160)).toMatchObject({ result: { score: 1600, notifiedReason: null } });
+  expect(send).not.toHaveBeenCalled();
+  db.sqlite.prepare("UPDATE scores SET week_key=? WHERE week_key=?").run(getJstWeekKey(), week);
+  await sendWeeklyDigestForRoom(env, "room", true);
+  expect(JSON.stringify(send.mock.calls[0][0].event)).not.toContain("draft title");
 });
 
 it("breaks equal growth by member and pack like the room growth board", async () => {
