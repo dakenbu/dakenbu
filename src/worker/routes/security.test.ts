@@ -5,8 +5,8 @@ import { DEFAULT_NOTIFY_CONFIG, type RoomMemberInfo } from "../../shared/types";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { readFileSync } from "node:fs";
 import { pbkdf2Sync } from "node:crypto";
-import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import { decryptSecret, encryptSecret, hashPassword, sha256Base64Url, signSessionToken, verifyPassword } from "../lib/crypto";
 import { roomGreeting } from "../../shared/room-greeting";
@@ -17,7 +17,6 @@ import { pruneLiveLogins } from "../live/logins";
 import { pruneRoomSessions } from "./play";
 import { networkBucket } from "./temporary";
 
-const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 const origin = "https://dakenbu.example";
 const SESSION_SECRET = "test-session-secret-0123456789abcdef";
 const WEBHOOK_KEY = "test-webhook-encryption-key-0123456789";
@@ -26,75 +25,6 @@ const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
 function legacyPasswordHash(password: string): string {
   const salt = Buffer.alloc(16, 7);
   return `pbkdf2$${salt.toString("base64url")}$${pbkdf2Sync(password, salt, 100_000, 32, "sha256").toString("base64url")}`;
-}
-
-function createTestD1() {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0000_init",
-    "0001_webhook_meta",
-    "0002_teams_bot",
-    "0003_home_visits",
-    "0004_email_verification",
-    "0005_open_rankings",
-    "0006_rate_limits",
-    "0007_session_expiry_index",
-    "0008_visit_page",
-    "0011_room_training",
-    "0012_room_ranking_api",
-    "0013_room_live_logins",
-  ]) {
-    sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
-  }
-
-  const prepare = (sql: string) => {
-    const makeBound = (args: unknown[]) => ({
-      run: async () => {
-        const res = sqlite.prepare(sql).run(...(args as []));
-        return {
-          success: true,
-          results: [],
-          meta: { changes: Number(res.changes ?? 0) },
-        };
-      },
-      all: async () => {
-        const rows = sqlite.prepare(sql).all(...(args as []));
-        return { success: true, results: rows, meta: {} };
-      },
-      first: async (colName?: string) => {
-        const row = sqlite.prepare(sql).get(...(args as [])) as Record<string, unknown> | undefined;
-        if (!row) return null;
-        return colName ? row[colName] : row;
-      },
-      raw: async () => {
-        const stmt = sqlite.prepare(sql);
-        const rows = stmt.all(...(args as [])) as Record<string, unknown>[];
-        return rows.map((r) => Object.values(r));
-      },
-    });
-    const unbound = makeBound([]);
-    return {
-      ...unbound,
-      bind: (...args: unknown[]) => makeBound(args),
-    };
-  };
-
-  const d1 = {
-    prepare,
-    batch: async (stmts: Array<{ all: () => Promise<unknown> }>) => {
-      sqlite.exec("BEGIN");
-      try {
-        const results = await Promise.all(stmts.map((s) => s.all()));
-        sqlite.exec("COMMIT");
-        return results;
-      } catch (error) {
-        sqlite.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  } as unknown as D1Database;
-
-  return { sqlite, d1 };
 }
 
 let db: ReturnType<typeof createTestD1>;
@@ -1650,6 +1580,7 @@ describe("Room webhook setup and test delivery", () => {
     expect(data).toMatchObject({ ok: true, webhook: { provider, enabled: true } });
     expect(JSON.stringify(data)).not.toContain(url);
     const row = db.sqlite.prepare("SELECT encrypted_url FROM room_webhooks WHERE room_id = ?").get(roomId);
+    if (typeof row?.encrypted_url !== "string") throw new Error("Missing stored webhook");
     expect(await decryptSecret(row.encrypted_url, WEBHOOK_KEY)).toBe(url);
     return {
       send: () => apiFetch(path + "/test", { method: "POST", headers }),
