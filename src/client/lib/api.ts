@@ -250,16 +250,16 @@ export const api = {
     request<{ status: TrainingReceipt }>(`/api/r/${slug}/training/passes`, {
       method: "POST", keepalive: true, body: JSON.stringify(payload),
     }),
-  startSession: (slug: string, payload: { anonymousToken: string; packId: string }) =>
+  startSession: (slug: string, payload: { anonymousToken: string; packId: string; firstWordId?: string }) =>
     request<{ sessionId: string; startedAt: number }>(`/api/r/${slug}/sessions`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   submitScore: (slug: string, payload: ScoreSubmissionPayload & { anonymousToken: string }) =>
-    request<{ result: ScoreResultData }>(`/api/r/${slug}/scores`, {
+    requestChecked<{ result: ScoreResultData }>(`/api/r/${slug}/scores`, {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    }, data => !!data?.result?.id),
   getRanking: (slug: string, packId?: string) => {
     const q = packId ? `?packId=${encodeURIComponent(packId)}` : "";
     return readWeekly<RoomRankingResponse>(`/api/r/${slug}/ranking${q}`, data =>

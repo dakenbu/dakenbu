@@ -1,16 +1,19 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type {
   RoomMemberInfo,
   RoomPublicInfo,
   RoomTraining,
-  ScoreResultData,
-  WordItem,
+  ScoreSubmissionPayload,
 } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { readStoredMember, storeMember } from "../lib/room-member";
-import { ApiError, api } from "../lib/api";
+import { isCurrentWeek, practiceResult, type PracticeResult } from "../lib/practice";
+import { useJstWeek } from "../lib/useJstWeek";
+import { randomRequestId } from "../lib/request-id";
+import { ApiError, api, canRetryScore } from "../lib/api";
+import { getJstWeekKey } from "../../shared/scoring";
 import { roomRound } from "../../shared/room-greeting";
 import { includeRank, rankName, type TrainingRank } from "../../shared/training-rank";
 import { initialPackId, packLinks } from "../../shared/pack-links";
@@ -33,10 +36,19 @@ export function withSavedPass(training: RoomTraining, rank: TrainingRank, pass: 
   };
 }
 
+type RoomList = RoomPublicInfo & { listRevision: number; weekKey: string };
+type LoadedPack = Awaited<ReturnType<typeof api.getPackWords>> & { listRevision: number };
+
 export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const { search } = useLocation();
-  const [room, setRoom] = useState<RoomPublicInfo | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [room, setRoom] = useState<RoomList | null>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  // Receipts and room totals may straddle Monday midnight. Remember the
+  // newest server week even after closing the receipt or changing players.
+  const [serverWeekKey, observeWeek] = useReducer(
+    (known: string, next: string | undefined) => next && next > known ? next : known, "",
+  );
+  const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [member, setMember] = useState<RoomMemberInfo | null>(null);
@@ -44,42 +56,78 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const [nickname, setNickname] = useState("");
   const [joining, setJoining] = useState<Destination | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const init = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await api.getRoomPublic(slug);
-        if (cancelled) return;
-        setRoom(res.room);
-
-        const saved = readStoredMember(slug);
-        if (saved) {
-          setNickname(saved.nickname);
-          try {
-            const joined = await api.joinRoom(slug, saved);
-            if (!cancelled) {
-              setMember(joined.member);
-              setAnonymousToken(joined.anonymousToken);
-            }
-          } catch {
-            // Fall back to the same entry form on either route.
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
+  // Joining, finishing a run and handling a hidden pack can all refresh
+  // the same list. An older response must not undo a rename or a removal.
+  const refreshId = useRef(0);
+  const refreshRoom = useCallback(async (receiptWeek?: string) => {
+    if (receiptWeek) observeWeek(receiptWeek);
+    const request = ++refreshId.current;
+    const totalsWeek = getJstWeekKey();
+    const data = await api.getRoomPublic(slug).catch(err => {
+      if (request === refreshId.current) {
+        setRoomError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
       }
-    };
-    void init();
-    return () => {
-      cancelled = true;
-    };
+    });
+    if (!data) return;
+    // Even a superseded read can be the first to confirm the new week.
+    // Only the latest request can replace the room, its totals and errors.
+    observeWeek(data.room.weekKey);
+    if (request !== refreshId.current) return;
+    setRoomError(null);
+    setRoom({ ...data.room, listRevision: request, weekKey: data.room.weekKey ?? totalsWeek });
+    return data.room;
   }, [slug]);
+
+  // A word response also carries a title. Only a list requested after
+  // that read can supersede it, even when the two responses arrive late.
+  const loadPack = useCallback(async (id: string): Promise<LoadedPack> => {
+    const listRevision = refreshId.current;
+    return { ...await api.getPackWords(slug, id), listRevision };
+  }, [slug]);
+
+  const week = useJstWeek();
+  useEffect(() => {
+    void refreshRoom();
+    return () => { refreshId.current++; };
+  }, [week, refreshRoom]);
+
+  // Either the browser clock or a score receipt may already say Monday.
+  // Use the room immediately. Each GET, including this one retry, gets its
+  // own list revision so it can pick up intervening pack changes.
+  const retriedWeek = useRef("");
+  const expectedWeek = serverWeekKey > week ? serverWeekKey : week;
+  useEffect(() => {
+    if (!room || room.weekKey >= expectedWeek || retriedWeek.current === expectedWeek) return;
+    const timer = window.setTimeout(() => {
+      if (room.listRevision !== refreshId.current) return;
+      retriedWeek.current = expectedWeek;
+      void refreshRoom();
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [room, expectedWeek, refreshRoom]);
+
+  // Restore once for the first usable list, regardless of which read won.
+  const loadedSlug = room?.slug;
+  useEffect(() => {
+    if (!loadedSlug) return;
+    const saved = readStoredMember(loadedSlug);
+    if (!saved) {
+      setRestoring(false);
+      return;
+    }
+    let cancelled = false;
+    setNickname(saved.nickname);
+    void api.joinRoom(loadedSlug, saved).then(joined => {
+      if (cancelled) return;
+      setMember(joined.member);
+      setAnonymousToken(joined.anonymousToken);
+    }).catch(() => {
+      // Fall back to the same entry form on either route.
+    }).finally(() => {
+      if (!cancelled) setRestoring(false);
+    });
+    return () => { cancelled = true; };
+  }, [loadedSlug]);
 
   const handleJoin = async (e: FormEvent<HTMLFormElement>, destination: Destination) => {
     e.preventDefault();
@@ -107,10 +155,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
         navigate(`/r/${slug}${destination === "training" ? "/training" : ""}${search}`, { replace: true });
       }
       // Refresh room header stats (e.g. memberCount) right after joining
-      void api
-        .getRoomPublic(slug)
-        .then((updated) => setRoom(updated.room))
-        .catch(() => undefined);
+      void refreshRoom();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "参加に失敗しました");
     } finally {
@@ -118,19 +163,23 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     }
   };
 
-  if (loading) {
+  if (!room && roomError) {
     return (
-      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
-        読み込み中…
+      <div className="mx-auto max-w-md px-5 py-16 text-center">
+        <h1 className="text-xl font-bold text-[#202622]">ルームを開けませんでした</h1>
+        <p className="mt-2 text-sm text-[#58605A]">{roomError}</p>
+        <button type="button" className="mt-3 text-sm font-bold text-pine underline" onClick={() => {
+          setRoomError(null);
+          void refreshRoom();
+        }}>再読み込み</button>
       </div>
     );
   }
 
-  if (!room) {
+  if (!room || restoring) {
     return (
-      <div className="mx-auto max-w-md px-5 py-16 text-center">
-        <h1 className="text-xl font-bold text-[#202622]">ルームが見つかりません</h1>
-        <p className="mt-2 text-sm text-[#58605A]">{error || "招待URLをご確認ください。"}</p>
+      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
+        読み込み中…
       </div>
     );
   }
@@ -150,8 +199,8 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     }} />;
   }
 
-  return <RoomPlayer key={packId} room={room} member={member} anonymousToken={anonymousToken}
-    initialPack={packId} setRoom={setRoom} changeName={() => setMember(null)} />;
+  return <RoomPlayer key={JSON.stringify([member.id, search])} room={room} serverWeekKey={serverWeekKey} member={member} anonymousToken={anonymousToken}
+    initialPack={packId} refreshFailed={!!roomError} refreshRoom={refreshRoom} loadPack={loadPack} changeName={() => setMember(null)} />;
 }
 
 type Destination = "play" | "training";
@@ -235,12 +284,15 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
 }
 
 // Keep gameplay local to this view. Switching to practice ends play, but not membership.
-function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, changeName }: {
-  room: RoomPublicInfo;
+function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, refreshFailed, refreshRoom, loadPack, changeName }: {
+  room: RoomList;
+  serverWeekKey: string;
   member: RoomMemberInfo;
   anonymousToken: string;
   initialPack: string;
-  setRoom: (room: RoomPublicInfo) => void;
+  refreshFailed: boolean;
+  refreshRoom: (receiptWeek?: string) => Promise<RoomPublicInfo | undefined>;
+  loadPack: (id: string) => Promise<LoadedPack>;
   changeName: () => void;
 }) {
   const { slug } = room;
@@ -248,29 +300,51 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
   // A repeated selection also retries a failed request for the same pack.
   const [selection, setSelection] = useState({ id: initialPack });
   const selectedPackId = selection.id;
-  const [packWords, setPackWords] = useState<WordItem[]>([]);
+  const [loadedPack, setLoadedPack] = useState<LoadedPack | null>(null);
+  const [titles, setTitles] = useState(() => new Map<string, { title: string; listRevision: number }>());
   const [loadingWords, setLoadingWords] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const [submittingScore, setSubmittingScore] = useState(false);
-  const [lastResult, setLastResult] = useState<{
-    result: ScoreResultData;
-    maxCombo: number;
-    missKeyCounts: Record<string, number>;
-    completedHints: Array<{ display: string; hint: string }>;
-  } | null>(null);
+  const [lastResult, setLastResult] = useState<(PracticeResult & { packTitle: string }) | null>(null);
+  const [pending, setPending] = useState<ScoreSubmissionPayload | null>(null);
+  const [canRetry, setCanRetry] = useState(false);
+  const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
 
-  const activeSessionIdRef = useRef<string | null>(null);
+  function titleFor(pack: RoomPublicInfo["packs"][number]) {
+    const detail = titles.get(pack.id);
+    return detail && detail.listRevision >= room.listRevision ? detail.title : pack.title;
+  }
+  const packTitle = selectedPack ? titleFor(selectedPack) : loadedPack?.pack.title ?? "問題集";
+  const activeSession = useRef<{ id: string; packTitle: string } | null>(null);
   const startRequest = useRef(0);
 
+  // A room refresh can land after the next game has started. Keep the
+  // loaded board through that run, then choose a visible pack while idle.
+  const fallback = room.packs[0]?.id ?? "";
   useEffect(() => {
-    if (!selection.id) return;
+    if (isPlaying || lastResult || selectedPack || selectedPackId === fallback) return;
+    startRequest.current++;
+    activeSession.current = null;
+    setError(null);
+    setLoadedPack(null);
+    setSelection({ id: fallback });
+  }, [fallback, isPlaying, lastResult, selectedPack, selectedPackId]);
+
+  useEffect(() => {
+    if (!selection.id) {
+      setLoadingWords(false);
+      return;
+    }
     let cancelled = false;
     setLoadingWords(true);
-    void api
-      .getPackWords(slug, selection.id)
+    void loadPack(selection.id)
       .then((res) => {
-        if (!cancelled) setPackWords(res.words);
+        if (cancelled) return;
+        setLoadedPack(res);
+        setTitles(previous => new Map(previous).set(res.pack.id, {
+          title: res.pack.title, listRevision: res.listRevision,
+        }));
       })
       .catch(() => {
         if (!cancelled) setError("お題を読み込めませんでした。問題集を選び直してください。");
@@ -281,67 +355,77 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
     return () => {
       cancelled = true;
     };
-  }, [selection, slug]);
+  }, [selection, loadPack]);
 
   const handleStartSession = useCallback(async () => {
     const request = ++startRequest.current;
-    activeSessionIdRef.current = null;
+    activeSession.current = null;
     setError(null);
     try {
       if (!anonymousToken || !selectedPackId) throw new Error("Missing room or pack");
-      const res = await api.startSession(slug, { anonymousToken, packId: selectedPackId });
+      const res = await api.startSession(slug, {
+        anonymousToken, packId: selectedPackId, firstWordId: loadedPack?.words[0]?.id,
+      });
       // A new pack mounts a new game but shares this room's session ref.
       if (request !== startRequest.current) return;
       if (!res.sessionId) throw new Error("Missing session");
-      activeSessionIdRef.current = res.sessionId;
+      activeSession.current = { id: res.sessionId, packTitle };
     } catch (err) {
       if (request === startRequest.current) {
         setError(err instanceof ApiError ? err.message : "開始できませんでした。もう一度お試しください。");
+        if (err instanceof ApiError && err.status === 409) {
+          setLoadedPack(null);
+          setSelection({ id: selectedPackId });
+        } else if (err instanceof ApiError && err.status === 404) {
+          setLoadedPack(null);
+          void refreshRoom().then(room => {
+            if (!room || request !== startRequest.current) return;
+            setSelection({ id: room.packs[0]?.id ?? "" });
+          });
+        }
       }
       throw err;
     }
-  }, [anonymousToken, selectedPackId, slug]);
+  }, [anonymousToken, selectedPackId, slug, loadedPack, packTitle, refreshRoom]);
 
-  const handleComplete = useCallback(
-    async (summary: TypingRunSummary) => {
-      const sessionId = activeSessionIdRef.current;
-      if (!sessionId || !anonymousToken) return;
-      activeSessionIdRef.current = null;
-      setSubmittingScore(true);
-      setError(null);
-      try {
-        const res = await api.submitScore(slug, {
-          anonymousToken,
-          sessionId,
-          durationMs: summary.durationMs,
-          correctKeys: summary.correctKeys,
-          missKeys: summary.missKeys,
-          completedWords: summary.completedWords,
-          missKeyCounts: summary.missKeyCounts,
-          wordLogs: summary.wordLogs,
-        });
-        setLastResult({
-          result: res.result,
-          maxCombo: summary.maxCombo,
-          missKeyCounts: summary.missKeyCounts,
-          completedHints: summary.completedHints,
-        });
-        // Immediately refresh room header counts (memberCount & weeklyTotalKeys)
-        void api
-          .getRoomPublic(slug)
-          .then((updated) => setRoom(updated.room))
-          .catch(() => undefined);
-      } catch (err) {
-        setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
-      } finally {
-        setSubmittingScore(false);
-      }
-    },
-    [anonymousToken, slug, setRoom],
-  );
+  const sendScore = useCallback(async (payload: ScoreSubmissionPayload) => {
+    setSubmittingScore(true);
+    setError(null);
+    try {
+      const { result } = await api.submitScore(slug, { anonymousToken, ...payload });
+      setLastResult(previous => previous && { ...previous, result });
+      setPending(null);
+      void refreshRoom(result.serverWeekKey ?? result.weekKey);
+    } catch (err) {
+      setCanRetry(canRetryScore(err));
+      setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
+    } finally {
+      setSubmittingScore(false);
+    }
+  }, [anonymousToken, slug, refreshRoom]);
+
+  const handleComplete = (summary: TypingRunSummary) => {
+    const session = activeSession.current;
+    if (!session || !anonymousToken) return;
+    activeSession.current = null;
+    const payload = {
+      sessionId: session.id, submissionId: randomRequestId(),
+      durationMs: summary.durationMs, correctKeys: summary.correctKeys, missKeys: summary.missKeys,
+      completedWords: summary.completedWords, missKeyCounts: summary.missKeyCounts, wordLogs: summary.wordLogs,
+    };
+    setLastResult({ ...practiceResult(summary), packTitle: session.packTitle });
+    setPending(payload);
+    void sendScore(payload);
+  };
+
+  const resetResult = () => {
+    setPending(null);
+    setLastResult(null);
+    setError(null);
+    setRunKey(k => k + 1);
+  };
 
   const trainingPath = packLinks(`/r/${slug}/training`, selectedPackId).play;
-  const selectedPack = room.packs.find((p) => p.id === selectedPackId) ?? null;
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8 sm:px-6">
@@ -355,6 +439,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
                 <strong className="text-[#202622]">{member.nickname}</strong>{" "}
                 <button
                   type="button"
+                  disabled={submittingScore || !!pending}
                   onClick={changeName}
                   className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
                 >
@@ -362,9 +447,13 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
                 </button>
               </span>
               <span>部員 {room.memberCount} 名</span>
-              <span className="font-mono">
-                今週合計 {room.weeklyTotalKeys.toLocaleString()} 打鍵
-              </span>
+              {!refreshFailed && isCurrentWeek(room.weekKey, serverWeekKey) ? (
+                <span className="font-mono">今週合計 {room.weeklyTotalKeys.toLocaleString()} 打鍵</span>
+              ) : (
+                <button type="button" className="font-bold text-pine underline" onClick={() => void refreshRoom()}>
+                  今週合計を再取得
+                </button>
+              )}
             </div>
           </div>
 
@@ -387,7 +476,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
         </div>
       </div>
 
-      {error && (
+      {error && !pending && (
         <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
           {error}
         </div>
@@ -400,12 +489,12 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
             <button
               key={pack.id}
               type="button"
-              disabled={submittingScore}
+              disabled={submittingScore || !!pending}
               onClick={() => {
                 startRequest.current++;
-                activeSessionIdRef.current = null;
+                activeSession.current = null;
                 setError(null);
-                setPackWords([]);
+                setLoadedPack(null);
                 setSelection({ id: pack.id });
                 setLastResult(null);
                 setRunKey((k) => k + 1);
@@ -416,7 +505,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
                   : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
               }`}
             >
-              {pack.title}
+              {titleFor(pack)}
               {pack.roomId !== null && (
                 <span className="ml-1.5 font-mono text-[10px] text-[#176448]">[専用]</span>
               )}
@@ -429,34 +518,46 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
       <div className="mt-4">
         {submittingScore ? (
           <div className="py-16 text-center text-sm text-[#58605A]">記録を集計中…</div>
-        ) : lastResult && selectedPack ? (
+        ) : lastResult ? (
           <div className="py-4">
             <ScoreResult
-              packTitle={selectedPack.title}
-              result={lastResult.result}
+              packTitle={lastResult.packTitle}
+              result={{ ...lastResult.result, serverWeekKey }}
               maxCombo={lastResult.maxCombo}
               missKeyCounts={lastResult.missKeyCounts}
               completedHints={lastResult.completedHints}
-              rankingHref={packLinks(`/r/${slug}`, selectedPackId).ranking}
-              onRetry={() => {
-                setLastResult(null);
-                setRunKey((k) => k + 1);
-              }}
+              isDemo={!!pending}
+              rankingHref={!pending && selectedPack ? packLinks(`/r/${slug}`, selectedPackId).ranking : undefined}
+              rankingPanel={pending && (
+                <div role="alert" className="mt-4 text-sm text-[#B83B2A]">
+                  <p>{error}</p>
+                  <p>この記録票は端末で計算したものです。{canRetry && "画面を離れると再送できません。"}</p>
+                </div>
+              )}
+              practiceAction={pending && <>
+                {canRetry && <button type="button" className="btn-keycap px-5 py-2.5 text-sm font-bold"
+                  onClick={() => void sendScore(pending)}>記録を再送</button>}
+                <button type="button" className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+                  onClick={resetResult}>記録票を閉じる</button>
+              </>}
+              onRetry={pending ? undefined : resetResult}
             />
           </div>
         ) : loadingWords ? (
           <div className="py-16 text-center text-sm text-[#7E857F]">お題を読み込み中…</div>
-        ) : selectedPack && packWords.length > 0 ? (
+        ) : loadedPack && loadedPack.words.length > 0 ? (
           <RoomGame
-            key={`${selectedPack.id}-${runKey}`}
-            packTitle={selectedPack.title}
-            packId={selectedPack.id}
-            words={packWords}
+            key={`${selectedPackId}-${runKey}`}
+            packTitle={packTitle}
+            packId={selectedPackId}
+            words={loadedPack.words}
             onStartSession={handleStartSession}
             onFocusModeChange={setIsPlaying}
-            onComplete={(s) => void handleComplete(s)}
+            onComplete={handleComplete}
           />
-        ) : null}
+        ) : !error && (
+          <p className="py-12 text-center text-sm text-[#58605A]">現在プレイできる問題がありません。</p>
+        )}
       </div>
     </div>
   );
