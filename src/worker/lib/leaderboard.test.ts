@@ -1,28 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { initialPackId, packLinks } from "../../shared/pack-links";
-import { priorRecords, rankedBests } from "./leaderboard";
+import { toRankingEntries } from "./leaderboard";
 import { buildWebhookPayload, type WebhookEventPayload } from "./webhook";
 
 const links = packLinks("https://example.org/r/lab", "pack-2");
-const rows = [
-  ["a", 1000, 5], ["b", 1000, 2], ["a", 1000, 1], ["c", 500, 4],
-  ["d", 1600, 6], ["d", 1900, 0],
-].map(([name, score, time]) => ({
-  id: String(time), memberId: String(name), nickname: String(name).toUpperCase(),
-  score: Number(score), createdAt: Number(time), weekKey: time === 0 ? "past" : "current",
-}));
 
 describe("weekly challenge", () => {
-  it("ranks one best per member, breaking ties by earliest achievement", () => {
-    const weekly = rankedBests(rows, "current");
-    expect(weekly.map(r => r.id)).toEqual(["6", "1", "2", "4"]);
-    expect(rankedBests(rows)[0].score).toBe(1900);
-    expect(priorRecords(rows, "6", "d", "current")).toMatchObject({
-      previousLeader: { memberId: "a" }, previousPersonalBest: 1900,
-    });
-    expect(priorRecords([rows[4]], "6", "d", "current")).toEqual({
-      previousLeader: null, previousPersonalBest: null,
-    });
+  it("keeps the database order and omits internal fields from in-app rankings", () => {
+    const base = { score: 1000, keysPerSec: 2, accuracy: 97, completedWords: 13 };
+    const scores = ["a", "b"].map((memberId, i) => ({
+      ...base, id: "score-" + memberId, weekKey: "current", memberId, nickname: memberId.toUpperCase(), createdAt: i,
+    }));
+    expect(toRankingEntries(scores)).toEqual([
+      { ...base, rank: 1, memberId: "a", nickname: "A", rankGrade: "C", achievedAt: 0 },
+      { ...base, rank: 2, memberId: "b", nickname: "B", rankGrade: "C", achievedAt: 1 },
+    ]);
   });
 
   it("preserves the requested pack on both pages and falls back for expired links", () => {
@@ -40,7 +32,7 @@ describe("weekly challenge", () => {
     type: "new_leader", roomName: "研究室", roomUrl: links.play, rankingUrl: links.ranking,
     packTitle: "日常", previousLeader: "A", nickname: "D", score: 1600,
     rankGrade: "A", keysPerSec: 4, accuracy: 95,
-    top3: rankedBests(rows, "current").slice(0, 3).map(({ nickname, score }) => ({ nickname, score })),
+    top3: [{ nickname: "D", score: 1600 }, { nickname: "A", score: 1000 }, { nickname: "B", score: 1000 }],
   };
 
   it.each(["slack", "discord", "teams", "google_chat"])("shows both destinations and three scores on %s", provider => {

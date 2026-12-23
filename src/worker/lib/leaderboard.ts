@@ -1,42 +1,31 @@
-import { GAME_DURATION_SEC } from "../../shared/scoring";
+import { GAME_DURATION_SEC, getRankGrade } from "../../shared/scoring";
+import type { RankingEntry } from "../../shared/types";
 
-interface Score {
+export interface BestScoreRow {
+  id: string;
   memberId: string;
+  nickname: string;
   score: number;
-  createdAt: number;
+  keysPerSec: number;
+  accuracy: number;
+  completedWords: number;
   weekKey: string;
+  createdAt: number;
 }
 
-// A tied score belongs to the first player to reach it.
-function compare(a: Score, b: Score) {
-  return b.score - a.score || a.createdAt - b.createdAt || a.memberId.localeCompare(b.memberId);
-}
-
-export function rankedBests<T extends Score>(scores: T[], weekKey?: string): T[] {
-  const best = new Map<string, T>();
-  for (const row of scores) {
-    if (weekKey !== undefined && row.weekKey !== weekKey) continue;
-    const previous = best.get(row.memberId);
-    if (!previous || compare(row, previous) < 0) best.set(row.memberId, row);
-  }
-  return [...best.values()].sort(compare);
-}
-
-export function priorRecords<T extends Score & { id: string }>(
-  scores: T[], scoreId: string, memberId: string, weekKey: string,
-) {
-  let previousLeader: T | null = null;
-  let previousPersonalBest: number | null = null;
-  for (const row of scores) {
-    if (row.id === scoreId) continue;
-    if (row.memberId === memberId && (previousPersonalBest === null || row.score > previousPersonalBest)) {
-      previousPersonalBest = row.score;
-    }
-    if (row.weekKey === weekKey && (!previousLeader || compare(row, previousLeader) < 0)) {
-      previousLeader = row;
-    }
-  }
-  return { previousLeader, previousPersonalBest };
+// Keep the SQL order and expose only the fields intended for the in-app ranking.
+export function toRankingEntries(rows: readonly BestScoreRow[]): RankingEntry[] {
+  return rows.map((row, index) => ({
+    rank: index + 1,
+    memberId: row.memberId,
+    nickname: row.nickname,
+    score: row.score,
+    rankGrade: getRankGrade(row.score),
+    keysPerSec: row.keysPerSec,
+    accuracy: row.accuracy,
+    completedWords: row.completedWords,
+    achievedAt: row.createdAt,
+  }));
 }
 
 export type PodiumEntry = { nickname: string; score: number };
