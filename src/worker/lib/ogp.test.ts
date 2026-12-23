@@ -129,6 +129,7 @@ describe("Slack link previews", () => {
     ["/guide/room", "ルーム設定ガイド", "settings"],
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
     ["/guide/google-chat", "Google Chat 連携ガイド", "google-chat"],
+    ["/about", "打鍵部について", "about"],
     ["/terms", "利用規約", "terms"],
     ["/privacy", "プライバシーポリシー", "privacy"],
     ["/login", "ログイン・新規登録", "login"],
