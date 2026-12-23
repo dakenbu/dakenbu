@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Footer } from "../components/Footer";
 import { RegistrationNotice } from "../pages/ChallengePage";
 import PrivacyPage from "../pages/PrivacyPage";
-import { siteOrigin } from "./site";
+import { contactPageUrl, isOfficialSite, siteOrigin } from "./site";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -74,4 +74,25 @@ describe("public links", () => {
     vi.stubGlobal("location", new URL("file:///preview.html"));
     expect(siteOrigin()).toBe("");
   });
+
+  it.each([
+    ["https://dakenbu.com", "https://dakenbu.com", true],
+    ["", "https://dakenbu.com", true],
+    ["", "https://typing.example.org", false],
+    ["https://dakenbu.com", "https://typing.example.org", false],
+    ["https://typing.example.org", "https://dakenbu.com", false],
+    ["https://dakenbu.com", "https://dakenbu.com.example.org", false],
+    ["", "http://dakenbu.com", false],
+  ] as const)("checks the build URL (%s) and the displayed site (%s) before offering official contact", (appUrl, origin, official) => {
+    vi.stubEnv("APP_URL", appUrl);
+    vi.stubGlobal("location", new URL(origin + "/about"));
+    expect(isOfficialSite()).toBe(official);
+  });
+
+  it.each([undefined, "", "invalid", "/contact", "javascript:void(0)", "http://example.org", "https://name@example.org/"])(
+    "omits an absent or invalid public contact page (%s)", value => {
+      vi.stubEnv("VITE_CONTACT_URL", value);
+      expect(contactPageUrl()).toBeUndefined();
+    },
+  );
 });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CHALLENGES } from "../lib/challenges";
 import { Link, restoreArticlePosition } from "../lib/router";
-import { siteOrigin } from "../lib/site";
+import { contactPageUrl, isOfficialSite } from "../lib/site";
 
 const link = "inline-block font-bold text-pine underline underline-offset-4 hover:text-ink";
 const heading = "mb-3 border-l-4 border-pine pl-3 text-lg font-bold text-ink";
@@ -12,27 +12,40 @@ function focusAddress(anchor: HTMLAnchorElement | null) {
 
 function ContactEmail() {
   const [address, setAddress] = useState("");
-  // Keep the plain address out of static assets and create the link only on request.
+  // A public alias. This discourages simple text harvesters, not script execution.
   return (
     <div className="mt-3 flex min-h-11 flex-wrap items-center gap-2">
       {address ? (
-        <a ref={focusAddress} className={`${link} py-2 text-base`} href={`mailto:${address}`}>{address}</a>
+        <a ref={focusAddress} className={`${link} min-h-11 py-2 text-base leading-7`} href={`mailto:${address}`}>{address}</a>
       ) : (
         <>
           <button type="button" className="btn-keycap-light min-h-11 px-4 text-sm font-bold"
             onClick={() => setAddress(atob("YXNrQGRha2VuYnUuY29t"))}>
             メールアドレスを表示
           </button>
-          <span className="text-xs text-ink-muted">（スパム対策）</span>
+          <span className="text-xs text-ink-muted">迷惑メール対策</span>
         </>
       )}
     </div>
   );
 }
 
+function SiteContact() {
+  const url = contactPageUrl();
+  return (
+    <>
+      <p>個人情報に関するご相談や記録の削除依頼は、ご利用のサイトの運営者にご連絡ください。</p>
+      {url ? (
+        <a href={url} className={`${link} mt-2 min-h-11 py-2`} rel="noreferrer">運営者に問い合わせる</a>
+      ) : (
+        <p className="mt-2">連絡先がわからない場合は、ルームの作成者や、このサイトを紹介した方にお尋ねください。</p>
+      )}
+    </>
+  );
+}
+
 export default function AboutPage() {
-  // A self-hosted instance has its own operator and handles its own users' data.
-  const official = siteOrigin() === "https://dakenbu.com";
+  const official = isOfficialSite();
   return (
     <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-10 text-sm leading-7 text-ink sm:px-6 sm:py-12 sm:text-base sm:leading-8">
       <Link to="/" className="text-sm text-ink-muted hover:underline">← 打鍵部トップへ</Link>
@@ -74,9 +87,7 @@ export default function AboutPage() {
             <p>運営者へのお問い合わせ、個人情報に関するご相談、記録の削除依頼はメールでお送りください。</p>
             <ContactEmail />
           </>
-        ) : (
-          <p>個人情報の取り扱いに関するご相談や記録の削除依頼は、ご利用のサイトの運営者にご連絡ください。</p>
-        )}
+        ) : <SiteContact />}
         <p className="mt-3">
           不具合の報告やご要望は、
           <a className={link} href="https://github.com/dakenbu/dakenbu/issues" rel="noreferrer">GitHub Issues</a>

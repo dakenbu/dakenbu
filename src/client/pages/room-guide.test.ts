@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://dakenbu.com/"}
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -15,11 +16,17 @@ afterEach(() => {
 async function renderAt(path: string) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   history.replaceState({}, "", path);
-  const host = document.createElement("div");
+  const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   await act(async () => root.render(createElement(App)));
   await act(async () => { await vi.dynamicImportSettled(); });
-  return { host, unmount: () => act(() => root.unmount()) };
+  return {
+    host,
+    unmount() {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
 }
 
 it("keeps the pre-entry ranking notice and links to help without API instructions", async () => {
@@ -62,6 +69,7 @@ it.each([
 
 it("links the footer and privacy notice to the operator and private contact on the public site", async () => {
   vi.stubEnv("APP_URL", "https://dakenbu.com");
+  vi.stubEnv("VITE_CONTACT_URL", "https://example.org/form");
   vi.stubGlobal("scrollTo", vi.fn());
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
   const { host, unmount } = await renderAt("/privacy");
@@ -73,6 +81,7 @@ it("links the footer and privacy notice to the operator and private contact on t
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(location.pathname).toBe("/about");
     const page = host.querySelector("article")!;
+    expect(page.querySelector('a[href="https://example.org/form"]')).toBeNull();
     expect(page.textContent).toContain("藤本 純治");
     expect(page.textContent).toContain("私費で運営");
     expect(page.textContent).toContain("埼玉大学の公式サービスではありません");
@@ -91,20 +100,30 @@ it("links the footer and privacy notice to the operator and private contact on t
     expect(mail.getAttribute("href")).toBe(`mailto:${address}`);
     expect(page.querySelector("#contact button")).toBeNull();
     expect(page.querySelector('#contact a[href="https://github.com/dakenbu/dakenbu/issues"]')).toBeTruthy();
-    expect(page.innerHTML).not.toContain("@mail.saitama-u.ac.jp");
+    expect(document.activeElement).toBe(mail);
+    expect(Array.from(page.querySelectorAll('a[href^="mailto:"]'), el => el.getAttribute("href"))).toEqual(["mailto:" + address]);
+    expect(page.textContent?.match(/[\w.+-]+@[\w.-]+/g)).toEqual([address]);
   } finally {
     unmount();
   }
 });
 
-it("does not direct self-hosted users' personal data to the public site's operator", async () => {
+it.each(["", "https://typing.example.org/contact"])("shows only the site's own contact option for a self-hosted build (%s)", async url => {
   vi.stubEnv("APP_URL", "https://typing.example.org");
+  vi.stubEnv("VITE_CONTACT_URL", url);
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
   const { host, unmount } = await renderAt("/about/");
   try {
-    expect(host.querySelector("#contact")?.textContent).toContain("ご利用のサイトの運営者");
-    expect(host.querySelector("#contact button")).toBeNull();
+    const contact = host.querySelector("#contact")!;
+    expect(contact.textContent).toContain("ご利用のサイトの運営者");
+    expect(contact.querySelector("button")).toBeNull();
     expect(host.querySelector("article")!.innerHTML).not.toMatch(/藤本|埼玉大学|mailto:|メールアドレスを表示/);
+    if (url) {
+      expect(contact.querySelector('a[href="' + url + '"]')?.textContent).toBe("運営者に問い合わせる");
+    } else {
+      expect(contact.textContent).toContain("紹介した方");
+      expect(contact.querySelectorAll('a:not([href$="/issues"])')).toHaveLength(0);
+    }
   } finally {
     unmount();
   }
