@@ -12,7 +12,6 @@ import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { PrivacyPage } from "./pages/PrivacyPage";
 import { RankingApiPage } from "./pages/RankingApiPage";
-import { RoomAdminPage } from "./pages/RoomAdminPage";
 import { RoomGuidePage, roomGuidePath, roomGuideTitle } from "./pages/RoomGuidePage";
 import { RoomIntroPage, roomIntroTitle } from "./pages/RoomIntroPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
@@ -20,6 +19,7 @@ import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { TeamsGuidePage } from "./pages/TeamsGuidePage";
 import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+import { roomAdminPage } from "./pages/routes";
 import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";
@@ -195,7 +195,7 @@ function Site({ path }: { path: string }) {
       if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
-      return <RoomAdminPage key={adminRoomMatch[1]} roomId={adminRoomMatch[1]} />;
+      return <roomAdminPage.Page key={adminRoomMatch[1]} roomId={adminRoomMatch[1]} />;
     }
 
     const temporary = path.match(/^\/live(?:\/([a-zA-Z0-9_-]{22}))?\/?$/);

@@ -28,7 +28,7 @@ function isRejection(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status < 500 && err.status !== 408;
 }
 
-export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
+export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const { search } = useLocation();
   const setup = setupStep(search);
   const initialTab = (() => {

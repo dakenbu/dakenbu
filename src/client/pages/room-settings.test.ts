@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
 import { api, ApiError } from "../lib/api";
 import { DashboardPage } from "./DashboardPage";
-import { RoomAdminPage } from "./RoomAdminPage";
+import RoomAdminPage from "./RoomAdminPage";
 
 let host: HTMLDivElement;
 let root: Root;
