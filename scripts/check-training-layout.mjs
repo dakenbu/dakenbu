@@ -21,7 +21,7 @@ async function practiceBrowser(viewport) {
     if (origin !== "http://localhost") return route.abort();
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
     if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
-    if (["/", "/training"].includes(pathname)) return route.fulfill({ path: join(assets, "index.html") });
+    if (["/", "/training", "/practice"].includes(pathname)) return route.fulfill({ path: join(assets, "index.html") });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
@@ -67,6 +67,24 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
   await button("男性Aを試聴").click();
   assert.ok((await clip).ok());
   assert.equal(audio().length, 1);
+});
+
+test("自主練のメニューで本文を取得せず、選んだ練習だけを読み込む", async t => {
+  const page = await practiceBrowser();
+  t.after(() => page.close());
+  const scripts = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith(".js")) scripts.push(path);
+  });
+  await page.goto("http://localhost/practice");
+  const link = page.locator('main a[href="/practice/overtime"]');
+  await link.waitFor();
+  assert.doesNotMatch(scripts.join(" "), /PracticePage|LongTextPage|EndurancePractice|OvertimePractice|TrainingPage|CheerSettings/);
+  await link.press("Enter");
+  await page.locator(".overtime-page .exercise-start").waitFor();
+  assert.match(scripts.join(" "), /OvertimePractice/);
+  assert.doesNotMatch(scripts.join(" "), /LongTextPage|EndurancePractice/);
 });
 
 test("基礎練習の配信ファイルが古いときは、自動更新せず手動で復帰できる", async t => {

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import catalog from "virtual:practice-index";
 import { published } from "./catalog";
 import EndurancePractice from "./EndurancePractice";
-import PracticePage, { PassageRun } from "./PracticePage";
+import { PassageRun } from "./LongTextPage";
+import PracticePage, { practicePages } from "./PracticePage";
 import { preview } from "./preview";
 import { longTextPath, practiceRoute } from "./routes";
 
@@ -103,6 +104,8 @@ it("uses public catalog order and keeps library views separate from reading with
   expect(catalog.passage.map(p => p.id)).toEqual(published.map(p => p.id));
   const show = async (path: string) => act(async () => root.render(createElement(PracticePage, { route: practiceRoute(path)! })));
   await show("/practice");
+  expect(events).toEqual([]);
+  await practicePages[longTextPath].preload();
   expect(events).toEqual([]);
   await show(longTextPath);
   await show(longTextPath);

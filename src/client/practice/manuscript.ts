@@ -17,6 +17,11 @@ export interface Passage {
   segments: Pick<WordItem, "display" | "reading" | "alternatives">[];
 }
 
+export function passageSummary({ id, title, subject, level, segments }: Passage) {
+  const length = segments.reduce((n, segment) => n + Array.from(segment.display).length, 0);
+  return { id, title, subject, level, length };
+}
+
 export function passageWords(passage: Passage): WordItem[] {
   return passage.segments.map(({ display, reading, alternatives }, index) => ({
     id: passage.id + "-" + index, display, reading, alternatives,
