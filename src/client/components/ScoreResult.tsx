@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import type { ScoreResultData } from "../../shared/types";
+import { scoreWeekLabel } from "../lib/practice";
 import { Link } from "../lib/router";
 import { ScoreStats } from "./ScoreStats";
 import { PageLinkIcon } from "./PageLinkIcon";
@@ -32,6 +33,7 @@ export function ScoreResult({
   onRetry,
 }: ScoreResultProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const weekLabel = scoreWeekLabel(result);
   const alignStart = Boolean(practiceAction);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export function ScoreResult({
         </span>
         {!isDemo && (
           <span className="font-mono text-xs text-[#58605A]">
-            今週 {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
+            {weekLabel} {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
           </span>
         )}
       </div>
@@ -84,7 +86,7 @@ export function ScoreResult({
 
           {!isDemo && (result.isNewWeeklyLeader || result.isPersonalBest) && (
             <div className="mt-2 flex flex-wrap gap-3 text-xs font-bold text-[#176448]">
-              {result.isNewWeeklyLeader && <span>今週の1位を更新</span>}
+              {result.isNewWeeklyLeader && <span>{weekLabel}の1位を更新</span>}
               {result.isPersonalBest && (
                 <span>
                   {result.personalBestDiff

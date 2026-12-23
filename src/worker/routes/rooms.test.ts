@@ -80,7 +80,7 @@ function addScores() {
 it("counts active and empty packs, keeps the default order, and sums only this week's keys", async () => {
   const queries = vi.spyOn(db.d1, "prepare");
   const room = await (await request("/r/lab")).json();
-  expect(room).toMatchObject({ room: { memberCount: 0, weeklyTotalKeys: 0, packs: [
+  expect(room).toMatchObject({ room: { weekKey: week, memberCount: 0, weeklyTotalKeys: 0, packs: [
     { id: "z", wordCount: 2 }, { id: "a", wordCount: 0 }, { id: "preset", wordCount: 1 },
   ] } });
   expect(queries.mock.calls.length).toBeLessThanOrEqual(3);

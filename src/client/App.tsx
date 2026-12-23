@@ -29,7 +29,7 @@ const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 
 export function App() {
-  const path = useLocationPath();
+  const path = useLocationPath().replace(/\/$/, "") || "/";
   const redirectTarget = legacyChallengeRedirect(path);
 
   useEffect(() => {
@@ -55,9 +55,9 @@ export function App() {
 
 function Site({ path }: { path: string }) {
   const practice = practiceRoute(path);
-  const isRoomIntro = path === "/guide/start" || path === "/guide/start/";
-  const isRoomGuide = path === roomGuidePath || path === roomGuidePath + "/";
-  const isApiGuide = path === "/docs/api" || path === "/docs/api/";
+  const isRoomIntro = path === "/guide/start";
+  const isRoomGuide = path === roomGuidePath;
+  const isApiGuide = path === "/docs/api";
   // Undefined means that the identity check is pending or failed.
   const [identity, setUser] = useState<AuthUser | null>();
   const user = identity ?? null;
