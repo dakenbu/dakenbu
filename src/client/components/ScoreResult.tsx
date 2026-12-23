@@ -16,7 +16,7 @@ interface ScoreResultProps {
   isDemo?: boolean;
   practiceAction?: ReactNode;
   notesTitle?: string;
-  onRetry: () => void;
+  onRetry?: () => void;
 }
 
 export function ScoreResult({
@@ -38,10 +38,11 @@ export function ScoreResult({
 
   useEffect(() => {
     // A list of six notes can be taller than a phone's entire screen.
-    containerRef.current?.scrollIntoView({ behavior: "smooth", block: alignStart ? "start" : "center" });
+    containerRef.current?.scrollIntoView?.({ behavior: "smooth", block: alignStart ? "start" : "center" });
   }, [alignStart]);
 
   useEffect(() => {
+    if (!onRetry) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("a, button, input, textarea, select, [role='button'], [role='switch']")) {
@@ -159,14 +160,12 @@ export function ScoreResult({
       )}
 
       <div className="mt-7 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={onRetry}
-          className="btn-keycap px-5 py-2.5 text-sm font-bold"
-        >
-          <span>もう一度打つ</span>
-          <kbd className="keycap-badge-on-pine">Space</kbd>
-        </button>
+        {onRetry && (
+          <button type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
+            <span>もう一度打つ</span>
+            <kbd className="keycap-badge-on-pine">Space</kbd>
+          </button>
+        )}
 
         {rankingHref ? (
           <Link to={rankingHref} className="btn-keycap-light px-5 py-2.5 text-sm font-bold">
