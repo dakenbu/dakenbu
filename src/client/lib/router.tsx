@@ -6,7 +6,7 @@ let internal = false;
 export const navigatedWithinSite = () => internal;
 
 export function navigate(to: string, options?: { replace?: boolean; state?: unknown }): void {
-  if (window.location.pathname + window.location.search === to) return;
+  if (window.location.pathname + window.location.search + window.location.hash === to) return;
   if (options?.replace) {
     window.history.replaceState(options?.state ?? {}, "", to);
   } else {
@@ -96,15 +96,17 @@ export function useLocationPath(): string {
 interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
   to: string;
   navigationState?: unknown;
+  onNavigate?: () => void;
 }
 
-export function Link({ to, navigationState, onClick, ...rest }: LinkProps) {
+export function Link({ to, navigationState, onClick, onNavigate, ...rest }: LinkProps) {
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (onClick) onClick(e);
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
       return;
     }
     e.preventDefault();
+    onNavigate?.();
     navigate(to, { state: navigationState });
   };
 
