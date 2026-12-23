@@ -9,14 +9,12 @@ import {
   MAX_PLAUSIBLE_KEYS_PER_SEC,
   computeScoreMetrics,
   getJstWeekKey,
-  getRankGrade,
 } from "../../shared/scoring";
 import { openingGreetingById } from "../../shared/room-greeting";
 import { ROOM_IP_RATE } from "../../shared/room-limits";
 import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
 import type {
   GrowthEntry,
-  RankingEntry,
   RoomPublicInfo,
   RoomRankingResponse,
   ScoreResultData,
@@ -27,6 +25,7 @@ import { getAuthenticatedSession } from "../lib/auth";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
+import { toRankingEntries, type BestScoreRow } from "../lib/leaderboard";
 import {
   checkRateLimit,
   checkSharedRateLimit,
@@ -40,21 +39,9 @@ import { memberTraining } from "./training";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
 
-interface RoomBestScoreRow {
-  id: string;
-  memberId: string;
-  nickname: string;
-  score: number;
-  keysPerSec: number;
-  accuracy: number;
-  completedWords: number;
-  weekKey: string;
-  createdAt: number;
-}
-
 async function fetchRoomPackBests(
   db: D1Database, roomId: string, packId: string, weekKey?: string,
-): Promise<RoomBestScoreRow[]> {
+): Promise<BestScoreRow[]> {
   const weekFilter = weekKey ? "AND s.week_key = ?3" : "";
   const result = await db.prepare(`WITH best AS (
       SELECT s.id, s.member_id AS memberId, m.nickname, s.score,
@@ -71,7 +58,7 @@ async function fetchRoomPackBests(
       FROM best WHERE bestPosition = 1
       ORDER BY score DESC, createdAt ASC, memberId ASC`)
     .bind(...(weekKey ? [roomId, packId, weekKey] : [roomId, packId]))
-    .all<RoomBestScoreRow>();
+    .all<BestScoreRow>();
   return result.results;
 }
 
@@ -834,19 +821,6 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
       FROM scores WHERE room_id = ?1 AND week_key = ?2`)
       .bind(room.id, weekKey).first<{ plays: number; keys: number }>(),
   ]);
-
-  const toRankingEntries = (rows: RoomBestScoreRow[]): RankingEntry[] =>
-    rows.map((r, idx) => ({
-      rank: idx + 1,
-      memberId: r.memberId,
-      nickname: r.nickname,
-      score: r.score,
-      rankGrade: getRankGrade(r.score),
-      keysPerSec: r.keysPerSec,
-      accuracy: r.accuracy,
-      completedWords: r.completedWords,
-      achievedAt: r.createdAt,
-    }));
 
   const response: RoomRankingResponse = {
     weekKey,

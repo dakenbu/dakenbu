@@ -9,17 +9,16 @@ import {
   MAX_PLAUSIBLE_KEYS_PER_SEC,
   computeScoreMetrics,
   getJstWeekKey,
-  getRankGrade,
 } from "../../shared/scoring";
 import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
 import type {
   OpenRankingResponse,
   OpenScoreSubmitResponse,
-  RankingEntry,
   ScoreResultData,
 } from "../../shared/types";
 import * as schema from "../db/schema";
 import type { AppBindings, OpenRankingUpdate } from "../lib/env";
+import { toRankingEntries, type BestScoreRow } from "../lib/leaderboard";
 import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
 
 const openRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -57,33 +56,6 @@ const submitOpenScoreSchema = z.object({
     )
     .max(500),
 });
-
-interface OpenScoreRow {
-  id: string;
-  memberId: string;
-  nickname: string;
-  score: number;
-  keysPerSec: number;
-  accuracy: number;
-  correctKeys: number;
-  completedWords: number;
-  weekKey: string;
-  createdAt: number;
-}
-
-function toRankingEntries(rows: OpenScoreRow[]): RankingEntry[] {
-  return rows.slice(0, RANKING_LIMIT).map((r, idx) => ({
-    rank: idx + 1,
-    memberId: r.memberId,
-    nickname: r.nickname,
-    score: r.score,
-    rankGrade: getRankGrade(r.score),
-    keysPerSec: r.keysPerSec,
-    accuracy: r.accuracy,
-    completedWords: r.completedWords,
-    achievedAt: r.createdAt,
-  }));
-}
 
 async function buildRankingSnapshot(
   db: D1Database,
@@ -131,11 +103,11 @@ async function fetchTopicBestScores(
   db: D1Database,
   topic: ChallengeId,
   weekKey?: string,
-): Promise<OpenScoreRow[]> {
+): Promise<BestScoreRow[]> {
   const weekFilter = weekKey ? "AND s.week_key = ?2" : "";
   const result = await db.prepare(`WITH best AS (
       SELECT s.id, s.player_id AS memberId, p.nickname, s.score,
-        s.keys_per_sec AS keysPerSec, s.accuracy, s.correct_keys AS correctKeys,
+        s.keys_per_sec AS keysPerSec, s.accuracy,
         s.completed_words AS completedWords, s.week_key AS weekKey,
         s.created_at AS createdAt,
         ROW_NUMBER() OVER (
@@ -144,12 +116,12 @@ async function fetchTopicBestScores(
       FROM open_scores s JOIN open_players p ON p.id = s.player_id
       WHERE s.topic = ?1 ${weekFilter}
     )
-    SELECT id, memberId, nickname, score, keysPerSec, accuracy, correctKeys,
+    SELECT id, memberId, nickname, score, keysPerSec, accuracy,
       completedWords, weekKey, createdAt
     FROM best WHERE bestPosition = 1
     ORDER BY score DESC, createdAt ASC, memberId ASC LIMIT ${RANKING_LIMIT}`)
     .bind(...(weekKey ? [topic, weekKey] : [topic]))
-    .all<OpenScoreRow>();
+    .all<BestScoreRow>();
   return result.results;
 }
 

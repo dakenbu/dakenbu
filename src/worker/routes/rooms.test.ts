@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { getJstWeekKey } from "../../shared/scoring";
-import type { RoomSummary, WordPackDetail } from "../../shared/types";
+import type { RoomRankingResponse, RoomSummary, WordPackDetail } from "../../shared/types";
 import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import { signSessionToken } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
+import * as webhook from "../lib/webhook";
 
 const origin = "https://dakenbu.example";
 const sessionSecret = "test-only-session-signing";
@@ -111,6 +112,70 @@ it("uses the same owner-only totals for list and detail, including drafts and or
     preset: [1, ["p"]], draft: [1, ["d"]], z: [2, ["one", "two"]], a: [0, []],
   });
   expect((await request("/rooms/foreign", true)).status).toBe(404);
+});
+
+async function submitScore(memberId: string, correctKeys: number) {
+  db.sqlite.prepare("INSERT INTO play_sessions VALUES ('run','room',?,'z',?,?,0)")
+    .run(memberId, now - 60_000, now + 60_000);
+  const wordLogs = Array.from({ length: correctKeys }, (_, i) => ({
+    wordId: i % 2 ? "one" : "two", completedAtMs: i * 300, correctKeys: 1, missKeys: 0, completed: true,
+  }));
+  const context = { waitUntil: vi.fn() } as unknown as ExecutionContext;
+  const response = await worker.fetch(new Request(origin + "/api/r/lab/scores", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+    body: JSON.stringify({ anonymousToken: "token-for-" + memberId, sessionId: "run", durationMs: 60_000,
+      correctKeys, missKeys: 0, completedWords: wordLogs.length, wordLogs }),
+  }), env, context);
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+function watchLeaderNotifications() {
+  env.WEBHOOK_ENCRYPTION_KEY = "test-only-webhook-key";
+  db.sqlite.exec(`
+    UPDATE rooms SET notify_config_json = '{"onNewLeader":true,"onPersonalBest":false,"onEveryPlay":false}' WHERE id = 'room';
+    INSERT INTO room_webhooks
+    (id,room_id,provider,encrypted_url,url_hint,enabled,created_at,updated_at)
+    VALUES ('hook','room','slack','unused','masked',1,0,0)`);
+  return vi.spyOn(webhook, "dispatchRoomWebhook").mockResolvedValue({ ok: true });
+}
+
+it.each([false, true])("uses stored records for personal best and weekly leadership (prior scores: %s)", async prior => {
+  if (prior) addScores();
+  else db.sqlite.exec("INSERT INTO room_members (id,room_id,anonymous_token,nickname,created_at) VALUES ('d','room','token-for-d','D',0)");
+  const send = watchLeaderNotifications();
+  expect(await submitScore("d", 160)).toMatchObject({ result: {
+    score: 1600, isPersonalBest: !prior, personalBestDiff: null, isNewWeeklyLeader: true, weeklyRank: 1, allTimeRank: 1,
+  } });
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0].event).toMatchObject({
+    type: "new_leader",
+    previousLeader: prior ? "A" : null,
+    top3: prior
+      ? [{ nickname: "D", score: 1600 }, { nickname: "A", score: 1000 }, { nickname: "B", score: 1000 }]
+      : [{ nickname: "D", score: 1600 }],
+  });
+  const ranking = await (await request("/r/lab/ranking")).json() as RoomRankingResponse;
+  expect(ranking.packId).toBe("z");
+  expect(ranking.weeklyRanking.map(row => row.nickname)).toEqual(prior ? ["D", "A", "B", "C"] : ["D"]);
+  if (prior) expect(ranking.weeklyRanking[1].achievedAt).toBe(1);
+  expect(ranking.allTimeRanking[0].score).toBe(prior ? 1900 : 1600);
+});
+
+it.each([
+  { memberId: "z", keys: 110, rank: 1, gain: 100, newLeader: false },
+  { memberId: "a", keys: 110, rank: 1, gain: 100, newLeader: true },
+  { memberId: "c", keys: 100, rank: 3, gain: 500, newLeader: false },
+])("notifies only on a change of leader, including ties ($memberId)", async ({ memberId, keys, rank, gain, newLeader }) => {
+  addScores();
+  const send = watchLeaderNotifications();
+  expect(await submitScore(memberId, keys)).toMatchObject({ result: {
+    score: keys * 10, weeklyRank: rank, isNewWeeklyLeader: newLeader, isPersonalBest: true, personalBestDiff: gain,
+  } });
+  expect(send).toHaveBeenCalledTimes(newLeader ? 1 : 0);
+  if (newLeader) expect(send.mock.calls[0][0].event).toMatchObject({
+    type: "new_leader", nickname: "B", previousLeader: "A",
+  });
 });
 
 it("saves normalized words and their order across batch boundaries for both creation and editing", async () => {
