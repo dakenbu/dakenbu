@@ -1,4 +1,4 @@
-import { normalizeReading } from "./typing-engine.ts";
+import { isTypeableReading, normalizeReading } from "./typing-engine.ts";
 
 export interface WordDraft {
   display: string;
@@ -17,18 +17,19 @@ export interface CsvImportResult {
   errorCount: number;
 }
 
-// Allowed characters in normalized reading: hiragana, long vowel ー, ASCII alphanumerics, basic punctuation (no whitespace)
-const VALID_READING_REGEX = /^[\u3041-\u3096ーa-z0-9\-_.,/:!?+()]+$/;
-
 export const WORD_LIMITS = { display: 60, reading: 80, hint: 80 } as const;
 export const ROOM_PACK_LIMITS = { min: 3, max: 200 } as const;
 
-function normalizeWordReading(reading: string) {
-  return normalizeReading(reading).toLowerCase().replace(/\s+/g, "");
+export function normalizeWordReading(reading: string) {
+  // Remove separators next to kana while keeping spaces in e.g. "git commit".
+  return normalizeReading(reading).toLowerCase().replace(/([^ -~]) +| +(?=[^ -~])/g, "$1");
 }
 
-function isValidWordReading(reading: string) {
-  return VALID_READING_REGEX.test(reading);
+export function wordReadingError(reading: string) {
+  if (!reading) return "よみがなが空です（ひらがな・英数字を入力）";
+  if (reading.length > WORD_LIMITS.reading) return `よみがなは${WORD_LIMITS.reading}文字以内にしてください`;
+  if (!isTypeableReading(reading)) return "よみがなに漢字や入力できない文字が含まれています";
+  return null;
 }
 
 export function generateAiWordListPrompt(topic: string, count = 30): string {
@@ -98,9 +99,7 @@ export function parseWordListText(rawText: string): CsvImportResult {
     if (parts.length > 3) error ??= "列が多すぎます。カンマを含む項目はダブルクォートで囲んでください";
     if (!display) error ??= "表示テキストが空です";
     if (display.length > WORD_LIMITS.display) error ??= `表示テキストは${WORD_LIMITS.display}文字以内にしてください`;
-    if (!reading) error ??= "よみがなが空です（2列目にひらがな・英数字を入力）";
-    if (reading.length > WORD_LIMITS.reading) error ??= `よみがなは${WORD_LIMITS.reading}文字以内にしてください`;
-    if (!isValidWordReading(reading)) error ??= "よみがなに漢字または未対応記号が含まれています";
+    error ??= wordReadingError(reading);
     if (hint.length > WORD_LIMITS.hint) error ??= `解説は${WORD_LIMITS.hint}文字以内にしてください`;
 
     items.push({
