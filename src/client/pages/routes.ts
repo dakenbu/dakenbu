@@ -7,5 +7,6 @@ export const RoomIntroPage = asyncPage(roomIntroTitle, () => import("./RoomIntro
 export const TeamsGuidePage = asyncPage("Microsoft Teams 連携ガイド", () => import("./TeamsGuidePage")).Page;
 export const GoogleChatGuidePage = asyncPage("Google Chat 連携ガイド", () => import("./GoogleChatGuidePage")).Page;
 export const RankingApiPage = asyncPage("番付API", () => import("./RankingApiPage")).Page;
+export const AboutPage = asyncPage("打鍵部について", () => import("./AboutPage")).Page;
 export const TermsPage = asyncPage("利用規約", () => import("./TermsPage")).Page;
 export const PrivacyPage = asyncPage("プライバシーポリシー", () => import("./PrivacyPage")).Page;

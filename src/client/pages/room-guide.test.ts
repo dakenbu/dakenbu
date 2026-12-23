@@ -9,6 +9,7 @@ afterEach(() => {
   history.replaceState({}, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 async function renderAt(path: string) {
@@ -45,6 +46,7 @@ it.each([
   ["/guide/teams", "Microsoft Teams 連携ガイド", "Microsoft Teams 連携ガイド"],
   ["/guide/google-chat", "Google Chat 連携ガイド", "Google Chat 連携ガイド"],
   ["/docs/api", "番付API", "番付APIの使い方"],
+  ["/about", "打鍵部について", "打鍵部について"],
   ["/terms", "利用規約", "利用規約"],
   ["/privacy", "プライバシーポリシー", "プライバシーポリシー"],
 ])("loads the matching public page and title at %s", async (path, title, heading) => {
@@ -53,6 +55,24 @@ it.each([
   try {
     expect(document.title).toBe(title + " | 打鍵部");
     expect(host.querySelector("main h1")?.textContent).toBe(heading);
+  } finally {
+    unmount();
+  }
+});
+
+it("introduces the site and its independent operator", async () => {
+  vi.stubEnv("APP_URL", "https://dakenbu.com");
+  vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
+  const { host, unmount } = await renderAt("/about");
+  try {
+    const page = host.querySelector("article")!;
+    expect(page.textContent).toContain("藤本 純治");
+    expect(page.textContent).toContain("私費で運営");
+    expect(page.textContent).toContain("埼玉大学の公式サービスではありません");
+    expect(page.textContent).toContain("Cloudflare");
+    for (const href of ["https://jfujimo.to/", "https://spin.eeap.saitama-u.ac.jp/", "/open/often", "/guide/start", "/privacy"]) {
+      expect(page.querySelector(`a[href="${href}"]`)).toBeTruthy();
+    }
   } finally {
     unmount();
   }
