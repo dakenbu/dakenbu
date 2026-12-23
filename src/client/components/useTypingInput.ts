@@ -17,10 +17,9 @@ function keyCodeForSound(key: string) {
 }
 
 export function useTypingInput({
-  phase, word, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startMode,
-}: TypingBoardProps) {
+  phase, word, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
+}: TypingBoardProps, overtime: boolean) {
   const allowFullWidthDigits = mode === "ordered";
-  const firstKey = startMode === "firstKey";
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
@@ -31,8 +30,6 @@ export function useTypingInput({
   const conversion = useRef<"physical" | "pending" | "forwarded" | "ignored" | null>(null);
   // Only characters we have actually observed arriving one at a time.
   const pendingLetters = useRef("");
-  const pendingTimer = useRef<number | undefined>(undefined);
-  const [waitingForMore, setWaitingForMore] = useState(false);
   const composing = useRef(false);
   const leavingField = useRef(false);
   const justCommitted = useRef("");
@@ -62,22 +59,11 @@ export function useTypingInput({
     field.current?.focus({ preventScroll: true });
     onStart();
   };
-  function holdLetters(letters: string) {
-    if (letters === pendingLetters.current) return;
-    if (!letters.trim()) {
-      window.clearTimeout(pendingTimer.current);
-      setWaitingForMore(false);
-    } else if (!pendingLetters.current.trim() && phase === "waiting") {
-      // Avoid flashing a hint between ordinary keystrokes.
-      pendingTimer.current = window.setTimeout(() => setWaitingForMore(true), 450);
-    }
-    pendingLetters.current = letters;
-  }
   const clear = () => {
     prefix.current = "";
     keySource.current = "direct";
     conversion.current = null;
-    holdLetters("");
+    pendingLetters.current = "";
     composing.current = false;
     leavingField.current = false;
     justCommitted.current = "";
@@ -86,14 +72,13 @@ export function useTypingInput({
   };
   useLayoutEffect(() => () => {
     window.clearTimeout(commitTimer.current);
-    window.clearTimeout(pendingTimer.current);
   }, []);
 
   // Focus changes can auto-commit a consonant just before blur. Only block
   // that commit: a cancelled tap or the sound toggle can keep the field
   // focused and the very same composition in progress.
   useLayoutEffect(() => {
-    if (!firstKey || !active) return;
+    if (!overtime || !active) return;
     const leave = (e: MouseEvent) => {
       // The sound toggle keeps the field focused even if a drag ends
       // without a click, or a phone commits the letter during the tap.
@@ -122,14 +107,14 @@ export function useTypingInput({
       document.removeEventListener("click", leave, true);
       document.removeEventListener("click", resume);
     };
-  }, [firstKey, active]);
+  }, [overtime, active]);
 
   function typeComposed(letters: string, eventMs: number) {
     for (const key of letters.toLowerCase()) onType(key, keyCodeForSound(key), eventMs, "composition");
   }
 
   function commitText(value: string, eventMs: number) {
-    if (!firstKey || (!composing.current && !prefix.current)) return false;
+    if (!overtime || (!composing.current && !prefix.current)) return false;
     // Accept a single ASCII character even if the provisional form differed.
     // For longer commits require the exact letters already seen one by one.
     // Either kind of keyboard may commit "n " in a single notification.
@@ -152,16 +137,8 @@ export function useTypingInput({
 
   // A page-level Space/Enter shortcut bypasses the start button's tap handler.
   useLayoutEffect(() => {
-    if (phase === "waiting") {
-      field.current?.focus({ preventScroll: true });
-      const board = exercise.current;
-      if (!board) return;
-      const box = board.getBoundingClientRect();
-      if (box.top < parseFloat(getComputedStyle(board).scrollMarginTop) || box.bottom > window.innerHeight) {
-        board.scrollIntoView({ block: "start", behavior: "instant" });
-      }
-    }
-  }, [phase]);
+    if (overtime && phase === "countdown") field.current?.focus({ preventScroll: true });
+  }, [phase, overtime]);
 
   useLayoutEffect(() => {
     // Stay focused while the session request is pending, but release the
@@ -220,14 +197,14 @@ export function useTypingInput({
         }
         // The clock may follow a wrapped input. Include it in the visible
         // region, using the outer padding only if there is enough space.
-        const clock = statusBelow ? exercise.current.querySelector(firstKey ? ".exercise-status" : ".exercise-stats") : null;
+        const clock = statusBelow ? exercise.current.querySelector(overtime ? ".exercise-status" : ".exercise-stats") : null;
         const clockBottom = clock?.getBoundingClientRect().bottom ?? rect.bottom;
         // If a long guide leaves no room for the clock, keep the controls
         // and the guide together instead of centring the input alone.
         const last = clockBottom <= box.top + height ? Math.max(rect.bottom, clockBottom) : rect.bottom;
         if (last - box.top <= height - (statusBelow ? 0 : 16)) {
           const bottom = Math.min(box.bottom, box.top + height - 16);
-          const margin = firstKey && statusBelow ? 4 : 8;
+          const margin = overtime && statusBelow ? 4 : 8;
           const offset = box.top - top - Math.min(margin, height - (last - box.top));
           const delta = statusBelow ? offset : Math.min(0, offset) || Math.max(0, bottom - (top + height - 8));
           // Safari can report an intermediate scrollY while opening the
@@ -244,7 +221,12 @@ export function useTypingInput({
     const target = viewport ?? window;
     target.addEventListener("resize", position);
     return () => target.removeEventListener("resize", position);
-  }, [phase, word?.id, compact, statusBelow, mode, firstKey]);
+  }, [phase, word?.id, compact, statusBelow, mode, overtime]);
+
+  // A phone can commit a letter after the signal that was already being
+  // composed before it. Discard that composition, including its final input.
+  const beforeStart = (eventMs: number) => eventMs < startedAtMs ||
+    (phase === "countdown" && performance.now() < startedAtMs);
 
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
@@ -261,7 +243,9 @@ export function useTypingInput({
       clear();
       return;
     }
-    if (firstKey && change.isComposing && (document.hidden || keySource.current === "repeat")) conversion.current = "ignored";
+    if (overtime && change.isComposing && (beforeStart(change.timeStamp) || document.hidden || keySource.current === "repeat")) {
+      conversion.current = "ignored";
+    }
     if (final && commitText(value, change.timeStamp)) return;
     const source = keySource.current !== "direct" ? keySource.current :
       change.isComposing || prefix.current || (change.inputType && change.inputType !== "insertText")
@@ -271,7 +255,7 @@ export function useTypingInput({
     prefix.current = edit.prefix;
     // Some keyboards omit compositionstart. An unscored non-ASCII preedit
     // may still become one committed ASCII letter.
-    if (firstKey && change.isComposing && edit.warn) conversion.current ??= "pending";
+    if (overtime && change.isComposing && edit.warn) conversion.current ??= "pending";
     // "a" → "aa" is two Latin edits. Keep "k" → "ky" provisional until
     // it becomes either "きょ" or "kyo". Never replay a suggestion.
     // Keep the observed prefix even when a physical key becomes identifiable
@@ -281,9 +265,9 @@ export function useTypingInput({
       if (conversion.current === "pending" && appended && previous && !isKanaPrefix(value)) {
         conversion.current = "forwarded";
         typeComposed(previous, change.timeStamp);
-        holdLetters("");
+        pendingLetters.current = "";
       } else {
-        holdLetters(appended || /^[!-~]$/.test(value) ? value : "");
+        pendingLetters.current = appended || /^[!-~]$/.test(value) ? value : "";
       }
     }
     const provisional = conversion.current === "ignored" || conversion.current === "pending" ||
@@ -291,7 +275,7 @@ export function useTypingInput({
     if (!change.isComposing) clear();
     if (edit.warn && (phase === "playing" || phase === "waiting")) onIme();
     if (edit.key && !provisional) {
-      if (firstKey && change.isComposing) conversion.current = "forwarded";
+      if (overtime && change.isComposing) conversion.current = "forwarded";
       onType(edit.key, keyCodeForSound(edit.key), change.timeStamp, source);
     }
   };
@@ -302,16 +286,19 @@ export function useTypingInput({
     tabIndex: active ? 0 : -1,
     onFocus: () => setFocused(true),
     onBlur: () => { setFocused(false); clear(); },
-    onCompositionStart: () => {
+    onCompositionStart: e => {
       endedDigit.current = justCommitted.current = "";
-      holdLetters("");
+      pendingLetters.current = "";
       composing.current = true;
-      if (firstKey) conversion.current ??= "pending";
+      if (overtime) {
+        if (beforeStart(e.timeStamp)) conversion.current = "ignored";
+        else conversion.current ??= "pending";
+      }
     },
     onCompositionEnd: e => {
-      if (firstKey && justCommitted.current === e.data && e.data) return;
+      if (overtime && justCommitted.current === e.data && e.data) return;
       if (active && commitText(e.data, e.nativeEvent.timeStamp)) return;
-      if (active && firstKey && e.data !== prefix.current && /[^\x00-\x7F]/.test(e.data)) onIme();
+      if (phase === "playing" && overtime && e.data !== prefix.current && /[^\x00-\x7F]/.test(e.data)) onIme();
       // Some IMEs finish with compositionend alone. A prior final input
       // event has already cleared the prefix in browsers that send both.
       const commit = active && allowFullWidthDigits && e.data === prefix.current && /^[０-９]$/.test(e.data);
@@ -334,30 +321,28 @@ export function useTypingInput({
       // IMEs can report a focus-moving Tab as Process/229. If Tab only
       // cycles candidates, its keyup still reaches this field and resumes it.
       const tab = e.key === "Tab" || e.code === "Tab";
-      if (firstKey) leavingField.current = tab && (composing.current || !!prefix.current);
+      if (overtime) leavingField.current = tab && (composing.current || !!prefix.current);
       if (action === "ime") {
-        if (firstKey && !tab && e.code && e.code !== "Unidentified" && (!conversion.current || conversion.current === "pending")) {
+        if (overtime && !tab && e.code && e.code !== "Unidentified" && (!conversion.current || conversion.current === "pending")) {
           conversion.current = "physical";
         }
         // Some keyboards emit Process/229 without compositionstart, even
         // for Latin input. Break timing without blocking or warning on it.
         onInputBreak?.();
       } else if (active && action === "abort") {
-        if (firstKey && composing.current) return;
+        if (overtime && composing.current) return;
         e.preventDefault();
         onAbort();
       } else if (active && action === "type" && e.cancelable && e.code && e.code !== "Unidentified"
-        && !prefix.current && (!firstKey || !composing.current)
-        && (/^[!-~]$/.test(e.key) || (firstKey && phase === "playing" && e.key === " "))) {
+        && !prefix.current && (!overtime || !composing.current)
+        && (/^[!-~]$/.test(e.key) || (overtime && e.key === " "))) {
         // WebKit can restore focus without resuming text insertion after a
         // dialog. Consume a physical key once and pair its code with keyup.
-        // In the first-key board this includes Space in a running prompt.
-        // Waiting keeps native input for Space. The game ignores it.
         e.preventDefault();
         endedDigit.current = "";
         onType(e.key.toLowerCase(), e.code, e.nativeEvent.timeStamp, keySource.current);
       }
     },
   };
-  return { exercise, field, inputProps, focused, compact, statusBelow: compact && statusBelow, waitingForMore, begin, focus: () => field.current?.focus() };
+  return { exercise, field, inputProps, focused, compact, statusBelow: compact && statusBelow, begin, focus: () => field.current?.focus() };
 }

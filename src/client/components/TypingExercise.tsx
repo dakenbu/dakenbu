@@ -16,11 +16,12 @@ function ignoreControlGap(event: TouchEvent<HTMLDivElement>) {
   if (hit && event.currentTarget.contains(hit) && !hit.closest("button, dialog")) event.preventDefault();
 }
 
-export function TypingExercise({ board, number, status, announcement, settings, title, promptFeedback, nextLabel, abortLabel = "中断" }: {
+export function TypingExercise({ board, overtime = false, number, status, announcement, settings, title, promptFeedback, nextLabel, abortLabel = "中断" }: {
   board: TypingBoardProps;
+  overtime?: boolean;
   number: ReactNode;
-  status: ReactNode | ((waitingForMore: boolean) => ReactNode);
-  announcement?: (waitingForMore: boolean) => ReactNode;
+  status: ReactNode;
+  announcement?: ReactNode;
   title?: ReactNode;
   promptFeedback?: ReactNode;
   settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError" | "onDismiss">;
@@ -30,9 +31,7 @@ export function TypingExercise({ board, number, status, announcement, settings, 
   const {
     phase, word, nextWord, reading, typed, remaining, missFlash, imeWarning, soundOn, onToggleSound, onAbort,
   } = board;
-  const { exercise, field, inputProps, focused, compact, statusBelow, waitingForMore, begin, focus } = useTypingInput(board);
-  const statusContent = typeof status === "function" ? status(waitingForMore) : status;
-  const firstKey = board.startMode === "firstKey";
+  const { exercise, field, inputProps, focused, compact, statusBelow, begin, focus } = useTypingInput(board, overtime);
   const showCursor = phase === "playing" || phase === "waiting";
   const rest = showCursor ? remaining.slice(1) : remaining;
   const active = inFocusMode(phase);
@@ -46,8 +45,8 @@ export function TypingExercise({ board, number, status, announcement, settings, 
       <div className={stage ? "stage-head" : undefined}>
         <div className="exercise-controls">
           <span className="exercise-number">{word && number}</span>
-          <div className="exercise-buttons" onTouchEnd={firstKey && active ? ignoreControlGap : undefined}>
-            {firstKey && active && (
+          <div className="exercise-buttons" onTouchEnd={overtime && active ? ignoreControlGap : undefined}>
+            {overtime && active && (
               <button type="button" className="keyboard-toggle" aria-label="キーボードを開く" onMouseDown={keepTypingFocus} onClick={() => {
                 // Dismissing a phone keyboard can leave the invisible input focused.
                 field.current?.blur();
@@ -57,13 +56,13 @@ export function TypingExercise({ board, number, status, announcement, settings, 
               </button>
             )}
             <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={phase === "playing"}
-              resumeInput={firstKey && active ? field : undefined} {...settings} />
-            {active && <button type="button" onMouseDown={firstKey ? keepTypingFocus : undefined} onClick={onAbort}>
+              resumeInput={overtime && active ? field : undefined} {...settings} />
+            {active && <button type="button" onMouseDown={overtime ? keepTypingFocus : undefined} onClick={onAbort}>
               <X size={16} aria-hidden />{abortLabel}
             </button>}
           </div>
         </div>
-        {active && !statusBelow && statusContent}
+        {active && !statusBelow && status}
       </div>
       <div className="prompt">
         {word && <div className={stage ? "prompt-japanese stage-cue" : "prompt-japanese"} data-long={word.display.length >= 10}>{word.display}</div>}
@@ -78,7 +77,7 @@ export function TypingExercise({ board, number, status, announcement, settings, 
           {word ? <div className="prompt-guide" aria-hidden="true">
             <span className="prompt-done">{typed}</span>
             {showCursor && <span className="prompt-cursor">{remaining[0] === " " ? "␣" : remaining[0]}</span>}
-            <span>{firstKey ? rest.replaceAll(" ", "␣") : rest}</span>
+            <span>{overtime ? rest.replaceAll(" ", "␣") : rest}</span>
           </div> : board.startSignal ?? (board.words.length ? title : "お題を読み込み中…")}
           <TypingInput {...inputProps} aria-describedby={word ? readingId : undefined} />
           {promptFeedback}
@@ -86,8 +85,8 @@ export function TypingExercise({ board, number, status, announcement, settings, 
       </div>
       {active ? (
         <div className="exercise-bottom">
-          {statusBelow && statusContent}
-          {!firstKey && !focused && (
+          {statusBelow && status}
+          {!overtime && !focused && (
             <button className="reopen-keyboard" type="button" onClick={focus}>
               <Keyboard size={16} aria-hidden />タップしてキーボードを開く
             </button>
@@ -114,7 +113,7 @@ export function TypingExercise({ board, number, status, announcement, settings, 
         </div>
       )}
       {/* Keep the live region mounted when the on-screen keyboard moves the clock. */}
-      {announcement?.(waitingForMore)}
+      {announcement}
     </section>
   );
 }

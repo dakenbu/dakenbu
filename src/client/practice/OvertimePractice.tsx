@@ -10,16 +10,11 @@ import "./overtime.css";
 
 const ClockContext = createContext<ReturnType<typeof createOvertime> | null>(null);
 
-function waitingMessage(waitingForMore: boolean) {
-  return waitingForMore ? "入力中。続けて打ってください" : "最初の1打で開始";
-}
-
 function OvertimeBoard(board: GameBoardProps) {
   const clock = useContext(ClockContext)!;
-  const { phase, timeLeftMs, durationSec } = board;
+  const { timeLeftMs, durationSec } = board;
   const { hits, goal, seconds, award, hint, notice, earned, announcement, revision } = clock.progress(durationSec * 1000 - timeLeftMs);
   const low = timeLeftMs <= 5000;
-  const waiting = phase === "waiting";
   const condition = award ? `＋${award}秒` : "この区間は延長なし";
 
   // Don't announce an old threshold on tab return, or consume the single
@@ -38,22 +33,24 @@ function OvertimeBoard(board: GameBoardProps) {
   return (
     <TypingExercise
       board={board}
+      overtime
+      title={<p className="stage-title">{board.packTitle}　{initialSeconds}秒</p>}
       number={`Q.${String(board.completed + 1).padStart(2, "0")}`}
       nextLabel="次"
       abortLabel="終了"
       promptFeedback={earned > 0 && <span className="overtime-earned" aria-hidden>＋{earned}秒</span>}
-      announcement={waitingForMore =>
+      announcement={
         <div className="sr-only overtime-live" role="status" aria-atomic="true">
-          <span key={revision}>{waiting ? waitingMessage(waitingForMore) : lastWarning === revision ? "残り5秒" : announcement}</span>
+          <span key={revision}>{lastWarning === revision ? "残り5秒" : announcement}</span>
         </div>
       }
-      status={waitingForMore =>
+      status={
         <div className="exercise-status overtime-status">
           <div className="exercise-stats overtime-clock">
             <span role="timer">残り <b data-low={low}>{(Math.ceil(timeLeftMs / 100) / 10).toFixed(1)}</b>秒</span>
             <div className="overtime-feedback">
               <div className="overtime-messages">
-                <div className="overtime-notice">{waiting ? waitingMessage(waitingForMore) : notice}</div>
+                <div className="overtime-notice">{notice}</div>
                 {!award && <div className="overtime-missed">この区間は延長なし</div>}
               </div>
             </div>
@@ -84,7 +81,7 @@ function OvertimeRun({ pack, onActive, onResult }: {
   return (
     <ClockContext value={clock}>
       <TypingGame
-        board={OvertimeBoard} packTitle={pack.title} words={words} startMode="firstKey"
+        board={OvertimeBoard} packTitle={pack.title} words={words}
         durationSec={initialSeconds} timeBonus={clock} onFocusModeChange={onActive}
         onComplete={({ durationMs }) => onResult(clock.finish(durationMs, true))}
         onAbort={elapsed => onResult(clock.finish(elapsed, false))}
@@ -105,7 +102,7 @@ export default function OvertimePractice() {
   const board = useRef<HTMLDivElement>(null);
   const returnToStart = useRef(false);
   const choiceVersion = useRef(0);
-  // Selection and storage can change while a run is waiting, playing or
+  // Selection and storage can change while a run is counting down, playing or
   // showing its result. Keep its words, title and record together.
   const active = runPack !== null;
   const packId = report?.packId ?? runPack ?? selection;
