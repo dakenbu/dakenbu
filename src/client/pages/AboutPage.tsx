@@ -41,14 +41,12 @@ export default function AboutPage() {
         打鍵部は、ひとりでも仲間とも楽しめる<span className="inline-block">タイピング練習サイトです。</span>
       </p>
       <p className="mt-3">
-        「摩擦は無視する」「あとは自明である」。
-        <Link className={link} to={CHALLENGES.physics.path}>物理あるある</Link>では、
-        こうした言葉を60秒間でいくつ打てるか試せます。物理の知識もアカウント登録もいりません。
+        研究室やゼミの仲間とは、
+        <Link className={link} to="/guide/start">ルーム</Link>で同じ問題集に挑戦できます。好きな時間に練習して、今週の最高得点を番付で見比べられます。
       </p>
       <p className="mt-3">
-        研究室やゼミの仲間とは、
-        <Link className={link} to="/guide/start">ルーム</Link>で同じ問題集に挑戦できます。
-        好きな時間に練習して、今週の最高得点を番付で見比べられます。
+        「摩擦は無視する」「あとは自明である」。
+        <Link className={link} to={CHALLENGES.physics.path}>物理あるある</Link>では、こうした言葉を60秒間でいくつ打てるか試せます。物理の知識もアカウント登録もいりません。
       </p>
 
       {official && (
@@ -56,8 +54,7 @@ export default function AboutPage() {
           <h2 className={heading}>開発・運営</h2>
           <p className="font-bold">藤本 純治<span className="ml-3 inline-block text-sm font-medium text-ink-muted">ふじもと じゅんじ</span></p>
           <p className="mt-2">
-            埼玉大学で物性物理学の理論研究をしています。
-            打鍵部は私が個人で開発し、私費で運営しています。埼玉大学の公式サービスではありません。
+            埼玉大学で物性物理学の理論研究をしています。打鍵部は私が個人で開発し、私費で運営しています。埼玉大学の公式サービスではありません。
           </p>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <a className={link} href="https://jfujimo.to/" rel="noreferrer">個人ウェブサイト</a>
@@ -65,8 +62,7 @@ export default function AboutPage() {
             <a className={link} href="https://github.com/dakenbu/dakenbu" rel="noreferrer">ソースコード（GitHub）</a>
           </div>
           <p className="mt-4">
-            サイトの公開とデータの保存には Cloudflare を利用しています。
-            保存する情報やその使い道は、<Link className={link} to="/privacy">プライバシーポリシー</Link>にまとめています。
+            サイトの公開とデータの保存には Cloudflare を利用しています。保存する情報やその使い道は、<Link className={link} to="/privacy">プライバシーポリシー</Link>にまとめています。
           </p>
         </section>
       )}
