@@ -1,9 +1,10 @@
 // Run after npm run build. Use the built Worker, a disposable local DB and
-// a fresh browser profile. Only the game's clock is advanced.
+// a fresh browser profile. Advance the countdown and round on the same clock.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, webkit } from "playwright-core";
 import { localWorker, migrateTestDatabase } from "./local-worker.mjs";
+import { checkStage, waitingGeometry } from "./typing-stage.mjs";
 
 const worker = localWorker();
 const useWebKit = process.env.OVERTIME_BROWSER === "webkit";
@@ -20,7 +21,7 @@ after(async () => {
   await worker.dispose();
 });
 
-async function open(t, width, height, { random = 0.99999, zoom = 1, pack } = {}) {
+async function open(t, width, height, { random = 0.99999, zoom = 1, pack, defer = false, shortcut } = {}) {
   const mobile = width <= 390;
   const context = await browser.newContext({
     viewport: { width, height }, isMobile: mobile, hasTouch: mobile, locale: "ja-JP",
@@ -40,6 +41,8 @@ async function open(t, width, height, { random = 0.99999, zoom = 1, pack } = {})
     if (request.method() !== "GET") writes.push(request.url());
     return new URL(request.url()).origin === origin ? route.continue() : route.abort();
   });
+  // Keep keyboard event timestamps on the same clock as performance.now().
+  await page.clock.install();
   await page.addInitScript(random => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
     Math.random = () => random;
@@ -62,16 +65,38 @@ async function open(t, width, height, { random = 0.99999, zoom = 1, pack } = {})
   };
   await shot("ready");
   const field = await page.getByLabel("ローマ字入力").elementHandle();
-  const prompt = page.locator(".prompt-japanese");
-  const first = await prompt.innerText();
-  await activate(start);
+  assert.ok(await page.locator(".stage-title").innerText());
+  assert.equal(await page.locator(prompts).count(), 0);
+  const board = page.locator(".exercise");
+  if (defer && !shortcut) await start.scrollIntoViewIfNeeded();
+  const title = defer && await waitingGeometry(board);
+  await page.evaluate(() => { window.gameMs = 97_000; });
+  if (shortcut) await page.keyboard.press(shortcut);
+  else await activate(start);
   await page.locator(".exercise[data-playing=true] input:focus").waitFor();
-  assert.equal(await prompt.innerText(), first);
   assert.ok(await field.evaluate(el => document.activeElement === el));
-  assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
-  await page.evaluate(() => { window.gameMs = 100_000; });
-  await shot("waiting");
+  if (title) await checkStage(board, { centerX: title.centerX, centerY: title.centerY });
+  await shot("countdown");
+  if (!defer) await finishCountdown(page);
   return { page, button, activate, field, shot };
+}
+
+const prompts = ".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt";
+
+async function finishCountdown(page) {
+  const field = await page.getByLabel("ローマ字入力").elementHandle();
+  for (const seconds of [3, 2, 1]) {
+    await page.locator(".start-countdown").filter({ hasText: `開始まで${seconds}秒` }).waitFor();
+    assert.equal(await page.locator(prompts).count(), 0);
+    assert.ok(await field.evaluate(el => document.activeElement === el && !el.hasAttribute("aria-describedby")));
+    assert.equal(await page.locator(".overtime-clock b").first().innerText(), "30.0");
+    await page.evaluate(() => { window.gameMs += 1000; });
+    await page.clock.fastForward(1000);
+  }
+  await page.locator(".prompt-cursor").waitFor();
+  assert.ok(await field.evaluate(el => document.activeElement === el && !!document.getElementById(el.getAttribute("aria-describedby"))));
+  assert.equal(await page.locator(".overtime-clock b").first().innerText(), "30.0");
+  assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
 }
 
 async function settleHeader(page) {
@@ -128,18 +153,25 @@ async function checkTouchTargets(page, selector, count) {
   }
 }
 
-for (const [width, height, available] of [[1280, 840], [640, 450], [640, 360], [390, 844, 350], [320, 568, 310], [320, 568, 230]]) {
+for (const [width, height, available, shortcut] of [
+  [1280, 840], [1280, 720, undefined, "Space"], [640, 450], [640, 360],
+  [390, 844, 350], [320, 568, 310], [320, 568, 230],
+]) {
   test(`延長戦の入力・時計・再挑戦 (${width}×${height}、表示高${available ?? height})`, async t => {
-    const { page, button, activate, field, shot } = await open(t, width, height);
+    const { page, button, activate, field, shot } = await open(t, width, height, { defer: true, shortcut });
     if (available) {
       await page.setViewportSize({ width, height: available });
       await page.locator("[data-compact=true]").waitFor();
     }
-    await checkFit(page);
-    if (available) await shot("keyboard-" + available);
+    const board = page.locator(".exercise");
+    const before = await waitingGeometry(board);
     await page.keyboard.press("Space");
     await page.keyboard.press("Enter");
-    assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+    await page.keyboard.press("x");
+    await finishCountdown(page);
+    await checkStage(board, before);
+    await checkFit(page);
+    if (available) await shot("keyboard-" + available);
     const guide = await page.locator(".prompt-guide").innerText();
     assert.equal(guide.length, 15);
     await page.keyboard.type(guide.slice(0, 11));
@@ -175,7 +207,7 @@ for (const [width, height, available] of [[1280, 840], [640, 450], [640, 360], [
     await shot("result");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await activate(button("もう一度"));
-    await page.locator(".exercise[data-playing=true] input:focus").waitFor();
+    await finishCountdown(page);
     assert.equal(await page.locator(".overtime-clock b").first().innerText(), "30.0");
     await page.keyboard.insertText("x");
     await page.keyboard.insertText("x");
@@ -192,8 +224,8 @@ for (const [width, height, available] of [[1280, 840], [640, 450], [640, 360], [
 }
 
 for (const touch of [false, true]) {
-  test(`${touch ? "タップ" : "キーボード"}で設定を閉じ、入力待ちとお題中の空白を正しく扱う`, async t => {
-    const { page, field, button, activate, shot } = await open(t, touch ? 390 : 1280, touch ? 844 : 840, { pack: "情報科学・AI" });
+  test(`${touch ? "タップ" : "キーボード"}で設定を閉じ、カウントダウンとお題中の空白を正しく扱う`, async t => {
+    const { page, field, button, activate, shot } = await open(t, touch ? 390 : 1280, touch ? 844 : 840, { pack: "情報科学・AI", defer: true });
     const settings = button("練習設定");
     const dismiss = async () => {
       if (touch) await activate(settings);
@@ -209,7 +241,7 @@ for (const touch of [false, true]) {
     };
     await dismiss();
     await page.keyboard.press("Space");
-    assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+    await finishCountdown(page);
     const guide = page.locator(".prompt-guide");
     for (let i = 0; i < 3; i++) await page.keyboard.type((await guide.innerText()).replaceAll("␣", " "));
     const text = await guide.innerText();
@@ -245,7 +277,7 @@ test("幅320pxで終了と設定の間隔を保ち、設定ダイアログ内の
   await shot("settings");
   await activate(button("完了"));
   assert.ok(await field.evaluate(el => document.activeElement === el));
-  assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+  assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
 });
 
 for (const width of [320, 390]) {
@@ -294,7 +326,7 @@ test("英字と日本語の変換通知を再現し、仮の子音や同じ確�
   }, [prefix, result, started]);
   await compose(["k", "か"], "か");
   await compose(["k", "ky", "きょ"], "きょ");
-  assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+  assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
   await compose(["ｏ"], "o", false);
   assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと14打で＋2秒");
   await compose(["h", "ha"], "ha");
@@ -354,7 +386,7 @@ if (!useWebKit) {
     assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと11打で＋2秒");
   });
 
-  test("Chromeの変換中にTabやShift+Tabで離れても、自動確定で時計は動かない", async t => {
+  test("Chromeの変換中にTabやShift+Tabで離れても、自動確定で打数は増えない", async t => {
     const { page, field } = await open(t, 1200, 800);
     const session = await page.context().newCDPSession(page);
     for (const key of ["Tab", "Shift+Tab"]) {
@@ -362,7 +394,7 @@ if (!useWebKit) {
       await session.send("Input.imeSetComposition", { text: "o", selectionStart: 1, selectionEnd: 1 });
       await page.keyboard.press(key);
       assert.ok(await field.evaluate(el => document.activeElement !== el));
-      assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+      assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
       assert.equal(await page.locator(".prompt-done").textContent(), "");
     }
     await field.focus();
@@ -370,7 +402,7 @@ if (!useWebKit) {
     assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと14打で＋2秒");
   });
 
-  test("Chromeの変換中の子音と取り消しで計時せず、確定した半角1文字だけを数える", async t => {
+  test("Chromeの変換中の子音と取り消しを採点せず、確定した半角1文字だけを数える", async t => {
     const { page } = await open(t, 1200, 800);
     const session = await page.context().newCDPSession(page);
     const compose = text => session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
@@ -387,7 +419,7 @@ if (!useWebKit) {
     await page.getByText("半角英字に切り替えてください").waitFor();
     await compose("o");
     await compose("");
-    assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+    assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
     await compose("o");
     await commit("o");
     assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと14打で＋2秒");
@@ -402,8 +434,8 @@ if (!useWebKit) {
       const compose = text => session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
       const sound = page.locator(".practice-tools [aria-pressed]");
       await compose("o");
-      await page.locator(".overtime-notice").filter({ hasText: "入力中。続けて打ってください" }).waitFor();
-      assert.equal(await page.locator(".overtime-live").textContent(), "入力中。続けて打ってください");
+      assert.equal(await page.locator(".prompt-done").textContent(), "");
+      assert.equal(await page.locator(".overtime-live").textContent(), "");
       await shot("pending");
       await activate(sound);
       assert.ok(await field.evaluate(el => document.activeElement === el));
@@ -426,19 +458,19 @@ if (!useWebKit) {
       assert.equal(await page.locator(".prompt-done").innerText(), "ohay");
     });
 
-    test(`Chromeで仮の子音を残したまま${touch ? "タップ" : "クリック"}しても計時しない`, async t => {
+    test(`Chromeで仮の子音を残したまま${touch ? "タップ" : "クリック"}しても採点しない`, async t => {
       const { page, button, activate } = await open(t, touch ? 390 : 1200, 800);
       const session = await page.context().newCDPSession(page);
       const provisional = () => session.send("Input.imeSetComposition", { text: "k", selectionStart: 1, selectionEnd: 1 });
       if (touch) {
         await provisional();
         await activate(button("キーボードを開く"));
-        assert.equal(await page.locator(".overtime-notice").innerText(), "最初の1打で開始");
+        assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと15打で＋2秒");
       }
       await provisional();
       await activate(button("終了"));
-      await page.locator(".exercise-start:focus").waitFor();
-      assert.equal(await page.locator(".overtime-result").count(), 0);
+      await page.locator(".overtime-result h2:focus").waitFor();
+      assert.match(await page.locator(".overtime-result").textContent(), /正打0打ミス0回/);
     });
   }
 }
@@ -633,6 +665,7 @@ test("同じブラウザの別タブで選んだ問題集を保ち、両タブ�
   await other.getByRole("button", { name: "論文・レポート" }).click();
   await other.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_overtime_v1")).pack === "preset-ja-academic");
   await activate(button("もう一度"));
+  await finishCountdown(page);
   await page.keyboard.type("x" + await page.locator(".prompt-guide").innerText());
   await page.evaluate(() => { window.gameMs += 31_000; });
   await page.getByText("このブラウザの最長 32秒").waitFor();

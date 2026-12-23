@@ -27,7 +27,7 @@ export type TypingSource = "direct" | "repeat" | "composition";
 
 export interface TypingBoardProps {
   phase: "ready" | "starting" | "countdown" | "waiting" | "playing";
-  startMode?: "countdown" | "firstKey";
+  startedAtMs?: number;
   startSignal?: ReactNode;
   mode?: PlayMode;
   word: WordItem | null;
@@ -500,10 +500,9 @@ export function TypingGame({
     resetGame();
   }, [mode, resetGame]);
 
-  // The first key in overtime already has a hit or miss sound.
   useEffect(() => {
-    if (phase === "playing" && !timeBonus) soundEngine.playStart();
-  }, [phase, timeBonus]);
+    if (phase === "playing") soundEngine.playStart();
+  }, [phase]);
 
   // Changing a setting updates the completion callback, but must not restart the clock.
   const finishOnTimeout = useEffectEvent(finishGame);
@@ -561,12 +560,10 @@ export function TypingGame({
   const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
     const now = performance.now();
     const direct = source === "direct";
-    // romanEdit already filters conversions and multi-character inserts.
-    // Phone keyboards may mark a single Latin letter as composing.
     if (timeBonus && (source === "repeat" || document.hidden || document.querySelector("dialog[open]"))) return;
     checkCountdown(now);
     if (phaseRef.current === "waiting") {
-      if ((!timeBonus && !direct) || document.hidden || !/^[!-~]$/.test(key)) return;
+      if (!direct || document.hidden || !/^[!-~]$/.test(key)) return;
       beginPlay(now);
     }
     if (phaseRef.current !== "playing" || finishedRef.current) return;
@@ -687,7 +684,6 @@ export function TypingGame({
     const board = (
       <Board
         phase={phase}
-        startMode={startMode}
         packTitle={packTitle}
         startSignal={startSignal}
         mode={mode}

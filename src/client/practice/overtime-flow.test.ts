@@ -46,7 +46,11 @@ const button = (label: string) => [...host.querySelectorAll("button")].find(b =>
 const click = (target: HTMLElement) => act(() => target.click());
 const mount = () => act(() => root.render(createElement(StrictMode, null, createElement(OvertimePractice))));
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
-const start = () => click(get(".exercise-start"));
+const countdown = () => click(get(".exercise-start"));
+const start = () => {
+  countdown();
+  advance(3000);
+};
 const time = () => get(".overtime-clock b").textContent;
 const hint = () => get(".overtime-interval strong").textContent;
 const share = () => new URL(host.querySelector<HTMLAnchorElement>(".overtime-result a[target=_blank]")!.href).searchParams.get("text")!;
@@ -83,45 +87,111 @@ function type(text: string) {
   for (const key of text) edit(key);
 }
 
-it("開始前と入力待ちの第1問を保ち、開始キー・リピート・変換・貼り付けで時計を動かさない", () => {
+function expectNoPrompt() {
+  expect(host.querySelector(".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt")).toBeNull();
+  expect(input().hasAttribute("aria-describedby")).toBe(false);
+  expect(host.textContent).not.toContain(words[0].display);
+  expect(host.textContent).not.toContain(words[1].display);
+}
+
+it("Spaceで開始し、3、2、1の後に同じ入力欄で第1問と30秒の計時を始める", () => {
+  const cue = vi.spyOn(soundEngine, "playStart");
   mount();
-  expect(get(".prompt-japanese").textContent).toBe("最初");
-  expect(host.textContent).not.toContain("カウントダウン");
+  expect(get(".stage-title").textContent).toBe("日常　30秒");
+  expect(host.textContent).toContain("3秒のカウントダウン後に出題します");
+  expectNoPrompt();
   const field = input();
-  for (const target of [button("日常"), get("summary"), input(), get("[role=switch]")]) {
+  for (const target of [button("日常"), get("summary"), field, get("[role=switch]")]) {
     for (const key of [" ", "Enter"]) expect(press(key, target).defaultPrevented).toBe(false);
   }
+  press(" ", document.body, { repeat: true });
+  press(" ", document.body, { isComposing: true });
+  press(" ", document.body, { shiftKey: true });
   expect(press(" ", document.body).defaultPrevented).toBe(true);
   expect(get(".overtime-options fieldset")).toBeNull();
   expect(get(".overtime-storage")).toBeNull();
+  for (const seconds of [3, 2, 1]) {
+    expect(document.activeElement).toBe(field);
+    expect(get(".start-countdown").textContent).toBe(`開始まで${seconds}秒`);
+    expectNoPrompt();
+    expect(time()).toBe("30.0");
+    expect(hint()).toBe("あと15打で＋2秒");
+    press(" ", field, { repeat: true });
+    press("Enter");
+    press("x");
+    edit(" ");
+    edit("a");
+    edit("漢", "insertCompositionText", true);
+    compose("compositionend", "漢");
+    press("Escape", field, { isComposing: true });
+    advance(seconds === 1 ? 999 : 1000);
+  }
+  expectNoPrompt();
+  expect(cue).not.toHaveBeenCalled();
+  advance(1);
+  expect(input()).toBe(field);
   expect(document.activeElement).toBe(field);
+  expect(get(".start-countdown")).toBeNull();
+  expect(cue).toHaveBeenCalledOnce();
   expect(get(".prompt-japanese").textContent).toBe("最初");
+  expect(get(".prompt-reading").textContent).toBe(words[0].reading);
+  expect(get(".prompt-guide").textContent).toBe("a".repeat(15));
+  expect(get(".next-prompt").textContent).toBe("次次のお題");
+  expect(get(".overtime-notice").textContent).toBe("");
+  expect(time()).toBe("30.0");
   press(" ", field, { repeat: true });
-  press("Enter");
-  edit(" ");
-  press("a", field, { repeat: true });
-  press("a", document.body, { repeat: true });
   press("a", field, { ctrlKey: true });
   edit("a", "insertFromPaste");
   edit("a", "insertFromDrop");
   edit("ab");
-  edit("漢", "insertCompositionText", true);
-  press("Escape", field, { isComposing: true });
-  expect(get(".prompt-reading").textContent).toContain("半角英字に切り替えてください");
-  advance(35_000);
-  expect(time()).toBe("30.0");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
-  press("Escape");
-  expect(get(".exercise-start")).not.toBeNull();
-  expect(document.activeElement).toBe(get(".exercise-start"));
-  expect(get(".overtime-result")).toBeNull();
-  start();
-  click(button("終了"));
-  expect(get(".overtime-result")).toBeNull();
+  advance(1000);
+  expect(time()).toBe("29.0");
+  expect(hint()).toBe("あと15打で＋2秒");
+  advance(29_000);
+  expect(get("h2").textContent).toBe("時間切れ");
+  expect(host.textContent).toContain("正打0打ミス0回");
   expect(localStorage.getItem(overtimeKey)).toBeNull();
 });
 
-it("入力待ちでの最初のミスから計時し、繰り返しと非表示中の入力は無視する", () => {
+it.each(["Escape", "終了", "非表示"])("カウントダウン中の%sで出題と保存を取り消し、もう一度開始できる", action => {
+  const cue = vi.spyOn(soundEngine, "playStart");
+  mount();
+  press("Enter", document.body);
+  advance(2999);
+  if (action === "非表示") {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    hidden.mockRestore();
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  } else if (action === "終了") click(button(action));
+  else press("Escape");
+  advance(35_000);
+  expectNoPrompt();
+  expect(document.activeElement).toBe(get(".exercise-start"));
+  expect(get(".overtime-result")).toBeNull();
+  expect(localStorage.getItem(overtimeKey)).toBeNull();
+  expect(cue).not.toHaveBeenCalled();
+  const startButton = get(".exercise-start");
+  act(() => { startButton.click(); startButton.click(); });
+  advance(3000);
+  expect(cue).toHaveBeenCalledOnce();
+  expect(time()).toBe("30.0");
+});
+
+it("開始直前に発生して遅れて届いたキーを除き、合図と同時の打鍵から数える", () => {
+  mount();
+  countdown();
+  vi.spyOn(performance, "now").mockReturnValue(3000);
+  for (const at of [2999, 3000]) {
+    const event = new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "timeStamp", { value: at });
+    act(() => { input().dispatchEvent(event); });
+    expect(get(".prompt-done").textContent).toBe(at === 3000 ? "a" : "");
+  }
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it("出題後の最初のミスを数え、繰り返しと非表示中の入力は無視する", () => {
   mount();
   start();
   const field = input();
@@ -176,7 +246,7 @@ it.each([true, false])("変換開始が届く携帯入力で k→か と a→aa 
   };
   begin();
   edit("k", "insertCompositionText", true);
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   edit("か", "insertCompositionText", true);
   compose("compositionend", "か");
   expect(hint()).toBe("あと15打で＋2秒");
@@ -192,51 +262,43 @@ it.each([true, false])("変換開始が届く携帯入力で k→か と a→aa 
 
 it.each([
   ["ky", "きょ"], ["sh", "し"], ["ch", "ち"], ["xts", "っ"], ["xk", "ヵ"], ["lk", "ヶ"], ["wy", "ゐ"],
-])("変換中の子音 %s から %s になっても計時しない", (letters, kana) => {
+])("変換中の子音 %s から %s になっても採点しない", (letters, kana) => {
   mount();
   start();
   compose("compositionstart");
   for (let i = 1; i <= letters.length; i++) edit(letters.slice(0, i), "insertCompositionText", true);
   edit(kana, "insertCompositionText", true);
   compose("compositionend", kana);
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   expect(hint()).toBe("あと15打で＋2秒");
 });
 
-it("携帯の最初の英字を保留したまま手が止まったときだけ、続けて入力するよう促す", () => {
+it("携帯の未確定の英字を採点せず、入力が止まっても時計は進む", () => {
   mount();
   start();
-  const live = get(".overtime-live");
   compose("compositionstart");
   edit("a", "insertCompositionText", true);
-  advance(449);
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
-  expect(live.textContent).toBe("最初の1打で開始");
-  advance(1);
-  expect(get(".overtime-notice").textContent).toBe("入力中。続けて打ってください");
-  expect(live.textContent).toBe("入力中。続けて打ってください");
-  expect(time()).toBe("30.0");
-  compose("compositionend");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
-  expect(live.textContent).toBe("最初の1打で開始");
-  compose("compositionstart");
-  edit("a", "insertCompositionText", true);
-  edit("aa", "insertCompositionText", true);
   advance(500);
   expect(get(".overtime-notice").textContent).toBe("");
+  expect(get(".overtime-live").textContent).toBe("");
+  expect(time()).toBe("29.5");
+  expect(hint()).toBe("あと15打で＋2秒");
+  edit("aa", "insertCompositionText", true);
   expect(hint()).toBe("あと13打で＋2秒");
 });
 
-it("入力待ちで未確定の空白だけを入れても、入力中の案内は出さない", () => {
+it.each([" ", "a", "ａ"])("出題前から変換していた「%s」は出題後に確定しても数えない", letter => {
   mount();
-  start();
+  countdown();
+  advance(2999);
   compose("compositionstart");
-  edit(" ", "insertCompositionText", true);
-  advance(900);
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
-  expect(get(".overtime-live").textContent).toBe("最初の1打で開始");
-  compose("compositionend", " ");
-  expect(time()).toBe("30.0");
+  edit(letter, "insertCompositionText", true);
+  advance(1);
+  const committed = letter.normalize("NFKC");
+  compose("compositionend", committed);
+  edit(committed);
+  expect(get(".prompt-done").textContent).toBe("");
+  expect(hint()).toBe("あと15打で＋2秒");
   press("a");
   expect(hint()).toBe("あと14打で＋2秒");
 });
@@ -248,7 +310,7 @@ it("携帯の英字で1文字ずつ打った子音は母音の入力か確定で
   compose("compositionstart");
   edit("ky", "insertCompositionText", true);
   compose("compositionend", "ky");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   compose("compositionstart");
   for (const value of ["k", "ky", "kyo"]) edit(value, "insertCompositionText", true);
   expect(get(".prompt-done").textContent).toBe("kyo");
@@ -304,13 +366,13 @@ it("物理キーがあっても、候補の一括挿入、途中で変化した�
     for (const value of edits) edit(value, "insertCompositionText", true);
     compose("compositionend", result);
     if (result) edit(result);
-    expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+    expect(get(".prompt-done").textContent).toBe("");
   }
   press("a");
   expect(hint()).toBe("あと14打で＋2秒");
 });
 
-it.each(["pointer", "Tab", "変換中のTab", "ProcessのTab", "window"])("仮の子音を残して%sで離れたときの自動確定では計時しない", leave => {
+it.each(["pointer", "Tab", "変換中のTab", "ProcessのTab", "window"])("仮の子音を残して%sで離れたときの自動確定では採点しない", leave => {
   mount();
   start();
   compose("compositionstart");
@@ -325,10 +387,9 @@ it.each(["pointer", "Tab", "変換中のTab", "ProcessのTab", "window"])("仮�
     expect(tab.defaultPrevented).toBe(false);
   }
   compose("compositionend", "k");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   click(button("終了"));
-  expect(get(".overtime-result")).toBeNull();
-  expect(get(".exercise-start")).toBe(document.activeElement);
+  expect(host.textContent).toContain("正打0打ミス0回");
 });
 
 it("Tabを変換候補の操作に使って入力欄に残ったら、その後の確定を判定する", () => {
@@ -352,7 +413,7 @@ it("keydownもcompositionstartも届かない英字キーボードで1文字ず�
   expect(hint()).toBe("あと13打で＋2秒");
 });
 
-it("日本語IMEの仮の子音と取り消した文字は、開始にも計時中の採点にも使わない", () => {
+it("日本語IMEの仮の子音と取り消した文字は初打でもその後でも採点しない", () => {
   mount();
   start();
   for (const expected of ["あと15打で＋2秒", "あと14打で＋2秒"]) {
@@ -369,11 +430,11 @@ it("日本語IMEの仮の子音と取り消した文字は、開始にも計時�
     compose("compositionend");
     expect(hint()).toBe(expected);
     if (!get(".prompt-done").textContent) {
-      expect(time()).toBe("30.0");
+      expect(time()).toBe("29.5");
       press("a");
     }
   }
-  expect(time()).toBe("29.5");
+  expect(time()).toBe("29.0");
 });
 
 it.each(["insertText", "insertFromComposition", "insertCompositionText"])("確定後に%sが重なっても1打。次の同じキーと別の入力は数える", type => {
@@ -416,7 +477,7 @@ it("変換の取り消しは練習を終了せず、複数文字への変換や�
   hidden.mockRestore();
   compose("compositionend", "a");
   edit("a");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   press("a");
   expect(hint()).toBe("あと14打で＋2秒");
 });
@@ -448,7 +509,7 @@ it.each([
   start();
   if (started) compose("compositionstart");
   edit("ａ", "insertCompositionText", true);
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   if (first !== "compositionend") edit("a", first);
   compose("compositionend", "a");
   expect(hint()).toBe("あと14打で＋2秒");
@@ -464,7 +525,7 @@ it("変換開始通知がない全角の仮文字も、取り消しやかな確�
   compose("compositionend");
   edit("ｋ", "insertCompositionText", true);
   compose("compositionend", "か");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   expect(get(".prompt-reading").textContent).toContain("半角英字");
 });
 
@@ -532,16 +593,16 @@ it.each(["打鍵音", "練習設定"])("%sボタンの外で離してクリッ�
   expect(hint()).toBe("あと7打で＋2秒");
 });
 
-it("途中のinputなしで日本語の確定だけが届いても案内し、練習は開始しない", () => {
+it("途中のinputなしで日本語の確定だけが届いても案内し、ミスにはしない", () => {
   mount();
   start();
   compose("compositionstart");
   compose("compositionend", "か");
-  expect(get(".overtime-notice").textContent).toBe("最初の1打で開始");
+  expect(get(".prompt-done").textContent).toBe("");
   expect(get(".prompt-reading").textContent).toContain("半角英字に切り替えてください");
 });
 
-it("延長音が出る前の最初の1打は打鍵音のみ。次の区間でミスしても獲得した秒数を区別できる", () => {
+it("出題音を初打で繰り返さない。次の区間でミスしても獲得した秒数を区別できる", () => {
   const startCue = vi.spyOn(soundEngine, "playStart");
   mount();
   start();
@@ -549,7 +610,7 @@ it("延長音が出る前の最初の1打は打鍵音のみ。次の区間でミ
   type("a".repeat(15));
   advance(300);
   type("xx");
-  expect(startCue).not.toHaveBeenCalled();
+  expect(startCue).toHaveBeenCalledOnce();
   expect(get(".overtime-notice").textContent).toBe("獲得 ＋2秒");
   expect(get(".overtime-earned").textContent).toBe("＋2秒");
   expect(get(".overtime-earned").getAttribute("aria-hidden")).toBe("true");
@@ -590,6 +651,7 @@ it("最長更新の差だけを結果に添え、共有には今回の成績だ�
     "https://typing.example.org/practice/overtime",
   ].join("\n"));
   click(button("もう一度"));
+  advance(3000);
   type("a".repeat(15));
   advance(32_000);
   await settle();
@@ -629,9 +691,10 @@ it("29,999ミリ秒の延長後に古いタイマーと終了操作でも同じ�
   const onComplete = vi.fn<(summary: TypingRunSummary) => void>();
   const onAbort = vi.fn();
   act(() => root.render(createElement(TypingGame, {
-    startMode: "firstKey", timeBonus: clock, durationSec: 30, packTitle: "延長戦", words, onComplete, onAbort,
+    timeBonus: clock, durationSec: 30, packTitle: "延長戦", words, onComplete, onAbort,
   })));
   press("Enter", document.body);
+  advance(3000);
   for (let i = 0; i < 14; i++) press("a", document.body);
   advance(29_999);
   press("a", document.body);
@@ -639,7 +702,7 @@ it("29,999ミリ秒の延長後に古いタイマーと終了操作でも同じ�
   expect(onComplete).not.toHaveBeenCalled();
   press("i", document.body);
   press("x", document.body);
-  vi.spyOn(performance, "now").mockReturnValue(32_000);
+  vi.spyOn(performance, "now").mockReturnValue(35_000);
   press("Escape", document.body);
   advance(2000);
   expect(onAbort).not.toHaveBeenCalled();
@@ -655,11 +718,12 @@ it("29,999ミリ秒の延長後に古いタイマーと終了操作でも同じ�
 
 it.each(["a", "Escape"])("期限ちょうどの%sでは時計の通知より先でも時間切れ。14打では共有・記録なし", key => {
   mount();
-  start();
   // Subtraction would round an exact tie down to 29999.999999999996.
-  const now = vi.spyOn(performance, "now").mockReturnValue(2768.2);
+  const now = vi.spyOn(performance, "now").mockReturnValue(1.2);
+  countdown();
+  now.mockReturnValue(3001.2);
   type("a".repeat(14));
-  now.mockReturnValue(32_768.2);
+  now.mockReturnValue(33_001.2);
   press(key);
   expect(get("h2").textContent).toBe("30秒で正しく14打");
   expect(host.textContent).toContain("あと1打で＋2秒でした");
@@ -704,7 +768,7 @@ it("復帰時に残り1秒なら5秒の古い通知を出さない", () => {
   mount();
   start();
   edit("a");
-  vi.spyOn(performance, "now").mockReturnValue(29_000);
+  vi.spyOn(performance, "now").mockReturnValue(32_000);
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   expect(time()).toBe("1.0");
   expect(get(".overtime-live").textContent).toBe("");
@@ -739,8 +803,9 @@ it("残り5秒と同時にミスしたら、今の延長条件だけを伝える
   expect(get(".overtime-live").textContent).toBe("あと14打で＋1秒");
 });
 
-it("設定中は採点せず、時間切れなら試聴を止めて見出しに移り、再戦で直接入力待ちに戻る", async () => {
+it("設定中は採点せず、時間切れなら試聴を止めて見出しに移り、再戦でも3秒数える", async () => {
   const stop = vi.spyOn(soundEngine, "stopPreview");
+  const cue = vi.spyOn(soundEngine, "playStart");
   mount();
   start();
   type("a".repeat(15));
@@ -762,6 +827,14 @@ it("設定中は採点せず、時間切れなら試聴を止めて見出しに�
   expect(time()).toBe("30.0");
   expect(hint()).toBe("あと15打で＋2秒");
   expect(get(".overtime-options fieldset")).toBeNull();
+  expect(get(".start-countdown").textContent).toBe("開始まで3秒");
+  edit("x");
+  advance(2999);
+  expectNoPrompt();
+  expect(cue).toHaveBeenCalledOnce();
+  advance(1);
+  expect(cue).toHaveBeenCalledTimes(2);
+  expect(hint()).toBe("あと15打で＋2秒");
   edit("x");
   press("Escape");
   expect(host.textContent).toContain("0.1秒未満");
@@ -919,13 +992,13 @@ it("消去を待つ間に説明を閉じると、完了後は問題集のそば�
   expect(get(".overtime-options [role=status]").textContent).toBe("");
 });
 
-it("記録を消去中に入力待ちから戻った場合は、問題集のそばで進行と成否を伝える", async () => {
+it("記録を消去中にカウントダウンから戻った場合は、問題集のそばで進行と成否を伝える", async () => {
   const unlock = holdStorage();
   vi.spyOn(window, "confirm").mockReturnValue(true);
   mount();
   host.querySelector("details")!.open = true;
   click(button("延長戦の記録を消す"));
-  start();
+  countdown();
   press("Escape");
   const status = get(".overtime-options [role=status]");
   expect(status.textContent).toBe("消去しています…");
@@ -957,6 +1030,7 @@ it("記録のロックを待たずに再挑戦でき、保存後も新しい結�
   expect(share()).toContain("32秒");
   expect(host.textContent).not.toContain("最長");
   click(button("もう一度"));
+  advance(3000);
   edit("x");
   advance(30_000);
   expect(get("h2").textContent).toBe("時間切れ");
@@ -984,6 +1058,7 @@ it("消去のロックを待つ間に練習を始めても途中で問題集を�
   press("Escape");
   expect(host.textContent).toContain("論文・レポート");
   click(button("もう一度"));
+  advance(3000);
   edit("a");
   press("Escape");
   expect(get(".overtime-result p").textContent).toBe("論文・レポート");
@@ -991,7 +1066,7 @@ it("消去のロックを待つ間に練習を始めても途中で問題集を�
   expect(document.activeElement).toBe(button("日常"));
   expect(get(".overtime-options [role=status]")).toBe(status);
   expect(status.textContent).toBe("延長戦の記録を消しました。");
-  start();
+  countdown();
   press("Escape");
   expect(get(".overtime-options [role=status]").textContent).toBe("");
 });
@@ -1003,7 +1078,7 @@ it.each([true, false])("消去待ちの入力欄を保ち、Escで戻ると成�
   if (!success) vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw Error("blocked"); });
   mount();
   click(button("延長戦の記録を消す"));
-  start();
+  countdown();
   const field = input();
   await unlock();
   expect(input()).toBe(field);
@@ -1032,12 +1107,12 @@ it("問題集の保存失敗が練習開始と重なっても、選択と通知�
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("blocked"); });
   mount();
   click(button("論文・レポート"));
-  start();
+  countdown();
   await unlock();
   press("Escape");
   expect(button("論文・レポート").getAttribute("aria-pressed")).toBe("true");
   expect(host.textContent).toContain("問題集の選択を保存できませんでした");
-  start();
+  countdown();
   press("Escape");
   expect(get(".overtime-options [role=status]").textContent).toBe("");
 });
@@ -1046,7 +1121,7 @@ it("記録を読み込めないことを選択欄に表示し、戻るたびに�
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("blocked"); });
   mount();
   expect(host.textContent).toContain("記録を読み込めませんでした");
-  start();
+  countdown();
   press("Escape");
   expect(get(".overtime-options").textContent).toContain("記録を読み込めませんでした");
   expect(get(".overtime-options [role=status]").textContent).toBe("");
