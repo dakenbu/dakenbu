@@ -28,10 +28,14 @@ async function practiceBrowser(viewport) {
   return page;
 }
 
-test("フォントが届く前にトップを開ける", async t => {
+test("フォントが届く前にトップを開き、音声は試聴時に取得する", async t => {
   const page = await practiceBrowser();
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
+  const requests = [];
+  page.on("request", request => requests.push(new URL(request.url()).pathname));
+  const training = () => requests.filter(path => path.match(/\/TrainingPage-.*\.js$/));
+  const audio = () => requests.filter(path => path.endsWith(".mp3"));
   const fonts = Promise.withResolvers();
   await page.route("https://fonts.googleapis.com/**", async route => {
     await fonts.promise;
@@ -44,6 +48,21 @@ test("フォントが届く前にトップを開ける", async t => {
   } finally {
     fonts.resolve();
   }
+  assert.equal(training().length, 0);
+  const link = page.locator('main a[href="/training"]');
+  await link.press("Enter");
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("練習設定").click();
+  assert.equal(training().length, 1);
+  const cheer = page.getByRole("switch", { name: "応援", exact: true });
+  assert.equal(await cheer.getAttribute("aria-checked"), "false");
+  await cheer.click();
+  await button("男性A").click();
+  assert.deepEqual(audio(), []);
+  const clip = page.waitForResponse(/\/good-0-.*\.mp3$/);
+  await button("男性Aを試聴").click();
+  assert.ok((await clip).ok());
+  assert.equal(audio().length, 1);
 });
 
 async function openTraining(cheer, firstLine = false) {

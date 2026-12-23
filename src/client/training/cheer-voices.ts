@@ -1,4 +1,5 @@
 import { collectVoices, type CheerVoice } from "../../shared/cheer-voices";
+import clips from "virtual:cheer-clips";
 import { heckleKinds, type CheerStyle } from "../../shared/training-cheers";
 import { lines, type CheerPlayback } from "./cheers";
 
@@ -7,8 +8,8 @@ export type { CheerVoice } from "../../shared/cheer-voices";
 // Even tiny clips stay separate from the JS. The browser only loads the clip it plays.
 export const voices = collectVoices(
   lines,
-  import.meta.glob<string>("../audio/cheers/*/name.txt", { eager: true, query: "?raw", import: "default" }),
-  import.meta.glob<string>("../audio/cheers/*/*-*.{mp3,wav}", { eager: true, query: "?url&no-inline", import: "default" }),
+  import.meta.glob<string>("/src/client/audio/cheers/*/name.txt", { eager: true, query: "?raw", import: "default" }),
+  clips,
 );
 
 export function previewClip(voice: CheerVoice, style: CheerStyle = "normal") {
