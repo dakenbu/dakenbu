@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { legacyChallengeRedirect } from "../shared/challenges";
+import { isTrainingPath } from "../shared/training-page";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
@@ -145,7 +146,10 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
         headers: { Accept: "text/html" },
       }),
     );
-    const html = await assetRes.text();
+    let html = await assetRes.text();
+    if (isTrainingPath(path)) {
+      html = html.replace(/<template id="training-preload">([\s\S]*?)<\/template>/, "$1");
+    }
     const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
     const headers = new Headers(assetRes.headers);
     headers.set("Content-Type", "text/html; charset=UTF-8");

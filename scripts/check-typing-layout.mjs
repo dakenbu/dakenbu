@@ -26,6 +26,20 @@ after(async () => {
   await worker.dispose();
 });
 
+test("公開の基礎練習を直接開くときだけ、アプリの起動前から練習用のJSを読み込む", async t => {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  for (const path of ["/", "/practice", "/r/lab/training", "/training", "/training/"]) {
+    await page.goto(origin + path);
+    const links = await page.locator('head link[rel="modulepreload"]').evaluateAll(els => els.map(el => el.href));
+    const training = path === "/training" || path === "/training/";
+    assert.equal(links.some(url => url.includes("/TrainingPage-")), training, path);
+    assert.equal(links.some(url => url.includes("/CheerSettings-")), training, path);
+    assert.ok(!links.some(url => /LongTextPage|OvertimePractice|EndurancePractice/.test(url)), path);
+  }
+});
+
 async function openBoard(page, path, random = 0.99999) {
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await page.addInitScript(random => {

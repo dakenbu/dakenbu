@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { loadSiteConfig } from "./scripts/site-config.ts";
+import { trainingPreload } from "./scripts/training-preload.ts";
 import { extraDatabase } from "./scripts/worker-config.ts";
 
 const extension = new URL("./src/worker/private/worker.json", import.meta.url);
@@ -16,5 +17,5 @@ export default defineConfig(({ mode }) => ({
     "import.meta.env.ANONYMOUS_USAGE": JSON.stringify(usage(mode) ? "1" : ""),
     "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig(mode).appUrl?.origin ?? ""),
   },
-  plugins: [challengeWords(), react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],
+  plugins: [challengeWords(), trainingPreload, react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],
 }));
