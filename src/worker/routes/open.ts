@@ -4,13 +4,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { type ChallengeId, mapChallenges, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
-import {
-  GAME_DURATION_SEC,
-  MAX_PLAUSIBLE_KEYS_PER_SEC,
-  computeScoreMetrics,
-  getJstWeekKey,
-} from "../../shared/scoring";
-import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
+import { GAME_DURATION_SEC, getJstWeekKey } from "../../shared/scoring";
+import type { WordKeyCountCache } from "../../shared/word-typing";
 import type {
   OpenRankingResponse,
   OpenScoreSubmitResponse,
@@ -20,6 +15,7 @@ import * as schema from "../db/schema";
 import type { AppBindings, OpenRankingUpdate } from "../lib/env";
 import { toRankingEntries, type BestScoreRow } from "../lib/leaderboard";
 import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
+import { scoreTimingError, soloScoreFields, verifySoloScore } from "../lib/score-submission";
 
 const openRoutes = new Hono<{ Bindings: AppBindings }>();
 
@@ -40,21 +36,7 @@ const submitOpenScoreSchema = z.object({
   // Older forms only disclosed publication on the site's leaderboard.
   shareOnX: z.boolean().default(false),
   sessionId: z.string().trim().min(1).max(128),
-  durationMs: z.number().int().min(5000).max(GAME_DURATION_SEC * 1000 + 10_000),
-  correctKeys: z.number().int().min(0).max(3000),
-  missKeys: z.number().int().min(0).max(3000),
-  completedWords: z.number().int().min(0).max(500),
-  wordLogs: z
-    .array(
-      z.object({
-        wordId: z.string(),
-        completedAtMs: z.number().int().min(0),
-        correctKeys: z.number().int().min(0),
-        missKeys: z.number().int().min(0),
-        completed: z.boolean(),
-      }),
-    )
-    .max(500),
+  ...soloScoreFields,
 });
 
 async function buildRankingSnapshot(
@@ -289,54 +271,13 @@ openRoutes.post("/:topic/scores", async (c) => {
     );
   }
 
-  // Anti-cheat sanity check 1: elapsed server wall-clock time & durationMs consistency
-  const GAME_MS = GAME_DURATION_SEC * 1000;
-  const elapsedServerMs = now - session.startedAt;
-  if (elapsedServerMs < (GAME_DURATION_SEC - 5) * 1000) {
-    return c.json({ error: "経過時間が不整合のためスコアを拒否しました" }, 400);
-  }
-  if (parsed.data.durationMs > Math.min(GAME_MS + 10_000, elapsedServerMs + 5_000)) {
-    return c.json({ error: "プレイ時間が不整合のためスコアを拒否しました" }, 400);
-  }
+  const timingError = scoreTimingError(now - session.startedAt, parsed.data.durationMs);
+  if (timingError) return c.json({ error: timingError }, 400);
 
-  // Anti-cheat sanity check 2: verify word IDs, timeline, & exact keystroke bounds
   const wordMap = WORD_MAPS[topic];
-  let verifiedCorrectKeys = 0;
-  let verifiedMissKeys = 0;
-  let verifiedCompletedWords = 0;
-  let prevCompletedAtMs = 0;
-  const maxLogTimeMs = GAME_MS + 5_000;
-
-  for (let i = 0; i < parsed.data.wordLogs.length; i++) {
-    const log = parsed.data.wordLogs[i];
-    const word = wordMap.get(log.wordId);
-    if (!word) {
-      return c.json({ error: "不正なお題IDが含まれています" }, 400);
-    }
-    if (log.completedAtMs < prevCompletedAtMs || log.completedAtMs > maxLogTimeMs) {
-      return c.json({ error: "プレイ時刻に異常値が検出されました" }, 400);
-    }
-    prevCompletedAtMs = log.completedAtMs;
-
-    // Only the final in-progress word at time-up may be incomplete.
-    if (!log.completed && (i !== parsed.data.wordLogs.length - 1 || (log.correctKeys === 0 && log.missKeys === 0))) {
-      return c.json({ error: "プレイログの形式が不正です" }, 400);
-    }
-    if (!isValidWordKeyCount(word, log, keyCounts)) {
-      return c.json({ error: "打鍵数に異常値が検出されました" }, 400);
-    }
-    if (log.completed) verifiedCompletedWords += 1;
-
-    verifiedCorrectKeys += log.correctKeys;
-    verifiedMissKeys += log.missKeys;
-  }
-
-  const metrics = computeScoreMetrics(verifiedCorrectKeys, verifiedMissKeys, GAME_MS);
-
-  // Anti-cheat sanity check 3: impossible superhuman speed
-  if (metrics.keysPerSec > MAX_PLAUSIBLE_KEYS_PER_SEC) {
-    return c.json({ error: "物理的に不可能な打鍵速度のため拒否しました" }, 400);
-  }
+  const verified = verifySoloScore(parsed.data.wordLogs, id => wordMap.get(id), keyCounts);
+  if ("error" in verified) return c.json(verified, 400);
+  const { metrics, totals } = verified;
 
   if (metrics.score <= 0) {
     return c.json({ error: "1文字以上入力した記録のみ登録できます" }, 400);
@@ -403,9 +344,7 @@ openRoutes.post("/:topic/scores", async (c) => {
     score: metrics.score,
     keysPerSec: metrics.keysPerSec,
     accuracy: metrics.accuracy,
-    correctKeys: verifiedCorrectKeys,
-    missKeys: verifiedMissKeys,
-    completedWords: verifiedCompletedWords,
+    ...totals,
     weekKey,
     createdAt: now,
   });
@@ -435,14 +374,8 @@ openRoutes.post("/:topic/scores", async (c) => {
 
   const result: ScoreResultData = {
     id: scoreId,
-    score: metrics.score,
-    rankGrade: metrics.rankGrade,
-    keysPerSec: metrics.keysPerSec,
-    wpm: metrics.wpm,
-    accuracy: metrics.accuracy,
-    correctKeys: verifiedCorrectKeys,
-    missKeys: verifiedMissKeys,
-    completedWords: verifiedCompletedWords,
+    ...metrics,
+    ...totals,
     weeklyRank,
     allTimeRank,
     isPersonalBest,
