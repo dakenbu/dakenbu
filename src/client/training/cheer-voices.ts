@@ -2,6 +2,7 @@ import { collectVoices, type CheerVoice } from "../../shared/cheer-voices";
 import clips from "virtual:cheer-clips";
 import { heckleKinds, type CheerStyle } from "../../shared/training-cheers";
 import { lines, type CheerPlayback } from "./cheers";
+import { createVoicePreview, PREVIEW_TIMEOUT_MS } from "./voice-preview";
 
 export type { CheerVoice } from "../../shared/cheer-voices";
 
@@ -25,16 +26,21 @@ export function previewClip(voice: CheerVoice, style: CheerStyle = "normal") {
 }
 
 type Playback = CheerPlayback | "preview" | "result";
-type Cue = { src: string; kind: Playback; onError?: () => void };
-type Playing = { clip: HTMLAudioElement; kind: Playback; started: boolean; result?: Cue };
+type Cue = { src: string; kind: Playback; onError?: () => void; onLoading?: (busy: boolean) => void };
+type PlayOptions = Partial<Omit<Cue, "src">>;
+type Playing = Cue & { clip: HTMLAudioElement; started: boolean; result?: Cue };
 
 export function createCheerPlayer() {
+  let preview: ReturnType<typeof createVoicePreview>;
+  let mediaPreview: string | undefined;
   let current: Playing | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
 
   function clearDeadline() {
+    if (deadline === undefined) return;
     clearTimeout(deadline);
     deadline = undefined;
+    current?.onLoading?.(false);
   }
 
   function release() {
@@ -50,6 +56,8 @@ export function createCheerPlayer() {
   }
 
   function stop() {
+    preview?.stop();
+    preview = undefined;
     const clip = release();
     if (!clip) return;
     clip.pause();
@@ -57,23 +65,45 @@ export function createCheerPlayer() {
     clip.load();
   }
 
-  function play(src?: string, { kind = "praise", onError }: { kind?: Playback; onError?: () => void } = {}) {
-    const cue = src ? { src, kind, onError } : undefined;
+  // Hiding the tab stops playback. Changing the cue or closing settings
+  // also forgets which sample needed the media element.
+  function reset() {
+    stop();
+    mediaPreview = undefined;
+  }
+
+  function play(src?: string, { kind = "praise", onError, onLoading }: PlayOptions = {}) {
+    if (kind === "preview" && current?.kind === "preview" && current.src === src && deadline !== undefined) return;
+    if (kind === "preview" && src && src !== mediaPreview && typeof AudioContext !== "undefined") {
+      if (preview?.src !== src) {
+        reset();
+        preview = createVoicePreview(src);
+      }
+      if (preview) return preview.play(reason => {
+        preview = undefined;
+        // Switch playback paths only on the next explicit click, never on a late error.
+        if (reason === "audio") mediaPreview = src;
+        onError?.();
+      }, onLoading);
+    }
+    const cue = src ? { src, kind, onError, onLoading } : undefined;
     // Finish an audible cue, but don't start a late practice cue on the result screen.
     if (kind === "result" && current?.started && (current.kind === "praise" || current.kind === "miss" || current.kind === "heckle")) {
       current.result = cue;
       return;
     }
-    stop();
+    reset();
+    if (kind === "preview") mediaPreview = src;
     if (cue) start(cue);
   }
 
-  function start({ src, kind, onError }: Cue, previous?: HTMLAudioElement) {
+  function start(cue: Cue, previous?: HTMLAudioElement) {
+    const { src, kind, onError, onLoading } = cue;
     try {
       // Reuse the element that was started by a keystroke. Each play still has its own callbacks.
       const clip = previous ?? new Audio(src);
       if (previous) clip.src = src;
-      const playing: Playing = { clip, kind, started: false };
+      const playing: Playing = { ...cue, clip, started: false };
       current = playing;
       const finish = (failed: boolean) => {
         if (current !== playing) return;
@@ -87,7 +117,9 @@ export function createCheerPlayer() {
       clip.onerror = failed;
       // Bound loading and buffering, never the length of the spoken line.
       const waiting = () => {
-        if (current === playing) deadline ??= setTimeout(failed, 1500);
+        if (current !== playing || deadline !== undefined) return;
+        deadline = setTimeout(failed, kind === "preview" ? PREVIEW_TIMEOUT_MS : 1500);
+        onLoading?.(true);
       };
       const started = () => {
         if (current !== playing) return;
@@ -108,9 +140,9 @@ export function createCheerPlayer() {
 
   // The text can expire before the recording ends or even starts.
   function onStrike(hit: boolean) {
-    if (current?.kind === "preview" || (!hit && current?.kind === "praise")
+    if (preview || current?.kind === "preview" || (!hit && current?.kind === "praise")
       || (hit && current?.kind === "heckle" && !current.started)) stop();
   }
 
-  return { play, stop, onStrike };
+  return { play, stop, reset, onStrike };
 }

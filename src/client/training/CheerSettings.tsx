@@ -15,11 +15,11 @@ export interface CheerSettingsProps {
 
 export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, onCheer }: CheerSettingsProps,
   time?: { enabled: boolean; onChange: (enabled: boolean) => void }) {
-  const [previewFailed, setPreviewFailed] = useState(false);
+  const [preview, setPreview] = useState<"idle" | "loading" | "failed">("idle");
 
   function stopVoice() {
-    player.stop();
-    setPreviewFailed(false);
+    player.reset();
+    setPreview("idle");
   }
 
   function changeCheer(change: Parameters<typeof onCheer>[0]) {
@@ -57,14 +57,21 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
                 onClick={() => changeCheer({ cheerVoice: item.id })}>{item.name}</button>
             ))}
           </div>
-          {voice && sample && <button type="button" className="voice-preview" onClick={() => {
-            soundEngine.stopPreview();
-            setPreviewFailed(false);
-            player.play(sample, {
-              kind: "preview", onError: () => setPreviewFailed(true),
-            });
-          }}><Volume2 size={15} aria-hidden />{voice.name}を試聴</button>}
-          {previewFailed && <span role="status" className="text-shu">試聴できませんでした。</span>}
+          {voice && sample && <div className="flex flex-wrap items-center gap-x-2">
+            <button type="button" className="voice-preview" aria-busy={preview === "loading"} onClick={() => {
+              if (preview === "loading") return;
+              soundEngine.stopPreview();
+              player.play(sample, {
+                kind: "preview",
+                onLoading: busy => setPreview(busy ? "loading" : "idle"),
+                onError: () => setPreview("failed"),
+              });
+            }}><Volume2 size={15} aria-hidden />{voice.name}を試聴</button>
+            <span role="status" className="text-xs text-ink-muted">
+              {preview === "loading" && "読み込み中…"}
+              {preview === "failed" && <span className="text-shu">試聴できませんでした。</span>}
+            </span>
+          </div>}
         </div>
       )}
     </>
