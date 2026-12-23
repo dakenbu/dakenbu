@@ -12,7 +12,8 @@ import {
   achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy, nextStep,
   readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
-import { KeyboardDiagram, LayoutPicker, keyHint } from "./KeyboardDiagram";
+import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { LayoutPicker } from "./LayoutPicker";
 import { createCheers, type Cheer } from "./cheers";
 import { createCheerPlayer, voices } from "./cheer-voices";
 import { Practice } from "./Practice";

@@ -28,7 +28,7 @@ async function practiceBrowser(viewport) {
   return page;
 }
 
-test("フォントが届く前にトップを開き、音声は試聴時に取得する", async t => {
+test("フォントが届く前にトップを開き、基礎練習を一度だけ先読みし、音声は試聴時に取得する", async t => {
   const page = await practiceBrowser();
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -50,6 +50,10 @@ test("フォントが届く前にトップを開き、音声は試聴時に取�
   }
   assert.equal(training().length, 0);
   const link = page.locator('main a[href="/training"]');
+  const fetched = page.waitForResponse(/\/TrainingPage-.*\.js$/);
+  await link.focus();
+  await fetched;
+  assert.equal(page.url(), "http://localhost/");
   await link.press("Enter");
   const button = name => page.getByRole("button", { name, exact: true });
   await button("練習設定").click();
@@ -63,6 +67,17 @@ test("フォントが届く前にトップを開き、音声は試聴時に取�
   await button("男性Aを試聴").click();
   assert.ok((await clip).ok());
   assert.equal(audio().length, 1);
+});
+
+test("基礎練習の配信ファイルが古いときは、自動更新せず手動で復帰できる", async t => {
+  const page = await practiceBrowser();
+  t.after(() => page.close());
+  await page.route("**/assets/TrainingPage-*.js", route =>
+    route.fulfill({ path: join(assets, "index.html") }), { times: 1 });
+  await page.goto("http://localhost/training");
+  await page.getByRole("alert").filter({ hasText: "基礎練習を読み込めませんでした" }).waitFor();
+  await page.getByRole("button", { name: "ページを再読み込み" }).click();
+  await page.locator(".drill-item").first().waitFor();
 });
 
 async function openTraining(cheer, firstLine = false) {

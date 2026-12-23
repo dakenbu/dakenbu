@@ -41,6 +41,13 @@
   }
 }
 
+/* Do not flash a message for a fast import or delay the page itself. */
+@keyframes show-loading-message {
+  from { opacity: 0 }
+  to { opacity: 1 }
+}
+.page-loading { animation: show-loading-message 150ms step-end }
+
 /* Keep the focus indicator on the rendered prompt, including wrapped words. */
 .typing-line {
   position: relative;

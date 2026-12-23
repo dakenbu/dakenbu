@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { diagramKeys, physicalKey, type Layout } from "../../shared/training-keyboard";
-import { handFrame, handSheets, keyMotion, tilePosition } from "./hand-frames";
-import { createSheetLoader, handBox, handPainter } from "./hand-canvas";
+import { handFrame, handSheets, keyMotion } from "./hand-frames";
+import { createSheetLoader, handPainter } from "./hand-canvas";
 import home from "./hands.webp";
 import upper from "./hands-upper.webp";
 import lower from "./hands-lower.webp";
@@ -10,22 +10,6 @@ import controls from "./hands-controls.webp";
 import symbols from "./hands-symbols.webp";
 
 const images = [home, upper, lower, numbers, controls, symbols];
-function preview(tile: number, right: boolean) {
-  const pos = tilePosition(tile);
-  return {
-    ...handBox(pos, right),
-    backgroundImage: `url("${home}")`, backgroundSize: pos.backgroundSize, backgroundPosition: pos.backgroundPosition,
-  };
-}
-
-export function HomeFingers() {
-  return (
-    <span className="drill-hands" aria-hidden="true">
-      <span className="drill-hand" data-side="left" style={preview(handFrame("f"), false)} />
-      <span className="drill-hand" data-side="right" style={preview(handFrame("j"), true)} />
-    </span>
-  );
-}
 
 interface Props {
   active: string;

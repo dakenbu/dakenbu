@@ -53,6 +53,13 @@ export function tilePosition(tile: number) {
   };
 }
 
+export function handBox({ sheet, width, height, top }: ReturnType<typeof tilePosition>, right: boolean) {
+  return {
+    width: `${width}cqw`, height: `${height}cqw`, top: `${top}cqw`,
+    left: `${(right ? 64 : 0) + (76.8 - width) / 2 + (sheet === 3 ? (right ? -2.6 : 2.6) : 0)}cqw`,
+  };
+}
+
 export function handSheets(keys: string, layout: Layout) {
   // Even an exercise entirely on another row has a resting hand.
   const needed = new Set([0]);

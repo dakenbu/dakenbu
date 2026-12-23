@@ -1,4 +1,4 @@
-import { type FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type {
   RoomMemberInfo,
   RoomPublicInfo,
@@ -15,8 +15,7 @@ import { roomRound } from "../../shared/room-greeting";
 import { includeRank, rankName, type TrainingRank } from "../../shared/training-rank";
 import { initialPackId, packLinks } from "../../shared/pack-links";
 import { Link, navigate, useLocation } from "../lib/router";
-
-const TrainingPage = lazy(() => import("../training/TrainingPage"));
+import { trainingPage } from "../training/route";
 
 interface RoomPlayPageProps {
   slug: string;
@@ -89,6 +88,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     const entryUrl = window.location.href;
     const fields = new FormData(e.currentTarget);
     setJoining(destination);
+    if (destination === "training") void trainingPage.preload();
     try {
       const res = await api.joinRoom(slug, {
         nickname: String(fields.get("nickname") ?? "").trim(),
@@ -142,14 +142,12 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   }
 
   if (training) {
-    return <Suspense fallback={<p className="p-10 text-center text-sm text-ink-muted">基礎練習を読み込み中…</p>}>
-      <TrainingPage key={member.id} room={{
-        slug, name: room.name, member, anonymousToken, returnTo: links.play,
-        onPassSaved: (rank, pass) => setMember(current => current?.id === member.id ? {
-          ...current, training: withSavedPass(current.training, rank, pass),
-        } : current),
-      }} />
-    </Suspense>;
+    return <trainingPage.Page key={member.id} room={{
+      slug, name: room.name, member, anonymousToken, returnTo: links.play,
+      onPassSaved: (rank, pass) => setMember(current => current?.id === member.id ? {
+        ...current, training: withSavedPass(current.training, rank, pass),
+      } : current),
+    }} />;
   }
 
   return <RoomPlayer key={packId} room={room} member={member} anonymousToken={anonymousToken}
@@ -226,7 +224,7 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
           <Link to={links.ranking} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
             今週の番付を見る <PageLinkIcon />
           </Link>
-          <Link to="/training" navigationState={{ trainingFrom: links.play }}
+          <Link to="/training" {...trainingPage.intent} navigationState={{ trainingFrom: links.play }}
             className="inline-flex items-center gap-1 text-xs text-ink-muted hover:underline">
             個人練習（通知なし）<PageLinkIcon />
           </Link>
@@ -374,7 +372,7 @@ function RoomPlayer({ room, member, anonymousToken, initialPack, setRoom, change
             <Link to={`/r/${slug}/live`} className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold">
               全体練習を開く <PageLinkIcon />
             </Link>
-            <Link to={trainingPath} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
+            <Link to={trainingPath} {...trainingPage.intent} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
               基礎練習へ{(member.training.bestDan || member.training.bestGrade) &&
                 `　腕前 ${rankName({ grade: member.training.bestGrade ?? undefined, dan: member.training.bestDan })}`} <PageLinkIcon />
             </Link>
