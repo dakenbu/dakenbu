@@ -654,11 +654,10 @@ export class LiveSession {
   }
 
   enter = (nickname: string, passcode?: string, joinId?: string) => this.task(async signal => {
+    // Only regular rooms create memberships. A temporary application
+    // always goes through requestSeat and its acknowledgement timeout.
+    if (this.link.access) return;
     if (joinId) void soundEngine.prepare();
-    if (this.link.access) {
-      if (!joinId || !this.link.send({ type: "join", id: joinId, nickname })) throw new Error("offline");
-      return;
-    }
     const identity = this.identity;
     // Keep a request key only while this form has an unresolved entry. A
     // retry can then recover the membership even if the first response died.

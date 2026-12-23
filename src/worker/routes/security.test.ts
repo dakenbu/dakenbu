@@ -111,6 +111,7 @@ function expectLiveHeaders(response: Response) {
 describe("temporary room API", () => {
   const id = "A".repeat(22);
   const credentials = { guest: "a".repeat(32), tab: "b".repeat(32) };
+  const linkRoom = { method: "link", key: "1".repeat(32) };
   const post = (op: string, body: object) => apiFetch("/api/live/" + op, { method: "POST", body: JSON.stringify(body) });
 
   it("groups IPv6 by /64 and counts distinct IPv4 addresses separately", () => {
@@ -140,7 +141,7 @@ describe("temporary room API", () => {
     execCtx = { ...execCtx, exports: { TemporaryQuota: { getByName: () => ({ fetch: reserve }) } } } as unknown as ExecutionContext;
     async function limited(ip: string) {
       const response = await apiFetch("/api/live/create", {
-        method: "POST", headers: { "CF-Connecting-IP": ip }, body: JSON.stringify({ packId: "preset-ja-daily" }),
+        method: "POST", headers: { "CF-Connecting-IP": ip }, body: JSON.stringify({ ...linkRoom, packId: "preset-ja-daily" }),
       });
       expect(response.status).toBe(429);
       expectLiveHeaders(response);
@@ -170,7 +171,7 @@ describe("temporary room API", () => {
   });
 
   it("never dispatches malformed invitations, an unlisted pack or a second creation command", async () => {
-    expect((await post("create", { packId: "private-pack" })).status).toBe(400);
+    expect((await post("create", { ...linkRoom, packId: "private-pack" })).status).toBe(400);
     expect((await post(id + "/create", { ...credentials, packId: "preset-ja-daily" })).status).toBe(400);
     expect((await post(id + "/cancel", { ...credentials, lease: crypto.randomUUID() })).status).toBe(400);
     expect((await post(id + "/confirmed", { ...credentials, lease: crypto.randomUUID() })).status).toBe(400);
@@ -230,7 +231,7 @@ describe("temporary room API", () => {
       TemporaryLive: { getByName: () => ({ fetch: dispatch }) },
       TemporaryQuota: { getByName: () => ({ fetch: async () => Response.json({ ok: true, expiresAt }) }) },
     } } as unknown as ExecutionContext;
-    const created = await post("create", { packId: "preset-ja-daily" });
+    const created = await post("create", { ...linkRoom, packId: "preset-ja-daily" });
     expect(created.status).toBe(201);
     expect(env.observeLive).toHaveBeenCalledWith("temporary", [
       { type: "open", day: Math.floor((BASE_TIME + 12_001 + 32_400_000) / 86_400_000), save: false },
@@ -256,15 +257,15 @@ describe("temporary room API", () => {
     } } as unknown as ExecutionContext;
     const packId = "preset-ja-daily";
     const extras = { expiresAt: 1, nickname: "部員", anonymousToken: "room-token", owner: true, saveHistory: true };
-    const created = await post("create", { ...extras, packId });
+    const created = await post("create", { ...extras, ...linkRoom, packId });
     expect(created.status).toBe(201);
-    expect(await created.json()).toEqual({ id: expect.any(String), host, expiresAt, now: BASE_TIME });
+    expect(await created.json()).toEqual({ id: expect.any(String), guest: expect.stringMatching(/^[0-9a-f]{32}$/), host, expiresAt, now: BASE_TIME });
     expect(env.observeLive).toHaveBeenCalledOnce();
     expect(env.observeLive).toHaveBeenCalledWith("temporary", [
       { type: "open", day: Math.floor((BASE_TIME + 32_400_000) / 86_400_000), save: false },
     ]);
     const lease = JSON.parse(String(reserve.mock.calls[0][1].body)).id;
-    expect(JSON.parse(String(dispatch.mock.calls[0][1].body))).toEqual({ op: "create", lease, packId, expiresAt });
+    expect(JSON.parse(String(dispatch.mock.calls[0][1].body))).toEqual({ op: "create", lease, packId, expiresAt, guest: expect.stringMatching(/^[0-9a-f]{32}$/) });
     expect(JSON.parse(String(dispatch.mock.calls[1][1].body))).toEqual({ op: "confirmed", lease, openedAt: BASE_TIME });
     expect(JSON.parse(String(reserve.mock.calls[0][1].body))).toEqual({ id: expect.any(String), bucket: expect.any(String) });
     // The room confirms this lease before it returns a host credential.
@@ -312,7 +313,7 @@ describe("temporary room API", () => {
       TemporaryLive: { getByName: (name: string) => { rooms.add(name); return { fetch: dispatch }; } },
       TemporaryQuota: { getByName: () => ({ fetch: quota }) },
     } } as unknown as ExecutionContext;
-    const response = await post("create", { packId: "preset-ja-daily" });
+    const response = await post("create", { ...linkRoom, packId: "preset-ja-daily" });
     await Promise.all(tasks);
     expect(env.observeLive).not.toHaveBeenCalled();
     expect(response.status).toBe(503);
@@ -324,7 +325,7 @@ describe("temporary room API", () => {
       expected.push("create");
       if (failure !== "rejected") expected.push("cancel");
     }
-    if (failure !== "lost cancellation") expected.push("release");
+    if (failure !== "lost cancellation" && failure !== "reserve") expected.push("release");
     expect(events).toEqual(expected);
     expect(cancelled.bodyUsed).toBe(expected.includes("cancel") && failure !== "lost cancellation");
     expect(released.bodyUsed).toBe(expected.includes("release"));

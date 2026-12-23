@@ -95,7 +95,7 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
   const room = new TemporaryLive(ctx, { observeLive } as never);
   const url = "https://temporary.internal/";
   const post = (data: object) => room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
-  const create = await post({ op: "create", packId: TEMP_PACKS[0].id, expiresAt, lease: "local" });
+  const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local" });
   expect(create.ok).toBe(true);
   expect(release).toHaveBeenCalledExactlyOnceWith("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id: "local", confirm: true }),
@@ -456,8 +456,8 @@ it("reports a stale join against the new lobby without applying the draft name",
   player.receive({ type: "join", id: old, nickname: "部員" });
   expect(player.out.at(-2)).toMatchObject({ type: "state", view: { round: { id, count: 0 } } });
   expect(player.view.nickname).toBeUndefined();
-  expect(player.out.at(-1)).toMatchObject({ type: "error", id, version: player.view.version,
-    op: "join", phase: "lobby", message: expect.stringContaining("もう一度参加") });
+  expect(player.out.at(-1)).toMatchObject({ type: "error", id, requestedId: old, version: player.view.version,
+    op: "join", phase: "lobby", message: expect.stringContaining("回と問題集を確認") });
   player.receive({ type: "join", id, nickname: "部員" });
   expect(player.view.round).toMatchObject({ id, seat: "here" });
 });
@@ -601,7 +601,9 @@ it("replaces the same spectator at capacity without admitting an extra spectator
 it("rotates on authentication, rejects stale and copied host tickets and recovers pending credentials", async () => {
   const { host, auth, ticket, post } = await setup();
   const token = await ticket({ ...who(0), host });
-  const other = await ticket({ ...who(1), host });
+  const stranger = await ticket({ ...who(1), host });
+  expect(stranger.nextHost).toBeUndefined();
+  const other = await ticket({ ...who(0), tab: who(1).tab, host });
   const director = await auth(token.ticket);
   expect(director.view.owner).toBe(true);
   expect((await auth(token.ticket)).code).toBe(4001);

@@ -4,6 +4,7 @@
   border-top: 2px solid var(--color-ink);
   border-radius: 0 0 7px 7px;
 }
+.live-phrase-mask { -webkit-text-security: disc; }
 .live-sheet input:focus-visible,
 .live-sheet select:focus-visible {
   outline: 2px solid var(--color-pine);
@@ -29,6 +30,9 @@
    practice input and results from earlier rounds live below this board. */
 /* Preserve the scroll position on a rematch when the history disappears. */
 .live-page:has(.live-stage) { min-height: 100svh }
+/* Count from the end of the variable-height invitation, not the top of
+   the document. Dropping the previous ranking must not clamp scrollY. */
+.live-board-area { min-height: calc(100svh - 84px) }
 .live-stage-banner { margin-bottom: 18px }
 .live-stage-banner[inert] a { visibility: hidden }
 .live-stage-banner > div + div { min-height: 64px }
@@ -81,6 +85,9 @@
     min-height: calc(20 * var(--spacing) + 1px);
   }
   .live-stage { scroll-margin-top: 8px }
+  .live-board-area { min-height: calc(100svh - 8px) }
+  /* Bring the signal into view with the start button on a landscape phone. */
+  .live-launch { scroll-margin-top: min(168px, 47svh) }
 }
 @media (max-height: 420px) {
   .live-stage { --stage-cue: 72px }
@@ -89,4 +96,20 @@
 }
 @media (max-height: 420px) and (min-width: 480px) and (max-width: 760px) {
   .live-stage[data-long=true] .live-round-heading { min-height: 68px; padding-block: 4px; row-gap: 2px }
+}
+
+.live-choice:is(.btn-keycap, .btn-keycap-light) {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 1rem;
+  padding: 1rem 1.125rem;
+  white-space: normal;
+}
+.live-choice:disabled { opacity: .55; cursor: default }
+.live-choice svg { flex-shrink: 0 }
+@media (max-width: 360px) {
+  .live-choice:is(.btn-keycap, .btn-keycap-light) {
+    gap: .625rem;
+    padding-inline: .75rem;
+  }
 }

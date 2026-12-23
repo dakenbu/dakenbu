@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { Clock3, DoorClosed, UsersRound } from "lucide-react";
+import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { ArrowRight, DoorClosed, Plus, UsersRound } from "lucide-react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { TEMP_PACKS } from "../../shared/room-live";
-import { api, ApiError } from "../lib/api";
+import { INVALID_PHRASE, roomPhrase, validPhrase, validRoomCode, type Creation, type Invitation } from "../../shared/temporary-entry";
+import { ApiError } from "../lib/api";
+import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseField, StepBar, StepTitle, useStepRequest } from "./EntrySteps";
 import { Link, navigate } from "../lib/router";
-import { TemporaryAccess, type TempDeadline } from "./temporary-access";
+import {
+  canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
+} from "./temporary-access";
 import type { LiveSession } from "./session";
 import "./live.css";
 
@@ -42,9 +46,9 @@ export function PresetSelect({ selected, disabled, choose }: {
 }
 
 export function FinishRoom({ session }: { session: LiveSession }) {
-  const { status, busy } = session.snapshot();
+  const { status, busy, joining } = session.snapshot();
   const [confirm, setConfirm] = useState(false);
-  const disabled = busy || status !== "online";
+  const disabled = busy || !!joining || status !== "online";
   const action = "min-h-11 cursor-pointer rounded-md px-4 py-2 text-sm font-bold disabled:opacity-50";
   return confirm ? <div role="group" aria-labelledby="finish-room" className="max-w-full shrink-0 border-l-2 border-shu bg-shu-tint p-3 text-sm sm:max-w-xs">
     <p id="finish-room" className="font-bold">一時ルームを終了しますか？</p>
@@ -62,57 +66,225 @@ export function FinishRoom({ session }: { session: LiveSession }) {
   </button>;
 }
 
+type Step = "choice" | "check" | "pack" | "invite" | "recover";
+
+function entryStep(): Step {
+  const step = history.state?.liveStep;
+  return step === "check" || step === "pack" || step === "invite" || step === "recover" ? step : "choice";
+}
+
+function entryPack() {
+  return TEMP_PACKS.find(pack => pack.id === history.state?.livePack)?.id ?? TEMP_PACKS[0].id;
+}
+
+const lifetime = "初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると一時ルームが終了します。";
+
+function InvitationForm({ selected, onCreated, back, chooseAgain }: {
+  selected: string; onCreated: () => void; back: () => void; chooseAgain?: (message: string) => void;
+}) {
+  const [method, setMethod] = useState<Invitation>("number");
+  const [error, setError] = useState("");
+  const [receipt, setReceipt] = useState(pendingCreation);
+  const [canReload] = useState(canRememberEntry);
+  const { busy, run, goBack } = useStepRequest(back);
+  // A receipt opened from the chooser has no selected pack. Never
+  // offer creation on that path, even if the receipt has since expired.
+  useLayoutEffect(() => {
+    if (!receipt) chooseAgain?.(error);
+  }, [receipt, chooseAgain, error]);
+  useEffect(() => {
+    // pagehide aborts the fetch, not a server-side creation. A page restored
+    // from the back/forward cache has not run its state initializer again.
+    const restore = () => setReceipt(pendingCreation());
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+
+  function finish(data: Creation, at: number) {
+    if (!isAdmission(data) || !/^[\da-f-]{36}$/i.test(data.host) ||
+        (data.code !== undefined && !validRoomCode(data.code))) throw new Error("invalid creation");
+    new TemporaryAccess(data.id, data.host, data, at);
+    rememberCreation();
+    onCreated();
+    // Back brings the host to the chooser, never to a resubmittable form.
+    history.replaceState({ liveStep: "choice" }, "");
+    navigate("/live/" + data.id);
+  }
+  function clear(message: string) {
+    rememberCreation();
+    setReceipt(undefined);
+    setError(message);
+  }
+  function recover() {
+    if (busy || !receipt) return;
+    setError("");
+    void run<Creation | { absent: true } | { pending: true } | { ended: true }>("recover", { key: receipt }, (result, at) => {
+      if ("ended" in result) return clear("一時ルームはすでに終了しました。新しい部屋を作れます。");
+      if ("absent" in result) return clear("進行中のルームはありません。もう一度作成できます。");
+      if ("pending" in result) return setError("まだ作成中です。少し待ってから、もう一度確認してください。");
+      finish(result, at);
+    }, err => {
+      if (err instanceof ApiError && err.code === "claimed") return clear(err.message);
+      setError(err instanceof ApiError ? err.message : "接続できませんでした。もう一度確認してください。");
+    });
+  }
+  function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || receipt) return;
+    const unresolved = pendingCreation();
+    if (unresolved) return setReceipt(unresolved);
+    const form = event.currentTarget;
+    const passcode = method === "number" ? roomPhrase(String(new FormData(form).get("passcode") ?? "")) : undefined;
+    if (passcode !== undefined && !validPhrase(passcode)) {
+      setError(INVALID_PHRASE);
+      form.querySelector<HTMLInputElement>("[name=passcode]")?.focus();
+      return;
+    }
+    const key = randomLiveId();
+    rememberCreation(key);
+    setError("");
+    void run<Creation>("create", { key, packId: selected, method, passcode }, (data, at) => {
+      if ((method === "number") !== !!data.code) throw new Error("invalid invitation");
+      finish(data, at);
+    }, err => {
+      if (err instanceof ApiError && [400, 403, 429].includes(err.status)) return clear(err.message);
+      setReceipt(key);
+      setError("作成できたか確認できませんでした。作成結果を確認してください。");
+    });
+  }
+  if (!receipt && chooseAgain) return null;
+  return <>
+    <StepBar done={2} total={3} label="招待方法" hint={receipt ? "作成結果の確認" : undefined} />
+    {receipt ? <section className="live-sheet mt-5 p-5 sm:p-7">
+      <StepTitle>作成結果を確認</StepTitle>
+      <p className="mt-2 text-sm">作成済みなら、元の進行画面に戻ります。</p>
+      {error && <p role="alert" className="mt-3 text-sm text-shu">{error}</p>}
+      <button className={entrySubmit} disabled={busy} onClick={recover}>{busy ? "確認中…" : "作成結果を確認する"}</button>
+      <Back onClick={goBack} />
+    </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
+      <StepTitle>招待方法を選ぶ</StepTitle>
+      <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　2〜20人・1回60秒</p>
+      <fieldset className="mt-4 space-y-2" disabled={busy}>
+        <legend className="sr-only">招待方法</legend>
+        {(["number", "link"] as const).map(mode =>
+          <label key={mode} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded border px-3 py-3 text-sm font-bold ${mode === method ? "border-pine bg-pine-tint text-pine" : "border-rule"}`}>
+            <input type="radio" name="method" value={mode} className="size-4 shrink-0 accent-pine" checked={method === mode}
+              onChange={() => { setMethod(mode); setError(""); }} />
+            {mode === "number" ? "部屋番号と合言葉で招待" : "招待リンクだけで招待"}
+          </label>)}
+      </fieldset>
+      {method === "number" ? <>
+        <p className="mt-3 text-sm leading-6">作成すると3文字の部屋番号が決まります。招待URLで伝える場合も合言葉が必要です。</p>
+        <PhraseField creating disabled={busy} />
+      </> : <p className="mt-3 text-sm leading-6">部屋番号は発行しません。リンクを知っている人は誰でも参加できます。</p>}
+      <p className="mt-4 text-xs leading-5 text-ink-muted" id="temporary-policy">{guestNotice}</p>
+      {!canReload && <p className="mt-3 text-sm text-shu" role="alert">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
+      {error && <p className="mt-3 text-sm text-shu" role="alert">{error}</p>}
+      <button aria-describedby="temporary-policy" className={entrySubmit} disabled={busy}>
+        {busy ? "作成中…" : "一時ルームを作る"}
+      </button>
+      <Back onClick={goBack} />
+    </form>}
+  </>;
+}
+
+const resumeOptions = () => ({ room: currentHostRoom(), pending: pendingCreation() });
+
 export default function TemporaryStart({ signedIn }: { signedIn: boolean | null }) {
   const usage = useUsage("live");
   const clicked = useRegistrationClicks();
   const unsupported = typeof WebSocket !== "function";
-  const [selected, setSelected] = useState<string>(TEMP_PACKS[0].id);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const creating = useRef<AbortController | null>(null);
-  useEffect(() => () => creating.current?.abort(), []);
-  async function create() {
-    if (creating.current) return;
-    const controller = creating.current = new AbortController();
-    setBusy(true);
-    setError("");
-    const timer = window.setTimeout(() => controller.abort("timeout"), 12000);
-    try {
-      const requestedAt = Date.now();
-      const created = await api.temporary<TempDeadline & { host: string; id: string }>("create", { packId: selected }, controller.signal);
-      if (controller.signal.aborted) return;
-      usage("created");
-      new TemporaryAccess(created.id, created.host, created, requestedAt);
-      navigate("/live/" + created.id);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "一時ルームを作れませんでした。通信を確認してやり直してください。");
-    } finally {
-      window.clearTimeout(timer);
-      creating.current = null;
-      setBusy(false);
-    }
+  const [selected, setSelected] = useState<string>(entryPack);
+  const [packMessage, setPackMessage] = useState("");
+  const [step, setStep] = useState(entryStep);
+  const [{ room, pending }, setResume] = useState(resumeOptions);
+  useEffect(() => {
+    const pop = () => {
+      setStep(entryStep());
+      setSelected(entryPack());
+      setPackMessage("");
+      setResume(resumeOptions());
+    };
+    window.addEventListener("popstate", pop);
+    window.addEventListener("pageshow", pop);
+    return () => {
+      window.removeEventListener("popstate", pop);
+      window.removeEventListener("pageshow", pop);
+    };
+  }, []);
+  function choose(packId: string) {
+    setSelected(packId);
+    history.replaceState({ ...history.state, livePack: packId }, "");
   }
-  return <div className="mx-auto max-w-2xl px-5 py-8 text-ink sm:py-12">
+  function go(next: Step) {
+    setPackMessage("");
+    history.pushState({ liveStep: next, liveParent: step, livePack: next === "invite" ? selected : undefined }, "");
+    setStep(next);
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }
+  function chooseAgain(message: string) {
+    // popstate can update history before React unmounts the old form.
+    // Never replace a pack selection that the user just returned to.
+    if (entryStep() !== "recover") return;
+    history.replaceState({ liveStep: "pack", liveParent: "choice" }, "");
+    setPackMessage(message || "新しい部屋を作る場合は、問題集を選んでください。");
+    setResume(resumeOptions());
+    setStep("pack");
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }
+  function back() {
+    // Reopening an admitted room from its URL has no previous step in
+    // this history. Keep the back button inside the entry flow.
+    if (history.state?.liveParent) return history.back();
+    history.replaceState({ liveStep: "choice" }, "");
+    setResume(resumeOptions());
+    setStep("choice");
+    window.scrollTo?.({ top: 0, behavior: "instant" });
+  }
+  return <div className="mx-auto max-w-xl px-4 py-6 text-ink sm:px-6 sm:py-9">
     <Link className="text-xs font-bold text-ink-muted hover:text-pine" to="/">← トップへ</Link>
-    <header className="my-6">
-      <p className="text-sm font-bold text-pine">作る人も参加する人も、登録不要</p>
-      <h1 className="mt-1 text-3xl font-bold">一時ルームで全体練習</h1>
-      <p className="mt-3 text-sm leading-6 text-ink-muted">招待URLで仲間を集めて、同じお題を一緒に打ちましょう。主催者は進行だけでも、一緒に打っても構いません。</p>
+    <header className="my-5">
+      <h1 className="text-2xl font-bold">全体練習</h1>
     </header>
-    <section className="live-sheet p-5 sm:p-7">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-pine">
-        <span className="inline-flex items-center gap-2"><UsersRound size={19} aria-hidden />2〜20人・1回60秒</span>
-        <span className="inline-flex items-center gap-2"><Clock3 size={17} aria-hidden />開始は作成から60分まで</span>
-      </div>
-      <PresetSelect selected={selected} disabled={busy || unsupported} choose={setSelected} />
-      <p className="my-4 text-sm leading-6 text-ink-muted" id="temporary-policy">{guestNotice}</p>
-      {unsupported && <p className="mb-3 text-sm text-shu" role="status">リアルタイム通信（WebSocket）を利用できません。{temporaryFallback}</p>}
-      {error && <p className="mb-3 text-sm text-shu" role="alert">{error}</p>}
-      <button type="button" aria-describedby="temporary-policy" className="btn-keycap w-full px-5 py-3 text-sm font-bold"
-        onClick={() => void create()} disabled={busy || unsupported}>{busy ? "作成中…" : "一時ルームを作る"}</button>
-      <p className="mt-4 text-xs leading-5 text-ink-muted">初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると一時ルームが終了します。</p>
-    </section>
-    <Registration signedIn={signedIn} onRegister={() => clicked("before")} />
+    {(step === "choice" || unsupported) ? <>
+      <StepBar done={0} total={3} label="選ぶ" />
+      <section className="live-sheet mt-5 p-5 sm:p-7">
+        <StepTitle key="choice">一時ルームで全体練習</StepTitle>
+        <p className="mt-1 text-sm font-bold text-pine">2〜20人・1回60秒・全員登録不要</p>
+        {unsupported && <p className="mt-3 text-sm text-shu" role="status">リアルタイム通信（WebSocket）を利用できません。{temporaryFallback}</p>}
+        {room && <button className="mt-4 min-h-11 font-bold text-pine underline" onClick={() => navigate("/live/" + room)}>進行中のルームに戻る</button>}
+        {pending && <button className="mt-4 block min-h-11 font-bold text-pine underline" onClick={() => go("recover")}>作成結果を確認する</button>}
+        <div className="mt-5 space-y-3">
+          {([["check", "参加する", "部屋番号と合言葉 → 名前", UsersRound],
+            ["pack", "作る", "問題集 → 招待方法", Plus]] as const).map(([next, label, hint, Icon]) =>
+            <button type="button" key={next} aria-label={label} aria-describedby={"live-" + next}
+              className={`live-choice ${next === "check" ? "btn-keycap" : "btn-keycap-light"}`}
+              disabled={unsupported || (next === "pack" && !!pending)} onClick={() => go(next)}>
+              <Icon size={23} aria-hidden />
+              <span className="grow text-left"><span className="block text-lg font-bold">{label}</span>
+                <span id={"live-" + next} className="mt-0.5 block text-xs">{hint}</span>
+              </span>
+              <ArrowRight size={19} aria-hidden />
+            </button>)}
+        </div>
+        <p className="mt-5 text-sm text-ink-muted">主催者は進行だけでも、一緒に打っても構いません。</p>
+      </section>
+    </> : step === "check" ? <CheckRoom back={back} /> :
+      step === "pack" ? <>
+        <StepBar done={1} total={3} label="問題集" />
+        <section className="live-sheet mt-5 p-5 sm:p-7">
+          <StepTitle key="pack">{pending ? "作成結果が未確認です" : "問題集を選ぶ"}</StepTitle>
+          {packMessage && <p role="status" className="mt-3 text-sm font-bold text-pine">{packMessage}</p>}
+          <div className="mt-5"><PresetSelect selected={selected} choose={choose} disabled={!!pending} /></div>
+          <p className="mt-4 text-sm text-ink-muted">{pending ? "問題集を選び直す前に、先ほどの部屋が作成されたか確認してください。" :
+            "2〜20人・1回60秒。待機中の人がいなければ、あとから問題集を変更できます。"}</p>
+          <button type="button" className={entrySubmit} onClick={() => go("invite")}>{pending ? "作成結果の確認へ" : "招待方法へ"}</button>
+          <Back onClick={back} />
+        </section>
+      </> : <InvitationForm key={step} selected={selected} onCreated={() => usage("created")} back={back}
+        chooseAgain={step === "recover" ? chooseAgain : undefined} />}
+    {step !== "check" && <p className="mt-4 text-xs leading-5 text-ink-muted">{lifetime}</p>}
+    {(step === "invite" || step === "recover" || step === "choice") && <Registration signedIn={signedIn} onRegister={() => clicked("before")} />}
     <UsageNotice page="live" />
   </div>;
 }

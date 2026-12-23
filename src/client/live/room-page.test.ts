@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LiveResult, LiveServerMessage } from "../../shared/room-live";
 import { api, ApiError } from "../lib/api";
 import RoomLivePage from "./RoomLivePage";
 import TemporaryStart from "./TemporaryRoom";
-import { TemporaryAccess } from "./temporary-access";
+import { rememberCreation, TemporaryAccess } from "./temporary-access";
 
 const room = { id: "lab", slug: "lab", name: "研究室", hasPasscode: false, packs: [], weeklyTotalKeys: 0, memberCount: 1 };
 let root: Root;
@@ -30,6 +30,7 @@ class PageSocket {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", PageSocket);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.useFakeTimers();
   vi.spyOn(api, "live").mockRejectedValue(new ApiError("入室してください", 401));
   vi.spyOn(api, "getRoomPublic").mockResolvedValue({ room });
@@ -40,6 +41,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  rememberCreation();
   sessionStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -83,6 +85,152 @@ it.each([false, true])("keeps the host's rematch controls in place as players jo
     if (temporary) expect(!!host.querySelector("select")).toBe(count === 0);
     else expect(button("募集を閉じる")).toBeDefined();
   }
+});
+
+it("keeps the host's rematch incomplete while full, pending or offline", async () => {
+  const slug = "m".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const result = past(1);
+  const lobby = (version: number, count: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      owner: true, nickname: "佐藤", result, version,
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: true },
+      round: { kind: "lobby", id: "next", number: 2, title: result.title, packId: result.packId, count,
+        seat: null, readyCount: count, ready: false, canStart: true, expiresAt: Date.now() + 600000,
+        roster: [{ name: "青木", me: false, ready: true, seatVersion: 4 }] },
+    },
+  }));
+  const check = (hint: string) => {
+    const bars = host.querySelectorAll('[role="progressbar"]');
+    expect(bars).toHaveLength(1);
+    expect(bars[0].getAttribute("aria-valuenow")).toBe("0");
+    expect(bars[0].getAttribute("aria-valuetext")).toBe("再戦、" + hint);
+  };
+  await lobby(2, 20);
+  check("空き待ち");
+  expect(button("次も参加する")?.disabled).toBe(true);
+  const full = host.querySelector('header [role="status"]')!;
+  const focus = button("外す")!;
+  focus.focus();
+  await lobby(3, 19);
+  expect(full.textContent).toContain("空きが出ました。「次も参加する」を押せます。");
+  expect(document.activeElement).toBe(focus);
+  check("参加の確認");
+  await click("次も参加する");
+  check("受付を確認中");
+  expect(button("外す")?.disabled).toBe(true);
+  expect(button("一時ルームを終了")?.disabled).toBe(true);
+  await lobby(4, 20);
+  expect(full.textContent).not.toContain("空きが出ました");
+  await act(async () => PageSocket.current.deliver({
+    type: "error", id: "next", phase: "lobby", version: 4, op: "join", message: "今回は満員です。",
+  }));
+  expect(host.textContent).toContain("直前に満員になりました。進行は続けられます。");
+  expect(host.textContent).not.toContain("今回は満員です");
+  expect(button("外す")?.disabled).toBe(false);
+  expect(button("一時ルームを終了")?.disabled).toBe(false);
+  check("空き待ち");
+  await lobby(5, 19);
+  expect(host.textContent).not.toContain("満員");
+  expect(full.textContent).toContain("空きが出ました");
+  await click("次も参加する");
+  expect(full.textContent).not.toContain("空きが出ました");
+  expect(button("準備OKの人でスタート")?.disabled).toBe(true);
+  await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+  check("受付を確認中");
+  expect(host.textContent).toContain("待機できたか確認しています");
+  expect(host.textContent).not.toContain("今回の番付");
+});
+
+it.each(["expired", "disconnected"] as const)("shows the unranked host's registered name after losing a rematch seat (%s)", async reason => {
+  const slug = "g".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "first" }).mockResolvedValueOnce({ ticket: "back" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const result = { ...past(1), receipt: "withdrawn" as const, rows: [] };
+  const display = (version: number, count: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: true, nickname: "佐藤", result,
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: true, seatNotice: version > 1 ? reason : undefined },
+      round: { kind: "lobby", id: "next", number: 2, title: result.title, packId: result.packId,
+        count, readyCount: count, seat: version === 1 ? "here" : null, seatVersion: version === 1 ? 3 : undefined,
+        ready: version === 1, canStart: true, expiresAt: Date.now() + 600000, roster: [] },
+    },
+  }));
+  await display(1, 3);
+  if (reason === "disconnected") {
+    await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+    await click("接続し直す");
+  }
+  await display(2, 20);
+  expect(host.textContent).toContain(reason === "expired" ? "準備が間に合わず" : "接続が切れたため席を解放");
+  expect(host.querySelector("#live-again")?.textContent).toContain("登録名　佐藤");
+  expect(host.querySelector('input[name="nickname"]')).toBeNull();
+  expect(button("次も参加する")?.disabled).toBe(true);
+  expect(button("準備OKの人でスタート")?.disabled).toBe(false);
+  await display(3, 19);
+  expect(host.querySelector("#live-again")?.textContent).toContain("登録名　佐藤");
+  const sent = vi.spyOn(PageSocket.current, "send");
+  await click("次も参加する");
+  expect(sent).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ type: "join", id: "next" }));
+});
+
+it.each(["pack", "result"] as const)("does not reopen the host form when the rematch %s changes after a lost seat", async mode => {
+  const slug = "l".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const result = past(1);
+  const publish = (version: number) => act(async () => {
+    const change = version > 1 && mode === "pack";
+    PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+      owner: true, nickname: "佐藤", version, result: version > 1 && mode === "result" ? undefined : result,
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: true, seatNotice: "expired" },
+      round: { kind: "lobby", id: change ? "different" : "next", number: 2, count: 0,
+        title: change ? "日常" : result.title, packId: change ? "daily" : result.packId, seat: null, readyCount: 0,
+        ready: false, canStart: false, expiresAt: Date.now() + 600000, roster: [] },
+    } });
+  });
+  await publish(1);
+  expect(button("次も参加する")).toBeDefined();
+  const copy = button("招待URLをコピー")!;
+  copy.focus();
+  await publish(2);
+  expect(button("進行だけに戻る")).toBeUndefined();
+  expect(button("自分も打つ")).toBeDefined();
+  expect(host.querySelector("header")?.textContent).toContain("登録名　佐藤");
+  expect(document.activeElement).toBe(copy);
+  await click("自分も打つ");
+  expect(host.textContent).toContain("佐藤 さん");
+});
+
+it("announces an opening after reconnecting without showing an abandoned rematch on the host's end screen", async () => {
+  const slug = "o".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" }).mockResolvedValueOnce({ ticket: "back" })
+    .mockResolvedValueOnce({ closed: true });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const result = past(1);
+  const show = (version: number, count: number) => act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: true, nickname: "佐藤", result, version,
+    temporary: { expiresAt: Date.now() + 3600000, hasHistory: true },
+    round: { kind: "lobby", id: "next", number: 2, title: result.title, packId: result.packId, count,
+      seat: null, readyCount: 0, ready: false, canStart: false, expiresAt: Date.now() + 600000, roster: [] },
+  } }));
+  await show(3, 20);
+  expect(button("次も参加する")?.disabled).toBe(true);
+  await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("再戦、接続を確認中");
+  await click("接続し直す");
+  await show(4, 19);
+  expect(button("次も参加する")?.disabled).toBe(false);
+  expect(host.textContent).toContain("空きが出ました。「次も参加する」を押せます。");
+  await click("一時ルームを終了");
+  await click("一時ルームを終了");
+  expect(host.textContent).toContain("この一時ルームは終了しました");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
 });
 
 it("keeps the rematch above the old standings between the roster and the delayed order", async () => {
@@ -352,7 +500,51 @@ it("restores an expanded third-page result across a new save and a fourth page",
   expect(button("さらに前の回を見る")).toBeUndefined();
 });
 
-it("keeps a temporary nickname draft when a pack change races a join", async () => {
+it("settles a two-tab join immediately but keeps a real transfer pending until the seat changes", async () => {
+  const slug = "t".repeat(22);
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "original" }).mockResolvedValueOnce({ ticket: "back" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const publish = (version: number, elsewhere: boolean) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: { owner: false, version, nickname: elsewhere ? "桜" : undefined,
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: elsewhere ? 1 : 0,
+        expiresAt: Date.now() + 600000, seat: elsewhere ? "elsewhere" : null, seatVersion: elsewhere ? 10 : undefined,
+        ready: false, readyCount: 0, canStart: false } },
+  }));
+  await publish(1, false);
+  host.querySelector<HTMLInputElement>('input[name="nickname"]')!.value = "桜";
+  await click("参加して待機");
+  await publish(2, true);
+  expect(button("このタブに移す")?.disabled).toBe(false);
+  const bar = () => host.querySelector('[role="progressbar"]')!;
+  expect(bar().getAttribute("aria-valuenow")).toBe("1");
+  expect(bar().getAttribute("aria-valuetext")).toBe("待機中の席があります、このタブに移せます");
+  await click("このタブに移す");
+  expect(bar().getAttribute("aria-valuetext")).toContain("移動を確認中");
+  await act(async () => PageSocket.current.deliver({
+    type: "error", version: 2, id: "one", op: "join", phase: "lobby", message: "前の申込",
+  }));
+  await publish(4, true);
+  expect(button("このタブに移す")?.disabled).toBe(true);
+  expect(host.textContent).not.toContain("前の申込");
+  await act(async () => PageSocket.current.deliver({
+    type: "error", version: 3, id: "one", op: "transfer", phase: "lobby", message: "古い状況",
+  }));
+  expect(button("このタブに移す")?.disabled).toBe(false);
+  expect(host.textContent).not.toContain("古い状況");
+  await click("このタブに移す");
+  await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+  expect(host.textContent).toContain("待機できたか確認しています");
+  await act(() => vi.advanceTimersByTimeAsync(850));
+  await publish(5, true);
+  expect(host.textContent).toContain("このタブには移せませんでした");
+  expect(button("このタブに移す")?.disabled).toBe(false);
+  await click("このタブに移す");
+  expect(host.textContent).not.toContain("このタブには移せませんでした");
+  expect(button("このタブに移す")?.disabled).toBe(true);
+});
+
+it.each(["before", "after", "restored"])("keeps the correct pack notice across a stale rejection (%s)", async order => {
   const slug = "p".repeat(22);
   vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "original" });
   await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
@@ -363,16 +555,213 @@ it("keeps a temporary nickname draft when a pack change races a join", async () 
   const name = () => host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
   name().value = "さくら";
   await click("参加して待機");
-  await act(async () => {
-    PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
-      ...view, version: 2, round: { ...view.round, id: "two", packId: "academic", title: "論文" },
-    } });
-    PageSocket.current.deliver({ type: "error", version: 2, id: "two", op: "join", phase: "lobby",
-      message: "募集内容が変わりました。問題集を確認して、もう一度参加してください。" });
+  const rejectOld = () => PageSocket.current.deliver({
+    type: "error", version: 2, id: "two", requestedId: "one", op: "join", phase: "lobby",
+    message: "募集内容が変わりました。回と問題集を確認してお申し込みください。",
   });
-  expect(host.textContent).toMatch(/もう一度参加.*論文/);
+  await act(async () => {
+    if (order === "before") rejectOld();
+    PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+      ...view, version: 2, round: { ...view.round, id: "two",
+        ...(order === "restored" ? {} : { packId: "academic", title: "論文" }) },
+    } });
+    if (order !== "before") rejectOld();
+  });
+  expect(host.textContent).toContain(order === "restored" ? "問題集が「日常」に戻りました。" : "問題集が「論文」に変わりました。");
+  expect(host.textContent).toContain("内容を確認して「参加して待機」を押してください。");
+  expect(host.textContent).not.toContain("第1回の募集が始まりました");
+  expect(host.textContent).not.toContain("募集内容が変わりました。");
   expect(name().value).toBe("さくら");
   expect(sessionStorage.getItem("dakenbu_temporary_" + slug)).not.toContain("さくら");
+  await click("参加して待機");
+  await act(async () => PageSocket.current.deliver({
+    type: "error", version: 2, id: "two", requestedId: "one", op: "join", phase: "lobby",
+    message: "古い募集の応答",
+  }));
+  expect(host.textContent).not.toContain("古い募集の応答");
+  expect(button("確認中…")?.disabled).toBe(true);
+  await act(async () => PageSocket.current.deliver({ type: "deleted", missedStart: true }));
+  expect(host.textContent).toContain("開始されないまま受付を終了しました");
+  expect(name()).toBeNull();
+});
+
+it.each(["invalid", "outside", "press"] as const)("binds an application only to the active press (%s)", async mode => {
+  const slug = "a".repeat(22);
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "original" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const publish = (version: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: { owner: false, version, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: String(version), title: "問題集" + version, packId: "p" + version, number: 1, count: 0,
+        expiresAt: Date.now() + 600000, seat: null, ready: false, readyCount: 0, canStart: false } },
+  }));
+  await publish(1);
+  const name = host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
+  const submit = button("参加して待機")!;
+  const sent = vi.spyOn(PageSocket.current, "send");
+  submit.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  if (mode === "outside") document.body.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  if (mode === "invalid") await click("参加して待機");
+  await publish(2);
+  name.value = "さくら";
+  await click("参加して待機");
+  if (mode === "press") {
+    expect(host.textContent).toContain("募集内容が変わりました");
+    expect(sent).not.toHaveBeenCalled();
+    await click("参加して待機");
+  }
+  expect(sent).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ type: "join", id: "2", nickname: "さくら" }));
+});
+
+it("requires a separate leave confirmation for each unanswered application", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "v".repeat(22), temporary: true })));
+  const view = { owner: false, version: 1, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+    round: { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: Date.now() + 600000, seat: null, ready: false, readyCount: 0, canStart: false } };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view }));
+  host.querySelector<HTMLInputElement>('input[name="nickname"]')!.value = "さくら";
+  for (let i = 0; i < 2; i++) {
+    await click("参加して待機");
+    expect(host.textContent).not.toContain("もう一度押すと全体練習に戻ります");
+    await click("全体練習に戻る");
+    expect(host.textContent).toContain("もう一度押すと全体練習に戻ります");
+    await act(async () => PageSocket.current.deliver({ type: "error", version: 1, id: "one",
+      op: "join", phase: "lobby", message: "受付できませんでした。" }));
+  }
+});
+
+it.each([["k7m", 1, "k7m"], ["k7m", 0, ""], ["k7m", -1, ""], ["0il", 1, ""]] as const)(
+  "only restores the verified code on its own step before expiry (%s, %i)", async (liveCode, remaining, expected) => {
+    const url = location.href;
+    history.replaceState({ liveStep: "check", liveCode, liveUntil: Date.now() + remaining }, "", "/live");
+    try {
+      await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+      expect(host.querySelector<HTMLInputElement>('input[name="code"]')?.value).toBe(expected);
+      expect(host.querySelector<HTMLInputElement>('input[name="passcode"]')?.value).toBe("");
+      await click("戻る");
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="参加する"]')!.click());
+      expect(host.querySelector<HTMLInputElement>('input[name="code"]')?.value).toBe("");
+    } finally { history.replaceState(null, "", url); }
+  });
+
+it("goes back to the chooser when returning from a room with no previous entry step", async () => {
+  const url = location.href;
+  history.replaceState({ liveStep: "check" }, "", "/live");
+  try {
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    await click("戻る");
+    expect(document.activeElement?.textContent).toBe("一時ルームで全体練習");
+    expect(location.pathname).toBe("/live");
+  } finally { history.replaceState(null, "", url); }
+});
+
+it("keeps one host name form and blocks start only while the seat request is unresolved", async () => {
+  const slug = "j".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const round = { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1, count: 2,
+    expiresAt: Date.now() + 600000, seat: null, ready: false, readyCount: 2, canStart: true, roster: [] };
+  const view = { owner: true, version: 1, temporary: { code: "k7m", expiresAt: Date.now() + 3600000, hasHistory: false }, round };
+  const start = () => button("準備OKの人でスタート")!;
+  const field = () => host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
+  const bars = () => Array.from(host.querySelectorAll('[role=progressbar]'), bar =>
+    [bar.getAttribute("aria-valuenow"), bar.getAttribute("aria-valuemax")]);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view }));
+  expect(bars()).toEqual([["3", "3"]]);
+  expect(start().disabled).toBe(false);
+  await click("自分も打つ");
+  expect(bars()).toEqual([["0", "1"]]);
+  expect(start().disabled).toBe(false);
+  const original = field();
+  original.value = "かとう";
+  original.focus();
+  original.setSelectionRange(1, 2);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(),
+    view: { ...view, version: 2, round: { ...round, count: 20 } } }));
+  expect(field()).toBe(original);
+  expect([field().selectionStart, field().selectionEnd]).toEqual([1, 2]);
+  expect(submitDisabled()).toBe(true);
+  expect(start().disabled).toBe(false);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: { ...view, version: 3 } }));
+  expect(submitDisabled()).toBe(false);
+  await click("参加して待機");
+  expect(start().disabled).toBe(true);
+  // A broadcast with a larger headcount is not an acknowledgement.
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(),
+    view: { ...view, version: 4, round: { ...round, count: 3 } } }));
+  expect(start().disabled).toBe(true);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(),
+    view: { ...view, nickname: "かとう", version: 5,
+      round: { ...round, count: 3, seat: "here", ready: true, readyCount: 3, seatVersion: 4 } } }));
+  expect(start().disabled).toBe(false);
+  expect(bars()).toEqual([["1", "1"]]);
+  expect(field()).toBeNull();
+  function submitDisabled() { return button("参加して待機")?.disabled; }
+});
+
+it.each(["start", "collection"] as const)("closes the host draft while keeping the last round visible at %s", async stage => {
+  const slug = "d".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const round = { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1, count: 2,
+    expiresAt: Date.now() + 65000, seat: null, ready: false, readyCount: 2, canStart: true, roster: [] };
+  const temporary = { expiresAt: Date.now() + 120000, hasHistory: false };
+  const view = { owner: true, version: 1, temporary, round };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view }));
+  await click("自分も打つ");
+  const name = () => host.querySelector<HTMLInputElement>('input[name="nickname"]');
+  name()!.value = "未送信";
+  const game = { ...round, kind: "game" as const, participant: false, canPlay: false,
+    startsAt: Date.now() + 4000, endsAt: Date.now() + 64000 };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(),
+    view: { ...view, version: 2, temporary: { ...temporary, closed: stage === "start" }, round: game } }));
+  if (stage === "collection") {
+    expect(name()?.value).toBe("未送信");
+    expect(button("参加して待機")?.disabled).toBe(true);
+    await act(async () => PageSocket.current.deliver({ type: "state", now: game.endsAt,
+      view: { ...view, version: 3, temporary: { ...temporary, closed: true }, round: { ...game, received: 1 } } }));
+    expect(host.textContent).toContain("集計中");
+  }
+  expect(host.querySelector(".live-watch")).not.toBeNull();
+  expect(name()).toBeNull();
+  expect(host.textContent).toContain("このルームの参加受付は終了しました");
+  expect(host.textContent).not.toMatch(/次の募集|待機を受け付けました|招待できます/);
+  const bars = host.querySelectorAll('[role="progressbar"]');
+  expect(bars).toHaveLength(1);
+  expect(bars[0].getAttribute("aria-valuenow")).toBe("0");
+  expect(bars[0].getAttribute("aria-valuemax")).toBe("1");
+  expect(button("全体練習に戻る")).toBeUndefined();
+  await click("進行だけに戻る");
+  expect(host.querySelector(".live-watch")).not.toBeNull();
+  expect(host.textContent).not.toContain("このルームの参加受付は終了しました");
+});
+
+it("preserves the participant's draft through a start and waits for an explicit new-round submission", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "m".repeat(22), temporary: true })));
+  const round = { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1, count: 2,
+    expiresAt: Date.now() + 600000, seat: null, ready: false, readyCount: 2, canStart: false };
+  const view = { owner: false, version: 1, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false }, round };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view }));
+  const input = host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
+  input.value = "たなか";
+  input.focus();
+  input.setSelectionRange(1, 2);
+  const game = { ...round, kind: "game" as const, participant: false, canPlay: false,
+    startsAt: Date.now() + 4000, endsAt: Date.now() + 64000 };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(),
+    view: { ...view, version: 2, round: game } }));
+  expect(host.querySelector(".live-stage")).toBeNull();
+  expect(button("参加して待機")?.disabled).toBe(true);
+  expect(host.textContent).toContain("今回は始まっています");
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now() + 66000,
+    view: { ...view, version: 3, round: { ...round, id: "two", number: 2, count: 0 } } }));
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["たなか", 1, 2]);
+  expect(button("参加して待機")?.disabled).toBe(false);
+  expect(host.textContent).toContain("第2回の募集が始まりました");
 });
 
 it.each([undefined, "準備中だった人"])("hides unreadable temporary history after recruitment (nickname %s)", async nickname => {
@@ -384,6 +773,7 @@ it.each([undefined, "準備中だった人"])("hides unreadable temporary histor
   } }));
   expect(host.textContent).toContain("今回の募集は終了しました。");
   expect(host.textContent).not.toMatch(/一時ルームが終了するまで履歴を見られます|このルームの履歴/);
+  if (!nickname) expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("参加の確認、受付終了");
 });
 
 it.each([false, true])("shows the same absolute start cutoff on the first and next invitation (owner %s)", async owner => {
@@ -434,6 +824,80 @@ it("keeps the next lobby, name, best and history after the ten-minute reveal dis
   await act(async () => first.click());
   expect(host.textContent).toContain("この回の番付");
 });
+
+it.each([true, false])("keeps the missed-start reason when HTTP beats the socket (host %s)", async owner => {
+  const slug = (owner ? "k" : "c").repeat(22);
+  if (owner) new TemporaryAccess(slug, "host");
+  const now = Date.now();
+  const requests = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" })
+    .mockRejectedValueOnce(new ApiError("終了しました", 410, "missed-start"));
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+    owner, version: 2, temporary: { expiresAt: now + 121000, closesAt: now + 1000, hasHistory: false },
+    round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: now + 1000, seat: null, ready: false, readyCount: 0, canStart: false },
+  } }));
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(requests.mock.calls[1][0]).toBe(slug + "/status");
+  expect(host.textContent).toContain("開始されないまま受付を終了しました");
+  expect(host.querySelector("input")).toBeNull();
+});
+
+it.each(["guest", "host", "canceled", "director", "seated", "returning", "pending"] as const)(
+  "keeps only interrupted applications at the rematch cutoff (%s)", async role => {
+    const slug = "t".repeat(22);
+    const owner = ["host", "canceled", "director", "pending"].includes(role);
+    const now = Date.now();
+    const cutoff = now + 34000;
+    const closesAt = cutoff + 20000;
+    const temporary = { expiresAt: cutoff + 120000, closesAt, hasHistory: true };
+    const player = !owner || role === "pending";
+    const result = { ...past(1), revealedAt: now, participant: player };
+    const viewer = { owner, nickname: player ? "佐藤" : undefined, result };
+    if (owner) new TemporaryAccess(slug, "original");
+    else {
+      const access = new TemporaryAccess(slug);
+      access.grant({ id: slug, guest: "2".repeat(32), now, expiresAt: temporary.expiresAt }, "number", now);
+      access.recordApplication(true);
+    }
+    vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+    await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+    const bars = () => Array.from(host.querySelectorAll('[role="progressbar"]'), bar =>
+      [Number(bar.getAttribute("aria-valuenow")), Number(bar.getAttribute("aria-valuemax"))]);
+    if (role !== "returning") {
+      await act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+        ...viewer, version: 1, temporary,
+        round: { kind: "lobby", id: "next", number: 2, title: result.title, packId: result.packId,
+          count: 1, expiresAt: cutoff, seat: role === "seated" ? "here" : null, seatVersion: 2,
+          ready: role === "seated", readyCount: 1, canStart: false, roster: [] },
+      } }));
+      if (role === "host" || role === "canceled") {
+        await click("自分も打つ");
+        host.querySelector<HTMLInputElement>('input[name="nickname"]')!.focus();
+        if (role === "canceled") await click("進行だけに戻る");
+      }
+      if (role === "pending") await click("次も参加する");
+      if (role === "guest") host.querySelector<HTMLAnchorElement>("header a")!.focus();
+      if (role === "guest") expect(bars()).toEqual([[2, 3]]);
+      if (role === "host" || role === "pending") expect(bars()).toEqual([[0, 1]]);
+    }
+    const expected = role === "guest" ? [[2, 3]] : role === "host" || role === "pending" ? [[0, 1]] : [];
+    for (const version of [2, 3]) {
+      await act(async () => PageSocket.current.deliver({ type: "state", now: cutoff + version - 1, view: {
+        ...viewer, version, round: null, temporary: { ...temporary, expiresAt: closesAt, closed: true, missedStart: true },
+      } }));
+      expect(host.textContent).toContain("開始されないまま受付を終了しました");
+      expect(button("このルームの履歴")).toBeDefined();
+      expect(host.querySelector('input[name="nickname"]')).toBeNull();
+      expect(bars()).toEqual(expected);
+      if (role === "host") expect(document.activeElement).toBe(host.querySelector('h2[role="status"]'));
+      if (role === "guest") expect(document.activeElement).toBe(host.querySelector("header a"));
+    }
+    await act(async () => PageSocket.current.deliver({ type: "deleted" }));
+    expect(host.textContent).toContain("この一時ルームは終了しました");
+    expect(button("このルームの履歴")).toBeUndefined();
+    expect(bars()).toEqual(expected);
+  });
 
 it("rechecks a stale close at the start cutoff and lets the host close the remaining history", async () => {
   const slug = "q".repeat(22);
@@ -548,6 +1012,26 @@ it.each(["reload", "navigate", "back_forward", "expired"] as const)("allows only
   expect(calls).toHaveBeenCalledTimes(type === "reload" ? 2 : 1);
   expect(sessionStorage.getItem("dakenbu_temporary_" + slug)).not.toContain("retryAt");
   expect(new TemporaryAccess(slug).reloadRetryDelay()).toBeUndefined();
+});
+
+it("allows the authenticated host to reload during an outage but never extends the retry window", async () => {
+  const slug = "q".repeat(22);
+  new TemporaryAccess(slug, "host");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial", nextHost: "rotated" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await act(async () => {
+    PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+      owner: true, version: 1, round: null, temporary: { expiresAt: Date.now() + 60000, hasHistory: false },
+    } });
+    PageSocket.current.onclose?.({ code: 1006 });
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  });
+  Object.defineProperty(performance, "getEntriesByType", { configurable: true, value: () => [{ type: "reload" }] });
+  const reloading = new TemporaryAccess(slug);
+  expect(reloading.reloadRetryDelay()).toBe(11000);
+  vi.setSystemTime(Date.now() + 1000);
+  reloading.leavingPage();
+  expect(reloading.reloadRetryDelay()).toBe(10000);
 });
 
 it("stops after one automatic retry if a late heartbeat kept the departed host online", async () => {
@@ -687,6 +1171,113 @@ it("warns the host when session storage stops accepting writes during a later ro
   await act(async () => PageSocket.current.deliver({ type: "deleted" }));
 });
 
+it.each(["expired", "disconnected"] as const)("restores host confirmation after the first seat is lost (%s)", async reason => {
+  const slug = "y".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const publish = (version: number, count: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: true, nickname: "佐藤",
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: false, seatNotice: version === 1 ? undefined : reason },
+      round: { kind: "lobby", id: "first", number: 1, title: "日常", packId: "daily", count, readyCount: count,
+        seat: version === 1 ? "here" : null, seatVersion: version === 1 ? 5 : undefined, ready: version === 1,
+        canStart: true, expiresAt: Date.now() + 600000, roster: [] },
+    },
+  }));
+  await publish(1, 3);
+  await publish(2, 20);
+  expect(host.textContent).toContain("佐藤 さん");
+  expect(host.textContent).toContain("空き待ち");
+  expect(button("参加して待機")?.disabled).toBe(true);
+  expect(button("準備OKの人でスタート")?.disabled).toBe(false);
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("0");
+  await publish(3, 19);
+  expect(button("参加して待機")?.disabled).toBe(false);
+  await click("進行だけに戻る");
+  await publish(4, 18);
+  expect(button("参加して待機")).toBeUndefined();
+  expect(button("自分も打つ")).toBeDefined();
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("3");
+});
+
+it("does not mistake a former director for a guest partway through entry", async () => {
+  const slug = "g".repeat(22);
+  new TemporaryAccess(slug, "old");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "guest" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const temporary = { expiresAt: Date.now() + 90000, hasHistory: false, hostingElsewhere: true };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    version: 1, owner: false, temporary,
+    round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: Date.now() + 50000, seat: null, ready: false, readyCount: 0, canStart: false },
+  } }));
+  expect(host.textContent).toContain("別のタブで進行中です");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    version: 2, owner: false, temporary: { ...temporary, closed: true }, round: null,
+  } }));
+  expect(host.textContent).toContain("参加受付は終了しました");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  await act(async () => PageSocket.current.deliver({ type: "deleted" }));
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+});
+
+it.each(["disconnected", "expired", "removed", "unready"] as const)("explains both a lost seat and the start (%s)", async notice => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "guest" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "j".repeat(22), temporary: true })));
+  const now = Date.now();
+  await act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+    owner: false, nickname: "たなか", version: 1,
+    temporary: { expiresAt: now + 3600000, hasHistory: false, seatNotice: notice },
+    round: { kind: "game", id: "in-progress", number: 1, title: "日常", packId: "daily", count: 2,
+      startsAt: now, endsAt: now + 60000, participant: false, canPlay: false },
+  } }));
+  expect(host.textContent).toContain(notice === "unready" ? "準備が終わる前に始まりました。" : "今回は始まっています。");
+  expect(host.textContent).toContain("次の募集が始まると");
+  if (notice === "unready") expect(host.textContent).not.toContain("今回は始まっています。");
+  else expect(host.textContent).toMatch(/解放しました|取り消しました/);
+});
+
+it("keeps a non-playing temporary director's board free of personal play instructions", async () => {
+  const slug = "p".repeat(22);
+  new TemporaryAccess(slug, "director");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const now = Date.now();
+  await act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+    owner: true, version: 1, temporary: { expiresAt: now + 3600000, hasHistory: false },
+    round: { kind: "game", id: "game", number: 1, title: "日常", packId: "daily", count: 2,
+      startsAt: now - 2000, endsAt: now + 58000, participant: false, canPlay: false },
+  } }));
+  expect(host.textContent).toContain("練習中");
+  expect(host.textContent).not.toMatch(/参加したタブ|打鍵を再開|結果発表をお待ち/);
+});
+
+it.each([false, true])("guides a second tab only while the original can still play (host %s)", async owner => {
+  const slug = "k".repeat(22);
+  if (owner) new TemporaryAccess(slug, "host");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const now = Date.now();
+  const show = (version: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now, view: {
+      version, owner, nickname: "たなか", temporary: { expiresAt: now + 3600000, hasHistory: false },
+      round: { kind: "game", id: "in-progress", number: 1, title: "日常", packId: "daily", count: 2,
+        startsAt: now - 5000, endsAt: now + 55000, participant: true, canPlay: false,
+        playingElsewhere: version === 1, receipt: version === 3 ? "withdrawn" : undefined },
+    },
+  }));
+  await show(1);
+  expect(host.textContent).toContain("参加したタブに戻ってください");
+  await show(2);
+  expect(host.textContent).not.toContain("参加したタブに戻ってください");
+  expect(host.textContent).toContain("結果発表をお待ちください");
+  await show(3);
+  expect(host.textContent).toContain("今回は棄権しました");
+  expect(host.textContent).not.toContain("結果発表をお待ちください");
+});
+
 it("lets a host direct from another tab and release the old seat without taking it over", async () => {
   const slug = "t".repeat(22);
   new TemporaryAccess(slug, "original");
@@ -696,17 +1287,19 @@ it("lets a host direct from another tab and release the old seat without taking 
   const round = { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1,
     count: 3, expiresAt: Date.now() + 600000, ready: false, readyCount: 2, roster };
   const view = { owner: true, nickname: "佐藤", temporary: { expiresAt: Date.now() + 3600000, hasHistory: false } };
-  const release = () => host.querySelector<HTMLButtonElement>('[aria-label="別のタブの自分を待機から外す"]');
+  const release = () => host.querySelector<HTMLButtonElement>('[aria-label="自分の待機を取り消す"]');
   await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: { ...view, version: 15,
     round: { ...round, seat: "here", seatVersion: 11, canStart: false } } }));
   expect(release()).toBeNull();
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuemax")).toBe("1");
   expect(button("準備OKの人でスタート")?.disabled).toBe(true);
   await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: { ...view, version: 16,
-    round: { ...round, seat: "elsewhere", canStart: true } } }));
-  expect(button("準備OKの人でスタート")?.disabled).toBe(false);
+    round: { ...round, seat: "elsewhere", canStart: false } } }));
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuemax")).toBe("3");
+  expect(button("準備OKの人でスタート")?.disabled).toBe(true);
   expect(button("このタブに移す")).toBeDefined();
-  expect(host.textContent).toContain("準備中の1人は次の回から参加できます");
-  calls.mockResolvedValueOnce({ now: Date.now(), view: { ...view, version: 17,
+  expect(button("席を外して進行だけにする")).toBeDefined();
+  calls.mockResolvedValueOnce({ now: Date.now(), view: { ...view, version: 17, temporary: { ...view.temporary, seatNotice: "released" },
     round: { ...round, count: 2, roster: roster.slice(1), seat: null, canStart: true } } });
   await act(async () => release()!.click());
   expect(calls).toHaveBeenLastCalledWith(slug + "/remove", expect.objectContaining({
@@ -714,6 +1307,44 @@ it("lets a host direct from another tab and release the old seat without taking 
   }), expect.any(AbortSignal));
   expect(release()).toBeNull();
   expect(button("このタブに移す")).toBeUndefined();
+  expect(button("準備OKの人でスタート")?.disabled).toBe(false);
+  expect(host.textContent).toContain("自分の席を外しました。");
+  await click("自分も打つ");
+  expect(host.textContent).not.toContain("自分の席を外しました。");
+  await click("参加して待機");
+  await act(async () => PageSocket.current.deliver({ type: "error", id: round.id, version: 17, op: "join",
+    phase: "lobby", message: "申込エラー" }));
+  const alert = (selector: string) => host.querySelector(selector + ' [role="alert"]')?.textContent;
+  expect(alert("form")).toBe("申込エラー");
+  expect(alert(".live-stage")).toBeUndefined();
+  calls.mockRejectedValueOnce(new ApiError("開始エラー", 409)).mockRejectedValueOnce(new Error());
+  await click("準備OKの人でスタート");
+  expect(alert("form")).toBeUndefined();
+  expect(alert(".live-stage")).toBe("開始エラー");
+});
+
+it("stops a director starting during cancellation and keeps the controls until the seat is gone", async () => {
+  const slug = "k".repeat(22);
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const display = (version: number, here: boolean) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      owner: true, nickname: "田中", version, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, expiresAt: Date.now() + 600000,
+        count: here ? 3 : 2, seat: here ? "here" : null, seatVersion: here ? 4 : undefined, ready: here,
+        readyCount: here ? 3 : 2, canStart: true, roster: [] },
+    },
+  }));
+  await display(1, true);
+  await click("待機をやめる");
+  await display(2, true);
+  expect(host.textContent).toContain("待機の取り消しを確認しています…");
+  expect(button("待機をやめる")?.disabled).toBe(true);
+  expect(button("準備OKの人でスタート")?.disabled).toBe(true);
+  await display(3, false);
+  expect(host.textContent).not.toContain("待機の取り消しを確認しています…");
+  expect(button("自分も打つ")?.disabled).toBe(false);
   expect(button("準備OKの人でスタート")?.disabled).toBe(false);
 });
 
@@ -838,6 +1469,9 @@ it("does not report a creation after the 12-second client deadline when the serv
     let resolve!: (value: object) => void;
     const create = vi.spyOn(api, "temporary").mockImplementation(() => new Promise(r => { resolve = r; }));
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+    await click("招待方法へ");
+    await act(async () => host.querySelector<HTMLInputElement>('[value="link"]')!.click());
     await click("一時ルームを作る");
     const signal = create.mock.calls[0][2]!;
     await act(async () => { await vi.advanceTimersByTimeAsync(11_999); });
@@ -847,7 +1481,8 @@ it("does not report a creation after the 12-second client deadline when the serv
     await act(async () => resolve({ id: "a".repeat(22), host: crypto.randomUUID(), now: Date.now() }));
     expect(location.pathname).toBe("/live");
     expect(seen).toEqual(["view"]);
-    expect(button("一時ルームを作る")?.disabled).toBe(false);
+    expect(button("一時ルームを作る")).toBeUndefined();
+    expect(button("作成結果を確認する")?.disabled).toBe(false);
   } finally {
     history.replaceState(null, "", previous);
   }
@@ -861,8 +1496,12 @@ it("does not create an unusable temporary room when WebSocket is unavailable", a
   expect(host.textContent).toContain("残り2分を切って始めたときだけ、開始から2分後まで延長します。");
   expect(host.textContent).not.toContain("10分");
   expect(host.textContent).toMatch(/WebSocket.*トップページから一人で練習/);
-  expect(button("一時ルームを作る")?.disabled).toBe(true);
-  await click("一時ルームを作る");
+  expect(button("一時ルームを作る")).toBeUndefined();
+  for (const label of ["参加する", "作る"]) {
+    const choice = host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+    expect(choice.disabled).toBe(true);
+    await act(async () => choice.click());
+  }
   expect(create).not.toHaveBeenCalled();
 });
 
@@ -876,6 +1515,8 @@ it.each(["unsupported", "slow"])("offers the right fallback for a temporary invi
   expect(host.textContent).toContain("トップページから一人で練習できます");
   expect(host.textContent).not.toContain("通常のルーム");
   expect(host.querySelector("header a")?.getAttribute("href")).toBe("/");
+  expect(host.querySelector('a[href="/live"]')?.textContent).toContain("全体練習に戻る");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
   expect(!!button("接続し直す")).toBe(problem === "slow");
 });
 
@@ -934,4 +1575,542 @@ it("does not hide an authenticated lobby when its separate public lookup fails",
   vi.mocked(api.live).mockResolvedValueOnce({ results: [past(1)] });
   await click("全体練習の履歴");
   expect(host.textContent).toContain("第1回");
+});
+
+it("requires an explicit host handover when a new document starts with only copied storage", async () => {
+  const slug = "c".repeat(22);
+  sessionStorage.setItem("dakenbu_temporary_" + slug, JSON.stringify({
+    host: "copied", guest: "1".repeat(32), until: Date.now() + 50000,
+  }));
+  const calls = vi.spyOn(api, "temporary").mockResolvedValue({ ticket: "new", nextHost: "fresh" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  expect(host.textContent).toContain("元のタブで続けてください");
+  await act(async () => vi.advanceTimersByTimeAsync(15_000));
+  expect(calls).not.toHaveBeenCalled();
+  await click("接続し直す");
+  expect(calls).toHaveBeenCalledExactlyOnceWith(slug + "/ticket", expect.objectContaining({ host: "copied" }), expect.any(AbortSignal));
+});
+
+it.each(["rejected", "lost"] as const)("does not auto-retry a failed handover in a copied tab (%s)", async mode => {
+  const slug = ("copy-" + mode).padEnd(22, "a");
+  sessionStorage.setItem("dakenbu_temporary_" + slug, JSON.stringify({
+    host: "copied", guest: "1".repeat(32), until: Date.now() + 80000,
+  }));
+  const calls = vi.spyOn(api, "temporary")
+    .mockRejectedValueOnce(mode === "rejected" ? new ApiError("別のタブ", 429, "tabs") : new TypeError("offline"))
+    .mockResolvedValueOnce({ ticket: "confirmed", nextHost: "new" })
+    .mockResolvedValueOnce({ ticket: "later", nextHost: "next" });
+  const open = () => act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await open();
+  expect(calls).not.toHaveBeenCalled();
+  await click("接続し直す");
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(calls).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain("元のタブで続けてください");
+  await act(async () => root.render(null));
+  await open();
+  expect(calls).toHaveBeenCalledOnce();
+  await click("接続し直す");
+  expect(calls).toHaveBeenCalledTimes(2);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: true, round: null, version: 1, temporary: { hasHistory: false, expiresAt: Date.now() + 50000 },
+  } }));
+  await act(async () => root.render(null));
+  await open();
+  expect(calls).toHaveBeenCalledTimes(3);
+  expect(calls.mock.calls[2][1]).toMatchObject({ host: "new" });
+});
+
+it("discards a successful reply between Back and the browser's delayed popstate", async () => {
+  const prior = location.href;
+  history.replaceState({ liveStep: "check", liveParent: "choice" }, "", "/live");
+  const previous = vi.spyOn(history, "back").mockImplementation(() => {});
+  try {
+    let resolve!: (value: object) => void;
+    const enter = vi.spyOn(api, "temporary").mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    host.querySelector<HTMLInputElement>('input[name="code"]')!.value = "k7m";
+    host.querySelector<HTMLInputElement>('input[name="passcode"]')!.value = "さくら";
+    await click("部屋を確認する");
+    await click("戻る");
+    expect(previous).toHaveBeenCalledOnce();
+    expect(enter.mock.calls[0][2]?.aborted).toBe(true);
+    const id = "w".repeat(22);
+    await act(async () => resolve({ id, guest: "2".repeat(32), now: Date.now(), expiresAt: Date.now() + 60000 }));
+    expect(location.pathname).toBe("/live");
+    expect(TemporaryAccess.hasAdmission(id)).toBe(false);
+  } finally { history.replaceState(null, "", prior); }
+});
+
+it.each(["draft", "sent", "host"] as const)("handles Back before the initial snapshot in StrictMode (%s)", async state => {
+  const slug = state[0].repeat(22);
+  const access = new TemporaryAccess(slug, state === "host" ? "original" : undefined);
+  if (state !== "host") {
+    access.grant({ id: slug, guest: "1".repeat(32), now: Date.now(), expiresAt: Date.now() + 90000 }, "number", Date.now());
+    access.recordApplication(state === "sent");
+  }
+  vi.spyOn(api, "temporary").mockImplementation(() => new Promise(() => {}));
+  await act(async () => root.render(createElement(StrictMode, null, createElement(RoomLivePage, { slug, temporary: true }))));
+  const saved = () => sessionStorage.getItem("dakenbu_temporary_" + slug);
+  expect(saved()).not.toBeNull();
+  if (state === "draft") {
+    const steps = host.querySelector('[role="progressbar"]')!;
+    expect(steps.getAttribute("aria-valuenow")).toBe("2");
+    expect(steps.getAttribute("aria-valuetext")).toBe("参加の確認、接続を確認中");
+    expect(host.textContent).toContain("全体練習に戻る");
+  }
+  await act(async () => root.render(null));
+  expect(saved() === null).toBe(state === "draft");
+});
+
+it("forgets a verified number when leaving the draft before applying", async () => {
+  const slug = "d".repeat(22);
+  const access = new TemporaryAccess(slug);
+  access.grant({ id: slug, guest: "1".repeat(32), now: Date.now(), expiresAt: Date.now() + 90000 }, "number", Date.now());
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: false, version: 1, temporary: { expiresAt: Date.now() + 90000, hasHistory: false },
+    round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: Date.now() + 50000, seat: null, ready: false, readyCount: 0, canStart: false },
+  } }));
+  expect(host.querySelector('input[name="nickname"]')).not.toBeNull();
+  await act(async () => root.render(null));
+  expect(sessionStorage.getItem("dakenbu_temporary_" + slug)).toBeNull();
+});
+
+it.each(["retry", "gone"] as const)("does not guess the number of steps for an unchecked invitation (%s)", async mode => {
+  const slug = "g".repeat(22);
+  vi.spyOn(api, "temporary").mockRejectedValueOnce(mode === "gone" ? new ApiError("終了", 410) : new Error("offline"))
+    .mockRejectedValueOnce(new ApiError("要確認", 401, "passcode"));
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  expect(host.textContent).toContain("全体練習に戻る");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  if (mode === "gone") expect(host.textContent).toContain("この招待リンクは使えません");
+  else {
+    await click("接続し直す");
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuemax")).toBe("2");
+    expect(host.querySelector('input[name="passcode"]')).not.toBeNull();
+  }
+});
+
+it.each(["number", "passcode", "link"] as const)("retains verified progress when the room ends before signup (%s)", async route => {
+  const slug = "r".repeat(22);
+  const total = route === "number" ? 3 : route === "passcode" ? 2 : 1;
+  if (route !== "link") {
+    new TemporaryAccess(slug).grant({ id: slug, guest: "2".repeat(32), now: Date.now(), expiresAt: Date.now() + 90000 },
+      route, Date.now());
+  }
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const progress = () => Array.from(host.querySelectorAll('[role="progressbar"]'),
+    bar => [Number(bar.getAttribute("aria-valuenow")), Number(bar.getAttribute("aria-valuemax"))]);
+  expect(progress()).toEqual(route === "link" ? [] : [[total - 1, total]]);
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: false, version: 1, temporary: { expiresAt: Date.now() + 90000, hasHistory: false },
+    round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: Date.now() + 50000, seat: null, ready: false, readyCount: 0, canStart: false },
+  } }));
+  expect(progress()).toEqual([[total - 1, total]]);
+  await act(async () => PageSocket.current.deliver({ type: "deleted" }));
+  expect(progress()).toEqual([[total - 1, total]]);
+  expect(host.textContent).toContain("ルーム終了");
+});
+
+it("distinguishes a stale invitation from the end of recruitment", async () => {
+  const slug = "i".repeat(22);
+  vi.spyOn(api, "temporary").mockRejectedValueOnce(new ApiError("要確認", 401, "passcode"))
+    .mockRejectedValueOnce(new ApiError("終了", 410));
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  host.querySelector<HTMLInputElement>('input[name="passcode"]')!.value = "さくら";
+  await click("部屋を確認する");
+  expect(host.textContent).toContain("この招待リンクは使えません");
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuetext")).toBe("合言葉、ルーム終了");
+});
+
+it.each([true, false])("only resumes an actual application after the final start (returning %s)", async returning => {
+  const prior = location.href;
+  history.replaceState({ liveStep: "check" }, "", "/live");
+  try {
+    const id = (returning ? "r" : "s").repeat(22);
+    const guest = "2".repeat(32);
+    const access = new TemporaryAccess(id);
+    access.grant({ id, guest, now: Date.now(), expiresAt: Date.now() + 90000 }, "number", Date.now());
+    if (returning) access.recordApplication(true);
+    vi.spyOn(api, "temporary").mockResolvedValueOnce({ id, availability: "closed" });
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    host.querySelector<HTMLInputElement>('input[name="code"]')!.value = "k7m";
+    host.querySelector<HTMLInputElement>('input[name="passcode"]')!.value = "さくら";
+    await click("部屋を確認する");
+    if (returning) {
+      expect(location.pathname).toBe("/live/" + id);
+      expect(new TemporaryAccess(id).proof.guest).toBe(guest);
+    } else {
+      expect(location.pathname).toBe("/live");
+      expect(host.textContent).toContain("参加受付は終了しました");
+      expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
+      expect(TemporaryAccess.hasAdmission(id)).toBe(false);
+      await click("全体練習に戻る");
+      expect(host.querySelector('[aria-label="参加する"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="作る"]')).not.toBeNull();
+    }
+  } finally { history.replaceState(null, "", prior); }
+});
+
+it.each(["full", "offline"] as const)("suppresses an obsolete prompt to join after a pack change (%s)", async mode => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "v".repeat(22), temporary: true })));
+  const display = (version: number, title: string, count: number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: false, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: title, number: 1, title, packId: title, count, readyCount: 0, ready: false,
+        canStart: false, seat: null, expiresAt: Date.now() + 600000 },
+    },
+  }));
+  await display(1, "日常", 0);
+  const field = host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
+  field.value = "　 ";
+  await display(2, "論文", 0);
+  expect(host.textContent).toContain("「参加して待機」を押してください");
+  if (mode === "offline") await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+  else await display(3, "論文", 20);
+  expect(host.textContent).not.toContain("「参加して待機」を押してください");
+  expect(host.textContent).toContain(mode === "full" ? "今回は満員です" : "再接続しています");
+  expect(button("参加して待機")?.disabled).toBe(true);
+  if (mode === "full") {
+    await display(4, "論文", 19);
+    expect(host.textContent).toContain("空きが出ました。名前を入力できます。");
+    expect(host.textContent).not.toContain("「参加して待機」を押してください");
+    expect(field.isConnected).toBe(true);
+  }
+});
+
+it.each(["reconnect", "hidden"] as const)("announces both recruitment and pack changes even when already full (%s)", async mode => {
+  const apiCall = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "b".repeat(22), temporary: true })));
+  const state = (version: number, count: number) => ({
+    type: "state" as const, now: Date.now(), view: {
+      version, owner: false, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby" as const, id: version === 1 ? "one" : "two", number: version === 1 ? 1 : 2,
+        packId: version === 1 ? "daily" : "academic", title: version === 1 ? "日常" : "論文",
+        count, readyCount: count, ready: false, canStart: false, seat: null, expiresAt: Date.now() + 600000 },
+    },
+  });
+  const display = (version: number, count: number) => act(async () => PageSocket.current.deliver(state(version, count)));
+  await display(1, 0);
+  const field = host.querySelector<HTMLInputElement>('input[name="nickname"]')!;
+  field.value = "さくら";
+  if (mode === "reconnect") {
+    apiCall.mockResolvedValueOnce({ ticket: "retry" });
+    await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+    await click("接続し直す");
+    await display(3, 20);
+  } else {
+    hidden.mockReturnValue(true);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await display(2, 0);
+    await display(3, 20);
+    apiCall.mockResolvedValueOnce(state(3, 20));
+    hidden.mockReturnValue(false);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  }
+  expect(host.textContent?.match(/今回は満員です/g)).toHaveLength(1);
+  expect(host.textContent).toContain("問題集が「論文」に変わりました");
+  expect(host.textContent).toContain("第2回の募集が始まりました");
+  expect(host.textContent).not.toContain("「参加して待機」を押して");
+  expect(button("参加して待機")?.disabled).toBe(true);
+  await display(4, 19);
+  expect(host.textContent).toContain("空きが出ました。「参加して待機」を押せます。");
+  expect(host.textContent).not.toContain("満員");
+  expect(field.isConnected && field.value).toBe("さくら");
+});
+
+it("distinguishes the earlier recruitment deadline from the later end of a read-only room", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "h".repeat(22), temporary: true })));
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: false, version: 4, round: null,
+    temporary: { expiresAt: Date.now() + 30000, hasHistory: false, closed: true, missedStart: true },
+  } }));
+  expect(host.textContent).toContain("開始されないまま受付を終了しました");
+  expect(host.textContent).toContain("主催者の方へ");
+  await act(async () => PageSocket.current.deliver({ type: "deleted" }));
+  expect(host.textContent).toContain("この一時ルームは終了しました");
+  expect(host.textContent).not.toContain("開始されないまま受付を終了しました");
+});
+
+it("does not announce a pack change when a reconnect skips a whole game on the same pack", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "b".repeat(22), temporary: true })));
+  const display = (number: number, packId: string, version = number) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: false, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: String(version), number, title: packId, packId, count: 0, readyCount: 0, ready: false,
+        canStart: false, seat: null, expiresAt: Date.now() + 600000 },
+    },
+  }));
+  await display(1, "日常");
+  await display(2, "日常");
+  expect(host.textContent).toContain("第2回の募集が始まりました");
+  expect(host.textContent).not.toContain("問題集が");
+  await display(3, "論文");
+  expect(host.textContent).toContain("第3回の募集が始まりました");
+  expect(host.textContent).toContain("問題集が「論文」に変わりました");
+  await display(3, "日常", 4);
+  expect(host.textContent).not.toContain("第3回の募集が始まりました");
+  expect(host.textContent).toContain("問題集が「日常」に変わりました");
+});
+
+it("keeps change notices consistent with a restored rematch and its expiry", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "k".repeat(22), temporary: true })));
+  const result = past(1);
+  const display = (version: number, count = 0) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: false, nickname: "佐藤", result: version === 6 ? undefined : result,
+      temporary: { expiresAt: Date.now() + 3600000, hasHistory: true },
+      round: { kind: "lobby", id: String(Math.min(version, 3)), number: 2,
+        title: version === 2 ? "論文" : result.title, packId: version === 2 ? "academic" : result.packId,
+        count, readyCount: count, ready: false, canStart: false, seat: null, expiresAt: Date.now() + 900000 },
+    },
+  }));
+  await display(1);
+  await display(2);
+  expect(button("参加して待機")).toBeDefined();
+  await display(3);
+  expect(host.textContent).toContain("問題集が「過去の問題集」に変わりました");
+  expect(host.textContent).not.toContain("「参加して待機」");
+  expect(button("次も参加する")).toBeDefined();
+  await display(4, 20);
+  await display(5, 19);
+  expect(host.textContent).toContain("空きが出ました。「次も参加する」を押せます。");
+  await display(6, 19);
+  expect(button("参加して待機")).toBeDefined();
+  expect(host.textContent).not.toContain("「次も参加する」");
+});
+
+it("uses a credential rotated in this tab before reconnecting a cached host page", async () => {
+  const slug = "z".repeat(22);
+  const access = new TemporaryAccess(slug, "first");
+  const calls = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" })
+    .mockResolvedValueOnce({ ticket: "fresh", nextHost: "after" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const lobby = () => act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    owner: true, version: 1, temporary: { expiresAt: Date.now() + 90000, hasHistory: false },
+    round: { kind: "lobby", id: "one", title: "日常", packId: "daily", number: 1, count: 0,
+      expiresAt: Date.now() + 50000, seat: null, ready: false, readyCount: 0, canStart: false },
+  } }));
+  await lobby();
+  act(() => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  const otherPage = new TemporaryAccess(slug);
+  otherPage.stage({ ticket: "rotated", nextHost: "second" });
+  otherPage.confirm(true);
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  expect(calls.mock.calls[1][1]).toMatchObject({ host: "second", guest: access.proof.guest });
+  await lobby();
+  expect(new TemporaryAccess(slug).proof.host).toBe("after");
+});
+
+it("refreshes host and creation options after returning from the page cache", async () => {
+  const prior = location.href;
+  history.replaceState({ liveStep: "choice" }, "", "/live");
+  try {
+    rememberCreation("5".repeat(32));
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    expect(button("作成結果を確認する")).toBeDefined();
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="作る"]')?.disabled).toBe(true);
+    const newer = "n".repeat(22);
+    const older = "u".repeat(22);
+    new TemporaryAccess(newer, "first", { expiresAt: Date.now() + 90000, now: Date.now() });
+    new TemporaryAccess(older, "second", { expiresAt: Date.now() + 30000, now: Date.now() });
+    sessionStorage.removeItem("dakenbu_live_receipt");
+    await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    expect(button("作成結果を確認する")).toBeUndefined();
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="作る"]')?.disabled).toBe(false);
+    await click("進行中のルームに戻る");
+    expect(location.pathname).toBe("/live/" + newer);
+  } finally { history.replaceState(null, "", prior); }
+});
+
+it.each(["ended", "absent", "expired"] as const)("returns a chooser receipt to pack selection (%s)", async outcome => {
+  const prior = location.href;
+  history.replaceState({ liveStep: "choice" }, "", "/live");
+  try {
+    rememberCreation("3".repeat(32));
+    const calls = vi.spyOn(api, "temporary").mockResolvedValueOnce(outcome === "ended" ? { ended: true } : { absent: true });
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    if (outcome === "expired") rememberCreation();
+    await click("作成結果を確認する");
+    if (outcome !== "expired") {
+      expect(history.state).toMatchObject({ liveStep: "recover", liveParent: "choice" });
+      expect(button("一時ルームを作る")).toBeUndefined();
+      await click("作成結果を確認する");
+      expect(host.textContent).toContain(outcome === "ended" ? "一時ルームはすでに終了しました" : "進行中のルームはありません");
+    }
+    expect(calls.mock.calls.map(([op]) => op)).toEqual(outcome === "expired" ? [] : ["recover"]);
+    expect(history.state).toMatchObject({ liveStep: "pack", liveParent: "choice" });
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
+    expect(document.activeElement?.textContent).toBe("問題集を選ぶ");
+    expect(button("一時ルームを作る")).toBeUndefined();
+    const select = host.querySelector("select")!;
+    await act(async () => {
+      select.value = "preset-ja-academic";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("招待方法へ");
+    expect(host.textContent).toContain("論文・レポート");
+    expect(history.state).toMatchObject({ liveStep: "invite", livePack: "preset-ja-academic", liveParent: "pack" });
+    expect(host.querySelector<HTMLInputElement>('[name="passcode"]')?.value).toBe("");
+  } finally { history.replaceState(null, "", prior); }
+});
+
+it.each([false, true])("only checks the initial creation when the page cache restores a pending form (ended %s)", async ended => {
+  const prior = location.href;
+  history.replaceState(null, "", "/live");
+  try {
+    const create = vi.spyOn(api, "temporary").mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(ended ? { ended: true } : { absent: true });
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+    expect(document.activeElement?.textContent).toBe("問題集を選ぶ");
+    await click("招待方法へ");
+    expect(document.activeElement?.textContent).toBe("招待方法を選ぶ");
+    const passcode = host.querySelector<HTMLInputElement>('[name="passcode"]')!;
+    expect(passcode.type).toBe("password");
+    expect(host.textContent).toContain("日本語を入力するには「表示」を押してください");
+    await click("表示");
+    expect(passcode.type).toBe("text");
+    passcode.value = "さくら";
+    await click("隠す");
+    expect(passcode.type).toBe("password");
+    expect(passcode.value).toBe("さくら");
+    await click("一時ルームを作る");
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    expect(create.mock.calls[0][2]?.aborted).toBe(true);
+    expect(button("一時ルームを作る")).toBeUndefined();
+    expect(host.querySelector('input[name="passcode"]')).toBeNull();
+    await click("作成結果を確認する");
+    expect(create.mock.calls.map(([op]) => op)).toEqual(["create", "recover"]);
+    expect(host.textContent).toContain(ended ? "一時ルームはすでに終了しました" : "進行中のルームはありません");
+    expect(sessionStorage.getItem("dakenbu_live_receipt")).toBeNull();
+    expect(create.mock.calls[1][1]).toEqual({ key: (create.mock.calls[0][1] as { key: string }).key });
+    expect(button("一時ルームを作る")?.disabled).toBe(false);
+  } finally { history.replaceState(null, "", prior); }
+});
+
+it("retires the actual remove button with its seat even if another person takes the same row", async () => {
+  const slug = "x".repeat(22);
+  new TemporaryAccess(slug, "original");
+  const calls = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "t" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const roster = ["青木", "田中", "佐藤"].map((name, i) => ({ name, ready: true, me: false, seatVersion: i + 4 }));
+  const publish = (version: number, rows: typeof roster) => act(async () => PageSocket.current.deliver({
+    type: "state", now: Date.now(), view: {
+      version, owner: true, temporary: { expiresAt: Date.now() + 3600000, hasHistory: false },
+      round: { kind: "lobby", id: "active", number: 1, title: "日常", packId: "daily", count: rows.length,
+        readyCount: rows.length, ready: false, canStart: true, seat: null, roster: rows, expiresAt: Date.now() + 600000 },
+    },
+  }));
+  await publish(1, roster);
+  const remove = (name: string) => host.querySelector<HTMLButtonElement>('[aria-label="' + name + 'を待機から外す"]')!;
+  const pressed = remove("田中");
+  const last = remove("佐藤");
+  pressed.focus();
+  pressed.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+  await publish(2, [roster[0], roster[2]]);
+  expect(pressed.isConnected).toBe(false);
+  expect(remove("佐藤")).toBe(last);
+  pressed.click();
+  expect(calls).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("announces the closed entry in place of the focused name only (editing %s)", async editing => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "original" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "c".repeat(22), temporary: true })));
+  const round = { kind: "lobby" as const, id: "one", title: "日常", packId: "daily", number: 1, count: 2,
+    expiresAt: Date.now() + 60000, seat: null, ready: false, readyCount: 2, canStart: false };
+  const temporary = { expiresAt: Date.now() + 120000, hasHistory: false };
+  const view = { owner: false, version: 1, round, temporary };
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view }));
+  const link = host.querySelector<HTMLAnchorElement>("header a")!;
+  host.querySelector<HTMLInputElement>('input[name="nickname"]')!.focus();
+  if (!editing) link.focus();
+  await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+    ...view, version: 2, temporary: { ...temporary, closed: true },
+    round: { ...round, kind: "game", participant: false, canPlay: false, startsAt: Date.now(), endsAt: Date.now() + 60000 },
+  } }));
+  if (editing) expect(document.activeElement?.textContent).toBe("このルームの参加受付は終了しました。");
+  else expect(document.activeElement).toBe(link);
+});
+
+it.each(["director", "withdrawn", "elsewhere", "newcomer"] as const)(
+  "shows only previously released history outside the active final board (%s)", async role => {
+    const owner = role === "director";
+    const slug = "u".repeat(22);
+    if (owner) new TemporaryAccess(slug, "original");
+    const result = past(1);
+    const apiCall = vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" })
+      .mockResolvedValue({ results: [result] });
+    await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+    const now = Date.now();
+    const temporary = { expiresAt: now + 120000, hasHistory: role !== "newcomer" };
+    const info = { number: 2, id: "two", title: "日常", packId: "daily", count: 2 };
+    const game = { ...info, kind: "game" as const, participant: !owner, canPlay: false,
+      startsAt: now + 4000, endsAt: now + 64000 };
+    const history = () => host.querySelector('section[aria-label="全体練習の履歴"]');
+    const show = (version: number, round: typeof game & { receipt?: "withdrawn" }) =>
+      act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+        version, owner, nickname: "佐藤", round, temporary: { ...temporary, closed: true },
+      } }));
+    await act(async () => PageSocket.current.deliver({ type: "state", now, view: {
+      owner, version: 1, temporary, nickname: "佐藤",
+      round: { ...info, kind: "lobby", seat: null, ready: false, readyCount: 2,
+        expiresAt: now + 20000, canStart: owner },
+    } }));
+    if (temporary.hasHistory) {
+      await click("このルームの履歴");
+      expect(history()?.textContent).toContain("第1回");
+    } else expect(history()).toBeNull();
+    if (role === "withdrawn" || role === "newcomer") {
+      // Still waiting for the order. Absence of a local run alone does not
+      // make this a spectator page.
+      await show(2, { ...game, canPlay: true });
+      expect(history()).toBeNull();
+      await show(3, { ...game, receipt: "withdrawn" });
+    } else await show(2, game);
+    if (temporary.hasHistory) {
+      expect(button("このルームの履歴")?.getAttribute("aria-expanded")).toBe("true");
+      expect(history()?.textContent).toContain("第1回");
+      expect(history()?.textContent).not.toContain("第2回");
+    } else {
+      expect(history()).toBeNull();
+      expect(apiCall).toHaveBeenCalledTimes(1);
+    }
+    await act(async () => PageSocket.current.onclose?.({ code: 1006 }));
+    expect(history()).toBeNull();
+    expect(host.textContent).not.toContain(result.title);
+  });
+
+it("shows only the returning guest's available history during a final round they skipped", async () => {
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "initial" }).mockResolvedValueOnce({ results: [past(1)] });
+  await act(async () => root.render(createElement(RoomLivePage, { slug: "f".repeat(22), temporary: true })));
+  const round = { kind: "game" as const, number: 2, id: "two", title: "日常", packId: "daily", count: 5,
+    participant: false, canPlay: false, startsAt: Date.now(), endsAt: Date.now() + 60000 };
+  for (const version of [1, 2]) {
+    await act(async () => PageSocket.current.deliver({
+      type: "state", now: Date.now(), view: { version, owner: false, round,
+        temporary: { closed: true, expiresAt: Date.now() + 120000, hasHistory: version === 2 } },
+    }));
+    expect(host.textContent).toContain("参加受付は終了しました");
+    expect(host.querySelector('input[name="nickname"]')).toBeNull();
+    expect(!!button("このルームの履歴")).toBe(version === 2);
+  }
+  await click("このルームの履歴");
+  expect(host.textContent).toContain("第1回");
+  await act(async () => PageSocket.current.deliver({ type: "deleted" }));
+  expect(host.textContent).not.toContain("第1回");
 });
