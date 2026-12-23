@@ -7,9 +7,10 @@ import { Wordmark } from "./Wordmark";
 interface NavbarProps {
   user: AuthUser | null;
   onLogout: () => void;
+  home?: { focused: boolean; reset: () => void };
 }
 
-export function Navbar({ user, onLogout }: NavbarProps) {
+export function Navbar({ user, onLogout, home }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const [logout, setLogout] = useState<"idle" | "pending" | "failed">("idle");
   const pending = useRef<AbortController | null>(null);
@@ -55,7 +56,7 @@ export function Navbar({ user, onLogout }: NavbarProps) {
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#D6D3C7] bg-[#F7F6F0]/95 backdrop-blur-sm">
+    <header className={`sticky top-0 z-30 border-b border-rule ${home ? "bg-paper" : "bg-paper/95 backdrop-blur-sm"}`}>
       {logout === "failed" && user && <p role="alert" className="px-4 py-2 text-center text-sm text-shu">
         ログアウトを確認できませんでした。ログイン状態が続いている可能性があります。少し待って、もう一度ログアウトしてください。
       </p>}
@@ -66,13 +67,16 @@ export function Navbar({ user, onLogout }: NavbarProps) {
       >
         <Link
           to="/"
+          onNavigate={home?.reset}
           aria-label="打鍵部（だけんぶ）"
           className="inline-flex items-center gap-2.5 leading-none text-[#202622] transition hover:text-[#176448]"
         >
           <Wordmark scrolled={scrolled} />
         </Link>
 
-        <nav className="flex items-center gap-5 text-sm max-[22.5rem]:gap-2 max-[22.5rem]:text-xs">
+        <nav className={`flex items-center max-[22.5rem]:gap-2 max-[22.5rem]:text-xs ${
+          home && !user ? "gap-3 text-xs sm:gap-5 sm:text-sm" : "gap-5 text-sm"
+        }`}>
           {user ? (
             <>
               <Link
@@ -91,6 +95,15 @@ export function Navbar({ user, onLogout }: NavbarProps) {
               >
                 {logout === "pending" ? "処理中…" : "ログアウト"}
               </button>
+            </>
+          ) : home ? (
+            <>
+              {!home.focused && <a href="#room-guide" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
+                仲間と使う <span aria-hidden="true" className="max-[22.5rem]:hidden">↓</span>
+              </a>}
+              <Link to="/login" className="inline-flex min-h-11 items-center font-bold text-pine underline-offset-4 hover:underline">
+                管理者ログイン
+              </Link>
             </>
           ) : (
             <>

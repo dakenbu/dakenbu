@@ -38,6 +38,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("resets the home trial and clears the room fragment only on same-tab navigation", async () => {
+  history.replaceState({}, "", "/#room-guide");
+  const reset = vi.fn();
+  await act(async () => root.render(createElement(Navbar, { user: null, onLogout, home: { focused: false, reset } })));
+  const brand = container.querySelector<HTMLAnchorElement>('a[href="/"]')!;
+  expect(container.querySelector('nav a[href="#room-guide"]')).not.toBeNull();
+  // Keep jsdom from following the modified click after React has seen it.
+  document.addEventListener("click", event => event.preventDefault(), { once: true });
+  brand.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+  expect(reset).not.toHaveBeenCalled();
+  expect(location.hash).toBe("#room-guide");
+  await act(async () => brand.click());
+  expect(reset).toHaveBeenCalledOnce();
+  expect(location.hash).toBe("");
+  expect(window.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+});
+
 it("sends only one logout until timeout, then allows a successful retry", async () => {
   const send = vi.fn(waiting).mockImplementationOnce(waiting).mockResolvedValueOnce(Response.json({ ok: true }));
   vi.stubGlobal("fetch", send);
