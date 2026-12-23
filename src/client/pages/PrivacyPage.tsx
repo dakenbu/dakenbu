@@ -8,7 +8,7 @@ export default function PrivacyPage() {
   const xAccount = officialXAccount();
   const official = isOfficialSite();
   return (
-    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
+    <article data-restore-links ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <Link to="/" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
         ← トップへ戻る
       </Link>

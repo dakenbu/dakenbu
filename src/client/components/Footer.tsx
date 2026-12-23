@@ -2,6 +2,16 @@ import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
 import { roomGuidePath, roomGuideTitle } from "../pages/room-guide";
 
+// The router handles every change of URL, including leaving #contact.
+// Only an exact repeat of /about needs an explicit return to the title.
+function returnToAboutTitle() {
+  if (location.pathname !== "/about" || location.search || location.hash) return;
+  const title = document.getElementById("about-title");
+  if (!title) return;
+  window.scrollTo({ top: 0, behavior: "instant" });
+  title.focus({ preventScroll: true });
+}
+
 export function Footer() {
   const xAccount = officialXAccount();
   return (
@@ -15,7 +25,7 @@ export function Footer() {
         </div>
 
         <nav className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-5">
-          <Link to="/about" className="font-bold text-pine hover:underline">打鍵部について</Link>
+          <Link to="/about" onNavigate={returnToAboutTitle} className="font-bold text-pine hover:underline">打鍵部について</Link>
           <Link to="/docs/api" className="transition hover:text-[#202622]">番付API</Link>
           <Link to={roomGuidePath} className="transition hover:text-[#202622]">{roomGuideTitle}</Link>
           <Link to="/terms" className="transition hover:text-[#202622]">

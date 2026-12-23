@@ -5,6 +5,14 @@ import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useState } from 
 let internal = false;
 export const navigatedWithinSite = () => internal;
 
+// A persistent control can keep focus across a route change. Do not retain the
+// previous page, or take focus back if the reader moved while the next one loaded.
+let previousFocus: WeakRef<HTMLElement> | undefined;
+export function navigationFocus() {
+  const control = previousFocus?.deref();
+  return control === document.activeElement ? control : null;
+}
+
 export function navigate(to: string, options?: { replace?: boolean; state?: unknown }): void {
   if (window.location.pathname + window.location.search + window.location.hash === to) return;
   if (options?.replace) {
@@ -16,39 +24,123 @@ export function navigate(to: string, options?: { replace?: boolean; state?: unkn
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
+function isPlainClick(e: MouseEvent | globalThis.MouseEvent) {
+  return !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0;
+}
+
+// Store the position on the history entry we are leaving. A link can be
+// activated before scrollend, including when Tab has just scrolled it into view.
+function saveArticlePosition(article: HTMLElement, articleLink?: string) {
+  const articleTop = window.scrollY <= 0 ? "start" : article.getBoundingClientRect().top;
+  // Scroll anchoring during header animation can move the article by a
+  // fraction of a pixel. Preserve the link for another Back/Forward trip.
+  const previous = history.state?.articleTop;
+  const samePosition = previous === articleTop ||
+    (typeof previous === "number" && typeof articleTop === "number" && Math.abs(previous - articleTop) < 1);
+  if (samePosition && (!articleLink || history.state?.articleLink === articleLink)) return;
+  try {
+    history.replaceState({ ...history.state, articleTop, articleLink }, "");
+  } catch { /* The document may already be inactive. */ }
+}
+
 // A lazy article can mount after the browser has already tried to restore
 // the reading position or follow the fragment in a much shorter placeholder.
-export function restoreArticlePosition(article: HTMLElement | null) {
+// Pass the previous focus on in-page visits or when a control stays mounted.
+// Leave the reader alone if they move focus before restoration finishes.
+export function restoreArticlePosition(article: HTMLElement | null, focusFrom?: Element | null) {
   if (!article) return;
   const saved = history.state?.articleTop;
-  let frame: number | undefined;
-  if (typeof saved === "number" && Number.isFinite(saved)) {
-    // Wait until native fragment navigation has finished. Use the article as
-    // the reference because the sticky header shrinks after scrolling.
-    frame = requestAnimationFrame(() => {
-      window.scrollBy({ top: article.getBoundingClientRect().top - saved, behavior: "instant" });
-    });
-  } else if (window.location.hash) {
+  const link = history.state?.articleLink;
+  let target: HTMLElement | null = link
+    ? Array.from(article.querySelectorAll("a")).find(el => el.getAttribute("href") === link) ?? null
+    : null;
+  if (!target && window.location.hash) {
     let id = window.location.hash.slice(1);
     try { id = decodeURIComponent(id); } catch { /* Keep malformed fragments literal. */ }
-    const target = document.getElementById(id);
-    if (target && article.contains(target)) {
-      target.scrollIntoView();
-      // Start Tab navigation here unless the reader has already focused something else.
-      if (document.activeElement === document.body) target.focus({ preventScroll: true });
-    }
+    const element = document.getElementById(id);
+    if (element && article.contains(element)) target = element;
+  } else if (!target && focusFrom) {
+    target = article.querySelector("h1");
+  }
+  // On Back, a header or footer control may still have keyboard focus. Only take
+  // it back for the saved link, and never after the reader has moved on.
+  const restoreFocus = focusFrom !== undefined || !!link;
+  const origin = focusFrom ?? (link ? navigationFocus() : null);
+  const canResume = () => {
+    const active = document.activeElement;
+    // Chrome may focus the URL fragment on Back before our animation frame.
+    return active === document.body || active === origin || (!!link && active === article.querySelector(":target"));
+  };
+  const header = article.closest("main")?.previousElementSibling;
+  const headerBottom = () => header?.matches("header") ? header.getBoundingClientRect().bottom : 0;
+  let frame: number | undefined;
+  if (saved === "start" || (typeof saved === "number" && Number.isFinite(saved))) {
+    // Wait for native scroll restoration and account for the sticky header.
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      // Ordinary guides restore scroll only. A persistent footer link must
+      // not prevent a lazily loaded guide from resuming its saved position.
+      if (restoreFocus && !canResume()) return;
+      if (saved === "start") window.scrollTo({ top: 0, behavior: "instant" });
+      else window.scrollBy({ top: article.getBoundingClientRect().top - saved, behavior: "instant" });
+      if (!restoreFocus || !target) return;
+      const visibleTop = headerBottom();
+      if (link && target instanceof HTMLAnchorElement) {
+        // Rotation or text reflow may have moved the link past the saved position.
+        const rect = target.getBoundingClientRect();
+        if (rect.top < visibleTop || rect.bottom > window.innerHeight) {
+          target.scrollIntoView({ block: "center", behavior: "instant" });
+          saveArticlePosition(article, link);
+        }
+        target.focus({ preventScroll: true });
+        return;
+      }
+      const visible = (el: HTMLElement) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom <= visibleTop || rect.top >= window.innerHeight) return false;
+        // A paragraph can be visible even though its first link is hidden.
+        const first = el.querySelector("a[href], button");
+        return !first || first.getBoundingClientRect().bottom > visibleTop;
+      };
+      if (visible(target)) target.focus({ preventScroll: true });
+      else if (focusFrom) {
+        // Resume in the visible text when the saved position is past the title.
+        const start = Array.from(article.querySelectorAll<HTMLElement>('[tabindex="-1"]')).find(visible);
+        if (start) start.focus({ preventScroll: true });
+      }
+    });
+  } else if (target) {
+    if (window.location.hash && (!restoreFocus || canResume())) target.scrollIntoView();
+    if (canResume()) target.focus({ preventScroll: true });
   }
 
   // Keep this in the current history entry only. A new visit starts fresh.
   const path = window.location.pathname;
+  let width = window.innerWidth;
   const remember = () => {
-    if (window.location.pathname !== path) return;
-    const articleTop = article.getBoundingClientRect().top;
-    if (history.state?.articleTop === articleTop) return;
-    try {
-      history.replaceState({ ...history.state, articleTop }, "");
-    } catch { /* The document may already be inactive. */ }
+    if (frame !== undefined || window.location.pathname !== path) return;
+    // Keep the focused link through reflow. Scrolling away at the same
+    // width means the new reading position takes precedence instead.
+    const resized = width !== window.innerWidth;
+    width = window.innerWidth;
+    const rect = link && target === document.activeElement ? target?.getBoundingClientRect() : null;
+    const keepLink = rect && (resized || (rect.bottom > headerBottom() && rect.top < window.innerHeight));
+    saveArticlePosition(article, keepLink ? link : undefined);
   };
+  // Record both native and SPA links before the router changes the URL.
+  // New tabs, downloads and mail clients do not replace the current page.
+  const rememberLink = (event: globalThis.MouseEvent) => {
+    if (!isPlainClick(event) || !(event.target instanceof Element)) return;
+    const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+    if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return;
+    if (anchor.protocol !== "https:" && anchor.protocol !== "http:") return;
+    if (article.contains(anchor)) saveArticlePosition(article, anchor.getAttribute("href") ?? undefined);
+    else if (history.state?.articleLink) {
+      // A new trip via the header or footer supersedes the previous link.
+      history.replaceState({ ...history.state, articleLink: undefined }, "");
+    }
+  };
+  if (article.hasAttribute("data-restore-links")) document.addEventListener("click", rememberLink, true);
   let timer: number | undefined;
   const schedule = () => {
     window.clearTimeout(timer);
@@ -61,6 +153,7 @@ export function restoreArticlePosition(article: HTMLElement | null) {
     window.clearTimeout(timer);
     window.removeEventListener("scroll", schedule);
     document.removeEventListener("scrollend", remember);
+    document.removeEventListener("click", rememberLink, true);
   };
 }
 
@@ -73,6 +166,8 @@ export function useLocation(): { pathname: string; search: string } {
   useEffect(() => {
     let path = window.location.pathname;
     const onPop = () => {
+      const active = document.activeElement;
+      previousFocus = active instanceof HTMLElement && active !== document.body ? new WeakRef(active) : undefined;
       // A startup event or query cleanup on the landing page is not a visit
       // from another page. The document referrer is still authoritative.
       if (window.location.pathname !== path) internal = true;
@@ -102,9 +197,7 @@ interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
 export function Link({ to, navigationState, onClick, onNavigate, ...rest }: LinkProps) {
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (onClick) onClick(e);
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-      return;
-    }
+    if (!isPlainClick(e)) return;
     e.preventDefault();
     onNavigate?.();
     navigate(to, { state: navigationState });
