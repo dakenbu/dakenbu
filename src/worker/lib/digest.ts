@@ -1,9 +1,10 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { getJstWeekKey } from "../../shared/scoring";
 import { DEFAULT_NOTIFY_CONFIG, type NotifyConfig } from "../../shared/types";
 import * as schema from "../db/schema";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "./env";
+import { fetchWeeklyGrowth } from "./leaderboard";
 import { dispatchRoomWebhook } from "./webhook";
 
 export function parseNotifyConfig(json: string): NotifyConfig {
@@ -31,88 +32,52 @@ export async function sendWeeklyDigestForRoom(
 
   const weekKey = getJstWeekKey();
 
-  const weekScores = await db
-    .select({
-      memberId: schema.scores.memberId,
-      packId: schema.scores.packId,
-      score: schema.scores.score,
-      correctKeys: schema.scores.correctKeys,
-      nickname: schema.roomMembers.nickname,
-      packTitle: schema.wordPacks.title,
-    })
-    .from(schema.scores)
-    .innerJoin(schema.roomMembers, eq(schema.scores.memberId, schema.roomMembers.id))
-    .innerJoin(schema.wordPacks, eq(schema.scores.packId, schema.wordPacks.id))
-    .where(and(eq(schema.scores.roomId, roomId), eq(schema.scores.weekKey, weekKey)));
+  const { scores, roomMembers, wordPacks } = schema;
+  const partition = sql`PARTITION BY ${scores.memberId}, ${scores.packId}`;
+  const perPack = db.select({
+    memberId: scores.memberId,
+    packId: scores.packId,
+    score: scores.score,
+    createdAt: scores.createdAt,
+    keys: sql<number>`sum(${scores.correctKeys}) OVER (${partition})`.as("keys"),
+    plays: sql<number>`count(*) OVER (${partition})`.as("plays"),
+    position: sql<number>`row_number() OVER (${partition}
+      ORDER BY ${scores.score} DESC, ${scores.createdAt}, ${scores.id})`.as("position"),
+  }).from(scores).where(and(eq(scores.roomId, roomId), eq(scores.weekKey, weekKey))).as("per_pack");
+
+  // One row per member and pack. Order equal scores just like the room ranking.
+  const weekScores = await db.select({
+    memberId: perPack.memberId, packId: perPack.packId, score: perPack.score,
+    keys: perPack.keys, plays: perPack.plays, nickname: roomMembers.nickname,
+    packTitle: sql<string>`CASE WHEN ${wordPacks.isActive} = 1 THEN ${wordPacks.title} ELSE '非公開の問題集' END`,
+  }).from(perPack)
+    .innerJoin(roomMembers, eq(perPack.memberId, roomMembers.id))
+    .innerJoin(wordPacks, eq(perPack.packId, wordPacks.id))
+    .where(eq(perPack.position, 1))
+    .orderBy(desc(perPack.score), asc(perPack.createdAt), asc(perPack.memberId), asc(perPack.packId));
 
   let weeklyTotalKeys = 0;
+  let weeklyTotalPlays = 0;
   const playCountByMember = new Map<string, { nickname: string; playCount: number }>();
-  const bestByMember = new Map<string, { nickname: string; score: number; packTitle: string }>();
-  const weekBestByMemberPack = new Map<string, { memberId: string; nickname: string; packId: string; score: number }>();
-
+  const top3: { rank: number; nickname: string; score: number; packTitle: string }[] = [];
   for (const row of weekScores) {
-    weeklyTotalKeys += row.correctKeys;
-
-    const pc = playCountByMember.get(row.memberId);
-    if (pc) pc.playCount += 1;
-    else playCountByMember.set(row.memberId, { nickname: row.nickname, playCount: 1 });
-
-    const bm = bestByMember.get(row.memberId);
-    if (!bm || row.score > bm.score) {
-      bestByMember.set(row.memberId, {
-        nickname: row.nickname,
-        score: row.score,
-        packTitle: row.packTitle,
-      });
-    }
-
-    const mpKey = `${row.memberId}:${row.packId}`;
-    const curMp = weekBestByMemberPack.get(mpKey);
-    if (!curMp || row.score > curMp.score) {
-      weekBestByMemberPack.set(mpKey, {
-        memberId: row.memberId,
-        nickname: row.nickname,
-        packId: row.packId,
-        score: row.score,
-      });
+    weeklyTotalKeys += row.keys;
+    weeklyTotalPlays += row.plays;
+    const current = playCountByMember.get(row.memberId);
+    if (current) current.playCount += row.plays;
+    else {
+      playCountByMember.set(row.memberId, { nickname: row.nickname, playCount: row.plays });
+      if (top3.length < 3) {
+        top3.push({ rank: top3.length + 1, nickname: row.nickname, score: row.score, packTitle: row.packTitle });
+      }
     }
   }
+  const mostActive = [...playCountByMember.values()].sort((a, b) => b.playCount - a.playCount)[0] ?? null;
 
-  const top3 = [...bestByMember.values()]
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((item, i) => ({ rank: i + 1, ...item }));
-
-  const mostActive =
-    [...playCountByMember.values()].sort((a, b) => b.playCount - a.playCount)[0] ?? null;
-
-  // Compute Growth MVP comparing this week's best vs prior weeks' best
-  const priorScores = await db
-    .select({
-      memberId: schema.scores.memberId,
-      packId: schema.scores.packId,
-      score: schema.scores.score,
-    })
-    .from(schema.scores)
-    .where(and(eq(schema.scores.roomId, roomId), ne(schema.scores.weekKey, weekKey)));
-
-  const priorBestMap = new Map<string, number>();
-  for (const row of priorScores) {
-    const mpKey = `${row.memberId}:${row.packId}`;
-    const prev = priorBestMap.get(mpKey) ?? 0;
-    if (row.score > prev) priorBestMap.set(mpKey, row.score);
-  }
-
-  let growthMvp: { nickname: string; improvement: number; improvementPct: number } | null = null;
-  for (const [mpKey, curr] of weekBestByMemberPack.entries()) {
-    const prev = priorBestMap.get(mpKey);
-    if (!prev || curr.score <= prev) continue;
-    const improvement = curr.score - prev;
-    const improvementPct = Math.round((improvement / prev) * 100);
-    if (!growthMvp || improvement > growthMvp.improvement) {
-      growthMvp = { nickname: curr.nickname, improvement, improvementPct };
-    }
-  }
+  const [topGrowth] = weekScores.length ? await fetchWeeklyGrowth(env.DB, roomId, weekKey) : [];
+  const growthMvp = topGrowth ? {
+    nickname: topGrowth.nickname, improvement: topGrowth.improvement, improvementPct: topGrowth.improvementPct,
+  } : null;
 
   const roomUrl = `${getAppUrl(env)}/r/${room.slug}/ranking`;
 
@@ -131,7 +96,7 @@ export async function sendWeeklyDigestForRoom(
       growthMvp,
       mostActive,
       weeklyTotalKeys,
-      weeklyTotalPlays: weekScores.length,
+      weeklyTotalPlays,
     },
   });
 }
@@ -143,6 +108,11 @@ export async function runWeeklyDigestCron(env: AppBindings): Promise<void> {
   for (const room of allRooms) {
     const cfg = parseNotifyConfig(room.notifyConfigJson);
     if (!cfg.onWeeklyDigest) continue;
-    await sendWeeklyDigestForRoom(env, room.id, false);
+    try {
+      await sendWeeklyDigestForRoom(env, room.id, false);
+    } catch {
+      // Continue with other rooms. Never log a webhook URL or service response.
+      console.error("weekly_digest_failed", room.id);
+    }
   }
 }

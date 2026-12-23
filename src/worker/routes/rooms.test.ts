@@ -6,6 +6,7 @@ import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import { signSessionToken } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
+import { runWeeklyDigestCron, sendWeeklyDigestForRoom } from "../lib/digest";
 import { clearRateLimits } from "../lib/rate-limit";
 import * as webhook from "../lib/webhook";
 
@@ -235,4 +236,55 @@ it.each([500, 501, 1080, 1081])("bounds short words by feasible keystrokes (%i w
   const response = await playerRequest("scores", data);
   expect(response.status).toBe(count > 1080 ? 400 : 200);
   if (count <= 1080) expect(await response.json()).toMatchObject({ result: { completedWords: count } });
+});
+
+it("uses first achievement for tied digest ranks and counts every play across packs", async () => {
+  addScores();
+  const send = watchLeaderNotifications();
+  db.sqlite.prepare("UPDATE scores SET week_key=? WHERE week_key=?").run(getJstWeekKey(), week);
+  db.sqlite.exec(`INSERT INTO scores VALUES ('prior','room','c','z',400,1,100,40,0,1,'2020-W01',0)`);
+  db.sqlite.prepare("INSERT INTO scores VALUES ('other','room','z','a',900,1,100,90,0,1,?,1)").run(getJstWeekKey());
+  for (const order of ["OFF", "ON"]) {
+    db.sqlite.exec("PRAGMA reverse_unordered_selects = " + order);
+    await sendWeeklyDigestForRoom(env, "room", true);
+    expect(send.mock.calls.at(-1)?.[0].event).toMatchObject({
+      type: "weekly_digest",
+      top3: [
+        { rank: 1, nickname: "A", score: 1000, packTitle: "Z" },
+        { rank: 2, nickname: "B", score: 1000, packTitle: "Z" },
+        { rank: 3, nickname: "C", score: 500, packTitle: "Z" },
+      ],
+      weeklyTotalKeys: 440, weeklyTotalPlays: 5, mostActive: { nickname: "A", playCount: 3 },
+      growthMvp: { nickname: "C", improvement: 100, improvementPct: 25 },
+    });
+  }
+});
+
+it("continues a weekly digest after one room's query fails without logging service details", async () => {
+  const send = watchLeaderNotifications();
+  db.sqlite.exec(`UPDATE rooms SET notify_config_json='{"onWeeklyDigest":true}'`);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const prepare = db.d1.prepare.bind(db.d1);
+  let attempts = 0;
+  vi.spyOn(db.d1, "prepare").mockImplementation(sql => {
+    if (sql.includes('from "scores"') && ++attempts === 2) throw new Error("private details");
+    return prepare(sql);
+  });
+  await runWeeklyDigestCron(env);
+  expect(attempts).toBe(3);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith("weekly_digest_failed", expect.any(String));
+});
+
+it("breaks equal growth by member and pack like the room growth board", async () => {
+  addScores();
+  const send = watchLeaderNotifications();
+  db.sqlite.exec(`DELETE FROM scores;
+    INSERT INTO scores VALUES ('p1','room','a','z',100,1,100,10,0,1,'2020-W01',1),
+                              ('p2','room','z','z',900,1,100,90,0,1,'2020-W01',2)`);
+  db.sqlite.prepare(`INSERT INTO scores VALUES ('c1','room','a','z',200,1,100,20,0,1,?,3),
+                                            ('c2','room','z','z',1000,1,100,100,0,1,?,4)`).run(getJstWeekKey(), getJstWeekKey());
+  await sendWeeklyDigestForRoom(env, "room", true);
+  expect(send.mock.calls[0][0].event).toMatchObject({ growthMvp: { nickname: "B", improvement: 100 } });
 });
