@@ -356,6 +356,25 @@ for (const width of [320, 390]) {
   });
 }
 
+test("変換の通知がない先行入力が欄に残っていても、出題後に直接追加した英字だけを数える", async t => {
+  const { page } = await open(t, 390, 844, { defer: true });
+  const field = page.getByLabel("ローマ字入力");
+  await field.evaluate(el => {
+    el.value = "x";
+    el.dispatchEvent(new InputEvent("input", {
+      bubbles: true, data: "x", isComposing: true, inputType: "insertCompositionText",
+    }));
+  });
+  await finishCountdown(page);
+  assert.equal(await field.inputValue(), "x");
+  await page.keyboard.insertText("o");
+  assert.equal(await page.locator(".prompt-done").innerText(), "o");
+  assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと14打で＋2秒");
+  assert.equal(await field.inputValue(), "");
+  await page.keyboard.insertText("h");
+  assert.equal(await page.locator(".prompt-done").innerText(), "oh");
+});
+
 test("英字と日本語の変換通知を再現し、仮の子音や同じ確定通知を重ねて数えない", async t => {
   const { page, field } = await open(t, 320, 568);
   // Synthetic mobile event sequences. Chrome's native composition path
@@ -491,6 +510,22 @@ if (!useWebKit) {
     await finishCountdown(page);
     await page.evaluate(() => window.restoreOutput());
     assert.equal(await listen(), 0);
+  });
+
+  test("Chromeの英字変換が出題をまたいでも、後から追加した3文字だけ進む", async t => {
+    const { page } = await open(t, 390, 844, { defer: true });
+    const session = await page.context().newCDPSession(page);
+    const compose = text => session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    await page.evaluate(() => { window.gameMs += 2999; });
+    await compose("x");
+    assert.equal(await page.locator(prompts).count(), 0);
+    await page.evaluate(() => { window.gameMs += 1; });
+    await page.clock.fastForward(3000);
+    await page.locator(".prompt-japanese").waitFor();
+    for (const text of ["xo", "xoh", "xoha"]) await compose(text);
+    assert.equal(await page.locator(".prompt-done").innerText(), "oha");
+    await session.send("Input.insertText", { text: "xoha" });
+    assert.equal(await page.locator(".overtime-interval strong").innerText(), "あと12打で＋2秒");
   });
 
   test("ボタンを押したまま外で離しても、入力欄と変換中の英字を保つ", async t => {

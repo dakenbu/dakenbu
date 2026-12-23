@@ -16,6 +16,18 @@ function keyCodeForSound(key: string) {
   return "Key" + key.toUpperCase();
 }
 
+// An IME can change the width and case of the entire string at commit.
+// Match printable ASCII and its full-width equivalents. Never normalize
+// arbitrary Japanese text or expand one character into multiple keys.
+function foldAscii(text: string) {
+  return text.replace(/[A-Z\u3000\uFF01-\uFF5E]/g, char => char.normalize("NFKC").toLowerCase());
+}
+
+function matchesPrefix(value: string, prefix: string) {
+  if (value.startsWith(prefix)) return true;
+  return value.length >= prefix.length && foldAscii(value.slice(0, prefix.length)) === foldAscii(prefix);
+}
+
 export function useTypingInput({
   phase, word, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
 }: TypingBoardProps, overtime: boolean) {
@@ -23,7 +35,13 @@ export function useTypingInput({
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const prefix = useRef("");
+  // A single IME preedit may contain early text and auto-repeats between
+  // valid letters. Keep their positions so a commit cannot replay them.
+  const preedit = useRef("");
+  const unscored = useRef<{ at: number; text: string }[]>([]);
+  const earlyEdit = useRef(false);
   const keySource = useRef<TypingSource>("direct");
+  const imeKey = useRef<{ code: string; text: string; repeatUntil: number } | null>(null);
   const endedDigit = useRef("");
   // Without a physical key, a single preedit could be the start of either
   // a Japanese conversion or a phone keyboard's growing Latin prefix.
@@ -33,7 +51,7 @@ export function useTypingInput({
   const composing = useRef(false);
   const leavingField = useRef(false);
   const justCommitted = useRef("");
-  const commitTimer = useRef<number | undefined>(undefined);
+  const inputTimer = useRef<number | undefined>(undefined);
   const [focused, setFocused] = useState(false);
   const [compact, setCompact] = useState(false);
   const [statusBelow, setStatusBelow] = useState(false);
@@ -61,7 +79,11 @@ export function useTypingInput({
   };
   const clear = () => {
     prefix.current = "";
+    preedit.current = "";
+    unscored.current.length = 0;
+    earlyEdit.current = false;
     keySource.current = "direct";
+    imeKey.current = null;
     conversion.current = null;
     pendingLetters.current = "";
     composing.current = false;
@@ -70,9 +92,17 @@ export function useTypingInput({
     endedDigit.current = "";
     if (field.current) field.current.value = "";
   };
-  useLayoutEffect(() => () => {
-    window.clearTimeout(commitTimer.current);
-  }, []);
+  // A composition start, repeat or duplicate commit only describes
+  // notifications from this action. A phone may send no intervening keydown.
+  function expireAction() {
+    window.clearTimeout(inputTimer.current);
+    inputTimer.current = window.setTimeout(() => {
+      earlyEdit.current = false;
+      justCommitted.current = "";
+      if (keySource.current === "repeat") keySource.current = "direct";
+    }, 0);
+  }
+  useLayoutEffect(() => () => window.clearTimeout(inputTimer.current), []);
 
   // Focus changes can auto-commit a consonant just before blur. Only block
   // that commit: a cancelled tap or the sound toggle can keep the field
@@ -113,24 +143,52 @@ export function useTypingInput({
     for (const key of letters.toLowerCase()) onType(key, keyCodeForSound(key), eventMs, "composition");
   }
 
-  function commitText(value: string, eventMs: number) {
-    if (!overtime || (!composing.current && !prefix.current)) return false;
+  function skipPrefix(raw: string) {
+    preedit.current = raw;
+    // An empty compositionstart excludes only the edit from that action.
+    unscored.current = raw ? [{ at: 0, text: raw }] : [];
+    prefix.current = pendingLetters.current = "";
+  }
+
+  function typedPart(raw: string) {
+    let from = 0, letters = "";
+    for (const { at, text } of unscored.current) {
+      // A conversion replacing the original text isn't a new Latin edit.
+      if (!matchesPrefix(raw.slice(at), text)) return null;
+      letters += raw.slice(from, at);
+      from = at + text.length;
+    }
+    return letters + raw.slice(from);
+  }
+
+  function commitText(raw: string, eventMs: number) {
+    const filtered = earlyEdit.current || unscored.current.length > 0;
+    if (!overtime || (!composing.current && !prefix.current && !filtered)) return false;
+    const typed = typedPart(raw);
+    const value = typed ?? "";
     // Accept a single ASCII character even if the provisional form differed.
     // For longer commits require the exact letters already seen one by one.
     // Either kind of keyboard may commit "n " in a single notification.
     const needsCommit = conversion.current === "pending" || conversion.current === "physical";
-    const held = needsCommit && pendingLetters.current;
-    const confirmed = held && (value === held || value === held + " ");
-    const space = conversion.current === "forwarded" && /^[ -~]+$/.test(prefix.current) && value === prefix.current + " ";
-    if (!confirmed && !space && !/^[ -~]$/.test(value)) return false;
-    const keys = needsCommit ? value : space ? " " : "";
-    const judge = !leavingField.current && keySource.current !== "repeat";
+    const converted = /^[\u3000\uFF01-\uFF5E]$/.test(prefix.current) ? foldAscii(prefix.current) : "";
+    const held = needsCommit && (pendingLetters.current.toLowerCase() || converted);
+    const ascii = /^[ -~]+$/.test(value) ? value.toLowerCase() : "";
+    const confirmed = held && (ascii === held || ascii === held + " ");
+    const space = conversion.current === "forwarded" && /^[ -~]+$/.test(prefix.current) && ascii === prefix.current.toLowerCase() + " ";
+    // A pre-signal conversion on its own, even if normalized to a single
+    // letter, cannot prove a new keystroke. Require an observed suffix.
+    const single = !filtered && /^[ -~]$/.test(value);
+    if (!confirmed && !space && !single && !filtered) return false;
+    const keys = confirmed || (needsCommit && single) ? value : space ? " " : "";
+    const judge = !leavingField.current && (keySource.current !== "repeat" || (confirmed && ascii === held));
+    // A retained Japanese prefix or an excluded repeat says nothing about
+    // the active keyboard. A replacement can still be a new conversion.
+    if (filtered && phase === "playing" && raw !== preedit.current && /[^\x00-\x7F]/.test(typed ?? raw)) onIme();
     clear();
     // Some engines send a final insertText *after* compositionend. Ignore
     // only that commit, never the next keydown or a later independent edit.
-    justCommitted.current = value;
-    window.clearTimeout(commitTimer.current);
-    commitTimer.current = window.setTimeout(() => { justCommitted.current = ""; }, 0);
+    justCommitted.current = raw;
+    expireAction();
     if (judge) typeComposed(keys, eventMs);
     return true;
   }
@@ -223,30 +281,98 @@ export function useTypingInput({
     return () => target.removeEventListener("resize", position);
   }, [phase, word?.id, compact, statusBelow, mode, overtime]);
 
-  // A phone can commit a letter after the signal that was already being
-  // composed before it. Discard that composition, including its final input.
+  // Include events delivered late, even after the board has updated.
   const beforeStart = (eventMs: number) => eventMs < startedAtMs ||
     (phase === "countdown" && performance.now() < startedAtMs);
 
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
-    const value = event.currentTarget.value;
+    const raw = event.currentTarget.value;
     const final = !change.isComposing && (!change.inputType || change.inputType === "insertText" ||
       change.inputType === "insertFromComposition" || change.inputType === "insertCompositionText");
     // Replacing the composing text may insert a deletion between notifications.
-    if ((endedDigit.current || justCommitted.current || conversion.current) &&
+    if ((endedDigit.current || justCommitted.current || conversion.current || unscored.current.length) &&
         (change.inputType === "deleteByComposition" || change.inputType === "deleteCompositionText")) return;
     // WebKit can send a final input after compositionend already counted
     // this digit. Keep accepting commits that arrive without a prefix.
-    if (!active || (final && justCommitted.current && value === justCommitted.current) ||
-        (change.inputType === "insertFromComposition" && endedDigit.current && value === endedDigit.current)) {
+    if (!active || (final && justCommitted.current && raw === justCommitted.current) ||
+        (change.inputType === "insertFromComposition" && endedDigit.current && raw === endedDigit.current)) {
       clear();
       return;
     }
-    if (overtime && change.isComposing && (beforeStart(change.timeStamp) || document.hidden || keySource.current === "repeat")) {
-      conversion.current = "ignored";
+    if (overtime && (change.isComposing || final)) {
+      const key = imeKey.current;
+      const until = key?.repeatUntil ?? 0;
+      const previous = preedit.current;
+      const oneMore = raw.length === previous.length + 1;
+      const added = key && oneMore ? foldAscii(raw.slice(-1)) : "";
+      if (key) {
+        key.repeatUntil = 0;
+        // The previous press can update the preedit after this keydown.
+        // Match the last letter appended before the repeat, including
+        // shifted symbols and characters specific to the keyboard layout.
+        if (!until && change.isComposing && added && matchesPrefix(raw, previous)) key.text = added;
+      }
+      if (change.isComposing && (beforeStart(change.timeStamp) || earlyEdit.current)) {
+        earlyEdit.current = false;
+        skipPrefix(raw);
+        return;
+      }
+      if (change.isComposing) preedit.current = raw;
+      const parts = unscored.current;
+      // An IME can deliver the edit in a later task. Only match the next
+      // single addition from this physical key, never an unrelated edit.
+      const delayedRepeat = key && added && until > 0 && performance.now() <= until &&
+        (key.text ? key.text === added : keyCodeForSound(added) === key.code);
+      if (change.isComposing && raw.length < previous.length && matchesPrefix(previous, raw)) {
+        // Backspace may be reported as a replacement of the whole preedit.
+        // Remove any exclusion for a position the user can now type again.
+        while (parts.length && parts.at(-1)!.at >= raw.length) parts.pop();
+        const last = parts.at(-1);
+        if (last) last.text = last.text.slice(0, raw.length - last.at);
+      } else if ((change.isComposing || (previous && oneMore)) &&
+          (keySource.current === "repeat" || delayedRepeat) && matchesPrefix(raw, previous)) {
+        const last = parts.at(-1);
+        const extra = raw.slice(previous.length);
+        if (last && last.at + last.text.length === previous.length) last.text += extra;
+        else if (extra) parts.push({ at: previous.length, text: extra });
+        // A repeat can also end the preedit. Commit the pending letters
+        // after excluding that repeat, just as for a later compositionend.
+        if (final) commitText(raw, change.timeStamp);
+        return;
+      } else if (change.isComposing && keySource.current === "repeat") {
+        conversion.current = "ignored";
+      }
+      if (change.isComposing && document.hidden) conversion.current = "ignored";
     }
-    if (final && commitText(value, change.timeStamp)) return;
+    // Some keyboards omit both composition boundaries. A new insertText
+    // can replace the old value or append to it. Require the inserted
+    // character and the field value to agree, even after width conversion.
+    const inserted = change.data;
+    if (overtime && final && change.inputType === "insertText" && inserted && /^[ -~]$/.test(inserted) &&
+        preedit.current && !composing.current && !leavingField.current &&
+        keySource.current !== "repeat" && conversion.current !== "ignored" &&
+        (conversion.current === "forwarded" || prefix.current === pendingLetters.current)) {
+      const old = preedit.current;
+      // A replacement of Japanese text (e.g. ー → -) may be a conversion
+      // of the early key. A visible one-character append is unambiguous.
+      const replaced = !prefix.current && raw === inserted && /^[ -~]+$/.test(foldAscii(old)) &&
+        !matchesPrefix(old, inserted);
+      const appended = raw.length === old.length + 1 && raw.endsWith(inserted) && matchesPrefix(raw, old);
+      if (replaced || appended) {
+        // Process/229 may include a physical key code without starting a
+        // composition. Release only letters observed individually and
+        // still pending, never a suggestion or an already scored prefix.
+        const keys = pendingLetters.current + inserted;
+        clear();
+        typeComposed(keys, change.timeStamp);
+        return;
+      }
+    }
+    if (final && commitText(raw, change.timeStamp)) return;
+    const typed = typedPart(raw);
+    if (typed === null) conversion.current = "ignored";
+    const value = typed ?? raw;
     const source = keySource.current !== "direct" ? keySource.current :
       change.isComposing || prefix.current || (change.inputType && change.inputType !== "insertText")
         ? "composition" : "direct";
@@ -267,7 +393,8 @@ export function useTypingInput({
         typeComposed(previous, change.timeStamp);
         pendingLetters.current = "";
       } else {
-        pendingLetters.current = appended || /^[!-~]$/.test(value) ? value : "";
+        const shortened = previous === pendingLetters.current && previous.startsWith(value);
+        pendingLetters.current = appended || shortened || /^[!-~]$/.test(value) ? value : "";
       }
     }
     const provisional = conversion.current === "ignored" || conversion.current === "pending" ||
@@ -291,8 +418,13 @@ export function useTypingInput({
       pendingLetters.current = "";
       composing.current = true;
       if (overtime) {
-        if (beforeStart(e.timeStamp)) conversion.current = "ignored";
-        else conversion.current ??= "pending";
+        if (beforeStart(e.timeStamp) || keySource.current === "repeat") {
+          skipPrefix(e.data || "");
+          // The first composing input can follow this event across the signal.
+          earlyEdit.current = !e.data;
+          expireAction();
+        }
+        conversion.current ??= "pending";
       }
     },
     onCompositionEnd: e => {
@@ -312,12 +444,28 @@ export function useTypingInput({
     onInput: input,
     onKeyUp: e => {
       keySource.current = "direct";
+      // Releasing the preceding key ends the current repeat check, but the
+      // held key can still repeat its layout-specific character later.
+      const key = imeKey.current;
+      if (key && e.code && e.code !== key.code && !/^(Unidentified|Shift|Alt|Control|Meta)/.test(e.code)) {
+        key.repeatUntil = 0;
+      } else imeKey.current = null;
+      earlyEdit.current = false;
       if (e.key === "Tab" || e.code === "Tab") leavingField.current = false;
     },
     onKeyDown: e => {
       const action = typingKey(e.nativeEvent, active, allowFullWidthDigits);
       justCommitted.current = "";
+      earlyEdit.current = false;
       keySource.current = e.repeat ? "repeat" : action === "ime" ? "composition" : "direct";
+      // Limit the fallback to an ongoing preedit. If keyup is lost, a
+      // subsequent phone edit without a keydown must still be accepted.
+      imeKey.current = overtime && action === "ime" && e.code && e.code !== "Unidentified" ? {
+        code: e.code,
+        text: e.repeat && imeKey.current?.code === e.code ? imeKey.current.text : "",
+        repeatUntil: e.repeat && (composing.current || preedit.current) ? performance.now() + 100 : 0,
+      } : null;
+      if (overtime && e.repeat) expireAction();
       // IMEs can report a focus-moving Tab as Process/229. If Tab only
       // cycles candidates, its keyup still reaches this field and resumes it.
       const tab = e.key === "Tab" || e.code === "Tab";
@@ -339,6 +487,7 @@ export function useTypingInput({
         // WebKit can restore focus without resuming text insertion after a
         // dialog. Consume a physical key once and pair its code with keyup.
         e.preventDefault();
+        if (!e.repeat && unscored.current.length) clear();
         endedDigit.current = "";
         onType(e.key.toLowerCase(), e.code, e.nativeEvent.timeStamp, keySource.current);
       }

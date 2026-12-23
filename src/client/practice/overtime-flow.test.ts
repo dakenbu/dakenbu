@@ -62,10 +62,10 @@ function press(key: string, target: EventTarget = document.activeElement!, optio
   return event;
 }
 
-function edit(value: string, inputType = "insertText", isComposing = false) {
+function edit(value: string, inputType = "insertText", isComposing = false, data = value) {
   act(() => {
     input().value = value;
-    input().dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: value, isComposing }));
+    input().dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data, isComposing }));
   });
 }
 
@@ -462,7 +462,599 @@ it.each([" ", "a", "ａ"])("出題前から変換していた「%s」は出題�
   edit(committed);
   expect(get(".prompt-done").textContent).toBe("");
   expect(hint()).toBe("あと15打で＋2秒");
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  edit("aa", "insertCompositionText", true);
+  compose("compositionend", "aa");
+  expect(hint()).toBe("あと13打で＋2秒");
+  press("a", input());
+  expect(hint()).toBe("あと12打で＋2秒");
+});
+
+it.each([true, false])("変換を開始した操作に続く文字だけを出題前の入力として扱う（同じ操作=%s）", same => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  // The signal can fall between compositionstart and the input it triggers.
+  if (same) vi.spyOn(performance, "now").mockReturnValue(3000);
+  else advance(1);
+  edit("a", "insertCompositionText", true);
+  if (same) advance(1);
+  compose("compositionend", "a");
+  expect(get(".prompt-done").textContent).toBe(same ? "" : "a");
+  press("a", input());
+  expect(get(".prompt-done").textContent).toBe(same ? "a" : "aa");
+});
+
+it.each([["ー", "-"], ["１", "1"]])("文字が入る前に出題を迎えたら、その後に「%s」から確定した「%s」を1打とする", (preedit, key) => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "ascii", display: "記号と数字", reading: key + "a" }]);
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  advance(1);
+  edit(preedit, "insertCompositionText", true);
+  compose("compositionend", key);
+  edit(key);
+  expect(get(".prompt-done").textContent).toBe(key);
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it("出題前の変換開始と同じ操作で届いた確定だけでは1打にならない", () => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  vi.spyOn(performance, "now").mockReturnValue(3000);
+  compose("compositionend", "a");
+  advance(1);
+  expect(hint()).toBe("あと15打で＋2秒");
+});
+
+it.each(["直接入力", "物理キーの後に直接入力"])("変換の開始・終了通知がない先行入力から%sに切り替えても最初の1打を失わない", kind => {
+  mount();
+  countdown();
+  advance(2999);
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  if (kind !== "直接入力") {
+    expect(press("a").defaultPrevented).toBe(true);
+    expect(input().value).toBe("");
+    advance(20);
+  }
+  edit("a");
+  expect(get(".prompt-done").textContent).toBe(kind === "直接入力" ? "a" : "aa");
+});
+
+it.each([
+  ["x", "xa", "a", 1], ["a", "aa", "a", 1], ["ｘ", "xa", "a", 1],
+  ["ー", "ーa", "a", 1], ["あ", "あa", "a", 1],
+  ["x", "xa", "xa", 0], ["x", "xaa", "aa", 0], ["x", "xa", "b", 0],
+] as const)("先行する「%s」の後に欄が「%s」になったとき、直接入力「%s」の追記を区別する", (early, value, data, hits) => {
+  mount();
+  countdown();
+  advance(2999);
+  edit(early, "insertCompositionText", true);
+  advance(1);
+  edit(value, "insertText", false, data);
+  expect(get(".prompt-done").textContent).toBe("a".repeat(hits));
+  expect(hint()).toBe(hits ? "あと14打で＋2秒" : "あと15打で＋2秒");
+  expect(input().value).toBe("");
+});
+
+it("変換中の先行文字に直接追記しても、追記自体が出題より前なら数えない", () => {
+  mount();
+  countdown();
+  advance(2990);
+  edit("x", "insertCompositionText", true);
+  advance(5);
+  edit("xa", "insertText", false, "a");
+  advance(5);
+  expect(get(".prompt-done").textContent).toBe("");
+  expect(hint()).toBe("あと15打で＋2秒");
+  edit("a");
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it.each(["直接入力", "Process", "長押し"])("先行文字と採点済みの英字を残したまま、%sで1字追記する", kind => {
+  mount();
+  countdown();
+  advance(2999);
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  edit("xa", "insertCompositionText", true);
+  expect(get(".prompt-done").textContent).toBe("a");
+  if (kind !== "直接入力") press("Process", input(), { code: "Unidentified", keyCode: 229, repeat: kind === "長押し" });
+  edit("xaa", "insertText", false, "a");
+  expect(get(".prompt-done").textContent).toBe(kind === "長押し" ? "a" : "aa");
+});
+
+it.each([
+  ["", "a", "a", "a"], ["", "xa", "a", "a"], ["a", "xaa", "a", "aa"],
+  ["a", "xa", "a", "a"], ["", "xaa", "aa", ""], ["", "xa", "b", ""],
+  ["aa", "xaaa", "a", ""],
+])("物理コード付きの変換で「%s」を保留後、欄「%s」と通知「%s」から新規打鍵を判定する", (held, raw, data, typed) => {
+  mount();
+  countdown();
+  advance(2999);
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  const processKey = () => press("Process", input(), { code: "KeyA", keyCode: 229 });
+  if (held) {
+    processKey();
+    edit("x" + held, "insertCompositionText", true);
+    expect(get(".prompt-done").textContent).toBe("");
+  }
+  processKey();
+  edit(raw, "insertText", false, data);
+  expect(get(".prompt-done").textContent).toBe(typed);
+  expect(hint()).toBe(`あと${15 - typed.length}打で＋2秒`);
+});
+
+it.each([
+  ["ー", "-", false], ["ー", "-", true], ["あ", "a", false], ["あ", "a", true], ["、", ",", true],
+] as const)("先行した仮文字「%s」を「%s」に変換しただけなら数えない（Process=%s）", (early, committed, process) => {
+  mount();
+  countdown();
+  advance(2999);
+  edit(early, "insertCompositionText", true);
+  advance(1);
+  if (process) press("Process", input(), { code: "Unidentified", keyCode: 229 });
+  edit(committed);
+  expect(hint()).toBe("あと15打で＋2秒");
+  expect(get(".prompt-done").textContent).toBe("");
   press("a");
+  expect(get(".prompt-done").textContent).toBe("a");
+});
+
+it.each(["a", "ａ", "Ａ", "１", "－", "　"])("変換の開始・終了通知がなくても先行する「%s」の確定だけなら0打", early => {
+  mount();
+  countdown();
+  advance(2999);
+  edit(early, "insertCompositionText", true);
+  advance(1);
+  edit(early.normalize("NFKC").toLowerCase());
+  expect(hint()).toBe("あと15打で＋2秒");
+});
+
+it.each(["携帯", "変換開始なし", "物理"])("出題をまたぐ%sの変換で、出題後に1文字ずつ足した英字と空白だけを数える", keyboard => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字", reading: "oha you" }]);
+  mount();
+  countdown();
+  advance(2999);
+  if (keyboard === "物理") press("Process", input(), { keyCode: 229, code: "KeyX" });
+  if (keyboard !== "変換開始なし") compose("compositionstart");
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  for (const value of ["xo", "xoh", "xoha"]) edit(value, "insertCompositionText", true);
+  expect(get(".prompt-done").textContent).toBe(keyboard === "物理" ? "" : "oha");
+  compose("compositionend", "xoha ");
+  edit("xoha ");
+  expect(get(".prompt-done").textContent).toBe("oha ");
+  expect(hint()).toBe("あと11打で＋2秒");
+});
+
+it.each(["compositionend", "insertFromComposition", "insertText"])("出題後に追記した1文字の確定は1打（%sが先）", first => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  edit("aa", "insertCompositionText", true);
+  advance(1);
+  edit("aaa", "insertCompositionText", true);
+  expect(get(".prompt-done").textContent).toBe("");
+  if (first !== "compositionend") edit("aaa", first);
+  compose("compositionend", "aaa");
+  edit("aaa");
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it.each(["compositionend", "insertFromComposition", "insertText"])("出題後に追記した全角の仮文字を半角で確定すると1打（%sが先）", first => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  edit("xａ", "insertCompositionText", true);
+  expect(get(".prompt-done").textContent).toBe("");
+  if (first !== "compositionend") edit("xa", first);
+  compose("compositionend", "xa");
+  edit("xa");
+  expect(get(".prompt-done").textContent).toBe("a");
+  expect(hint()).toBe("あと14打で＋2秒");
+  expect(get(".prompt-reading").textContent).not.toContain("半角英字");
+});
+
+it.each([
+  ["ｘ", "x"], ["ｘａ", "xa"], ["ｘa", "xa"], ["xa", "xa"], ["ｘＡ", "xa"], ["ｘａ", "xA"],
+])("全角の先行入力を含む「%s」を「%s」で確定しても、後から足した分だけを数える", (raw, text) => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("ｘ", "insertCompositionText", true);
+  advance(1);
+  if (raw !== "ｘ") edit(raw, "insertCompositionText", true);
+  compose("compositionend", text);
+  edit(text);
+  expect(get(".prompt-done").textContent).toBe(text.slice(1).toLowerCase());
+  expect(hint()).toBe(text === "x" ? "あと15打で＋2秒" : "あと14打で＋2秒");
+});
+
+it("出題前の未確定文字を1文字消してから追記しても、新しく打った分だけ数える", () => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("xy", "insertCompositionText", true);
+  advance(1);
+  edit("x", "deleteContentBackward", true);
+  edit("xa", "insertCompositionText", true);
+  edit("xaa", "insertCompositionText", true);
+  compose("compositionend", "xaa");
+  edit("xaa");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each(["開始前の長押し", "出題をまたぐ長押し", "出題後の連続削除"])("%sの後も同じ変換で新しく打った分を数える", kind => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  if (kind === "開始前の長押し") {
+    press("x", input(), { repeat: true });
+    edit("xx", "insertCompositionText", true);
+    act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { key: "x", bubbles: true })); });
+    advance(1);
+  } else if (kind === "出題をまたぐ長押し") {
+    edit("x", "insertCompositionText", true);
+    advance(1);
+    press("Process", input(), { code: "KeyX", keyCode: 229, repeat: true });
+    edit("xx", "insertCompositionText", true);
+    act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { key: "x", bubbles: true })); });
+    expect(hint()).toBe("あと15打で＋2秒");
+  } else {
+    edit("xyz", "insertCompositionText", true);
+    advance(1);
+    press("Backspace", input(), { code: "Backspace" });
+    edit("xy", "deleteContentBackward", true);
+    press("Backspace", input(), { code: "Backspace", repeat: true });
+    edit("x", "deleteContentBackward", true);
+    act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { key: "Backspace", bubbles: true })); });
+  }
+  const early = input().value;
+  edit(early + "a", "insertCompositionText", true);
+  edit(early + "aa", "insertCompositionText", true);
+  compose("compositionend", early + "aa");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each([
+  ["x", 1, false], ["x", 4, false], ["x", 2, true], ["", 2, false], ["", 1, true],
+] as const)("変換中の通常打鍵の間に長押しが入っても2打だけ数える（先行=%s、反復=%d、削除=%s）", (early, repeats, erase) => {
+  mount();
+  countdown();
+  advance(2999);
+  if (early) {
+    compose("compositionstart");
+    edit(early, "insertCompositionText", true);
+  }
+  advance(1);
+  const key = (repeat = false) => press("Process", input(), { code: "KeyA", keyCode: 229, repeat });
+  key();
+  if (!early) compose("compositionstart");
+  let value = early + "a";
+  edit(value, "insertCompositionText", true);
+  for (let i = 0; i < repeats; i++) {
+    key(true);
+    value += "a";
+    edit(value, "insertCompositionText", true);
+  }
+  act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { key: "a", bubbles: true })); });
+  if (erase) {
+    value = value.slice(0, -1);
+    edit(value, "deleteContentBackward", true);
+  }
+  key();
+  value += "a";
+  edit(value, "insertCompositionText", true);
+  expect(hint()).toBe("あと15打で＋2秒");
+  compose("compositionend", value);
+  edit(value);
+  expect(get(".prompt-done").textContent).toBe("aa");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each([
+  ["KeyA", 1, "更新", "a"], ["KeyA", 100, "更新", "a"], ["KeyA", 101, "更新", "aa"],
+  ["KeyX", 1, "更新", "aa"], ["KeyA", 1, "離鍵", "aa"], ["KeyA", 1, "押し直し", "aa"],
+  ["KeyA", 1, "次の入力", "aa"],
+] as const)("IMEの長押しと入力通知が別々に届く場合は対応する1字だけを除外する（%s、%dms、%s）", (code, delay, action, typed) => {
+  mount();
+  start();
+  const key = () => press("Process", input(), { code: "KeyA", keyCode: 229 });
+  key();
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(delay);
+  if (action === "離鍵") act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true })); });
+  if (action === "押し直し") key();
+  edit("aa", "insertCompositionText", true);
+  if (action === "次の入力") edit("aaa", "insertCompositionText", true);
+  compose("compositionend", action === "次の入力" ? "aaa" : "aa");
+  expect(get(".prompt-done").textContent).toBe(typed);
+  expect(hint()).toBe(`あと${15 - typed.length}打で＋2秒`);
+});
+
+it.each([
+  ["x", 0, "a"], ["x", 1, "a"], ["x", 100, "a"], ["x", 101, "aa"],
+  ["", 0, "a"], ["", 1, "a"], ["", 100, "a"], ["", 101, "aa"],
+] as const)("長押しの更新が直接確定で届いても、保留中の正打を一度だけ数える（先行=%s、%dms）", (early, delay, typed) => {
+  mount();
+  countdown();
+  if (early) edit(early, "insertCompositionText", true);
+  advance(3000);
+  press("Process", input(), { code: "KeyA", keyCode: 229 });
+  edit(early + "a", "insertCompositionText", true);
+  press("Process", input(), { code: "KeyA", keyCode: 229, repeat: true });
+  if (delay) advance(delay);
+  edit(early + "aa", "insertText", false, "a");
+  expect(get(".prompt-done").textContent).toBe(typed);
+  expect(hint()).toBe(`あと${15 - typed.length}打で＋2秒`);
+  expect(input().value).toBe("");
+  press("a");
+  expect(get(".prompt-done").textContent).toBe(typed + "a");
+});
+
+it.each([
+  ["ｘ", "a", "正打1打ミス0回"], ["あ", "b", "正打0打ミス1回"], ["ｘ", "", "正打0打ミス0回"],
+])("先行した「%s」と長押しを除外し、変換の警告を出さない（追記=%s、%s）", (early, letter, result) => {
+  mount();
+  countdown();
+  const code = letter ? "Key" + letter.toUpperCase() : "KeyX";
+  if (!letter) press("Process", input(), { code, keyCode: 229 });
+  edit(early, "insertCompositionText", true);
+  advance(3000);
+  if (letter) {
+    press("Process", input(), { code, keyCode: 229 });
+    edit(early + letter, "insertCompositionText", true);
+  }
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(8);
+  edit(early + letter + (letter || "x"), "insertText", false, letter || "x");
+  expect(get(".prompt-done").textContent).toBe(letter === "a" ? "a" : "");
+  expect(get(".prompt-reading").textContent).not.toContain("半角英字");
+  advance(30_000);
+  expect(host.textContent).toContain(result);
+});
+
+it.each(["あい", "愛"])("先行した「あ」の後で日本語「%s」を確定したときは切り替えを案内する", raw => {
+  mount();
+  countdown();
+  compose("compositionstart");
+  edit("あ", "insertCompositionText", true);
+  advance(3000);
+  compose("compositionend", raw);
+  expect(get(".prompt-reading").textContent).toContain("半角英字");
+  expect(hint()).toBe("あと15打で＋2秒");
+});
+
+it.each([
+  ["別のキー", "KeyX", ""], ["離鍵", "KeyA", "KeyA"], ["別のキーを離す", "KeyA", "KeyX"],
+  ["修飾キーを離す", "KeyA", "ShiftLeft"], ["押し直し", "KeyA", ""],
+])("長押しと区別できる直接確定は新しい打鍵として数える（%s）", (action, code, released) => {
+  mount();
+  start();
+  const key = () => press("Process", input(), { code: "KeyA", keyCode: 229 });
+  key();
+  edit("a", "insertCompositionText", true);
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(1);
+  if (released) act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { code: released, bubbles: true })); });
+  if (action === "押し直し") key();
+  edit("aa", "insertText", false, "a");
+  expect(get(".prompt-done").textContent).toBe("aa");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each([
+  ["KeyB", "b", "更新"], ["KeyB", "b", "直接確定"],
+  ["Semicolon", ";", "更新"], ["Semicolon", ";", "直接確定"],
+])("前のキーの更新が%sの打鍵後に届いても、長押しの「%s」だけを除く（%s）", (code, letter, kind) => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字と記号", reading: "a" + letter + letter + "a" }]);
+  mount();
+  start();
+  press("Process", input(), { code: "KeyA", keyCode: 229 });
+  if (kind === "更新") compose("compositionstart");
+  press("Process", input(), { code, keyCode: 229 });
+  edit("a", "insertCompositionText", true);
+  edit("a" + letter, "insertCompositionText", true);
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(8);
+  const raw = "a" + letter + letter;
+  if (kind === "更新") {
+    edit(raw, "insertCompositionText", true);
+    compose("compositionend", raw);
+  } else edit(raw, "insertText", false, letter);
+  expect(get(".prompt-done").textContent).toBe("a" + letter);
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each([
+  ["BracketLeft", "@"], ["Numpad1", "1"], ["Digit1", "!"],
+])("次のキー%sを押してから前のキーを離しても「%s」の長押しを数えない", (code, letter) => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字と記号", reading: "a" + letter + letter + "a" }]);
+  mount();
+  start();
+  press("Process", input(), { code: "KeyA", keyCode: 229 });
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  press("Process", input(), { code, keyCode: 229 });
+  edit("a" + letter, "insertCompositionText", true);
+  act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { code: "KeyA", bubbles: true })); });
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(8);
+  edit("a" + letter + letter, "insertCompositionText", true);
+  compose("compositionend", "a" + letter + letter);
+  expect(get(".prompt-done").textContent).toBe("a" + letter);
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each([
+  ["Semicolon", ";"], ["Digit1", "!"], ["Slash", "?"], ["BracketLeft", "@"], ["Numpad1", "1"],
+])("変換中の%sの長押しで通知が遅れても、配列に応じた「%s」を一度だけ数える", (code, letter) => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "ascii", display: "記号と数字", reading: letter + "a" }]);
+  mount();
+  start();
+  press("Process", input(), { code, keyCode: 229 });
+  compose("compositionstart");
+  edit(letter, "insertCompositionText", true);
+  press("Process", input(), { code, keyCode: 229, repeat: true });
+  advance(8);
+  edit(letter + letter, "insertCompositionText", true);
+  compose("compositionend", letter + letter);
+  expect(get(".prompt-done").textContent).toBe(letter);
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it.each(["compositionend", "insertFromComposition"])("同じ変換で2回長押ししても、通常打鍵と最後の空白を一度ずつ判定する（%sが先）", first => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字", reading: "ab next" }]);
+  mount();
+  countdown();
+  compose("compositionstart");
+  edit("x", "insertCompositionText", true);
+  advance(3000);
+  let value = "x";
+  for (const key of ["a", "b"]) {
+    for (const repeat of [false, true]) {
+      press("Process", input(), { code: "Key" + key.toUpperCase(), keyCode: 229, repeat });
+      value += key;
+      edit(value, "insertCompositionText", true);
+    }
+  }
+  press("Process", input(), { code: "Space", keyCode: 229 });
+  if (first !== "compositionend") edit(value + " ", first);
+  compose("compositionend", value + " ");
+  edit(value + " ");
+  expect(get(".prompt-done").textContent).toBe("ab ");
+  expect(hint()).toBe("あと12打で＋2秒");
+});
+
+it.each([["xy", true], ["xy", false], ["", false]] as const)(
+  "連続削除が変換文字列の更新として届いても、新しい英字を数える（開始前=%s、キー解放=%s）", (early, release) => {
+    mount();
+    countdown();
+    if (early) {
+      compose("compositionstart");
+      edit(early, "insertCompositionText", true);
+    }
+    advance(3000);
+    if (!early) compose("compositionstart");
+    for (const suffix of ["k", "ky"]) edit(early + suffix, "insertCompositionText", true);
+    for (const suffix of ["k", ""]) {
+      press("Backspace", input(), { code: "Backspace", repeat: true });
+      edit(early + suffix, "insertCompositionText", true);
+    }
+    if (release) act(() => { input().dispatchEvent(new KeyboardEvent("keyup", { key: "Backspace", bubbles: true })); });
+    else advance(10);
+    edit(early + "a", "insertCompositionText", true);
+    compose("compositionend", early + "a");
+    expect(hint()).toBe("あと14打で＋2秒");
+  },
+);
+
+it("一文字ずつ入力した未確定の英字を末尾から削ると、確定した分だけ数える", () => {
+  mount();
+  start();
+  press("Process", input(), { keyCode: 229, code: "KeyA" });
+  compose("compositionstart");
+  for (const text of ["a", "aa", "aaa", "aa"]) edit(text, "insertCompositionText", true);
+  compose("compositionend", "aa");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it("出題前の文字をすべて削除し、同じ変換で全角の仮文字を半角で確定すると1打", () => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  edit("", "deleteContentBackward", true);
+  edit("ａ", "insertCompositionText", true);
+  compose("compositionend", "a");
+  expect(hint()).toBe("あと14打で＋2秒");
+});
+
+it.each([
+  [["k", "ky", "きょ"], "きょ"], [["k"], ""], [["apple"], "apple "], [["a"], "amazon"], [["ｘ"], "a"],
+] as const)("出題前の入力に続く変換、取り消し、一括挿入は数えない（%j）", (steps, result) => {
+  mount();
+  countdown();
+  advance(2999);
+  compose("compositionstart");
+  edit("x", "insertCompositionText", true);
+  advance(1);
+  for (const step of steps) edit("x" + step, "insertCompositionText", true);
+  compose("compositionend", result && "x" + result);
+  expect(hint()).toBe("あと15打で＋2秒");
+  if (result === "きょ") expect(get(".prompt-reading").textContent).toContain("半角英字");
+});
+
+it.each([true, false])("開始前のキーの解放通知が届かなくても別の変換で確定した英字と空白は数える（修飾キー=%s）", shortcut => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字", reading: "a next" }]);
+  mount();
+  countdown();
+  press("a", input(), { metaKey: shortcut });
+  press(" ", input(), { code: "Space", ctrlKey: shortcut });
+  advance(3000);
+  press("a", input(), { repeat: true });
+  expect(hint()).toBe("あと15打で＋2秒");
+  press("Process", input(), { code: "KeyA", keyCode: 229 });
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  press("Process", input(), { code: "Space", keyCode: 229 });
+  compose("compositionend", "a ");
+  expect(get(".prompt-done").textContent).toBe("a ");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it.each(["直接入力", "変換"])("長押しの解放も次のキー押下も通知されなくても、出題後の%sは数える", kind => {
+  vi.mocked(queue.shuffle).mockReturnValue([{ id: "latin", display: "英字", reading: "a next" }]);
+  mount();
+  countdown();
+  advance(2999);
+  press(" ", input(), { code: "Space", repeat: true });
+  advance(1);
+  if (kind === "変換") {
+    compose("compositionstart");
+    edit("a", "insertCompositionText", true);
+    compose("compositionend", "a ");
+  } else {
+    edit("a");
+    edit(" ");
+  }
+  expect(get(".prompt-done").textContent).toBe("a ");
+  expect(hint()).toBe("あと13打で＋2秒");
+});
+
+it("長押しに伴う入力は除き、その後の独立した入力だけを数える", () => {
+  mount();
+  start();
+  press("a", input(), { repeat: true, cancelable: false });
+  edit("a");
+  press("Process", input(), { repeat: true, code: "KeyA", keyCode: 229 });
+  compose("compositionstart");
+  edit("a", "insertCompositionText", true);
+  advance(20);
+  compose("compositionend", "a");
+  expect(hint()).toBe("あと15打で＋2秒");
+  advance(20);
+  edit("a");
   expect(hint()).toBe("あと14打で＋2秒");
 });
 
