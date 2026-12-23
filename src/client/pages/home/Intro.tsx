@@ -1,8 +1,46 @@
 import { ArrowRight } from "lucide-react";
+import { GAME_DURATION_SEC } from "../../../shared/scoring";
 import type { AuthUser } from "../../../shared/types";
 import { PageLinkIcon } from "../../components/PageLinkIcon";
+import { PhysicsFigure } from "../../components/PhysicsFigure";
+import { CHALLENGES, CHALLENGE_IDS } from "../../lib/challenges";
 import { Link } from "../../lib/router";
 import "./home.css";
+
+// Lead with the familiar phrases on the home page without renumbering the courses.
+const courses = ["physics", ...CHALLENGE_IDS.filter(id => id !== "physics")] as const;
+
+export function PublicCourses() {
+  return (
+    <section className="home-courses border-t border-rule py-4 sm:py-5" aria-labelledby="special-typing">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 id="special-typing" className="home-heading">今すぐ遊べる公開タイピング</h2>
+        <span className="text-xs font-bold text-pine sm:text-sm">登録不要・スマホ対応</span>
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-ink-muted sm:text-sm">
+        画面に出る言葉を{GAME_DURATION_SEC}秒間、ローマ字で打ちます。
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 sm:gap-4">
+        {courses.map(id => {
+          const course = CHALLENGES[id];
+          return (
+            <Link key={id} to={course.path} className="home-course group">
+              <PhysicsFigure topic={id} compact className="w-12 shrink-0 text-pine md:w-16" />
+              <span>
+                <strong className="block text-base font-black group-hover:text-pine sm:text-lg">{course.label}</strong>
+                <span className="-ml-1.5 block text-[13px] text-ink-muted sm:text-sm">「{course.sample}」</span>
+              </span>
+              <PageLinkIcon className="ml-auto text-pine" />
+            </Link>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-ink-muted sm:text-sm">
+        遊んだあと、希望者だけが<span className="inline-block">ニックネームで公開ランキングに参加できます。</span>
+      </p>
+    </section>
+  );
+}
 
 const steps = [
   ["ルームに名前をつける", "たとえば「藤本研」"],

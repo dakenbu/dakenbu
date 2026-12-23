@@ -2,6 +2,7 @@
   mix-blend-mode: multiply;
   filter: brightness(1.1) saturate(.86);
 }
+.home-courses { grid-area: courses }
 .home-heading {
   font-size: clamp(1.0625rem, 2.4vw, 1.3125rem);
   font-weight: 900;
@@ -16,6 +17,18 @@
   vertical-align: -.08em;
   background: var(--color-pine);
 }
+.home-course {
+  display: flex;
+  align-items: center;
+  gap: clamp(.5rem, 1.6vw, 1rem);
+  padding: .8rem 1rem;
+  border: 1px solid var(--color-rule);
+  border-top: 3px solid var(--color-pine);
+  border-radius: 0 0 7px 7px;
+  box-shadow: 0 2px 0 var(--color-paper-sub);
+  background: var(--color-paper-white);
+}
+.home-course:is(:hover, :focus-visible) { border-color: var(--color-pine) }
 .home-steps {
   --picture-size: clamp(6rem, 14vw, 8rem);
   display: grid;
@@ -42,6 +55,7 @@
 }
 
 @media (width < 40rem) {
+  .home-course { padding: .6rem .8rem }
   .home-steps {
     --picture-size: min(25vw, 6rem);
     grid-template-columns: 1fr;

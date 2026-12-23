@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
+import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { HomePage } from "./HomePage";
 
 const member: AuthUser = { id: "a", name: "部員", email: "member@example.org", plan: "free" };
@@ -26,10 +27,23 @@ describe("home practice navigation", () => {
   it("keeps the trial and public courses before the room guide", () => {
     const page = home(null);
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent?.trim())).toEqual([
-      GAME_DURATION_SEC + "秒の腕試し", "物理の特別問題", "仲間と使う「ルーム」って？", "ひとりで練習する", "ルームでできること",
+      GAME_DURATION_SEC + "秒の腕試し", "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？", "ひとりで練習する", "ルームでできること",
     ]);
     expect(page.querySelector('header a[href="#room-guide"]')).toBeTruthy();
     expect(page.querySelector('section a[href="/open/often"]')?.textContent).toContain("物理あるあるに挑戦");
+    const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
+    expect(courses.textContent).toContain("登録不要・スマホ対応");
+    expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字で打ちます`);
+    expect(courses.textContent).toContain("遊んだあと、希望者だけがニックネームで公開ランキングに参加");
+    expect(courses.querySelector("a")?.pathname).toBe("/open/often");
+    for (const id of CHALLENGE_IDS) {
+      const { path, label, sample } = CHALLENGES[id];
+      const links = courses.querySelectorAll(`a[href="${path}"]`);
+      expect(links).toHaveLength(1);
+      expect(courses.contains(links[0])).toBe(true);
+      expect(links[0].textContent).toContain(label);
+      expect(links[0].textContent).toContain(`「${sample}」`);
+    }
   });
 
   it.each([null, member])("shows an example room and distinguishes registration from guest play (case %#)", user => {

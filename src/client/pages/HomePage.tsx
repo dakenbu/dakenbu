@@ -2,17 +2,16 @@ import { type ReactNode, useEffect, useState } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
-import { PhysicsFigure } from "../components/PhysicsFigure";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { api } from "../lib/api";
-import { CHALLENGES, CHALLENGE_IDS, challengeNumber } from "../lib/challenges";
+import { CHALLENGES } from "../lib/challenges";
 import { practiceResult, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { useVisit } from "../lib/useVisit";
 import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
-import { RoomIntro } from "./home/Intro";
+import { PublicCourses, RoomIntro } from "./home/Intro";
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -217,56 +216,7 @@ export function HomePage({ user }: HomePageProps) {
 
       {!isPlaying && (
         <>
-          <section className="mt-12 pt-2" aria-labelledby="special-typing">
-            <div aria-hidden="true" className="wavy-divider mb-10" />
-            <PracticeHeading id="special-typing" title="物理の特別問題" conditions="ログイン不要 · 公開番付あり · スマホ対応" />
-
-            <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
-              ルームを作らなくても今すぐ挑戦できる公開タイピングです。解説メモ付きで、完走後にそのまま公開番付へ記録を残せます。
-            </p>
-
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              {CHALLENGE_IDS.map(id => {
-                const { path, title, intro, sample, wordCount } = CHALLENGES[id];
-                return (
-                  <Link
-                    key={id}
-                    to={path}
-                    className={`${PRACTICE_CARD} flex flex-col justify-between p-5 hover:-translate-y-0.5`}
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#176448]">
-                            <span>{challengeNumber(id)}</span>
-                            <span className="font-normal text-[#7E857F]">60秒 · 全{wordCount}問</span>
-                          </div>
-                          <h3 className={`mt-1.5 ${PRACTICE_TITLE}`}>
-                            {title}
-                          </h3>
-                        </div>
-                        <PhysicsFigure
-                          topic={id}
-                          className="h-12 w-24 shrink-0 text-[#176448] opacity-85 transition group-hover:opacity-100"
-                        />
-                      </div>
-
-                      <p className="mt-2.5 text-xs leading-relaxed text-[#58605A]">{intro}</p>
-
-                      <div className="mt-3 border-l-2 border-[#D6D3C7] pl-2.5 text-[11px] font-medium text-[#7E857F]">
-                        出題例：{sample}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-[#E6E3D8] pt-3 text-xs font-bold text-[#176448]">
-                      <span>今すぐ挑戦する・公開番付を見る</span>
-                      <PageLinkIcon className={PRACTICE_LINK_ICON} />
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
+          <PublicCourses />
           <RoomIntro user={user} />
           <section className="mt-10 pt-2" aria-labelledby="training">
             <div aria-hidden="true" className="wavy-divider mb-10" />
