@@ -173,6 +173,7 @@ npm run test:overtime       # ビルド後にChromeで、延長戦のカウン�
 OVERTIME_BROWSER=webkit npm run test:overtime  # Playwright用WebKitの導入済み環境で共通の操作と表示を確認
 npm run test:room-live  # ビルド後に一時DBと Chrome で全体練習を2人で1回確認
 LIVE_SAVE=1 npm run test:room-live  # 保存を選んで募集し、閉じた後に履歴を確認
+npm run test:temporary-entry  # 部屋番号と合言葉、作成結果の復元、残り1席への同時申込を確認
 npm run test:temporary-live  # 登録なしで2回打ち、履歴の閲覧範囲と終了時の消去を確認
 npm run deploy:dry-run  # デプロイせずにビルドとパッケージングを確認
 ```

@@ -7,6 +7,55 @@ const visibility = (page, visible) => page.evaluate(shown => {
   document.dispatchEvent(new Event("visibilitychange"));
 }, visible);
 
+// Keep the real sockets and Worker timers. Count only applications sent
+// after the original 20 seats were ready. The next ping locates each socket.
+export async function reconnectTogether(host, players, button) {
+  assert.equal(players.length, 20);
+  await Promise.all(players.map(async page => {
+    await page.evaluate(() => {
+      const send = WebSocket.prototype.send;
+      window.joins = window.auths = 0;
+      WebSocket.prototype.send = function(data) {
+        const { type } = JSON.parse(data);
+        if (type === "auth") window.auths++;
+        if (type === "join") window.joins++;
+        window.disconnectGuest = () => this.close();
+        return send.call(this, data);
+      };
+    });
+    await page.waitForFunction(() => !!window.disconnectGuest);
+  }));
+  const disconnect = () => Promise.all(players.map(page => page.evaluate(() => window.disconnectGuest())));
+  const ready = (page, connections) => page.waitForFunction(n => window.auths >= n && window.joins === 0 &&
+    document.body.textContent.includes("人数の表示後、3秒のカウントダウンが始まります。"), connections);
+  await disconnect();
+  await Promise.all(players.map(page => ready(page, 1)));
+  await host.getByText("準備OK 20人／20人").waitFor();
+
+  // Five guests stay offline past the ten-second grace period.
+  const delayed = players.slice(0, 5);
+  let offline = true;
+  await Promise.all(delayed.map(page => page.route("**/api/live/*/ticket",
+    route => offline ? route.abort() : route.continue())));
+  await disconnect();
+  await Promise.all(players.slice(5).map(page => ready(page, 2)));
+  await host.getByText("準備OK 15人／15人").waitFor({ timeout: 20000 });
+  offline = false;
+  await Promise.all(delayed.map(async page => {
+    await page.getByText("接続が切れたため席を解放しました。").waitFor({ timeout: 20000 });
+    assert.equal(await page.evaluate(() => window.joins), 0);
+    assert.equal(await page.getByLabel("ニックネーム", { exact: true }).count(), 0);
+  }));
+  await host.getByText("準備OK 15人／15人").waitFor();
+  await Promise.all(delayed.map(async page => {
+    await button(page, "参加して待機").click();
+    await page.getByText("準備OK・開始待ち").waitFor();
+    assert.equal(await page.evaluate(() => window.joins), 1);
+  }));
+  await host.getByText("準備OK 20人／20人").waitFor();
+  console.log("20 clients recovered together. Only the 5 with longer outages needed an explicit retry.");
+}
+
 export async function holdFirstJoin(guest, button) {
   await guest.evaluate(() => {
     const send = WebSocket.prototype.send;
