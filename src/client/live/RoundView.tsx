@@ -9,15 +9,18 @@ function Total({ game }: { game: LiveGame }) {
   return <>みんなで 約<span className="font-mono">{game.total.toLocaleString()}</span>打（速報）</>;
 }
 
-export function Outcome({ attempt, previous = false }: { attempt?: Attempt; previous?: boolean }) {
+export function Outcome({ attempt, previous = false, missedHint = "" }: {
+  attempt?: Attempt; previous?: boolean; missedHint?: string;
+}) {
   if (!attempt) return null;
   const round = previous ? "この回" : "今回";
   const messages = {
     checking: "送信を確認中…",
+    withdrawing: "棄権を確認しています…",
     unconfirmed: "記録が届いたか確認できませんでした。",
     late: `${round}の集計には入りませんでした。`,
     empty: previous ? "正打がなかったため、この回は番付に載りませんでした。" : "正打がなかったため、今回は番付に載りません。",
-    missed: "開始に間に合いませんでした。次の回をお待ちください。",
+    missed: "開始に間に合いませんでした。" + missedHint,
     withdrawn: `${round}は棄権しました。`,
     accepted: "記録が届きました。",
   };
@@ -28,7 +31,9 @@ export function Outcome({ attempt, previous = false }: { attempt?: Attempt; prev
   </p>;
 }
 
-export function Results({ result, attempt, past = false }: { result: LiveResult; attempt?: Attempt; past?: boolean }) {
+export function Results({ result, attempt, past = false, temporary = false }: {
+  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean;
+}) {
   const unique = useId();
   const id = past ? unique : "live-results";
   const tableId = past ? unique + "-ranking" : "live-ranking";
@@ -37,6 +42,8 @@ export function Results({ result, attempt, past = false }: { result: LiveResult;
   const [expanded, setExpanded] = useState(false);
   const mine = result.rows.find(row => row.me);
   const outcome = own ?? (result.receipt ? { id: result.id, outcome: result.receipt } : undefined);
+  const missedHint = !temporary ? "" : result.receipt === "withdrawn" ? "今回は棄権扱いです。" :
+    !result.receipt ? "今回の集計には入りませんでした。" : "";
   return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id}>
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
       <h2 id={id} className="text-lg font-bold">{past ? "この回の番付" : "今回の番付"}</h2>
@@ -52,7 +59,7 @@ export function Results({ result, attempt, past = false }: { result: LiveResult;
         </p>}
       </> : <p className="font-bold">{past ? "この回は集計できる記録がありませんでした" : "今回は集計できる記録がありません"}</p>}
       {result.participant && (outcome?.outcome !== "accepted" ?
-        <Outcome previous={past} attempt={outcome ?? { id: result.id, outcome: "late" }} /> : null)}
+        <Outcome previous={past} missedHint={missedHint} attempt={outcome ?? { id: result.id, outcome: "late" }} /> : null)}
     </div>
     {received > 5 && <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1 text-xs sm:text-sm">
       {mine && <p className="font-bold text-pine">自分は{mine.rank}位・{mine.score.toLocaleString()}点</p>}
@@ -92,6 +99,9 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   const own = attempt?.id === game.id ? attempt : game.receipt ? { id: game.id, outcome: game.receipt } : undefined;
   const involved = game.participant || view?.owner;
   const ended = now >= game.endsAt || game.received !== undefined;
+  // Regular rooms keep the manager's projector free of personal prompts.
+  // A temporary host can also move their directing role during a game.
+  const guidePlayer = view?.temporary ? !ended : !view?.owner;
   const seconds = Math.ceil((Math.min(game.endsAt, Math.max(now, game.startsAt)) - game.startsAt) / 1000);
   const countdown = Math.ceil((game.startsAt - now) / 1000);
   const awaitingOrder = game.canPlay && !own && countdown > 0;
@@ -125,9 +135,10 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
       </div>
     </>}
     {!involved ? <p className="mt-5 text-sm text-ink-muted">次の回をお待ちください。</p> :
-      own ? <Outcome attempt={own} /> :
-      !view?.owner && game.participant && !game.canPlay && !game.receipt &&
-        <p className="mt-5 text-sm text-ink-muted">参加したタブでのみ打てます。ここでは発表をお待ちください。</p>}
+      own ? <Outcome attempt={own} missedHint={view?.temporary?.closed ? "結果発表をお待ちください。" : "次の回をお待ちください。"} /> :
+      guidePlayer && game.participant && !game.canPlay && !game.receipt &&
+        <p className="mt-5 text-sm text-ink-muted">{!view?.temporary ? "参加したタブでのみ打てます。ここでは発表をお待ちください。" :
+          game.playingElsewhere ? "打つには、参加したタブに戻ってください。" : "ここでは打鍵を再開できません。結果発表をお待ちください。"}</p>}
   </section>;
 }
 

@@ -161,7 +161,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   </>;
   const previousResults = <>
     {result && !run && !hidden && <div className="my-6">
-      <Results key={result.id} result={result} attempt={previous?.id === result.id ? previous : attempt} />
+      <Results key={result.id} result={result} attempt={previous?.id === result.id ? previous : attempt} temporary={temporary} />
       {result.saveHistory && <p className="mt-2 text-sm font-bold text-pine">全体練習の履歴に保存しました。</p>}
     </div>}
     {record && record.id !== result?.id && record.id !== round?.id &&
@@ -202,14 +202,14 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {roomError && <p role="alert" className="text-sm text-shu">{roomError}{retry}</p>}
       {!run && away && <p className="mb-4 border-l-2 border-shu bg-shu-tint px-4 py-3 text-sm" role="status">
         {status === "unsupported" ? "リアルタイム通信（WebSocket）を利用できません。" + fallback :
-          status === "host-active" ? "別のタブで進行中です。元のタブで続けてください。元のタブを閉じた後は、こちらで接続し直せます。" :
+          status === "host-active" ? "別のタブで進行中なら、元のタブで続けてください。進行中のタブがなければ、「接続し直す」で再開できます。" :
           status === "tabs" ? "タブの上限に達しました。このルームを開いているほかのタブを閉じてください。自動で再接続します。" :
           status === "crowded" ? "接続が混み合っています。少し待って自動で再接続します。" :
           status === "unavailable" ? "接続に時間がかかっています。自動で再試行しています。" + fallback :
           status === "retrying" ? "ルームに接続できませんでした。自動で再試行しています。" :
           "通信が切れました。再接続しています…"}
         {status !== "unsupported" &&
-          <button type="button" className="ml-2 cursor-pointer font-bold underline" onClick={session.reconnect}>接続し直す</button>}
+          <button type="button" className="ml-2 cursor-pointer font-bold underline" onClick={session.reconnectFromButton}>接続し直す</button>}
       </p>}
       {issue && !run && (!staged || round?.kind !== "lobby" || status !== "online" || hidden) &&
         <p role="alert" className="mb-4 border-l-2 border-shu bg-shu-tint px-4 py-3 text-sm text-shu">{issue}</p>}

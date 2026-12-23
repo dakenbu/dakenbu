@@ -83,6 +83,8 @@ export interface RoomState {
 const OWNER_TIMEOUT = 120_000;
 const SEAT_TIMEOUT = 30_000;
 const LOST_AFTER = LIVE_HEARTBEAT * 2;
+export const MIN_REVEAL_DELAY = 2000;
+export const AFTER_COLLECTION = 1000;
 export const FULL = "今回は満員です。";
 const OLD_ROUND = "受付状況が変わりました。最新の画面をご確認ください。";
 const WRONG_TAB = "参加したタブに戻ってください。";
@@ -250,7 +252,7 @@ function settle(game: Game, now: number) {
     // Previously accepted scores already settled the game. The only case where
     // everybody finished before E is a full roster of withdrawals.
     const end = game.players.every(p => p.receipt === "withdrawn") ? game.endsAt : Math.min(now, deadline);
-    game.revealAt = Math.max(game.endsAt + 2000, end + 1000);
+    game.revealAt = Math.max(game.endsAt + MIN_REVEAL_DELAY, end + AFTER_COLLECTION);
   }
 }
 
