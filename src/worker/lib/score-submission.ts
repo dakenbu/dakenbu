@@ -1,0 +1,70 @@
+import { z } from "zod";
+import type { ReadingPrompt } from "../../shared/reading-variants";
+import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC, computeScoreMetrics, type ComputedScoreMetrics } from "../../shared/scoring";
+import type { ScoreSubmissionPayload, WordPlayLog } from "../../shared/types";
+import { isValidWordKeyCount, type WordKeyCountCache } from "../../shared/word-typing";
+
+const gameMs = GAME_DURATION_SEC * 1000;
+const maxDurationMs = gameMs + 10_000;
+const toleranceMs = 5_000;
+
+// Solo room and public challenge submissions share the same timing and log format.
+// Live rounds validate their own fixed word order and stricter timing.
+export const soloScoreFields = {
+  durationMs: z.number().int().min(5000).max(maxDurationMs),
+  correctKeys: z.number().int().min(0).max(3000),
+  missKeys: z.number().int().min(0).max(3000),
+  completedWords: z.number().int().min(0).max(500),
+  wordLogs: z.array(z.object({
+    wordId: z.string(),
+    completedAtMs: z.number().int().min(0),
+    correctKeys: z.number().int().min(0),
+    missKeys: z.number().int().min(0),
+    completed: z.boolean(),
+  })).max(500),
+};
+
+export function scoreTimingError(elapsedMs: number, durationMs: number) {
+  if (elapsedMs < gameMs - toleranceMs) return "経過時間が不整合のためスコアを拒否しました";
+  if (durationMs > Math.min(maxDurationMs, elapsedMs + toleranceMs)) return "プレイ時間が不整合のためスコアを拒否しました";
+  return null;
+}
+
+interface VerifiedScore {
+  metrics: ComputedScoreMetrics;
+  totals: Pick<ScoreSubmissionPayload, "correctKeys" | "missKeys" | "completedWords">;
+}
+
+// Only verified logs count toward a score. A caller can reuse the cache across
+// requests for immutable public prompts. Custom room words use a fresh cache.
+export function verifySoloScore(
+  logs: readonly WordPlayLog[],
+  findWord: (id: string, index: number) => ReadingPrompt | undefined,
+  keyCounts: WordKeyCountCache = new Map(),
+): VerifiedScore | { error: string } {
+  let correctKeys = 0;
+  let missKeys = 0;
+  let completedWords = 0;
+  let previousMs = 0;
+  for (const [index, log] of logs.entries()) {
+    const word = findWord(log.wordId, index);
+    if (!word) return { error: "不正なお題IDが含まれています" };
+    if (log.completedAtMs < previousMs || log.completedAtMs > gameMs + toleranceMs) {
+      return { error: "プレイ時刻に異常値が検出されました" };
+    }
+    previousMs = log.completedAtMs;
+    if (!log.completed && (index !== logs.length - 1 || (log.correctKeys === 0 && log.missKeys === 0))) {
+      return { error: "プレイログの形式が不正です" };
+    }
+    if (!isValidWordKeyCount(word, log, keyCounts)) return { error: "打鍵数に異常値が検出されました" };
+    if (log.completed) completedWords++;
+    correctKeys += log.correctKeys;
+    missKeys += log.missKeys;
+  }
+
+  const metrics = computeScoreMetrics(correctKeys, missKeys, gameMs);
+  if (metrics.keysPerSec > MAX_PLAUSIBLE_KEYS_PER_SEC) {
+    return { error: "物理的に不可能な打鍵速度のため拒否しました" };
+  }
+  return { metrics, totals: { correctKeys, missKeys, completedWords } };
+}
