@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
-import { localWorker, migrateTestDatabase } from "./local-worker.mjs";
+import { signSessionToken } from "../src/worker/lib/crypto.ts";
+import { localWorker, migrateTestDatabase, sessionSecret } from "./local-worker.mjs";
 import { checkStage, waitingGeometry } from "./typing-stage.mjs";
 
 const worker = localWorker();
@@ -39,6 +40,83 @@ test("公開の基礎練習を直接開くときだけ、アプリの起動前�
     assert.ok(!links.some(url => /LongTextPage|OvertimePractice|EndurancePractice/.test(url)), path);
   }
 });
+
+async function signInHost(page) {
+  const session = await signSessionToken({ uid: "host", exp: Date.now() + 600_000 }, sessionSecret);
+  await page.context().addCookies([{ name: "dakenbu_session", value: session, url: origin, httpOnly: true }]);
+}
+
+test("ルーム設定はログイン後にリンクから先読みし、古い配信ファイルからはタブを保ったまま復帰する", async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const url = origin + "/dashboard/rooms/room?tab=packs";
+  const chunk = /\/RoomAdminPage-.*\.js$/;
+  const scripts = [];
+  page.on("request", request => { if (chunk.test(request.url())) scripts.push(request.url()); });
+  await page.goto(url);
+  await page.waitForURL(origin + "/login");
+  assert.equal(scripts.length, 0);
+
+  await signInHost(page);
+  await page.goto(origin + "/dashboard");
+  const settings = page.locator('a[href="/dashboard/rooms/room"]');
+  await settings.waitFor();
+  assert.equal(scripts.length, 0);
+  const fetched = page.waitForResponse(chunk);
+  await settings.focus();
+  assert.ok((await fetched).ok());
+  await settings.press("Enter");
+  await page.getByRole("tablist").waitFor();
+  assert.equal(scripts.length, 1);
+
+  await page.route(chunk, route => route.fulfill({ status: 404 }), { times: 1 });
+  await page.goto(url);
+  await page.getByRole("alert").filter({ hasText: "ルーム設定を読み込めませんでした" }).waitFor();
+  await page.getByRole("button", { name: "ページを再読み込み" }).click();
+  await page.getByRole("tab", { name: /問題集/, selected: true }).waitFor();
+  assert.equal(page.url(), url);
+});
+
+for (const action of ["ルーム移動", "ログアウト"]) {
+  test("設定JSの読み込み中に" + action + "しても元のルームの情報を取得しない", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await signInHost(page);
+    const details = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (/^\/api\/rooms\/[^/]+$/.test(path)) details.push(path);
+    });
+
+    const send = Promise.withResolvers();
+    const chunk = /\/RoomAdminPage-.*\.js$/;
+    await page.route(chunk, async route => { await send.promise; await route.fallback(); });
+    const fetched = page.waitForResponse(chunk);
+    try {
+      await page.goto(origin + "/dashboard/rooms/previous", { waitUntil: "domcontentloaded" });
+      await page.locator('main [aria-busy="true"]').waitFor();
+      if (action === "ログアウト") {
+        await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "dakenbu_logout", newValue: "1" })));
+        await page.waitForURL(origin + "/login");
+      } else {
+        await page.evaluate(() => {
+          history.pushState({}, "", "/dashboard/rooms/room?tab=packs");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        });
+      }
+    } finally {
+      send.resolve();
+    }
+    await (await fetched).finished();
+    if (action === "ルーム移動") await page.getByRole("tab", { name: /問題集/, selected: true }).waitFor();
+    else await page.locator("main form input").first().waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(details, action === "ルーム移動" ? ["/api/rooms/room"] : []);
+  });
+}
 
 async function openBoard(page, path, random = 0.99999) {
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());

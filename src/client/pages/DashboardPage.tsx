@@ -6,6 +6,7 @@ import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
 import { RoomGuideLink } from "./RoomGuidePage";
+import { roomAdminPage } from "./routes";
 
 interface DashboardPageProps {
   user: AuthUser;
@@ -34,6 +35,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const loadRooms = async () => {
     setLoading(true);
+    if (wantsWebhook) roomAdminPage.hint();
     try {
       const res = await api.listRooms();
       setRooms(res.rooms);
@@ -62,6 +64,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     e.preventDefault();
     setError(null);
     setCreating(true);
+    roomAdminPage.hint();
     try {
       const res = await api.createRoom({
         name: name.trim(),
@@ -252,6 +255,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   </button>
                   <RoomLinks slug={room.slug} rankingLabel="番付" />
                   <Link
+                    {...roomAdminPage.intent}
                     to={`/dashboard/rooms/${room.id}`}
                     className="rounded-sm bg-[#176448] px-3.5 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37]"
                   >
