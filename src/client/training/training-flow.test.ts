@@ -333,6 +333,7 @@ it("一覧に級と段の2行を表示し、五段合格時は最高段位と自
   expect(result.textContent).toContain("基礎練習の最高段位です");
   expect(result.textContent).not.toContain("実績解除");
   expect(result.querySelector('a[href="/practice"]')?.textContent).toContain("自主練へ");
+  expect(result.querySelector('a[href="/practice"] .page-link-icon')).toBeTruthy();
   expect(host.querySelector(".drill > header")?.textContent).toContain("腕前　五段（ガイドなし）");
   expect(readProgress().exams.dan5).toEqual(["solo"]);
 });

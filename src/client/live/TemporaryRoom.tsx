@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock3, DoorClosed, UsersRound } from "lucide-react";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { TEMP_PACKS } from "../../shared/room-live";
@@ -20,11 +21,11 @@ export function Registration({ signedIn, onRegister }: { signedIn: boolean | nul
       募集時に「全体練習の成績を保存する」を選ぶと、後から各回の番付を見返せます。
       登録が必要なのはルームを作る人だけです。一時ルームの成績は引き継げません。
     </p>
-    {signedIn !== null && <a className="mt-3 inline-flex font-bold text-pine underline underline-offset-4"
+    {signedIn !== null && <a className="mt-3 inline-flex items-center gap-1 font-bold text-pine underline underline-offset-4"
       onClick={() => { if (!signedIn) onRegister(); }}
       onAuxClick={e => { if (e.button === 1 && !signedIn) onRegister(); }}
       href={signedIn ? "/dashboard" : "/login?mode=register"} rel="noopener noreferrer" target="_blank">
-      {signedIn ? "管理画面で通常のルームを作る" : "登録して通常のルームを作る"} ↗
+      {signedIn ? "管理画面で通常のルームを作る" : "登録して通常のルームを作る"} <PageLinkIcon newTab />
     </a>}
   </aside>;
 }

@@ -1,5 +1,5 @@
-import { ArrowUpRight } from "lucide-react";
 import { lazy, useEffect, useMemo, useRef, useState } from "react";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useUsage } from "../lib/usage";
 import { CopyResult } from "../components/CopyResult";
@@ -63,8 +63,7 @@ function PassageReferences({ references }: Pick<Passage, "references">) {
                     {[page && `PDF ${page}頁`, locator].filter(Boolean).join(" · ")}
                   </span>
                 )}
-                <ArrowUpRight size={17} className="col-start-[-2] row-start-1 mt-1 text-pine" aria-hidden />
-                <span className="sr-only">新しいタブで開く</span>
+                <PageLinkIcon newTab className="col-start-[-2] row-start-1 mt-1 text-pine" />
               </a>
             </li>
           );

@@ -93,6 +93,7 @@ describe("自主練", () => {
     expect(html).toContain('href="https://example.org/paper.pdf#page=3"');
     expect(html).toContain('href="https://example.org/history"');
     expect(html.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(2);
+    expect(html.match(/\bpage-link-icon\b/g)).toHaveLength(2);
     expect(renderToStaticMarkup(createElement(PassageRun, {
       passage: { ...sample, references: [] },
     }))).not.toContain("参考文献");

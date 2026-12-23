@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { ROOM_IP_RATE } from "../../shared/room-limits";
@@ -13,8 +14,8 @@ const heading = "mb-4 text-lg font-bold text-pine";
 
 export function RoomGuideLink() {
   return (
-    <a href={roomGuidePath} target="_blank" rel="noopener" className={`text-sm ${link}`}>
-      {roomGuideTitle}<span aria-hidden="true"> ↗</span><span className="sr-only">（新しいタブで開く）</span>
+    <a href={roomGuidePath} target="_blank" rel="noopener" className={`inline-flex items-center gap-1 text-sm ${link}`}>
+      {roomGuideTitle} <PageLinkIcon newTab />
     </a>
   );
 }

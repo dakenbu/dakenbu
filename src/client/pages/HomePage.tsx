@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { ArrowRight, Users } from "lucide-react";
+import { Users } from "lucide-react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser, WordPackDetail } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -30,6 +30,7 @@ const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
 const PRACTICE_TITLE =
   "text-lg font-bold leading-snug text-ink transition-colors group-hover:text-pine";
+const PRACTICE_LINK_ICON = "transition-transform motion-safe:group-hover:translate-x-0.5";
 
 const SAMPLE_BOARD = [
   { rank: "01", name: "田中（M1）", kps: "5.82", score: "2,840" },
@@ -73,7 +74,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
       <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">{preview}</div>
       <span id={`${id}-action`} className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
         {action}
-        <ArrowRight aria-hidden="true" size={18} className="transition-transform motion-safe:group-hover:translate-x-1" />
+        <PageLinkIcon className={PRACTICE_LINK_ICON} />
       </span>
     </>
   );
@@ -314,7 +315,7 @@ export function HomePage({ user }: HomePageProps) {
 
                     <div className="mt-4 flex items-center justify-between border-t border-[#E6E3D8] pt-3 text-xs font-bold text-[#176448]">
                       <span>今すぐ挑戦する・公開番付を見る</span>
-                      <PageLinkIcon className="transition-transform group-hover:translate-x-0.5" />
+                      <PageLinkIcon className={PRACTICE_LINK_ICON} />
                     </div>
                   </Link>
                 );
@@ -458,7 +459,7 @@ export function HomePage({ user }: HomePageProps) {
             <div className="text-sm text-[#58605A]">
               参加するメンバーのアカウント登録は不要です。招待URLを貼るだけで始められます。
             </div>
-            <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:[&_svg]:hidden">
+            <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:gap-2 max-[360px]:[&>a]:px-2">
               <Link
                 to={user ? "/dashboard" : "/login?mode=register"}
                 className="btn-keycap px-3 py-3 text-sm font-bold sm:px-6"
@@ -468,7 +469,7 @@ export function HomePage({ user }: HomePageProps) {
               </Link>
               <Link to="/guide/start" className="btn-keycap-light px-3 py-3 text-sm font-bold sm:px-5">
                 もっと詳しく
-                <ArrowRight size={16} aria-hidden="true" />
+                <PageLinkIcon />
               </Link>
             </div>
           </div>
