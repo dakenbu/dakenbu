@@ -12,7 +12,7 @@ import type {
   RoomRankingResponse,
   ScoreResultData,
 } from "../../shared/types";
-import { rankingPacks, roomPackFilter, roomPackSummaries } from "../db/room-packs";
+import { activeRoomPackFilter, rankingPacks, roomPackSummaries, sessionWords } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { getAuthenticatedSession } from "../lib/auth";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
@@ -93,6 +93,7 @@ const joinSchema = z.object({
 const startSessionSchema = z.object({
   anonymousToken: z.string().trim().min(8).max(128),
   packId: z.string().trim().min(1),
+  firstWordId: z.string().min(1).optional(),
 });
 
 const submitScoreSchema = z.object({
@@ -304,33 +305,14 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const pack = await db.query.wordPacks.findFirst({
-    where: and(
-      eq(schema.wordPacks.id, packId),
-      roomPackFilter(room.id),
-    ),
-  });
-  if (!pack) return c.json({ error: "お題パックが見つかりません" }, 404);
-
-  const wordRows = await db
-    .select()
-    .from(schema.words)
-    .where(eq(schema.words.packId, pack.id))
-    .orderBy(schema.words.sortOrder);
-
-  return c.json({
-    pack: {
-      id: pack.id,
-      title: pack.title,
-      description: pack.description,
-    },
-    words: wordRows.map((w) => ({
-      id: w.id,
-      display: w.display,
-      reading: w.reading,
-      hint: w.hint,
-    })),
-  });
+  const { wordPacks: packs, words } = schema;
+  const rows = await db.select({
+    pack: { id: packs.id, title: packs.title, description: packs.description },
+    word: { id: words.id, display: words.display, reading: words.reading, hint: words.hint },
+  }).from(packs).leftJoin(words, eq(words.packId, packs.id))
+    .where(and(eq(packs.id, packId), activeRoomPackFilter(room.id))).orderBy(words.sortOrder);
+  if (!rows.length) return c.json({ error: "お題パックが見つかりません" }, 404);
+  return c.json({ pack: rows[0].pack, words: rows.flatMap(row => row.word ? [row.word] : []) });
 });
 
 playRoutes.post("/r/:slug/sessions", async (c) => {
@@ -370,27 +352,26 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
     return c.json({ error: "開始リクエストが多すぎます。少し待ってから再度お試しください。" }, 429);
   }
 
-  const pack = await db.query.wordPacks.findFirst({
-    where: and(
-      eq(schema.wordPacks.id, parsed.data.packId),
-      roomPackFilter(room.id),
-    ),
-  });
-  if (!pack) return c.json({ error: "お題パックが見つかりません" }, 404);
-
+  const { packId, firstWordId } = parsed.data;
   const sessionId = crypto.randomUUID();
   const now = Date.now();
   const expiresAt = now + (GAME_DURATION_SEC + 90) * 1000;
 
-  await db.insert(schema.playSessions).values({
-    id: sessionId,
-    roomId: room.id,
-    memberId: member.id,
-    packId: pack.id,
-    startedAt: now,
-    expiresAt,
-    consumed: 0,
-  });
+  // Content edits assign a new set of word IDs. Do not start with an old
+  // preview, or with a pack that was disabled after the preview loaded.
+  const started = await c.env.DB.prepare(`
+    INSERT INTO play_sessions (id, room_id, member_id, pack_id, started_at, expires_at)
+    SELECT ?1, ?2, ?3, id, ?4, ?5 FROM word_packs
+    WHERE id = ?6 AND is_active = 1 AND (room_id = ?2 OR room_id IS NULL)
+      AND (?7 IS NULL OR EXISTS (SELECT 1 FROM words WHERE pack_id = ?6 AND id = ?7))
+  `).bind(sessionId, room.id, member.id, now, expiresAt, packId, firstWordId ?? null).run();
+  if (!started.meta.changes) {
+    const pack = await db.query.wordPacks.findFirst({
+      where: and(eq(schema.wordPacks.id, packId), activeRoomPackFilter(room.id)),
+    });
+    if (!pack) return c.json({ error: "お題パックが見つかりません" }, 404);
+    return c.json({ error: "問題集が更新されました。もう一度開始してください。" }, 409);
+  }
 
   return c.json({ sessionId, startedAt: now });
 });
@@ -453,10 +434,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
   const timingError = scoreTimingError(now - session.startedAt, parsed.data.durationMs);
   if (timingError) return c.json({ error: timingError }, 400);
 
-  const packWords = await db
-    .select()
-    .from(schema.words)
-    .where(eq(schema.words.packId, session.packId));
+  const packWords = await sessionWords(c.env.DB, session.id, session.packId);
   const wordMap = new Map(packWords.map((w) => [w.id, w]));
   const verified = verifySoloScore(parsed.data.wordLogs, (id, index) =>
     wordMap.get(id) ?? (index === 0 ? openingGreetingById(id) : undefined));

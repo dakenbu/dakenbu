@@ -255,8 +255,12 @@ D1 のマイグレーションと型生成には Wrangler を使います。DB �
 開発サーバーと Wrangler はローカル D1 の保存先 `.wrangler/state` を共有します。
 開発時に `D1_DATABASE_ID` と `database_id` の両方を省略すると、どちらもバインディング名 `DB` をローカルの識別子として使います。
 ルームへの入室時に合格記録を読み込むため、基礎練習に対応した Worker を公開する前に [0011_room_training.sql](drizzle/0011_room_training.sql) が対象の D1 に適用済みか確認してください。
-全体練習に対応した Worker を公開する前に [0013_room_live_logins.sql](drizzle/0013_room_live_logins.sql) も適用してください。通常のログアウトとアカウント削除でも使います。
 未適用の間もルームに入室できますが、合格の保存と昇級・昇段の通知は利用できません。適用後は同じタブの練習一覧から「もう一度保存する」を選べます。停止中の合格は後から通知しません。
+全体練習に対応した Worker を公開する前に [0013_room_live_logins.sql](drizzle/0013_room_live_logins.sql) も適用してください。通常のログアウトとアカウント削除でも使います。
+問題集の編集に対応した Worker を公開する前に、[0014_play_session_words.sql](drizzle/0014_play_session_words.sql) を適用してください。
+この変更で、同じ問題集の同時編集を検出する列と、編集時に進行中の練習の問題を退避するテーブルを追加します。未適用のまま新しい Worker を使うと、問題集の読み込みや採点が失敗します。
+編集画面を開いた後に別の画面で問題集が更新された場合、保存時に競合を知らせます。旧画面で版番号を送らずに保存できるのは、移行後にまだ一度も編集されていない問題集だけです。
+退避した問題はセッションの定期削除時に消えます。
 
 `npm run deploy:dry-run` はビルド後に `.cloudflare/output` の内容を検証します。
 `npm run deploy` はビルド後に `cf deploy --prebuilt` で公開します。

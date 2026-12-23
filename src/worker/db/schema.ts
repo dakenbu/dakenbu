@@ -94,6 +94,7 @@ export const wordPacks = sqliteTable("word_packs", {
   visibility: text("visibility").notNull().default("private"), // "preset" | "private" | "public"
   isActive: integer("is_active").notNull().default(1),
   createdAt: integer("created_at").notNull(),
+  editVersion: text("edit_version").notNull().default(""),
 });
 
 export const words = sqliteTable("words", {
@@ -149,6 +150,11 @@ export const playSessions = sqliteTable("play_sessions", {
   startedAt: integer("started_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
   consumed: integer("consumed").notNull().default(0),
+});
+
+export const playSessionWords = sqliteTable("play_session_words", {
+  sessionId: text("session_id").primaryKey().references(() => playSessions.id, { onDelete: "cascade" }),
+  wordsJson: text("words_json").notNull(),
 });
 
 export const scores = sqliteTable("scores", {

@@ -202,6 +202,99 @@ it("opens the room guide separately while editing settings", () => {
   expect(host.querySelector('a[href="/guide/room"]')?.getAttribute("target")).toBe("_blank");
 });
 
+it("keeps incomplete and untypeable manual rows visible until corrected, then saves normalized readings", async () => {
+  const create = vi.spyOn(api, "createPack").mockResolvedValue({ packId: "new" });
+  await click("問題集（専用 0 ／ 標準 0）");
+  await click("＋ カスタム問題集を作る");
+  type(nameField(), "研究室");
+  await click("＋ 行を追加");
+  const displays = host.querySelectorAll<HTMLInputElement>('input[placeholder^="表示"]');
+  const readings = host.querySelectorAll<HTMLInputElement>('input[placeholder^="読み"]');
+  for (let i = 0; i < 4; i++) {
+    type(displays[i], "用語" + i);
+    if (i < 3) type(readings[i], "ＡＰＩ  れんけい");
+  }
+  await click("問題集を保存");
+  expect(host.textContent).toContain("4問目のよみがなが空");
+  expect(host.textContent).toContain("現在 4 問");
+  type(readings[3], "研究");
+  await click("問題集を保存");
+  expect(host.textContent).toContain("4問目のよみがなに漢字");
+  expect(create).not.toHaveBeenCalled();
+  type(readings[3], "Ｇｉｔ　Ｃｏｍｍｉｔ");
+  await click("問題集を保存");
+  expect(create.mock.calls[0][1].words.map(w => w.reading))
+    .toEqual(["apiれんけい", "apiれんけい", "apiれんけい", "git commit"]);
+});
+
+it.each(["created", "unavailable"])("preserves a new draft and prevents a blind second POST after a lost receipt (%s)", async state => {
+  const words = ["a", "b", "c"].map(id => ({ id, display: id, reading: id }));
+  const latest = detail(null);
+  latest.packs.push({
+    id: "saved", title: "研究室", description: "", editVersion: "v1", roomId: "lab", visibility: "private",
+    isActive: true, wordCount: 3, createdAt: 1, words,
+  });
+  if (state === "created") vi.mocked(api.getRoomDetail).mockResolvedValueOnce(latest);
+  else vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new Error("offline"));
+  const send = vi.fn().mockResolvedValueOnce(new Response('{"packId":', { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ packId: "confirmed" }, { status: 201 }));
+  vi.stubGlobal("fetch", send);
+  await click("問題集（専用 0 ／ 標準 0）");
+  await click("＋ カスタム問題集を作る");
+  type(nameField(), "研究室");
+  for (const key of ["表示", "読み"]) {
+    host.querySelectorAll<HTMLInputElement>(`input[placeholder^="${key}"]`).forEach((input, i) => type(input, words[i].id));
+  }
+  await click("問題集を保存");
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(nameField().value).toBe("研究室");
+  const alert = host.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain("作成を確認できませんでした");
+  expect(alert.textContent).toContain(state === "created" ? "同じタイトルとお題" : "一覧を取得できませんでした");
+  expect(alert.querySelector("a")?.getAttribute("href")).toBe("/dashboard/rooms/lab?tab=packs");
+  expect(button("問題集を保存")?.disabled).toBe(true);
+  act(() => { nameField().form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  expect(send).toHaveBeenCalledOnce();
+  if (state === "created") {
+    await click("キャンセル");
+    expect(host.textContent).toContain("専用 1");
+  } else {
+    await act(async () => alert.querySelector<HTMLInputElement>("input")!.click());
+    await click("問題集を保存");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("カスタム問題集を作成しました");
+  }
+});
+
+it("updates the list without replacing an edited draft after an uncertain PUT", async () => {
+  const page = detail(null);
+  const words = ["a", "b", "c"].map(id => ({ id, display: id, reading: id }));
+  page.packs.push({
+    id: "old", title: "公開版", description: "", editVersion: "v1", roomId: "lab", visibility: "private",
+    isActive: true, wordCount: 3, createdAt: 1, words,
+  });
+  const latest = { ...page, packs: [{ ...page.packs[0], title: "改題後", editVersion: "v2" }] };
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(page).mockResolvedValue(latest);
+  const save = vi.spyOn(api, "updatePack").mockRejectedValueOnce(new TypeError("offline"))
+    .mockRejectedValueOnce(new ApiError("変更済み", 409)).mockResolvedValue({ ok: true });
+  await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "lost-edit" })));
+  await click("問題集（専用 1 ／ 標準 0）");
+  await click("編集");
+  type(nameField(), "手元の変更");
+  await click("問題集を保存");
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(nameField().value).toBe("手元の変更");
+  expect(host.querySelector('[role="alert"] a')?.getAttribute("href")).toBe("/dashboard/rooms/lab?tab=packs");
+  expect(save).toHaveBeenCalledOnce();
+  await click("問題集を保存");
+  expect(save.mock.calls[1][2].editVersion).toBe("v1");
+  await click("キャンセル");
+  await click("編集");
+  expect(nameField().value).toBe("改題後");
+  await click("問題集を保存");
+  expect(save.mock.calls[2][2].editVersion).toBe("v2");
+});
+
 it.each([
   ["テスト送信", "truncated"],
   ["週次まとめを今すぐ送信", "truncated"],
@@ -271,4 +364,50 @@ it.each(["cancelled", "invalid_state"])("explains a callback with no matching ro
     user: { id: "user", name: "部員", email: "user@example.org", plan: "free" }, onAccountDeleted: vi.fn(),
   })));
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(reason === "cancelled" ? "キャンセル" : "通知設定");
+});
+
+it("can hide a legacy pack without resubmitting its invalid reading, using the original edit version", async () => {
+  const page = detail(null);
+  page.packs.push({
+    id: "old", title: "古い問題集", description: "", editVersion: "v1", roomId: "lab", visibility: "private",
+    isActive: true, wordCount: 3, createdAt: 1, words: ["ゐ", "研究", "あ い"].map((reading, i) => ({
+      id: String(i), display: reading, reading,
+    })),
+  });
+  vi.mocked(api.getRoomDetail).mockResolvedValue(page);
+  const update = vi.spyOn(api, "updatePack").mockResolvedValue({ ok: true });
+  await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "legacy" })));
+  await click("問題集（専用 1 ／ 標準 0）");
+  await click("編集");
+  await act(async () => host.querySelector<HTMLInputElement>('form input[type="checkbox"]')!.click());
+  await click("問題集を保存");
+  expect(update.mock.calls[0][2]).toMatchObject({ editVersion: "v1", isActive: false });
+  expect(update.mock.calls[0][2].words).toBeUndefined();
+});
+
+it("does not advance the edit version of an open form when notification settings refresh room data", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const initial = detail(null);
+  const words = ["a", "b", "c"].map(id => ({ id, display: id, reading: id }));
+  initial.packs.push({
+    id: "old", title: "公開版", description: "", editVersion: "v1", roomId: "lab", visibility: "private",
+    isActive: true, wordCount: 3, createdAt: 1, words,
+  });
+  const refreshed = detail(null);
+  refreshed.packs.push({ ...initial.packs[0], title: "下書き", editVersion: "v2", isActive: false, words: [...words].reverse() });
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(initial).mockResolvedValue(refreshed);
+  vi.spyOn(api, "updateRoom").mockResolvedValue({ ok: true });
+  const save = vi.spyOn(api, "updatePack").mockRejectedValue(new ApiError("別の画面で更新されました", 409));
+  await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "editing" })));
+  await click("問題集（専用 1 ／ 標準 0）");
+  await click("編集");
+  type(nameField(), "編集中");
+  await click("通知設定");
+  await click("通知設定を保存");
+  await click("問題集（専用 1 ／ 標準 0）");
+  await click("問題集を保存");
+  expect(save.mock.calls[0][2].editVersion).toBe("v1");
+  expect(save.mock.calls[0][2].words).toBeUndefined();
+  expect(nameField().value).toBe("編集中");
+  expect(host.textContent).toContain("別の画面で更新されました");
 });

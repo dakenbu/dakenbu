@@ -10,8 +10,81 @@ export function roomPackFilter(roomId: string) {
   return or(isNull(packs.roomId), eq(packs.roomId, roomId));
 }
 
-function activeRoomPackFilter(roomId: string) {
+export function activeRoomPackFilter(roomId: string) {
   return and(eq(packs.isActive, 1), roomPackFilter(roomId));
+}
+
+type PackWord = Pick<typeof words.$inferSelect, "display" | "reading" | "hint">;
+
+// Every statement after the conditional write checks its new random version.
+// A stale editor or a competing request at the pack limit cannot write words.
+const saved = "EXISTS (SELECT 1 FROM word_packs WHERE id = ?1 AND edit_version = ?2)";
+
+function insertWords(db: D1Database, packId: string, version: string, items: PackWord[]) {
+  // One bound JSON array keeps even 200 words within D1's parameter limit.
+  const rows = items.map(word => ({ ...word, id: crypto.randomUUID() }));
+  return db.prepare(`INSERT INTO words (id, pack_id, display, reading, hint, sort_order)
+    SELECT json_extract(value, '$.id'), ?1, json_extract(value, '$.display'),
+      json_extract(value, '$.reading'), json_extract(value, '$.hint'), key
+    FROM json_each(?3) WHERE ${saved}`).bind(packId, version, JSON.stringify(rows));
+}
+
+interface PackMetadata {
+  title: string;
+  description: string;
+  isActive: boolean;
+}
+
+export async function createRoomPack(
+  db: D1Database, roomId: string, packId: string, pack: PackMetadata & { words: PackWord[] }, limit: number | null,
+) {
+  const version = crypto.randomUUID();
+  const [created] = await db.batch([
+    db.prepare(`INSERT INTO word_packs (id,room_id,title,description,visibility,is_active,created_at,edit_version)
+      SELECT ?1,?2,?3,?4,'private',?5,?6,?7
+      WHERE ?8 IS NULL OR (SELECT count(*) FROM word_packs WHERE room_id = ?2) < ?8`)
+      .bind(packId, roomId, pack.title, pack.description, Number(pack.isActive), Date.now(), version, limit),
+    insertWords(db, packId, version, pack.words),
+  ]);
+  return created.meta.changes === 1;
+}
+
+export async function updateRoomPack(
+  db: D1Database, roomId: string, packId: string, previousVersion: string, pack: PackMetadata, items?: PackWord[],
+) {
+  const version = crypto.randomUUID();
+  const update = db.prepare(`UPDATE word_packs SET title = ?1, description = ?2, is_active = ?3, edit_version = ?4
+    WHERE id = ?5 AND room_id = ?6 AND edit_version = ?7`)
+    .bind(pack.title, pack.description, Number(pack.isActive), version, packId, roomId, previousVersion);
+  if (!items) return (await update.run()).meta.changes === 1;
+
+  // Capture the pre-edit words and replace them in the same transaction.
+  // Repeated edits must never overwrite the version a session started with.
+  const [updated] = await db.batch([
+    update,
+    db.prepare(`INSERT INTO play_session_words (session_id, words_json)
+      SELECT id, (SELECT json_group_array(json_object('id', id, 'display', display, 'reading', reading))
+                  FROM words WHERE pack_id = ?1)
+      FROM play_sessions
+      WHERE pack_id = ?1 AND room_id = ?3 AND consumed = 0 AND expires_at >= ?4 AND ${saved}
+      ON CONFLICT(session_id) DO NOTHING`).bind(packId, version, roomId, Date.now()),
+    db.prepare(`DELETE FROM words WHERE pack_id = ?1 AND ${saved}`).bind(packId, version),
+    insertWords(db, packId, version, items),
+  ]);
+  return updated.meta.changes === 1;
+}
+
+export async function sessionWords(db: D1Database, sessionId: string, packId: string) {
+  // A single statement keeps the archive check and the current words consistent
+  // even if the owner edits the pack during score submission.
+  const { results } = await db.prepare(`
+    SELECT id, display, reading FROM words
+      WHERE pack_id = ?1 AND NOT EXISTS (SELECT 1 FROM play_session_words WHERE session_id = ?2)
+    UNION ALL
+    SELECT json_extract(value, '$.id'), json_extract(value, '$.display'), json_extract(value, '$.reading')
+      FROM play_session_words, json_each(words_json) WHERE session_id = ?2
+  `).bind(packId, sessionId).all<Pick<WordItem, "id" | "display" | "reading">>();
+  return results;
 }
 
 // Room entry and both rankings must choose the same default, even on a tie.
@@ -45,7 +118,8 @@ export async function roomPackSummaries(db: Database, roomId: string) {
 
 // The editor also needs inactive packs, the full word list and its own ordering.
 export async function roomPackDetails(db: Database, roomId: string): Promise<WordPackDetail[]> {
-  const [packRows, wordRows] = await Promise.all([
+  // The edit version and the words shown with it must describe the same save.
+  const [packRows, wordRows] = await db.batch([
     db.select().from(packs).where(roomPackFilter(roomId)).orderBy(desc(packs.createdAt)),
     db.select({ packId: words.packId, id: words.id, display: words.display, reading: words.reading, hint: words.hint })
       .from(words).innerJoin(packs, eq(words.packId, packs.id))
@@ -59,6 +133,6 @@ export async function roomPackDetails(db: Database, roomId: string): Promise<Wor
   }
   return packRows.map(pack => {
     const items = byPack.get(pack.id) ?? [];
-    return { ...packSummary(pack, items.length), words: items };
+    return { ...packSummary(pack, items.length), editVersion: pack.roomId ? pack.editVersion : undefined, words: items };
   });
 }
