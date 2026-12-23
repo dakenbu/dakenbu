@@ -83,8 +83,7 @@ export function HomePage(props: DemoProps) {
       {!focused && (
         <>
           <RoomIntro user={user} />
-          <section className="mt-10 pt-2" aria-labelledby="training">
-            <div aria-hidden="true" className="wavy-divider mb-10" />
+          <section className="pt-8" aria-labelledby="training">
             <PracticeHeading id="training" title="ひとりで練習する" conditions="登録不要" />
             <PracticeEntry
               id="training"
