@@ -1,6 +1,6 @@
 import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
-import { roomGuidePath, roomGuideTitle } from "../pages/RoomGuidePage";
+import { roomGuidePath, roomGuideTitle } from "../pages/room-guide";
 
 export function Footer() {
   const xAccount = officialXAccount();

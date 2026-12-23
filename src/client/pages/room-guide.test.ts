@@ -17,6 +17,7 @@ async function renderAt(path: string) {
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(createElement(App)));
+  await act(async () => { await vi.dynamicImportSettled(); });
   return { host, unmount: () => act(() => root.unmount()) };
 }
 
@@ -35,6 +36,23 @@ it("keeps the pre-entry ranking notice and links to help without API instruction
     expect(guide.textContent).toContain("新しいタブで開く");
     const notice = form.querySelector("[aria-describedby]")!.getAttribute("aria-describedby");
     expect(form.querySelector("#" + notice)?.textContent).toContain("番付は入室前でも閲覧できます");
+  } finally {
+    unmount();
+  }
+});
+
+it.each([
+  ["/guide/teams", "Microsoft Teams 連携ガイド", "Microsoft Teams 連携ガイド"],
+  ["/guide/google-chat", "Google Chat 連携ガイド", "Google Chat 連携ガイド"],
+  ["/docs/api", "番付API", "番付APIの使い方"],
+  ["/terms", "利用規約", "利用規約"],
+  ["/privacy", "プライバシーポリシー", "プライバシーポリシー"],
+])("loads the matching public page and title at %s", async (path, title, heading) => {
+  vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
+  const { host, unmount } = await renderAt(path);
+  try {
+    expect(document.title).toBe(title + " | 打鍵部");
+    expect(host.querySelector("main h1")?.textContent).toBe(heading);
   } finally {
     unmount();
   }

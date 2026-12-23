@@ -1,12 +1,12 @@
 import { hasUsage } from "../lib/usage";
-import { Link } from "../lib/router";
+import { Link, restoreArticlePosition } from "../lib/router";
 import { officialXAccount } from "../lib/site";
 import { CHALLENGES, CHALLENGE_IDS, OPEN_NOTICE_LIMIT } from "../lib/challenges";
 
-export function PrivacyPage() {
+export default function PrivacyPage() {
   const xAccount = officialXAccount();
   return (
-    <article className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <Link to="/" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
         ← トップへ戻る
       </Link>
@@ -72,7 +72,7 @@ export function PrivacyPage() {
                 表示から30日を過ぎた記録は定期処理で消去します。
               </p>
             </li>
-            {hasUsage() && <li id="usage">
+            {hasUsage() && <li id="usage" tabIndex={-1} className="scroll-mt-28">
               <strong className="text-[#202622]">全体練習と自主練の利用集計</strong>
               <p>一時ルームの作成ページでは、閲覧、端末とリンク元の区分、30分以内の作成成功を数えます。告知専用リンクには発行から30日間共通の番号を付け、リンク別にも集計します。転送されたリンクも対象です。招待ページの閲覧は数えません。登録案内は押した位置だけを数え、登録の有無は調べません。</p>
               <p>基礎練習（ルーム経由を含む）、長文打ち、耐久練習では、画面の表示、120分以内の開始と完走、最初に始めた公開課題と耐久の設定時間を数えます。長文の一覧は表示だけを数えます。合否・成績やブラウザに保存した履歴は集計に使いません。</p>

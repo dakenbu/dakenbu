@@ -46,6 +46,21 @@ async function signInHost(page) {
   await page.context().addCookies([{ name: "dakenbu_session", value: session, url: origin, httpOnly: true }]);
 }
 
+test("全体練習でガイドと共有するアイコン用のJSを追加取得しない", async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await signInHost(page);
+  const scripts = [];
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith(".js")) scripts.push(path);
+  });
+  await page.goto(origin + "/r/lab/live");
+  await page.getByRole("heading", { name: "参加者を募集する" }).waitFor();
+  assert.ok(scripts.length > 0 && scripts.length <= 5, scripts.join(" "));
+});
+
 test("ルーム設定はログイン後にリンクから先読みし、古い配信ファイルからはタブを保ったまま復帰する", async t => {
   const page = await browser.newPage();
   t.after(() => page.close());

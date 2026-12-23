@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { RankingKeySettings } from "./RankingKeySettings";
-import { RankingApiPage } from "../pages/RankingApiPage";
+import RankingApiPage from "../pages/RankingApiPage";
 
 function settings(hasPasscode: boolean, rankingApiEnabled: boolean) {
   return renderToStaticMarkup(createElement(RankingKeySettings, {

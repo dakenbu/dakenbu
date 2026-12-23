@@ -1,33 +1,15 @@
-import { useEffect } from "react";
-import { PageLinkIcon } from "../components/PageLinkIcon";
+import { ROOM_IP_RATE, ROOM_PACK_LIMITS } from "../../shared/room-limits";
 import { UsageNotice } from "../components/UsageNotice";
-import { ROOM_PACK_LIMITS } from "../../shared/csv-import";
-import { ROOM_IP_RATE } from "../../shared/room-limits";
-import { Link } from "../lib/router";
-
-export const roomGuidePath = "/guide/room";
-export const roomGuideTitle = "ルーム設定ガイド";
+import { Link, restoreArticlePosition } from "../lib/router";
+import { roomGuideTitle } from "./room-guide";
 
 const link = "font-bold text-pine underline underline-offset-4";
 const section = "scroll-mt-28 border-t border-rule pt-6";
 const heading = "mb-4 text-lg font-bold text-pine";
 
-export function RoomGuideLink() {
+export default function RoomGuidePage() {
   return (
-    <a href={roomGuidePath} target="_blank" rel="noopener" className={`inline-flex items-center gap-1 text-sm ${link}`}>
-      {roomGuideTitle} <PageLinkIcon newTab />
-    </a>
-  );
-}
-
-export function RoomGuidePage() {
-  useEffect(() => {
-    const id = window.location.hash.slice(1);
-    if (id === "live" || id === "large-groups") document.getElementById(id)?.scrollIntoView();
-  }, []);
-
-  return (
-    <article className="mx-auto max-w-3xl px-5 py-10 text-sm leading-7 text-ink sm:px-6 sm:text-base sm:leading-8">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-10 text-sm leading-7 text-ink sm:px-6 sm:text-base sm:leading-8">
       <Link to="/dashboard" className={`text-sm ${link}`}>管理ルーム一覧へ</Link>
       <h1 className="mt-4 border-b-2 border-ink pb-4 text-2xl font-bold">{roomGuideTitle}</h1>
       <p className="mt-5">
@@ -43,7 +25,7 @@ export function RoomGuidePage() {
         <a className={link} href="#settings">基本設定</a>
       </nav>
       <div className="space-y-8">
-        <section id="invite" className={section}>
+        <section id="invite" tabIndex={-1} className={section}>
           <h2 className={heading}>作成と招待</h2>
           <ol className="list-decimal space-y-3 pl-6 marker:font-bold marker:text-pine">
             <li>管理画面で「新しいルームを作る」を押し、研究室名やチーム名を入力します。</li>
@@ -55,7 +37,7 @@ export function RoomGuidePage() {
           </p>
           <p className="mt-4">あとから招待するときは、管理ルーム一覧で「設定・お題管理」を開き、ルーム名の下の「招待URLをコピー」を押します。「通知設定」「問題集」「基本設定」のタブもこの画面にあります。</p>
         </section>
-        <section id="live" className={section}>
+        <section id="live" tabIndex={-1} className={section}>
           <h2 className={heading}>全体練習</h2>
           <p>2〜20人で同じお題を60秒間打ち、みんなの正打数と今回の番付を一緒に見られます。パソコンとキーボードで参加してください。</p>
           <h3 className="mt-5 font-bold">一時ルームで集まる</h3>
@@ -75,7 +57,7 @@ export function RoomGuidePage() {
           <UsageNotice page="room" />
           <p className="mt-3">履歴を含め、番付を見られるのはその回の参加者と管理者だけです。保存しなかった回は、発表から10分後、次の開始、募集の終了のうち最も早い時点で再表示できなくなります。週間・歴代の番付、番付API、チャット通知には使いません。</p>
         </section>
-        <section id="large-groups" className={section}>
+        <section id="large-groups" tabIndex={-1} className={section}>
           <h2 className={heading}>操作回数の制限</h2>
           <p>ルームに定員はありません。操作回数は、同じグローバルIPアドレスを使うすべての端末について、ルームをまたいで操作ごとに集計します。</p>
           <table className="my-4 w-full text-left text-sm">
@@ -93,13 +75,13 @@ export function RoomGuidePage() {
             </tbody>
           </table>
         </section>
-        <section id="notifications" className={section}>
+        <section id="notifications" tabIndex={-1} className={section}>
           <h2 className={heading}>通知設定</h2>
           <p>Slack、Discord、<Link className={link} to="/guide/teams">Teams</Link>、<Link className={link} to="/guide/google-chat">Google Chat</Link> から通知先を1か所選びます。新しい通知先を連携すると、以前の通知先には届かなくなります。</p>
           <p className="mt-3">「テスト送信」で送り先を確認し、「通知するイベント」で知らせたい項目を選んで「通知設定を保存」を押します。</p>
           <p className="mt-3">例えば、週に一度だけ結果を共有したいときは「週次まとめ」だけをオンにします。毎週金曜の17時（日本時間）に今週の上位3人などが届きます。</p>
         </section>
-        <section id="packs" className={section}>
+        <section id="packs" tabIndex={-1} className={section}>
           <h2 className={heading}>問題集</h2>
           <p>チームの用語で練習するには「カスタム問題集を作る」を押し、タイトルと{ROOM_PACK_LIMITS.min}〜{ROOM_PACK_LIMITS.max}問のお題を入力します。「CSV / AI出力から一括取込」でまとめて登録することもできます。</p>
           <dl className="my-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 bg-paper-white px-4 py-3 text-sm">
@@ -109,7 +91,7 @@ export function RoomGuidePage() {
           </dl>
           <p>読みはひらがなと英数字で入力します。メモはプレイ後の記録票に表示されます。下書きにしたいときは「プレイ画面に表示する」をオフにして「問題集を保存」を押します。</p>
         </section>
-        <section id="settings" className={section}>
+        <section id="settings" tabIndex={-1} className={section}>
           <h2 className={heading}>基本設定</h2>
           <h3 className="font-bold">ルーム名と合言葉</h3>
           <p>名前だけを変えるときは、合言葉の欄を空欄のまま「基本設定を保存」を押します。合言葉を変えるときは新しい言葉を入力して保存し、不要になったら「合言葉を解除」を押します。</p>

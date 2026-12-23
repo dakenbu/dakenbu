@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Footer } from "../components/Footer";
 import { RegistrationNotice } from "../pages/ChallengePage";
-import { PrivacyPage } from "../pages/PrivacyPage";
+import PrivacyPage from "../pages/PrivacyPage";
 import { siteOrigin } from "./site";
 
 afterEach(() => {
