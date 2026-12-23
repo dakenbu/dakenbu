@@ -1,25 +1,32 @@
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../shared/room-live";
+import type { Admission, EntryRoute } from "../../shared/temporary-entry";
 import { randomRequestId as randomLiveId } from "../lib/request-id";
 
 export { randomLiveId };
 
-type Access = { guest: string; host?: string; pending?: string; until: number; retryAt?: number };
-export type TempDeadline = { expiresAt: number; now: number };
+type Access = { guest: string; host?: string; pending?: string; until: number; retryAt?: number; route?: EntryRoute; applied?: boolean };
+export type TempDeadline = { expiresAt: number; now: number; guest?: string };
 export type TempTicket = { ticket: string; nextHost?: string; usedPending?: boolean } & Partial<TempDeadline>;
 
 const prefix = "dakenbu_temporary_";
 const page = new Map<string, Access>();
+// sessionStorage can be copied into another tab. This document-local
+// permission cannot. Only a reload of the departing host gets an exception.
+const directing = new Map<string, number>();
 
-function stored(key: string): Access | undefined {
+function stored(key: string, unavailable?: Access): Access | undefined {
+  let raw: string | null;
+  try { raw = sessionStorage.getItem(key); } catch { return unavailable; }
   try {
-    const data: Access = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    const data: Access = JSON.parse(raw ?? "null");
     if (Number.isFinite(data?.until) && data.until > Date.now() && /^[a-f0-9]{32}$/.test(data.guest)) return data;
-  } catch { /* Missing, damaged or disabled session storage. */ }
+  } catch { /* Damaged session storage. */ }
 }
 
 // Navigating away can miss a closure message. Clean up other invitations
 // too, without touching credentials for ordinary rooms.
 function prune() {
+  for (const [id, until] of directing) if (until <= Date.now()) directing.delete(id);
   for (const [id, data] of page) if (data.until <= Date.now()) page.delete(id);
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
@@ -37,6 +44,57 @@ function read(id: string) {
   return page.get(id) ?? stored(prefix + id);
 }
 
+export function canRememberEntry() {
+  try {
+    sessionStorage.setItem(prefix + "check", "1");
+    sessionStorage.removeItem(prefix + "check");
+    return true;
+  } catch { return false; }
+}
+
+export function currentHostRoom() {
+  prune();
+  const ids = [...page.keys()];
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(prefix)) ids.push(key.slice(prefix.length));
+  } catch { /* In-memory entries are still available. */ }
+  let latest: string | undefined;
+  let until = 0;
+  for (const id of ids) {
+    if (!/^[\w-]{22}$/.test(id)) continue;
+    const access = read(id);
+    if (access?.host && access.until > until) {
+      latest = id;
+      until = access.until;
+    }
+  }
+  return latest;
+}
+
+// Keep only the opaque receipt while creation is unresolved. A reload
+// may query it, but never resubmits the pack or the passphrase.
+const receiptKey = "dakenbu_live_receipt";
+let pending: { key: string; until: number } | undefined;
+let memoryOnly = false;
+export function rememberCreation(key?: string) {
+  pending = key ? { key, until: Date.now() + TEMP_LIFETIME } : undefined;
+  try {
+    if (pending) sessionStorage.setItem(receiptKey, JSON.stringify(pending));
+    else sessionStorage.removeItem(receiptKey);
+    memoryOnly = false;
+  } catch { memoryOnly = true; }
+}
+
+export function pendingCreation() {
+  // A different document in this tab may have resolved the receipt
+  // while this page was in the browser's back/forward cache.
+  try {
+    if (!memoryOnly) pending = JSON.parse(sessionStorage.getItem(receiptKey) ?? "null");
+  } catch { /* Keep the receipt on this page. */ }
+  if (pending && /^[a-f0-9]{32}$/.test(pending.key) && pending.until > Date.now()) return pending.key;
+  rememberCreation();
+}
+
 export class TemporaryAccess {
   private readonly id: string;
   private data: Access;
@@ -45,14 +103,84 @@ export class TemporaryAccess {
   constructor(id: string, host?: string, deadline?: TempDeadline, requestedAt = Date.now()) {
     prune();
     this.id = id;
-    this.data = (!host && read(id)) || { guest: randomLiveId(), host, until: Date.now() + TEMP_LIFETIME };
+    this.data = (!host && read(id)) || { guest: deadline?.guest ?? randomLiveId(), host, until: Date.now() + TEMP_LIFETIME };
     if (deadline) this.shorten(deadline.expiresAt, deadline.now, requestedAt);
+    if (host) this.allowHost();
     this.store();
+  }
+
+  static hasAdmission(id: string) {
+    prune();
+    const access = read(id);
+    return !!access && (!!access.host || !!access.applied);
+  }
+
+  // A successful phrase check alone is not a reason to enter a closed
+  // recruitment. Preserve a submitted name's proof, including while the
+  // server's acknowledgement is still outstanding. Never store the name.
+  recordApplication(applied: boolean) {
+    if (this.data.host || !this.data.route || !!this.data.applied === applied) return;
+    this.data.applied = applied;
+    this.store();
+  }
+
+  discardDraft() {
+    if (!this.data.host && this.data.route && !this.data.applied) this.forget();
+  }
+
+  // Another document in this same tab can rotate the key while a page
+  // is cached. Do not reconnect with an obsolete proof or overwrite a
+  // replacement participant's credentials with this page's state.
+  restorePage() {
+    if (!this.canReload) return true;
+    const latest = stored(prefix + this.id, this.data);
+    if (!latest || latest.guest !== this.data.guest || !!latest.applied !== !!this.data.applied) {
+      // The reload's pagehide handler must not write a retry hint using
+      // the obsolete host key.
+      this.requireHostConfirmation();
+      return false;
+    }
+    this.data = { ...latest, until: Math.min(this.data.until, latest.until) };
+    if (!this.data.host) this.requireHostConfirmation();
+    return true;
+  }
+
+  private allowHost() {
+    if (this.data.host) directing.set(this.id, this.data.until);
+  }
+
+  requireHostConfirmation() {
+    directing.delete(this.id);
+  }
+
+  needsHostConfirmation() {
+    if (!this.data.host || directing.has(this.id)) return false;
+    if (!this.reloadRetryDelay()) return true;
+    this.allowHost();
+    return false;
   }
 
   get proof() {
     const { guest, host, pending } = this.data;
     return { guest, host, pending };
+  }
+
+  get route() { return this.data.route ?? "link"; }
+
+  grant(info: Admission, route: EntryRoute, requestedAt: number) {
+    // Returning through a board code must not replace a name, seat or
+    // host role already authenticated for this room in this tab.
+    if (!this.data.host && (!this.data.route || route === "passcode")) {
+      this.data.guest = info.guest;
+    }
+    this.data.route = route;
+    this.shorten(info.expiresAt, info.now, requestedAt);
+    this.store();
+  }
+
+  resetEntry() {
+    this.data = { guest: randomLiveId(), until: this.data.until };
+    this.store();
   }
 
   private store() {
@@ -84,7 +212,7 @@ export class TemporaryAccess {
   // Only a departing, authenticated host leaves this short-lived hint.
   // It is never sent to the server and never grants any role.
   leavingPage() {
-    if (!this.data.host || !this.canReload) return;
+    if (!this.data.host || !this.canReload || !directing.has(this.id) || this.data.retryAt !== undefined) return;
     this.data.retryAt = Date.now() + LIVE_HEARTBEAT * 2 + 1000;
     this.store();
   }
@@ -114,16 +242,24 @@ export class TemporaryAccess {
   }
 
   confirm(owner: boolean) {
+    if (owner) this.allowHost();
+    else this.requireHostConfirmation();
     const hadRetry = this.data.retryAt !== undefined;
     delete this.data.retryAt;
     if (owner && this.data.pending) this.data.host = this.data.pending;
-    else if (!owner && (this.data.host || this.data.pending)) delete this.data.host;
+    else if (!owner && (this.data.host || this.data.pending)) {
+      // The socket still authenticated this guest. A former host may
+      // already have a name and scores in the room, just like an invitee.
+      this.data.route ??= "link";
+      delete this.data.host;
+    }
     else if (!hadRetry) return;
     delete this.data.pending;
     this.store();
   }
 
   forget() {
+    directing.delete(this.id);
     page.delete(this.id);
     try { sessionStorage.removeItem(prefix + this.id); } catch { /* storage unavailable */ }
   }
