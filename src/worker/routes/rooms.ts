@@ -1,11 +1,12 @@
 import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
+import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { normalizeReading } from "../../shared/typing-engine";
-import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary, type WordPackDetail } from "../../shared/types";
+import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary } from "../../shared/types";
+import { roomPackDetails } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
@@ -61,52 +62,50 @@ const packInputSchema = z.object({
     .max(ROOM_PACK_LIMITS.max, `1パックあたり最大${ROOM_PACK_LIMITS.max}問まで登録できます`),
 });
 
+// The list and detail endpoints expose the same fields. Count members and scores
+// separately so a room with M members and N scores never produces M × N rows.
+async function ownedRooms(db: DrizzleD1Database<typeof schema>, ownerId: string, roomId?: string) {
+  const { rooms, roomWebhooks: hooks, roomMembers, scores } = schema;
+  const rows = await db.select({
+    room: rooms,
+    provider: hooks.provider,
+    enabled: hooks.enabled,
+    urlHint: hooks.urlHint,
+    channelLabel: hooks.channelLabel,
+    workspaceName: hooks.workspaceName,
+    memberCount: db.$count(roomMembers, eq(roomMembers.roomId, rooms.id)).as("memberCount"),
+    totalPlays: db.$count(scores, eq(scores.roomId, rooms.id)).as("totalPlays"),
+  }).from(rooms).leftJoin(hooks, eq(hooks.roomId, rooms.id))
+    .where(and(eq(rooms.ownerId, ownerId), roomId === undefined ? undefined : eq(rooms.id, roomId)))
+    .orderBy(desc(rooms.createdAt));
+
+  return rows.map(({ room, ...row }) => {
+    const summary: RoomSummary = {
+      id: room.id,
+      slug: room.slug,
+      name: room.name,
+      hasPasscode: Boolean(room.passcodeHash),
+      rankingApiEnabled: Boolean(room.rankingApiKeyHash),
+      webhookProvider: webhookProvider(row.provider ?? undefined),
+      webhookEnabled: Boolean(row.enabled),
+      webhookUrlHint: row.urlHint,
+      webhookChannelLabel: row.channelLabel,
+      webhookWorkspaceName: row.workspaceName,
+      notifyConfig: parseNotifyConfig(room.notifyConfigJson),
+      memberCount: row.memberCount,
+      totalPlays: row.totalPlays,
+      createdAt: room.createdAt,
+    };
+    return { summary, rankingApiKeyHash: room.rankingApiKeyHash };
+  });
+}
+
 roomRoutes.get("/", async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
 
-  const db = drizzle(c.env.DB, { schema });
-
-  const ownedRooms = await db
-    .select()
-    .from(schema.rooms)
-    .where(eq(schema.rooms.ownerId, user.id))
-    .orderBy(desc(schema.rooms.createdAt));
-
-  const summaries: RoomSummary[] = [];
-
-  for (const r of ownedRooms) {
-    const [wh, members, scoreRows] = await Promise.all([
-      db.query.roomWebhooks.findFirst({ where: eq(schema.roomWebhooks.roomId, r.id) }),
-      db
-        .select({ id: schema.roomMembers.id })
-        .from(schema.roomMembers)
-        .where(eq(schema.roomMembers.roomId, r.id)),
-      db
-        .select({ id: schema.scores.id })
-        .from(schema.scores)
-        .where(eq(schema.scores.roomId, r.id)),
-    ]);
-
-    summaries.push({
-      id: r.id,
-      slug: r.slug,
-      name: r.name,
-      hasPasscode: Boolean(r.passcodeHash),
-      rankingApiEnabled: Boolean(r.rankingApiKeyHash),
-      webhookProvider: webhookProvider(wh?.provider),
-      webhookEnabled: Boolean(wh?.enabled),
-      webhookUrlHint: wh?.urlHint ?? null,
-      webhookChannelLabel: wh?.channelLabel ?? null,
-      webhookWorkspaceName: wh?.workspaceName ?? null,
-      notifyConfig: parseNotifyConfig(r.notifyConfigJson),
-      memberCount: members.length,
-      totalPlays: scoreRows.length,
-      createdAt: r.createdAt,
-    });
-  }
-
-  return c.json({ rooms: summaries });
+  const rows = await ownedRooms(drizzle(c.env.DB, { schema }), user.id);
+  return c.json({ rooms: rows.map(row => row.summary) });
 });
 
 roomRoutes.post("/", async (c) => {
@@ -123,11 +122,8 @@ roomRoutes.post("/", async (c) => {
   await ensurePresetPacksSeeded(db);
 
   if (user.plan === "free") {
-    const existing = await db
-      .select({ id: schema.rooms.id })
-      .from(schema.rooms)
-      .where(eq(schema.rooms.ownerId, user.id));
-    if (existing.length >= FREE_MAX_ROOMS) {
+    const count = await db.$count(schema.rooms, eq(schema.rooms.ownerId, user.id));
+    if (count >= FREE_MAX_ROOMS) {
       return c.json(
         { error: `ルームは最大${FREE_MAX_ROOMS}個まで作成できます` },
         403,
@@ -179,73 +175,10 @@ roomRoutes.get("/:roomId", async (c) => {
   const roomId = c.req.param("roomId");
   const db = drizzle(c.env.DB, { schema });
 
-  const room = await db.query.rooms.findFirst({
-    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
-  });
-  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+  const [owned] = await ownedRooms(db, user.id, roomId);
+  if (!owned) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const [wh, members, scoreRows, packRows] = await Promise.all([
-    db.query.roomWebhooks.findFirst({ where: eq(schema.roomWebhooks.roomId, room.id) }),
-    db
-      .select({ id: schema.roomMembers.id })
-      .from(schema.roomMembers)
-      .where(eq(schema.roomMembers.roomId, room.id)),
-    db
-      .select({ id: schema.scores.id })
-      .from(schema.scores)
-      .where(eq(schema.scores.roomId, room.id)),
-    db
-      .select()
-      .from(schema.wordPacks)
-      .where(or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)))
-      .orderBy(desc(schema.wordPacks.createdAt)),
-  ]);
-
-  const packs: WordPackDetail[] = [];
-  for (const p of packRows) {
-    const wordRows = await db
-      .select()
-      .from(schema.words)
-      .where(eq(schema.words.packId, p.id))
-      .orderBy(schema.words.sortOrder);
-
-    packs.push({
-      id: p.id,
-      roomId: p.roomId,
-      title: p.title,
-      description: p.description,
-      visibility: (p.visibility === "preset" || p.visibility === "public"
-        ? p.visibility
-        : "private") as WordPackDetail["visibility"],
-      isActive: Boolean(p.isActive),
-      wordCount: wordRows.length,
-      createdAt: p.createdAt,
-      words: wordRows.map((w) => ({
-        id: w.id,
-        display: w.display,
-        reading: w.reading,
-        hint: w.hint,
-      })),
-    });
-  }
-
-  const summary: RoomSummary = {
-    id: room.id,
-    slug: room.slug,
-    name: room.name,
-    hasPasscode: Boolean(room.passcodeHash),
-    rankingApiEnabled: Boolean(room.rankingApiKeyHash),
-    webhookProvider: webhookProvider(wh?.provider),
-    webhookEnabled: Boolean(wh?.enabled),
-    webhookUrlHint: wh?.urlHint ?? null,
-    webhookChannelLabel: wh?.channelLabel ?? null,
-    webhookWorkspaceName: wh?.workspaceName ?? null,
-    notifyConfig: parseNotifyConfig(room.notifyConfigJson),
-    memberCount: members.length,
-    totalPlays: scoreRows.length,
-    createdAt: room.createdAt,
-  };
-
+  const packs = await roomPackDetails(db, roomId);
   const teamsBot = getTeamsBotCredentials(c.env);
   const integrations = {
     slack: Boolean(c.env.SLACK_CLIENT_ID && c.env.SLACK_CLIENT_SECRET),
@@ -257,7 +190,7 @@ roomRoutes.get("/:roomId", async (c) => {
   };
 
   c.header("Cache-Control", "no-store");
-  return c.json({ room: { ...summary, rankingKeyVersion: await keyVersion(room.rankingApiKeyHash) }, packs, integrations });
+  return c.json({ room: { ...owned.summary, rankingKeyVersion: await keyVersion(owned.rankingApiKeyHash) }, packs, integrations });
 });
 
 // A version identifies the key shown as active in the admin tab, without exposing its stored hash.
@@ -599,6 +532,27 @@ roomRoutes.post("/:roomId/webhook/digest", async (c) => {
   return c.json({ ok: true });
 });
 
+async function insertPackWords(
+  db: DrizzleD1Database<typeof schema>,
+  packId: string,
+  words: z.infer<typeof wordInputSchema>[],
+) {
+  const wordRows = words.map((w, idx) => ({
+    id: crypto.randomUUID(),
+    packId,
+    display: w.display,
+    reading: normalizeReading(w.reading).toLowerCase(),
+    hint: w.hint || null,
+    sortOrder: idx,
+  }));
+
+  // Six bound values per word. Keep each statement within the D1 parameter limit.
+  const chunkSize = 15;
+  for (let i = 0; i < wordRows.length; i += chunkSize) {
+    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
+  }
+}
+
 roomRoutes.post("/:roomId/packs", async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
@@ -617,11 +571,8 @@ roomRoutes.post("/:roomId/packs", async (c) => {
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
   if (user.plan === "free") {
-    const customPacks = await db
-      .select({ id: schema.wordPacks.id })
-      .from(schema.wordPacks)
-      .where(eq(schema.wordPacks.roomId, roomId));
-    if (customPacks.length >= FREE_MAX_CUSTOM_PACKS) {
+    const count = await db.$count(schema.wordPacks, eq(schema.wordPacks.roomId, roomId));
+    if (count >= FREE_MAX_CUSTOM_PACKS) {
       return c.json(
         {
           error: `カスタム問題集は1ルーム最大${FREE_MAX_CUSTOM_PACKS}件まで作成できます`,
@@ -644,19 +595,7 @@ roomRoutes.post("/:roomId/packs", async (c) => {
     createdAt: now,
   });
 
-  const wordRows = parsed.data.words.map((w, idx) => ({
-    id: crypto.randomUUID(),
-    packId,
-    display: w.display,
-    reading: normalizeReading(w.reading).toLowerCase(),
-    hint: w.hint || null,
-    sortOrder: idx,
-  }));
-
-  const chunkSize = 15;
-  for (let i = 0; i < wordRows.length; i += chunkSize) {
-    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
-  }
+  await insertPackWords(db, packId, parsed.data.words);
 
   const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
   if (parsed.data.notifyOnCreate && parsed.data.isActive && notifyCfg.onNewPack) {
@@ -672,7 +611,7 @@ roomRoutes.post("/:roomId/packs", async (c) => {
           roomName: room.name,
           roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`,
           packTitle: parsed.data.title,
-          wordCount: wordRows.length,
+          wordCount: parsed.data.words.length,
         },
       }),
     );
@@ -715,19 +654,7 @@ roomRoutes.put("/:roomId/packs/:packId", async (c) => {
 
   await db.delete(schema.words).where(eq(schema.words.packId, packId));
 
-  const wordRows = parsed.data.words.map((w, idx) => ({
-    id: crypto.randomUUID(),
-    packId,
-    display: w.display,
-    reading: normalizeReading(w.reading).toLowerCase(),
-    hint: w.hint || null,
-    sortOrder: idx,
-  }));
-
-  const chunkSize = 15;
-  for (let i = 0; i < wordRows.length; i += chunkSize) {
-    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
-  }
+  await insertPackWords(db, packId, parsed.data.words);
 
   return c.json({ ok: true });
 });

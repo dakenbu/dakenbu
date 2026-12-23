@@ -1,5 +1,5 @@
-import { and, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
-import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
+import { and, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
 import { packLinks } from "../../shared/pack-links";
@@ -20,11 +20,10 @@ import type {
   RoomPublicInfo,
   RoomRankingResponse,
   ScoreResultData,
-  WordPackSummary,
 } from "../../shared/types";
+import { rankingPacks, roomPackFilter, roomPackSummaries } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { getAuthenticatedSession } from "../lib/auth";
-import { isLiveLoginRevoked } from "../live/logins";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
@@ -36,17 +35,10 @@ import {
   recordSharedRateLimitHit,
 } from "../lib/rate-limit";
 import { canSendPersonalBestToday, dispatchRoomWebhook } from "../lib/webhook";
+import { isLiveLoginRevoked } from "../live/logins";
 import { memberTraining } from "./training";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
-
-// The room entry page and both rankings must agree on the default pack.
-function availableRoomPacks(db: DrizzleD1Database<typeof schema>, roomId: string) {
-  const packs = schema.wordPacks;
-  return db.select().from(packs)
-    .where(and(eq(packs.isActive, 1), or(isNull(packs.roomId), eq(packs.roomId, roomId))))
-    .orderBy(desc(isNotNull(packs.roomId)), desc(packs.createdAt), sql`rowid`);
-}
 
 interface RoomBestScoreRow {
   id: string;
@@ -204,40 +196,14 @@ playRoutes.get("/r/:slug", async (c) => {
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
   const weekKey = getJstWeekKey(new Date(Date.now()));
-  const [packRows, members, weekScores] = await Promise.all([
-    availableRoomPacks(db, room.id),
-    db
-      .select({ id: schema.roomMembers.id })
-      .from(schema.roomMembers)
-      .where(eq(schema.roomMembers.roomId, room.id)),
-    db
-      .select({ correctKeys: schema.scores.correctKeys })
-      .from(schema.scores)
-      .where(and(eq(schema.scores.roomId, room.id), eq(schema.scores.weekKey, weekKey))),
+  const [packs, stats] = await Promise.all([
+    roomPackSummaries(db, room.id),
+    c.env.DB.prepare(`SELECT
+        (SELECT COUNT(*) FROM room_members WHERE room_id = ?1) AS memberCount,
+        COALESCE(SUM(correct_keys), 0) AS weeklyTotalKeys
+      FROM scores WHERE room_id = ?1 AND week_key = ?2`)
+      .bind(room.id, weekKey).first<{ memberCount: number; weeklyTotalKeys: number }>(),
   ]);
-
-  const packs: WordPackSummary[] = [];
-  for (const p of packRows) {
-    const wordRows = await db
-      .select({ id: schema.words.id })
-      .from(schema.words)
-      .where(eq(schema.words.packId, p.id));
-
-    packs.push({
-      id: p.id,
-      roomId: p.roomId,
-      title: p.title,
-      description: p.description,
-      visibility: (p.visibility === "preset" || p.visibility === "public"
-        ? p.visibility
-        : "private") as WordPackSummary["visibility"],
-      isActive: Boolean(p.isActive),
-      wordCount: wordRows.length,
-      createdAt: p.createdAt,
-    });
-  }
-
-  const weeklyTotalKeys = weekScores.reduce((acc, s) => acc + s.correctKeys, 0);
 
   const info: RoomPublicInfo = {
     id: room.id,
@@ -245,8 +211,8 @@ playRoutes.get("/r/:slug", async (c) => {
     name: room.name,
     hasPasscode: Boolean(room.passcodeHash),
     packs,
-    weeklyTotalKeys,
-    memberCount: members.length,
+    weeklyTotalKeys: stats?.weeklyTotalKeys ?? 0,
+    memberCount: stats?.memberCount ?? 0,
   };
 
   return c.json({ room: info });
@@ -404,7 +370,7 @@ playRoutes.get("/r/:slug/packs/:packId/words", async (c) => {
   const pack = await db.query.wordPacks.findFirst({
     where: and(
       eq(schema.wordPacks.id, packId),
-      or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)),
+      roomPackFilter(room.id),
     ),
   });
   if (!pack) return c.json({ error: "お題パックが見つかりません" }, 404);
@@ -470,7 +436,7 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
   const pack = await db.query.wordPacks.findFirst({
     where: and(
       eq(schema.wordPacks.id, parsed.data.packId),
-      or(isNull(schema.wordPacks.roomId), eq(schema.wordPacks.roomId, room.id)),
+      roomPackFilter(room.id),
     ),
   });
   if (!pack) return c.json({ error: "お題パックが見つかりません" }, 404);
@@ -826,7 +792,7 @@ playRoutes.get(rankingPath, async (c) => {
     return c.json({ error: "このルームで有効な番付APIキーが必要です" }, 401);
   }
 
-  const packs = await availableRoomPacks(db, room.id);
+  const packs = await rankingPacks(db, room.id);
   const pack = packId === null ? packs[0] : packs.find(p => p.id === packId);
   if (!pack) return c.json({ error: "対象の問題集が見つかりません" }, 404);
 
@@ -853,7 +819,7 @@ playRoutes.get("/r/:slug/ranking", async (c) => {
 
   const weekKey = getJstWeekKey(new Date(Date.now()));
 
-  const availablePacks = await availableRoomPacks(db, room.id);
+  const availablePacks = await rankingPacks(db, room.id);
   const targetPack =
     availablePacks.find((p) => p.id === requestedPackId) ?? availablePacks[0] ?? null;
   if (!targetPack) {

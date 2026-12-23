@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
+import { getJstWeekKey } from "../../shared/scoring";
+import type { RoomSummary, WordPackDetail } from "../../shared/types";
+import { createTestD1 } from "../db/d1.test-helper";
+import worker from "../index";
+import { signSessionToken } from "../lib/crypto";
+import type { AppBindings } from "../lib/env";
+import { clearRateLimits } from "../lib/rate-limit";
+
+const origin = "https://dakenbu.example";
+const sessionSecret = "test-only-session-signing";
+const now = Date.parse("2026-12-14T10:00:00+09:00");
+const week = getJstWeekKey(new Date(now));
+let db: ReturnType<typeof createTestD1>;
+let env: AppBindings;
+
+beforeEach(() => {
+  clearRateLimits();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  db = createTestD1();
+  env = { DB: db.d1, APP_URL: origin, SESSION_SECRET: sessionSecret } as AppBindings;
+  db.sqlite.exec(`
+    INSERT INTO users (id, email, name, created_at) VALUES
+      ('owner','owner@example.org','Owner',0), ('other','other@example.org','Other',0);
+    INSERT INTO rooms (id, owner_id, slug, name, notify_config_json, created_at) VALUES
+      ('room','owner','lab','Lab','{}',1), ('empty','owner','empty','Empty','{}',2),
+      ('foreign','other','other','Other','{}',3);
+    INSERT INTO word_packs (id, room_id, title, is_active, created_at) VALUES
+      ('z','room','Z',1,1), ('a','room','A',1,1), ('draft','room','Draft',0,2),
+      ('preset',NULL,'Preset',1,3), ('foreign','foreign','Other',1,4);
+    INSERT INTO words (id, pack_id, display, reading, sort_order) VALUES
+      ('two','z','B','b',1), ('one','z','A','a',0), ('p','preset','P','p',0),
+      ('d','draft','D','d',0), ('foreign','foreign','X','x',0);
+  `);
+});
+
+afterEach(() => {
+  db.sqlite.close();
+  vi.restoreAllMocks();
+});
+
+async function request(path: string, admin = false, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (admin) {
+    const token = await signSessionToken({ uid: "owner", exp: now + 60_000 }, sessionSecret);
+    headers.set("Cookie", "dakenbu_session=" + token);
+  }
+  return worker.fetch(new Request(origin + "/api" + path, { ...init, headers }), env);
+}
+
+function save(path: string, method: "POST" | "PUT", body: unknown) {
+  return request(path, true, {
+    method,
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function addScores() {
+  const member = db.sqlite.prepare("INSERT INTO room_members (id,room_id,anonymous_token,nickname,created_at) VALUES (?,'room',?,?,0)");
+  // A reached the tied score first, even though B's member ID sorts before A's.
+  for (const [id, name] of [["z", "A"], ["a", "B"], ["c", "C"], ["d", "D"]]) {
+    member.run(id, "token-for-" + id, name);
+  }
+  const score = db.sqlite.prepare(`INSERT INTO scores (id,room_id,member_id,pack_id,score,keys_per_sec,
+    accuracy,correct_keys,miss_keys,completed_words,week_key,created_at) VALUES (?,'room',?,'z',?,1,100,?,0,1,?,?)`);
+  for (const [id, points, time] of [
+    ["z", 1000, 5], ["a", 1000, 2], ["z", 1000, 1], ["c", 500, 4], ["d", 1900, 0],
+  ] as const) {
+    score.run(String(time), id, points, points / 10, time === 0 ? "past" : week, time);
+  }
+}
+
+it("counts active and empty packs, keeps the default order, and sums only this week's keys", async () => {
+  const queries = vi.spyOn(db.d1, "prepare");
+  const room = await (await request("/r/lab")).json();
+  expect(room).toMatchObject({ room: { memberCount: 0, weeklyTotalKeys: 0, packs: [
+    { id: "z", wordCount: 2 }, { id: "a", wordCount: 0 }, { id: "preset", wordCount: 1 },
+  ] } });
+  expect(queries.mock.calls.length).toBeLessThanOrEqual(3);
+  addScores();
+  expect(await (await request("/r/lab")).json()).toMatchObject({ room: { memberCount: 4, weeklyTotalKeys: 350 } });
+  expect(await (await request("/r/empty")).json()).toMatchObject({
+    room: { memberCount: 0, weeklyTotalKeys: 0, packs: [{ id: "preset", wordCount: 1 }] },
+  });
+  vi.mocked(Date.now).mockReturnValue(now + 7 * 86_400_000);
+  expect(await (await request("/r/lab")).json()).toMatchObject({ room: { memberCount: 4, weeklyTotalKeys: 0 } });
+});
+
+it("uses the same owner-only totals for list and detail, including drafts and ordered words only in detail", async () => {
+  addScores();
+  db.sqlite.exec(`INSERT INTO room_webhooks
+    (id,room_id,provider,encrypted_url,url_hint,channel_label,workspace_name,enabled,created_at,updated_at)
+    VALUES ('hook','room','slack','not-for-clients','masked','channel','workspace',0,0,0)`);
+  const queries = vi.spyOn(db.d1, "prepare");
+  const { rooms } = await (await request("/rooms", true)).json() as { rooms: RoomSummary[] };
+  expect(queries.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(rooms).toMatchObject([
+    { id: "empty", memberCount: 0, totalPlays: 0, webhookProvider: null, webhookUrlHint: null },
+    { id: "room", memberCount: 4, totalPlays: 5, webhookProvider: "slack", webhookEnabled: false,
+      webhookUrlHint: "masked", webhookChannelLabel: "channel", webhookWorkspaceName: "workspace" },
+  ]);
+  expect(JSON.stringify(rooms)).not.toMatch(/not-for-clients|rankingApiKeyHash|passcodeHash/);
+  queries.mockClear();
+  const detail = await (await request("/rooms/room", true)).json() as { room: RoomSummary; packs: WordPackDetail[] };
+  expect(queries.mock.calls.length).toBeLessThanOrEqual(4);
+  expect(detail.room).toEqual({ ...rooms[1], rankingKeyVersion: null });
+  expect(detail.packs.map(p => p.createdAt)).toEqual([3, 2, 1, 1]);
+  expect(Object.fromEntries(detail.packs.map(p => [p.id, [p.wordCount, p.words.map(w => w.id)]]))).toEqual({
+    preset: [1, ["p"]], draft: [1, ["d"]], z: [2, ["one", "two"]], a: [0, []],
+  });
+  expect((await request("/rooms/foreign", true)).status).toBe(404);
+});
+
+it("saves normalized words and their order across batch boundaries for both creation and editing", async () => {
+  const words = Array.from({ length: 16 }, (_, i) => ({
+    display: " 語" + i, reading: " ゴＡ" + i, hint: i % 2 ? " 注 " : "",
+  }));
+  const path = "/rooms/room/packs";
+  const created = await save(path, "POST", { title: "New", notifyOnCreate: false, words });
+  expect(created.status).toBe(201);
+  const { packId } = await created.json() as { packId: string };
+  const read = () => db.sqlite.prepare(
+    "SELECT display,reading,hint,sort_order FROM words WHERE pack_id = ? ORDER BY sort_order",
+  ).all(packId);
+  const saved = words.map((_, i) => ({
+    display: "語" + i, reading: "ごa" + i, hint: i % 2 ? "注" : null, sort_order: i,
+  }));
+  expect(read()).toEqual(saved);
+  const edited = await save(path + "/" + packId, "PUT", { title: "Edited", words: words.reverse() });
+  expect(edited.status).toBe(200);
+  expect(read()).toEqual(saved.reverse().map((word, i) => ({ ...word, sort_order: i })));
+});
+
+it("applies free plan limits only to the owner's rooms and the custom packs in the target room", async () => {
+  const addRoom = db.sqlite.prepare(
+    "INSERT INTO rooms (id, owner_id, slug, name, notify_config_json, created_at) VALUES (?, 'owner', ?, 'R', '{}', 0)",
+  );
+  for (let i = 2; i < FREE_MAX_ROOMS - 1; i++) addRoom.run("room" + i, "room" + i);
+  expect((await save("/rooms", "POST", { name: "Last room" })).status).toBe(201);
+  expect((await save("/rooms", "POST", { name: "Excess room" })).status).toBe(403);
+
+  const addPack = db.sqlite.prepare("INSERT INTO word_packs (id, room_id, title, created_at) VALUES (?, 'room', 'P', 0)");
+  for (let i = 3; i < FREE_MAX_CUSTOM_PACKS - 1; i++) addPack.run("pack" + i);
+  const body = { title: "Last pack", notifyOnCreate: false, words: Array(3).fill({ display: "A", reading: "a" }) };
+  expect((await save("/rooms/room/packs", "POST", body)).status).toBe(201);
+  expect((await save("/rooms/room/packs", "POST", body)).status).toBe(403);
+});
