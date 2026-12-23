@@ -12,6 +12,20 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("retains a former host's seat and history proof without restoring host authority", () => {
+  const id = "t".repeat(22);
+  const now = Date.now();
+  const access = new TemporaryAccess(id, "original");
+  const guest = access.proof.guest;
+  access.confirm(false);
+  access.recordApplication(true);
+  expect(TemporaryAccess.hasAdmission(id)).toBe(true);
+  const again = new TemporaryAccess(id);
+  again.grant({ id, guest: "9".repeat(32), now, expiresAt: now + 70000 }, "number", now);
+  expect(again.proof).toEqual({ guest });
+  expect(new TemporaryAccess(id).proof).toEqual({ guest });
+});
+
 it("omits account cookies and the referrer even when an existing member uses a temporary invite", async () => {
   const fetch = vi.fn(async (_url: string, _options: RequestInit) => Response.json({ results: [] }));
   vi.stubGlobal("fetch", fetch);
@@ -78,6 +92,36 @@ it("clips host credentials at creation, rotation and an earlier read-only deadli
   expect(new TemporaryAccess("director").proof.host).toBeUndefined();
 });
 
+it("refreshes a cached host's staged credentials without extending the deadline", () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  const first = new TemporaryAccess("cached", "first", { now, expiresAt: now + 50000 });
+  const latest = new TemporaryAccess("cached");
+  latest.stage({ ticket: "t", nextHost: "second" });
+  latest.confirm(true);
+  latest.stage({ ticket: "t2", nextHost: "pending" });
+  expect(first.proof.host).toBe("first");
+  expect(first.restorePage()).toBe(true);
+  expect(first.proof).toEqual(latest.proof);
+  first.confirm(true);
+  expect(new TemporaryAccess("cached").proof.host).toBe("pending");
+  vi.advanceTimersByTime(50000);
+  expect(first.restorePage()).toBe(false);
+});
+
+it("never resumes a discarded draft or another participant's page over a newer admission", () => {
+  const cached = new TemporaryAccess("changed", "old");
+  const guest = cached.proof.guest;
+  const other = new TemporaryAccess("changed");
+  other.resetEntry();
+  expect(other.proof.guest).not.toBe(guest);
+  expect(cached.restorePage()).toBe(false);
+  cached.leavingPage();
+  expect(new TemporaryAccess("changed").proof.guest).toBe(other.proof.guest);
+  other.forget();
+  expect(cached.restorePage()).toBe(false);
+});
+
 it("drops host credentials only when a new socket authenticates as a guest", () => {
   const director = new TemporaryAccess("director", "original");
   director.stage({ ticket: "host", nextHost: "staged" });
@@ -107,6 +151,8 @@ it("uses the latest in-memory credential when a later write is blocked", () => {
   original.stage({ ticket: "ticket", nextHost: "verified" });
   original.confirm(true);
   expect(original.canReload).toBe(false);
+  expect(original.restorePage()).toBe(true);
+  expect(original.proof.host).toBe("verified");
   expect(new TemporaryAccess("limited").proof.host).toBe("verified");
   blocked.mockRestore();
   expect(new TemporaryAccess("limited").proof.host).toBe("verified");
