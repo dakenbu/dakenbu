@@ -55,6 +55,11 @@ function roomNotificationPath(roomId: string, setup = false) {
   return `/dashboard/rooms/${encodeURIComponent(roomId)}?${setup ? "setup=notify" : "tab=webhook"}`;
 }
 
+function integrationRedirect(state: IntegrationState | null, key: "integration_error" | "connected", value: string) {
+  const path = state?.roomId ? roomNotificationPath(state.roomId, state.setup) : "/dashboard";
+  return path + (path.includes("?") ? "&" : "?") + new URLSearchParams({ [key]: value });
+}
+
 async function saveOAuthWebhook(params: {
   env: AppBindings;
   roomId: string;
@@ -177,12 +182,8 @@ integrationRoutes.get("/slack/callback", async (c) => {
     ? await verifySessionToken<IntegrationState>(rawState, getSessionSecret(c.env))
     : null;
 
-  const fallbackRoomPath = state?.roomId
-    ? roomNotificationPath(state.roomId, state.setup)
-    : "/dashboard";
-
   if (oauthError) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=cancelled`);
+    return c.redirect(integrationRedirect(state, "integration_error", "cancelled"));
   }
 
   if (
@@ -194,7 +195,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
     !savedNonce ||
     state.nonce !== savedNonce
   ) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=invalid_state`);
+    return c.redirect(integrationRedirect(state, "integration_error", "invalid_state"));
   }
 
   const user = await getAuthenticatedUser(c);
@@ -221,7 +222,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
   });
 
   if (!tokenRes.ok) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=token_exchange_failed`);
+    return c.redirect(integrationRedirect(state, "integration_error", "token_exchange_failed"));
   }
 
   const tokenJson = (await tokenRes.json()) as {
@@ -235,7 +236,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
   };
 
   if (!tokenJson.ok || !tokenJson.incoming_webhook?.url) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=slack_no_webhook`);
+    return c.redirect(integrationRedirect(state, "integration_error", "slack_no_webhook"));
   }
 
   const saved = await saveOAuthWebhook({
@@ -248,10 +249,10 @@ integrationRoutes.get("/slack/callback", async (c) => {
   });
 
   if (!saved.ok) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=${saved.error ?? "save_failed"}`);
+    return c.redirect(integrationRedirect(state, "integration_error", saved.error ?? "save_failed"));
   }
 
-  return c.redirect(`${fallbackRoomPath}&connected=slack`);
+  return c.redirect(integrationRedirect(state, "connected", "slack"));
 });
 
 // ---------- DISCORD APP OAUTH (webhook.incoming) ----------
@@ -324,12 +325,8 @@ integrationRoutes.get("/discord/callback", async (c) => {
     ? await verifySessionToken<IntegrationState>(rawState, getSessionSecret(c.env))
     : null;
 
-  const fallbackRoomPath = state?.roomId
-    ? roomNotificationPath(state.roomId, state.setup)
-    : "/dashboard";
-
   if (oauthError) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=cancelled`);
+    return c.redirect(integrationRedirect(state, "integration_error", "cancelled"));
   }
 
   if (
@@ -341,7 +338,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
     !savedNonce ||
     state.nonce !== savedNonce
   ) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=invalid_state`);
+    return c.redirect(integrationRedirect(state, "integration_error", "invalid_state"));
   }
 
   const user = await getAuthenticatedUser(c);
@@ -369,7 +366,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
   });
 
   if (!tokenRes.ok) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=token_exchange_failed`);
+    return c.redirect(integrationRedirect(state, "integration_error", "token_exchange_failed"));
   }
 
   const tokenJson = (await tokenRes.json()) as {
@@ -387,7 +384,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
     (wh?.id && wh?.token ? `https://discord.com/api/webhooks/${wh.id}/${wh.token}` : null);
 
   if (!webhookUrl) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=discord_no_webhook`);
+    return c.redirect(integrationRedirect(state, "integration_error", "discord_no_webhook"));
   }
 
   const saved = await saveOAuthWebhook({
@@ -400,10 +397,10 @@ integrationRoutes.get("/discord/callback", async (c) => {
   });
 
   if (!saved.ok) {
-    return c.redirect(`${fallbackRoomPath}&integration_error=${saved.error ?? "save_failed"}`);
+    return c.redirect(integrationRedirect(state, "integration_error", saved.error ?? "save_failed"));
   }
 
-  return c.redirect(`${fallbackRoomPath}&connected=discord`);
+  return c.redirect(integrationRedirect(state, "connected", "discord"));
 });
 
 // ---------- MICROSOFT TEAMS BOT APP (Bot Framework Activity Endpoint) ----------

@@ -1227,6 +1227,13 @@ describe("room ranking API v1", () => {
 });
 
 describe("OAuth webhook connection boundaries", () => {
+  it.each(["slack", "discord"])("returns to the dashboard when %s has no state", async provider => {
+    for (const [query, reason] of [["", "invalid_state"], ["?error=access_denied", "cancelled"]]) {
+      const response = await apiFetch(`/api/integrations/${provider}/callback${query}`);
+      expect(response.headers.get("location")).toBe("/dashboard?integration_error=" + reason);
+    }
+  });
+
   async function beginConnection(provider: "slack" | "discord", roomId: string, userId = "user-1", setup = false) {
     const session = await signSessionToken(
       { uid: userId, exp: BASE_TIME + 60_000 }, SESSION_SECRET,
