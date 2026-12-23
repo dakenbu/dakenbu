@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
 import type { AppBindings } from "../lib/env";
+import { createTestD1 } from "../db/d1.test-helper";
 import { pruneVisits } from "./traffic";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -11,29 +12,9 @@ const origin = "https://dakenbu.example";
 const DAY = 86_400_000;
 const midnight = Date.parse("2026-12-14T00:00:00+09:00");
 
-function database() {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of ["0000_init", "0001_webhook_meta", "0002_teams_bot", "0003_home_visits", "0008_visit_page", "0009_visit_campaigns", "0010_course_pages"]) {
-    sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
-  }
-  const prepare = (sql: string) => {
-    const query = sqlite.prepare(sql);
-    const bind = (...args: (string | number)[]) => ({
-      run: async () => query.run(...args),
-      all: () => query.all(...args),
-    });
-    return { ...bind(), bind };
-  };
-  const d1 = {
-    prepare, batch: (stmts: { all: () => unknown[] }[]) =>
-      stmts.map(q => ({ success: true, results: q.all() })),
-  } as unknown as D1Database;
-  return { sqlite, d1 };
-}
-
-let db: ReturnType<typeof database>;
+let db: ReturnType<typeof createTestD1>;
 beforeEach(() => {
-  db = database();
+  db = createTestD1();
   vi.spyOn(Date, "now").mockReturnValue(midnight);
 });
 afterEach(() => {

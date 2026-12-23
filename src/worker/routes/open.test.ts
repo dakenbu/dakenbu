@@ -1,68 +1,17 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { getJstWeekKey } from "../../shared/scoring";
 import { JapaneseTypingEngine, estimateKeystrokeBounds } from "../../shared/typing-engine";
 import type { OpenRankingResponse, OpenScoreSubmitResponse } from "../../shared/types";
+import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits } from "../lib/rate-limit";
 import { pruneOpenSessions } from "./open";
 
-const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 const origin = "https://dakenbu.example";
 const BASE_TIME = Date.parse("2026-12-14T10:00:00+09:00");
-
-function createTestD1() {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0000_init",
-    "0001_webhook_meta",
-    "0002_teams_bot",
-    "0003_home_visits",
-    "0004_email_verification",
-    "0005_open_rankings",
-    "0006_rate_limits",
-    "0007_session_expiry_index",
-  ]) {
-    sqlite.exec(readFileSync(`drizzle/${name}.sql`, "utf8"));
-  }
-
-  const prepare = (sql: string) => {
-    const makeBound = (args: unknown[]) => ({
-      run: async () => {
-        const res = sqlite.prepare(sql).run(...(args as []));
-        return { success: true, results: [], meta: { changes: Number(res.changes ?? 0) } };
-      },
-      all: async () => {
-        const rows = sqlite.prepare(sql).all(...(args as []));
-        return { success: true, results: rows, meta: {} };
-      },
-      first: async (colName?: string) => {
-        const row = sqlite.prepare(sql).get(...(args as [])) as Record<string, unknown> | undefined;
-        if (!row) return null;
-        return colName ? row[colName] : row;
-      },
-      raw: async () => {
-        const rows = sqlite.prepare(sql).all(...(args as [])) as Record<string, unknown>[];
-        return rows.map((r) => Object.values(r));
-      },
-    });
-    const unbound = makeBound([]);
-    return { ...unbound, bind: (...args: unknown[]) => makeBound(args) };
-  };
-
-  return {
-    sqlite,
-    d1: {
-      prepare,
-      batch: async (stmts: Array<{ all: () => Promise<unknown> }>) =>
-        Promise.all(stmts.map((s) => s.all())),
-    } as unknown as D1Database,
-  };
-}
 
 let db: ReturnType<typeof createTestD1>;
 let env: AppBindings;
