@@ -35,6 +35,7 @@ describe("guest physics challenges", () => {
   it.each(CHALLENGE_IDS)("provides distinct typeable prompts and notes for %s", topic => {
     const words = CHALLENGE_WORDS[topic];
     expect(words).toHaveLength(CHALLENGES[topic].wordCount);
+    expect(words.map(word => word.display)).toContain(CHALLENGES[topic].sample);
     for (const field of ["id", "reading", "display", "hint"] as const) {
       expect(new Set(words.map(word => word[field])).size, field).toBe(words.length);
     }

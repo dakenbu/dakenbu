@@ -58,13 +58,37 @@ function Pendulum() {
 
 export function PhysicsFigure({
   topic,
+  compact = false,
   className = "physics-figure",
 }: {
   topic: ChallengeId;
+  compact?: boolean;
   className?: string;
 }) {
   const figure = CHALLENGES[topic].figure;
   if (!figure) return null;
+  // At icon size the axis labels and intermediate pendulum positions are illegible.
+  if (compact) {
+    return (
+      <svg className={className} viewBox="0 0 72 54" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        {figure === "packet" ? (
+          <g transform="translate(-3 7.5) scale(.3)" strokeWidth="5">
+            <path d={envelope} strokeDasharray="4 10" strokeWidth="3" opacity=".7" />
+            <path d={wave} strokeLinejoin="round" />
+          </g>
+        ) : (
+          <>
+            <path d="M36 5V44M9 33Q36 55 63 33" strokeDasharray="2 4" strokeWidth="1.2" />
+            <path d="M21 4H51M36 5 13 36" opacity=".6" />
+            <circle cx="13" cy="36" r="4.5" fill="var(--color-paper-white)" />
+            <path d="M36 5 59 36M33 29Q42 30 48 23M43 23H48V28" />
+            <circle cx="59" cy="36" r="5.7" fill="currentColor" />
+            <circle cx="36" cy="5" r="2.2" fill="var(--color-paper-white)" />
+          </>
+        )}
+      </svg>
+    );
+  }
   return (
     <svg className={className} viewBox="0 0 260 130" aria-hidden="true" fill="none" stroke="currentColor">
       {figure === "packet" ? <Packet /> : <Pendulum />}
