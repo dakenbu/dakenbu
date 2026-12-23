@@ -14,6 +14,7 @@
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
     "test:overtime": "node --test scripts/check-overtime.mjs",
     "test:room-live": "node scripts/check-room-live.mjs",
+    "test:temporary-entry": "node scripts/check-temporary-entry.mjs",
     "test:temporary-live": "node scripts/check-temporary-live.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc -b --noEmit",
