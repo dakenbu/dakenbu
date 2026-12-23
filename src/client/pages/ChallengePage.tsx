@@ -9,11 +9,13 @@ import { PhysicsFigure } from "../components/PhysicsFigure";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { Wordmark } from "../components/Wordmark";
-import { ApiError, api } from "../lib/api";
+import { useJstWeek } from "../lib/useJstWeek";
+import { randomRequestId } from "../lib/request-id";
+import { ApiError, api, canRetryScore } from "../lib/api";
 import { canAnnounceNickname, CHALLENGES, CHALLENGE_IDS, challengeNumber, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
 import { CopyResult } from "../components/CopyResult";
 import { CHALLENGE_WORDS } from "../lib/physics-words";
-import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
+import { isCurrentWeek, practiceResult, resultText, scoreWeekLabel, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
 import "./challenges.css";
@@ -90,6 +92,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     const saved = readStorage(STORAGE_PLAYER_ID_KEY);
     return saved || null;
   });
+  const [pending, setPending] = useState<Parameters<typeof api.submitOpenScore>[1] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [completedSessionError, setCompletedSessionError] = useState<string | null>(null);
@@ -107,17 +110,22 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     return [...pack.slice(first), ...pack.slice(0, first)];
   }, [topic, first]);
 
+  const week = useJstWeek();
+  const waitingForWeek = rankingScope === "weekly" && ranking &&
+    !isCurrentWeek(ranking.weekKey, submitted?.result.serverWeekKey);
+  const rankingRequest = useRef(0);
   const loadRanking = useCallback(async () => {
     if (!online) return;
+    const request = ++rankingRequest.current;
     setRankingLoading(true);
     setRankingError(null);
     try {
       const data = await api.getOpenRanking(topic);
-      setRanking(data);
+      if (request === rankingRequest.current) setRanking(data);
     } catch {
-      setRankingError("公開番付の読み込みに失敗しました。");
+      if (request === rankingRequest.current) setRankingError("公開番付の読み込みに失敗しました。");
     } finally {
-      setRankingLoading(false);
+      if (request === rankingRequest.current) setRankingLoading(false);
     }
   }, [online, topic]);
 
@@ -127,25 +135,10 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   }, [challenge]);
 
   useEffect(() => {
-    if (!online) return;
-    let active = true;
-    setRankingLoading(true);
-    setRankingError(null);
-    void api
-      .getOpenRanking(topic)
-      .then((data) => {
-        if (active) setRanking(data);
-      })
-      .catch(() => {
-        if (active) setRankingError("公開番付の読み込みに失敗しました。");
-      })
-      .finally(() => {
-        if (active) setRankingLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [online, topic]);
+    setRanking(null);
+    void loadRanking();
+    return () => { rankingRequest.current++; };
+  }, [loadRanking, week]);
 
   const handleStartSession = useCallback(async () => {
     sessionIdRef.current = null;
@@ -169,6 +162,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     setCompletedSessionError(sessionErrorRef.current);
     sessionIdRef.current = null;
     sessionErrorRef.current = null;
+    setPending(null);
     setSubmitted(null);
     setSubmitError(null);
     setResult(practiceResult(summary));
@@ -176,7 +170,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
 
   const handleRegisterScore = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!online || !lastSummary || !completedSessionId || submitting) return;
+    if (!online || !lastSummary || !completedSessionId || submitting || submitted) return;
     const trimmed = nickname.trim();
     if (!trimmed) {
       setSubmitError("ニックネームを入力してください");
@@ -184,21 +178,19 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     }
 
     const shareOnX = !!officialXAccount() && !boardOnly && canAnnounceNickname(trimmed);
+    // If confirmation is lost, keep the original name and publication
+    // choice with the same submission key until the player retries.
+    const payload = pending ?? {
+      nickname: trimmed, shareOnX, playerToken: myPlayerToken || undefined,
+      sessionId: completedSessionId, submissionId: randomRequestId(),
+      durationMs: lastSummary.durationMs, correctKeys: lastSummary.correctKeys,
+      missKeys: lastSummary.missKeys, completedWords: lastSummary.completedWords, wordLogs: lastSummary.wordLogs,
+    };
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const res = await api.submitOpenScore(topic, {
-        nickname: trimmed,
-        shareOnX,
-        playerToken: myPlayerToken || undefined,
-        sessionId: completedSessionId,
-        durationMs: lastSummary.durationMs,
-        correctKeys: lastSummary.correctKeys,
-        missKeys: lastSummary.missKeys,
-        completedWords: lastSummary.completedWords,
-        wordLogs: lastSummary.wordLogs,
-      });
-
+      const res = await api.submitOpenScore(topic, payload);
+      setPending(null);
       writeStorage(STORAGE_NICKNAME_KEY, res.nickname);
       writeStorage(STORAGE_TOKEN_KEY, res.playerToken);
       writeStorage(STORAGE_PLAYER_ID_KEY, res.playerId);
@@ -206,12 +198,24 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
       setMyPlayerToken(res.playerToken);
       setMyPlayerId(res.playerId);
       setSubmitted(res);
-      setRanking(res.ranking);
+      // An older request must not replace the just-saved leaderboard. A
+      // recovered receipt still describes its original week after midnight.
+      if (isCurrentWeek(res.ranking.weekKey, res.result.serverWeekKey)) {
+        rankingRequest.current++;
+        setRanking(res.ranking);
+        setRankingLoading(false);
+        setRankingError(null);
+      } else {
+        setRanking(null);
+        void loadRanking();
+      }
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && !canRetryScore(err)) {
+        setPending(null);
         setSubmitError(err.message);
       } else {
-        setSubmitError("登録に失敗しました。通信状況を確認してください。");
+        setPending(payload);
+        setSubmitError(err instanceof ApiError ? err.message : "登録を確認できませんでした。同じ内容で再送できます。");
       }
     } finally {
       setSubmitting(false);
@@ -225,6 +229,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     setLastSummary(null);
     setCompletedSessionId(null);
     setCompletedSessionError(null);
+    setPending(null);
     setSubmitted(null);
     setSubmitError(null);
     window.scrollTo(0, 0);
@@ -246,7 +251,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             公開番付に登録しました（{submitted.nickname}）
           </div>
           <div className="mt-1 font-mono text-xs text-[#176448]">
-            今週 {submitted.result.weeklyRank}位 / {submitted.ranking.weeklyTotalPlayers}人 · 歴代{" "}
+            {scoreWeekLabel(submitted.result)} {submitted.result.weeklyRank}位 / {submitted.ranking.weeklyTotalPlayers}人 · 歴代{" "}
             {submitted.result.allTimeRank}位 / {submitted.ranking.allTimeTotalPlayers}人
           </div>
         </div>
@@ -258,7 +263,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             </label>
             <span className="text-[11px] text-[#7E857F]">ログイン不要・任意</span>
           </div>
-          <RegistrationNotice nickname={nickname} disabled={submitting} boardOnly={boardOnly} onBoardOnlyChange={setBoardOnly} />
+          <RegistrationNotice nickname={nickname} disabled={submitting || !!pending} boardOnly={boardOnly} onBoardOnlyChange={setBoardOnly} />
           <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
             <input
               id="open-nickname-input"
@@ -269,16 +274,19 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               maxLength={24}
               placeholder={`ニックネーム（例：${challenge.nickname ?? "打鍵猫"}）`}
               className="open-register-input"
-              disabled={submitting}
+              disabled={submitting || !!pending}
             />
             <button
               type="submit"
               disabled={submitting}
               className="btn-keycap shrink-0 px-5 py-2 text-xs font-bold"
             >
-              {submitting ? "登録中…" : "番付に登録"}
+              {submitting ? "登録中…" : pending ? "同じ内容で再送" : "番付に登録"}
             </button>
           </div>
+          {pending && !submitting && (
+            <button type="button" className="mt-2 text-xs underline" onClick={retry}>再送せずに記録票を閉じる</button>
+          )}
           {submitError && (
             <p className="mt-2 text-xs font-medium text-[#B83B2A]" role="alert">
               {submitError}
@@ -351,7 +359,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               rankingPanel={rankingPanel}
               notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
               practiceAction={<CopyResult text={shareText} online={online} />}
-              onRetry={retry}
+              onRetry={submitting || pending ? undefined : retry}
             />
           </div>
         ) : (
@@ -381,9 +389,9 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
           {online && (
             <OpenRanking
               title={challenge.label}
-              ranking={ranking}
+              ranking={waitingForWeek ? null : ranking}
               loading={rankingLoading}
-              error={rankingError}
+              error={waitingForWeek ? "今週の番付はまだ取得できません。歴代ベストは表示できます。" : rankingError}
               myPlayerId={myPlayerId}
               scope={rankingScope}
               onScopeChange={setRankingScope}

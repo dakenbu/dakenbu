@@ -29,6 +29,10 @@ export class ApiError extends Error {
   }
 }
 
+export function canRetryScore(error: unknown) {
+  return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
+}
+
 async function request<T>(path: string, init?: RequestInit, fallbackMessage?: string): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -276,10 +280,10 @@ export const api = {
       shareOnX: boolean;
     },
   ) =>
-    request<OpenScoreSubmitResponse>(`/api/open/${topic}/scores`, {
+    requestChecked<OpenScoreSubmitResponse>(`/api/open/${topic}/scores`, {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    }, data => !!(data?.result?.id && data.playerId && data.playerToken && hasOpenRanking(data.ranking))),
   getOpenRanking: (topic: ChallengeId) =>
     readWeekly<OpenRankingResponse>(`/api/open/${topic}/ranking`, hasOpenRanking),
 };

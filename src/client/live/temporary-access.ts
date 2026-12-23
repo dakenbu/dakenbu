@@ -1,8 +1,7 @@
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../shared/room-live";
+import { randomRequestId as randomLiveId } from "../lib/request-id";
 
-export function randomLiveId() {
-  return [...crypto.getRandomValues(new Uint8Array(16))].map(v => v.toString(16).padStart(2, "0")).join("");
-}
+export { randomLiveId };
 
 type Access = { guest: string; host?: string; pending?: string; until: number; retryAt?: number };
 export type TempDeadline = { expiresAt: number; now: number };
