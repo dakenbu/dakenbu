@@ -77,6 +77,14 @@ it("links the footer and privacy notice to the operator and private contact on t
     expect(host.querySelector('main a[href="/about#contact"]')?.textContent).toBe("お問い合わせ先");
     expect(host.textContent).toContain("送信元のメールアドレスとお問い合わせの内容");
     expect(host.textContent).toContain("お問い合わせへの返信");
+    const issues = host.querySelector<HTMLAnchorElement>('main a[href$="/issues"]')!;
+    expect(issues.target).toBe("_blank");
+    expect(issues.querySelector('.page-link-icon[aria-hidden="true"]')).toBeTruthy();
+    expect(issues.textContent).toContain("新しいタブで開く");
+    const warning = issues.parentElement!.textContent!.replace("（新しいタブで開く）", "");
+    for (const term of ["公開", "個人情報", "招待URL", "合言葉", "Webhook URL", "番付APIの専用キー"]) {
+      expect(warning).toContain(term);
+    }
     const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
     expect(about.textContent).toBe("打鍵部について");
     await act(async () => about.click());
@@ -84,6 +92,7 @@ it("links the footer and privacy notice to the operator and private contact on t
     expect(location.pathname).toBe("/about");
     const page = host.querySelector("article")!;
     expect(page.querySelector('a[href="https://example.org/form"]')).toBeNull();
+    expect(page.querySelector('#contact a[href$="/issues"]')!.parentElement!.textContent).toBe(warning);
     expect(page.textContent).toContain("藤本 純治");
     expect(page.textContent).toContain("私費で運営");
     expect(page.textContent).toContain("埼玉大学の公式サービスではありません");
