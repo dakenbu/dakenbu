@@ -60,11 +60,18 @@ it.each([
   }
 });
 
-it("shows the operator and reveals the contact address only on request", async () => {
+it("links the footer and privacy notice to the operator and private contact on the public site", async () => {
   vi.stubEnv("APP_URL", "https://dakenbu.com");
+  vi.stubGlobal("scrollTo", vi.fn());
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
-  const { host, unmount } = await renderAt("/about");
+  const { host, unmount } = await renderAt("/privacy");
   try {
+    expect(host.querySelector('main a[href="/about#contact"]')?.textContent).toBe("お問い合わせ先");
+    const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
+    expect(about.textContent).toBe("打鍵部について");
+    await act(async () => about.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(location.pathname).toBe("/about");
     const page = host.querySelector("article")!;
     expect(page.textContent).toContain("藤本 純治");
     expect(page.textContent).toContain("私費で運営");
