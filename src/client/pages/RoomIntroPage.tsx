@@ -1,13 +1,10 @@
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS, ROOM_IP_RATE } from "../../shared/room-limits";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
 import { PageLinkIcon } from "../components/PageLinkIcon";
-import { Link } from "../lib/router";
-import { roomGuidePath, roomGuideTitle } from "./RoomGuidePage";
-
-export const roomIntroTitle = "研究室・チームで打鍵部を始める";
+import { Link, restoreArticlePosition } from "../lib/router";
+import { roomGuidePath, roomGuideTitle } from "./room-guide";
 
 const examples = [
   {
@@ -49,11 +46,11 @@ const questions = [
 const heading = "border-l-4 border-pine pl-3 text-xl font-bold";
 const link = "inline-flex items-center gap-1 text-sm font-bold text-pine underline underline-offset-4";
 
-export function RoomIntroPage({ user }: { user: AuthUser | null }) {
+export default function RoomIntroPage({ user }: { user: AuthUser | null }) {
   const [current, setCurrent] = useState(0);
   const example = examples[current];
   return (
-    <article className="mx-auto max-w-4xl px-5 py-9 text-ink sm:px-6 sm:py-12">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-4xl px-5 py-9 text-ink sm:px-6 sm:py-12">
       <Link to="/" className="text-sm text-ink-muted hover:underline">← 打鍵部トップへ</Link>
       <h1 className="mt-5 text-2xl font-bold leading-snug sm:text-3xl">
         研究室・チームで<span className="inline-block">打鍵部を始める</span>
@@ -147,7 +144,13 @@ export function RoomIntroPage({ user }: { user: AuthUser | null }) {
           {questions.map(([question, answer]) => (
             <details key={question} className="group">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-bold hover:text-pine">
-                {question}<ChevronDown aria-hidden="true" size={18} className="shrink-0 text-pine group-open:rotate-180" />
+                {question}
+                {/* Sharing this small icon with the live room would add a JS request to both pages. */}
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"
+                  className="shrink-0 text-pine group-open:rotate-180" fill="none" stroke="currentColor"
+                  strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
               </summary>
               <p className="pb-5 text-sm leading-7 text-ink-muted">{answer}</p>
             </details>

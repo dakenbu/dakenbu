@@ -7,19 +7,15 @@ import { api } from "./lib/api";
 import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
-import { GoogleChatGuidePage } from "./pages/GoogleChatGuidePage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
-import { PrivacyPage } from "./pages/PrivacyPage";
-import { RankingApiPage } from "./pages/RankingApiPage";
-import { RoomGuidePage, roomGuidePath, roomGuideTitle } from "./pages/RoomGuidePage";
-import { RoomIntroPage, roomIntroTitle } from "./pages/RoomIntroPage";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
-import { TeamsGuidePage } from "./pages/TeamsGuidePage";
-import { TermsPage } from "./pages/TermsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
-import { roomAdminPage } from "./pages/routes";
+import { roomGuidePath, roomGuideTitle, roomIntroTitle } from "./pages/room-guide";
+import {
+  GoogleChatGuidePage, PrivacyPage, RankingApiPage, roomAdminPage, RoomGuidePage, RoomIntroPage, TeamsGuidePage, TermsPage,
+} from "./pages/routes";
 import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";

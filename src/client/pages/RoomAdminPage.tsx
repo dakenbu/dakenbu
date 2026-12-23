@@ -18,7 +18,7 @@ import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
-import { RoomGuideLink } from "./RoomGuidePage";
+import { RoomGuideLink } from "./room-guide";
 
 interface RoomAdminPageProps {
   roomId: string;

@@ -1,8 +1,8 @@
-import { Link } from "../lib/router";
+import { Link, restoreArticlePosition } from "../lib/router";
 
-export function GoogleChatGuidePage() {
+export default function GoogleChatGuidePage() {
   return (
-    <article className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
           ← 管理画面へ戻る

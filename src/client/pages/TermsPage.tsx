@@ -1,8 +1,8 @@
-import { Link } from "../lib/router";
+import { Link, restoreArticlePosition } from "../lib/router";
 
-export function TermsPage() {
+export default function TermsPage() {
   return (
-    <article className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <Link to="/" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
         ← トップへ戻る
       </Link>

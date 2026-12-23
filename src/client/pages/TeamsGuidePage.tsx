@@ -1,8 +1,8 @@
-import { Link } from "../lib/router";
+import { Link, restoreArticlePosition } from "../lib/router";
 
-export function TeamsGuidePage() {
+export default function TeamsGuidePage() {
   return (
-    <article className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
           ← 管理画面へ戻る
@@ -23,7 +23,7 @@ export function TeamsGuidePage() {
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-7 text-[#202622]">
-        <section id="workflows">
+        <section id="workflows" tabIndex={-1} className="scroll-mt-28">
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">
             1. Teams で通知先のチャネルを開く
           </h2>
@@ -81,7 +81,7 @@ export function TeamsGuidePage() {
           </ol>
         </section>
 
-        <section id="troubleshooting" className="border-t border-[#D6D3C7] pt-5">
+        <section id="troubleshooting" tabIndex={-1} className="scroll-mt-28 border-t border-[#D6D3C7] pt-5">
           <h2 className="text-base font-bold">設定できないとき・通知が届かないとき</h2>
           <dl className="mt-3 space-y-4">
             <div>

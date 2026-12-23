@@ -1,9 +1,9 @@
-import { Link } from "../lib/router";
+import { Link, restoreArticlePosition } from "../lib/router";
 import { siteOrigin } from "../lib/site";
 
-export function RankingApiPage() {
+export default function RankingApiPage() {
   return (
-    <article className="mx-auto max-w-3xl px-5 py-12 text-sm leading-7 text-ink sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 text-sm leading-7 text-ink sm:px-6">
       <Link to="/" className="text-xs text-pine underline">打鍵部トップへ</Link>
       <h1 className="mt-4 border-b-2 border-ink pb-4 text-2xl font-bold">番付APIの使い方</h1>
       <p className="mt-5">ルームの週間・歴代番付を、サーバーやコマンドラインから無料で取得できます。

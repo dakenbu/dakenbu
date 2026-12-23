@@ -21,7 +21,7 @@ async function practiceBrowser(viewport) {
     if (origin !== "http://localhost") return route.abort();
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
     if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
-    if (["/", "/training", "/practice"].includes(pathname)) return route.fulfill({ path: join(assets, "index.html") });
+    if (route.request().isNavigationRequest()) return route.fulfill({ path: join(assets, "index.html") });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
@@ -141,6 +141,107 @@ test("打鍵音オフでも、試聴のデコードに失敗した後は再ク�
   await failure.waitFor();
   assert.equal(requests.at(-1), "fetch");
 });
+
+// Count actual cold-start requests, including shared chunks pulled in by imports.
+for (const [path, ready, limit] of [
+  ["/", 'main a[href="/training"]', 1],
+  ["/practice", 'main a[href="/practice/overtime"]', 1],
+  ["/training", ".drill-item", 5],
+  ["/practice/overtime", ".exercise-start", 7],
+  ["/practice/endurance", ".exercise-start", 9],
+  ["/practice/long-text", 'main a[href^="/practice/long-text/"]', 6],
+]) {
+  test(path + " で練習に不要なJSを読み込まない", async t => {
+    const page = await practiceBrowser();
+    t.after(() => page.close());
+    const scripts = [];
+    page.on("request", request => {
+      const file = new URL(request.url()).pathname;
+      if (file.endsWith(".js")) scripts.push(file);
+    });
+    await page.goto("http://localhost" + path);
+    await page.locator(ready).first().waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(scripts.length > 0 && scripts.length <= limit, scripts.join(" "));
+    assert.doesNotMatch(scripts.join(" "), /RoomAdminPage|GuidePage|RoomIntroPage|RankingApiPage|TermsPage|PrivacyPage/);
+    if (path === "/") assert.ok(readFileSync(join(assets, scripts[0])).length <= 500_000, "初期JSが500 kBを超えています");
+  });
+}
+
+for (const [path, id, module] of [
+  ["/guide/teams", "workflows", "TeamsGuidePage"],
+  ["/guide/room", "packs", "RoomGuidePage"],
+  ["/guide/room", "notifications", "RoomGuidePage"],
+  ["/guide/room", "large-groups", "RoomGuidePage"],
+  ["/guide/teams", "troubleshooting", "TeamsGuidePage"],
+]) {
+  test(path + "#" + id + " は本文の読み込み後に見出しをヘッダーの下に表示する", async t => {
+    const page = await practiceBrowser({ width: 390, height: 450 });
+    t.after(() => page.close());
+    const send = Promise.withResolvers();
+    await page.route("**/assets/" + module + "-*.js", async route => {
+      await send.promise;
+      await route.fallback();
+    });
+    try {
+      await page.goto("http://localhost" + path + "#" + id, { waitUntil: "domcontentloaded" });
+      await page.locator('main [aria-busy="true"]').waitFor();
+      assert.equal(await page.locator("#" + id).count(), 0);
+    } finally {
+      send.resolve();
+    }
+    const target = page.locator("#" + id);
+    await target.waitFor();
+    const { top, nav } = await target.evaluate(el => ({
+      top: el.getBoundingClientRect().top, nav: document.querySelector("header").getBoundingClientRect().bottom,
+    }));
+    assert.ok(top >= nav && top < 200, JSON.stringify({ top, nav }));
+    if (id === "notifications") {
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator(":focus").getAttribute("href"), "/guide/teams");
+    }
+  });
+}
+
+for (const path of ["/terms", "/guide/room#%70acks"]) {
+  test(path + " は再読み込みや「戻る」で読んでいた位置を保つ", async t => {
+    const page = await practiceBrowser({ width: 390, height: 510 });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.goto("http://localhost" + path);
+    const article = page.locator("main article");
+    await article.waitFor();
+    if (path.includes("#")) {
+      await page.waitForFunction(() => Math.abs(document.getElementById("packs").getBoundingClientRect().top - 112) < 4);
+    }
+
+    await page.evaluate(() => {
+      history.replaceState({ ...history.state, other: "preserved" }, "");
+      window.scrollTo({ top: 500, behavior: "instant" });
+    });
+    // Wait for the sticky header to finish shrinking before comparing the text position.
+    await page.waitForFunction(() => document.querySelector("header").getBoundingClientRect().height <= 54);
+    // Scroll once more after the transition so we save the position with the short header.
+    await page.evaluate(() => new Promise(resolve => {
+      document.addEventListener("scrollend", () => resolve(), { once: true });
+      window.scrollTo({ top: 650, behavior: "instant" });
+    }));
+    const top = await article.evaluate(el => el.getBoundingClientRect().top);
+    const restored = async () => {
+      await article.waitFor();
+      await page.waitForFunction(y => document.querySelector("header").getBoundingClientRect().height <= 54
+        && Math.abs(document.querySelector("main article").getBoundingClientRect().top - y) < 5, top);
+      assert.equal(await page.evaluate(() => history.state?.other), "preserved");
+    };
+    await page.reload();
+    await restored();
+    // Activate without scrolling the footer into view first.
+    await page.locator('footer a[href="/docs/api"]').evaluate(link => link.click());
+    await page.getByRole("heading", { name: "番付APIの使い方" }).waitFor();
+    await page.goBack();
+    await restored();
+  });
+}
 
 test("自主練のメニューで本文を取得せず、選んだ練習だけを読み込む", async t => {
   const page = await practiceBrowser();
