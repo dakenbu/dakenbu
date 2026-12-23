@@ -180,6 +180,9 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
       .toEqual(["作成と招待", "全体練習", "操作回数の制限", "通知設定", "問題集", "基本設定"]);
     const live = article.querySelector("#live")!.textContent;
     expect(live).toContain("2〜20人");
+    expect(live).toContain("3文字の部屋番号");
+    expect(live).toContain("名前の入力中は席を確保しません");
+    expect(live).toContain("招待リンクだけで招待");
     expect(live).toContain("準備OKの人でスタート");
     expect(article.querySelector('#live a[href="/live"]')).toBeTruthy();
     expect(live).toContain("初回も再戦も、作成から60分後までスタートできます");

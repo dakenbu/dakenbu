@@ -62,7 +62,7 @@ describe("home practice navigation", () => {
     expect(action.textContent).toContain(user ? "管理画面を開く" : "ルームを作る");
     expect(section.querySelector("#room-accounts")?.textContent).toBe("登録は作る人だけ。参加者は登録不要です。");
     expect(page.querySelectorAll('a[href="/live"]')).toHaveLength(1);
-    expect(section.textContent).toMatch(/一時ルーム。招待リンクで参加/);
+    expect(section.textContent).toMatch(/一時ルーム。部屋番号と合言葉.*招待リンク/);
     expect(section.querySelector('a#live-guide[href="/live"]')?.textContent?.trim()).toBe("全体練習を開く（全員登録不要）");
     expect(page.querySelector('a[href="/guide/room#live"]')).toBeTruthy();
     expect(page.querySelector("#ranking-example")?.textContent).toContain("藤本研");
