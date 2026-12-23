@@ -22,8 +22,9 @@ async function setup(enabled = true, keyboard?: string, storageBlocked = false, 
   const node = () => ({ connect: (target: unknown) => target });
 
   const contexts: TestContext[] = [];
+  const initContext = vi.fn<(ctx: TestContext) => void>();
   class TestContext {
-    constructor() { contexts.push(this); }
+    constructor() { contexts.push(this); initContext(this); }
     currentTime = 1;
     sampleRate = 48000;
     state = "running";
@@ -65,7 +66,7 @@ async function setup(enabled = true, keyboard?: string, storageBlocked = false, 
   });
   vi.stubGlobal("fetch", fetchFile);
   const { soundEngine: sound } = await import("./sound");
-  return { sound, stored, taps, stopPreview, tone, stopTone, pitch, fade, attack, decay, fetchFile, contexts };
+  return { sound, stored, taps, stopPreview, tone, stopTone, pitch, fade, attack, decay, fetchFile, contexts, initContext };
 }
 
 afterEach(() => {
@@ -376,6 +377,146 @@ describe("ミスしたときの音", () => {
     finish(new Response("mechanical-keys.wav"));
     await low;
     expect(taps).toHaveLength(0);
+  });
+});
+
+describe("延長戦の開始操作", () => {
+  it.each(["mechanical", "pantograph", "capacitive"])("選択した %s の打鍵音を一度だけ鳴らす", async keyboard => {
+    const { sound, taps, tone } = await setup(true, keyboard);
+    await sound.prepare();
+    sound.playStartKey();
+    expect(taps).toHaveLength(2);
+    expect(taps[0].when).toBe(1);
+    expect(taps[0].path).toContain(keyboard + "-keys.wav");
+    expect(taps[0].rate).toBeCloseTo(0.84);
+    expect(taps[1].when - taps[0].when).toBeCloseTo(0.052);
+    expect(taps[1].level).toBeCloseTo(taps[0].level * 0.5);
+    sound.release("Space");
+    vi.advanceTimersByTime(3000);
+    expect(taps).toHaveLength(2);
+    expect(tone).not.toHaveBeenCalled();
+    sound.playStart();
+    expect(tone).toHaveBeenCalledTimes(2);
+  });
+  it("消音時には準備も発音もしない", async () => {
+    const { sound, taps, tone, fetchFile } = await setup(false);
+    sound.playStartKey();
+    expect(fetchFile).not.toHaveBeenCalled();
+    expect(taps).toHaveLength(0);
+    expect(tone).not.toHaveBeenCalled();
+  });
+  it("音源が届いていない場合も、代替音の後に録音を重ねない", async () => {
+    const { sound, taps, tone, pitch } = await setup();
+    sound.playStartKey();
+    expect(tone).toHaveBeenCalledTimes(1);
+    expect(pitch).toHaveBeenCalledWith(970, 1);
+    await sound.prepare();
+    vi.advanceTimersByTime(3000);
+    expect(taps).toHaveLength(0);
+    expect(tone).toHaveBeenCalledTimes(1);
+  });
+  it.each(["すぐ復帰", "遅れて復帰", "中断", "消音"])("停止中の出力を待っても古い開始打鍵を鳴らさない（%s）", async mode => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    const ctx = contexts[0];
+    ctx.state = "suspended";
+    let resume!: () => void;
+    ctx.resume.mockImplementationOnce(() => new Promise<void>(resolve => {
+      resume = () => { ctx.state = "running"; resolve(); };
+    }));
+    sound.playStartKey();
+    expect(taps).toHaveLength(0);
+    if (mode === "中断") sound.cancelPending();
+    if (mode === "消音") sound.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(mode === "遅れて復帰" ? 500 : 10);
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(taps).toHaveLength(mode === "すぐ復帰" ? 2 : 0);
+    if (mode === "中断") {
+      sound.playStartKey();
+      expect(taps).toHaveLength(2);
+    }
+  });
+  it.each([[false, 80], [false, 81], [true, 80], [true, 81]] as const)(
+    "初回と音声出力の作り直しで、開始打鍵は80ミリ秒まで待つ（作り直し=%s、%dミリ秒）", async (frozen, delay) => {
+      const { sound, contexts, taps, tone, initContext } = await setup();
+      if (frozen) {
+        await sound.prepare();
+        vi.advanceTimersByTime(500); // running, but currentTime has stopped
+      }
+      initContext.mockImplementationOnce(ctx => {
+        ctx.state = "suspended";
+        ctx.resume.mockImplementation(() => new Promise<void>(resolve => {
+          setTimeout(() => { ctx.state = "running"; resolve(); }, delay);
+        }));
+      });
+      sound.playStartKey();
+      expect(contexts).toHaveLength(frozen ? 2 : 1);
+      expect(taps).toHaveLength(0);
+      expect(tone).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(delay);
+      expect(taps).toHaveLength(delay === 80 ? 2 : 0);
+      expect(tone).not.toHaveBeenCalled();
+    },
+  );
+  it("再開に成功した直後は、音声時計が進む前でも出力を作り直さない", async () => {
+    const { sound, contexts, taps } = await setup();
+    await sound.prepare();
+    const ctx = contexts[0];
+    ctx.state = "suspended";
+    let resume!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    ctx.resume.mockImplementation(() => wait);
+    const preparing = sound.prepare();
+    vi.advanceTimersByTime(450);
+    sound.playStartKey();
+    vi.advanceTimersByTime(60);
+    ctx.state = "running";
+    resume();
+    await preparing;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contexts).toHaveLength(1);
+    expect(ctx.close).not.toHaveBeenCalled();
+    expect(taps).toHaveLength(2);
+  });
+  it("出題時に出力が停止していれば開始音を予約せず、次の回は通常どおり鳴らす", async () => {
+    const { sound, contexts, tone, stopPreview } = await setup();
+    await sound.prepare();
+    sound.playStartKey();
+    contexts[0].state = "suspended";
+    sound.playStart({ skipIfSuspended: true });
+    expect(stopPreview).toHaveBeenCalledTimes(2);
+    contexts[0].state = "running";
+    await vi.advanceTimersByTimeAsync(500);
+    contexts[0].currentTime += 0.5;
+    expect(tone).not.toHaveBeenCalled();
+    sound.playStart({ skipIfSuspended: true });
+    expect(tone).toHaveBeenCalledTimes(2);
+  });
+  it.each([true, false])("出力がrunningでも音声時計が止まったままなら出題時の開始音を予約しない（停止=%s）", async frozen => {
+    const { sound, contexts, tone } = await setup();
+    await sound.prepare();
+    sound.playStartKey();
+    vi.advanceTimersByTime(3000);
+    if (!frozen) contexts[0].currentTime += 3;
+    sound.playStart({ skipIfSuspended: true });
+    expect(tone).toHaveBeenCalledTimes(frozen ? 0 : 2);
+  });
+  it("発音予約後に中断すれば押下と解放の両方を1回ずつ停止する", async () => {
+    const { sound, stopPreview, taps } = await setup();
+    await sound.prepare();
+    sound.playStartKey();
+    expect(taps).toHaveLength(2);
+    sound.cancelPending();
+    sound.cancelPending();
+    expect(stopPreview).toHaveBeenCalledTimes(2);
+  });
+  it("代替音を予約した直後の中断では予定時刻を待たずに止める", async () => {
+    const { sound, stopTone } = await setup();
+    sound.playStartKey();
+    expect(stopTone.mock.calls[0][0]).toBeCloseTo(1.034);
+    sound.cancelPending();
+    expect(stopTone).toHaveBeenLastCalledWith();
   });
 });
 

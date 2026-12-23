@@ -94,7 +94,8 @@ function expectNoPrompt() {
   expect(host.textContent).not.toContain(words[1].display);
 }
 
-it("Spaceで開始し、3、2、1の後に同じ入力欄で第1問と30秒の計時を始める", () => {
+it("Spaceで1回だけ打鍵音を鳴らし、3、2、1の後に同じ入力欄で第1問と30秒の計時を始める", () => {
+  const tap = vi.spyOn(soundEngine, "playStartKey");
   const cue = vi.spyOn(soundEngine, "playStart");
   mount();
   expect(get(".stage-title").textContent).toBe("日常　30秒");
@@ -107,7 +108,9 @@ it("Spaceで開始し、3、2、1の後に同じ入力欄で第1問と30秒の�
   press(" ", document.body, { repeat: true });
   press(" ", document.body, { isComposing: true });
   press(" ", document.body, { shiftKey: true });
+  expect(tap).not.toHaveBeenCalled();
   expect(press(" ", document.body).defaultPrevented).toBe(true);
+  expect(tap).toHaveBeenCalledOnce();
   expect(get(".overtime-options fieldset")).toBeNull();
   expect(get(".overtime-storage")).toBeNull();
   for (const seconds of [3, 2, 1]) {
@@ -127,12 +130,14 @@ it("Spaceで開始し、3、2、1の後に同じ入力欄で第1問と30秒の�
     advance(seconds === 1 ? 999 : 1000);
   }
   expectNoPrompt();
+  expect(tap).toHaveBeenCalledOnce();
   expect(cue).not.toHaveBeenCalled();
   advance(1);
   expect(input()).toBe(field);
   expect(document.activeElement).toBe(field);
   expect(get(".start-countdown")).toBeNull();
   expect(cue).toHaveBeenCalledOnce();
+  expect(cue).toHaveBeenCalledWith({ skipIfSuspended: true });
   expect(get(".prompt-japanese").textContent).toBe("最初");
   expect(get(".prompt-reading").textContent).toBe(words[0].reading);
   expect(get(".prompt-guide").textContent).toBe("a".repeat(15));
@@ -154,9 +159,11 @@ it("Spaceで開始し、3、2、1の後に同じ入力欄で第1問と30秒の�
 });
 
 it.each(["Escape", "終了", "非表示"])("カウントダウン中の%sで出題と保存を取り消し、もう一度開始できる", action => {
+  const tap = vi.spyOn(soundEngine, "playStartKey");
   const cue = vi.spyOn(soundEngine, "playStart");
   mount();
   press("Enter", document.body);
+  const cancel = vi.spyOn(soundEngine, "cancelPending");
   advance(2999);
   if (action === "非表示") {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
@@ -165,14 +172,17 @@ it.each(["Escape", "終了", "非表示"])("カウントダウン中の%sで出�
     act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   } else if (action === "終了") click(button(action));
   else press("Escape");
+  expect(cancel).toHaveBeenCalled();
   advance(35_000);
   expectNoPrompt();
   expect(document.activeElement).toBe(get(".exercise-start"));
   expect(get(".overtime-result")).toBeNull();
   expect(localStorage.getItem(overtimeKey)).toBeNull();
   expect(cue).not.toHaveBeenCalled();
+  expect(tap).toHaveBeenCalledOnce();
   const startButton = get(".exercise-start");
   act(() => { startButton.click(); startButton.click(); });
+  expect(tap).toHaveBeenCalledTimes(2);
   advance(3000);
   expect(cue).toHaveBeenCalledOnce();
   expect(time()).toBe("30.0");
@@ -805,6 +815,7 @@ it("残り5秒と同時にミスしたら、今の延長条件だけを伝える
 
 it("設定中は採点せず、時間切れなら試聴を止めて見出しに移り、再戦でも3秒数える", async () => {
   const stop = vi.spyOn(soundEngine, "stopPreview");
+  const tap = vi.spyOn(soundEngine, "playStartKey");
   const cue = vi.spyOn(soundEngine, "playStart");
   mount();
   start();
@@ -827,6 +838,7 @@ it("設定中は採点せず、時間切れなら試聴を止めて見出しに�
   expect(time()).toBe("30.0");
   expect(hint()).toBe("あと15打で＋2秒");
   expect(get(".overtime-options fieldset")).toBeNull();
+  expect(tap).toHaveBeenCalledTimes(2);
   expect(get(".start-countdown").textContent).toBe("開始まで3秒");
   edit("x");
   advance(2999);

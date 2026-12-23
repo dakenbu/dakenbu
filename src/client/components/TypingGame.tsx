@@ -270,6 +270,7 @@ export function TypingGame({
     if (inFocusMode(phase)) onFocusModeChange?.(false);
   });
 
+  const overtime = !!timeBonus;
   const localTimed = mode === "timed" && !scheduled;
   useEffect(() => {
     if (!localTimed) return;
@@ -417,9 +418,11 @@ export function TypingGame({
   // The browser can dispatch input before the final timeout gets a turn.
   const checkCountdown = useCallback((now: number) => {
     if (phaseRef.current !== "countdown") return;
-    if (document.hidden) leaveGame();
-    else if (now >= startTimeRef.current) beginPlay(startTimeRef.current);
-  }, [beginPlay, leaveGame]);
+    if (document.hidden) {
+      if (timeBonus) soundEngine.cancelPending();
+      leaveGame();
+    } else if (now >= startTimeRef.current) beginPlay(startTimeRef.current);
+  }, [beginPlay, leaveGame, timeBonus]);
 
   useEffect(() => {
     if (phase !== "countdown") return;
@@ -477,6 +480,7 @@ export function TypingGame({
     const now = performance.now();
     checkCountdown(now);
     if (phaseRef.current === "waiting" || phaseRef.current === "countdown") {
+      if (timeBonus) soundEngine.cancelPending();
       leaveGame();
       return;
     }
@@ -501,8 +505,10 @@ export function TypingGame({
   }, [mode, resetGame]);
 
   useEffect(() => {
-    if (phase === "playing") soundEngine.playStart();
-  }, [phase]);
+    if (phase === "playing" && !(overtime && document.hidden)) {
+      soundEngine.playStart({ skipIfSuspended: overtime });
+    }
+  }, [phase, overtime]);
 
   // Changing a setting updates the completion callback, but must not restart the clock.
   const finishOnTimeout = useEffectEvent(finishGame);

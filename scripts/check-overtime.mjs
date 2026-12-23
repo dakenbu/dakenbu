@@ -366,6 +366,83 @@ test("物理キーが分かる変換通知でも、英字と空白の同時確�
 });
 
 if (!useWebKit) {
+  test("Chromeの音声出力が復帰しても取り消した打鍵音は鳴らず、次の開始操作と出題では鳴る", async t => {
+    const { page, button } = await open(t, 1280, 800, { defer: true });
+    await page.keyboard.press("Escape");
+    const start = page.locator(".exercise-start");
+    await start.waitFor();
+    // Observe the real output of this page immediately before the speakers.
+    // Only delay resume(), leaving the audio render clock independent of the game.
+    await page.evaluate(() => {
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (to, ...args) {
+        if (to === this.context.destination) {
+          const meter = this.context.createAnalyser();
+          meter.fftSize = 8192;
+          connect.call(this, meter);
+          const samples = new Float32Array(meter.fftSize);
+          window.output = this.context;
+          window.peak = 0;
+          const measure = () => {
+            meter.getFloatTimeDomainData(samples);
+            for (const x of samples) window.peak = Math.max(window.peak, Math.abs(x));
+            requestAnimationFrame(measure);
+          };
+          measure();
+        }
+        return connect.call(this, to, ...args);
+      };
+    });
+    const toggle = page.locator(".practice-tools [aria-pressed]");
+    await toggle.click();
+    await page.waitForFunction(() => window.output?.currentTime > 0);
+    const suspend = () => page.evaluate(async () => {
+      const ctx = window.output;
+      await ctx.suspend();
+      const resume = ctx.resume.bind(ctx);
+      const wait = new Promise(resolve => {
+        window.restoreOutput = () => { ctx.resume = resume; resolve(); return resume(); };
+      });
+      ctx.resume = () => wait.then(resume);
+      window.peak = 0;
+    });
+    await suspend();
+    await start.click();
+    await page.locator(".start-countdown").waitFor();
+    await page.keyboard.press("Escape");
+    await start.waitFor();
+    await page.evaluate(() => window.restoreOutput());
+    const listen = async () => {
+      // Allow the reflection tail and the analyser's 8192 samples to
+      // drain before resetting the peak for a separate sound.
+      const until = await page.evaluate(() => window.output.currentTime + 0.65);
+      await page.waitForFunction(end => window.output.currentTime >= end, until);
+      return page.evaluate(() => window.peak);
+    };
+    assert.equal(await listen(), 0);
+    await start.click();
+    assert.ok(await listen() > 0.001);
+    await page.keyboard.press("Escape");
+    await toggle.click();
+    await page.evaluate(() => { window.peak = 0; });
+    await start.click();
+    assert.equal(await listen(), 0);
+    await page.keyboard.press("Escape");
+    await toggle.click();
+    await start.click();
+    assert.ok(await listen() > 0.001);
+    await page.evaluate(() => { window.peak = 0; });
+    await finishCountdown(page);
+    assert.ok(await listen() > 0.001);
+    await page.keyboard.press("Escape");
+    await button("もう一度").waitFor();
+    await suspend();
+    await button("もう一度").click();
+    await finishCountdown(page);
+    await page.evaluate(() => window.restoreOutput());
+    assert.equal(await listen(), 0);
+  });
+
   test("ボタンを押したまま外で離しても、入力欄と変換中の英字を保つ", async t => {
     const { page, field, button } = await open(t, 390, 800);
     const session = await page.context().newCDPSession(page);

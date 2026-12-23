@@ -22,6 +22,7 @@ const lowMissGain: Record<KeyboardSound, readonly number[]> = {
   pantograph: KEY_GROUPS.map(group => group === "fs" ? 3.2 : 2.1),
   capacitive: KEY_GROUPS.map(() => 1.2),
 };
+const STALLED_AFTER_MS = 500;
 // Short C5–G5 pickup. The second note ends 160 ms after the game begins.
 const START_NOTES = [
   { hz: 523.25, offset: 0, level: 0.10, duration: 0.08 },
@@ -30,7 +31,14 @@ const START_NOTES = [
 const BONUS_NOTES = [
   { hz: 1046.5, offset: 0, level: 0.12, duration: 0.11 },
 ];
-type KeySound = "hit" | "miss" | "clear";
+// The start action has the weight of a space bar and a softer return.
+const keySounds = {
+  hit:   { rate: 1,     release: 0.88, fallbackHz: 1560 },
+  clear: { rate: 0.89,  release: 0.88, fallbackHz: 1200 },
+  miss:  { rate: 0.735, release: 0.72, fallbackHz: 680 },
+  start: { rate: 0.84,  release: 0.50, fallbackHz: 970 },
+};
+type KeySound = keyof typeof keySounds;
 type HeldKey = { timer: number; release: () => void };
 
 // Share one fetch across preview mounts. Let the next load retry a failed asset.
@@ -133,8 +141,8 @@ function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key
   const charCode = letter.charCodeAt(0);
   const group = KEY_GROUPS.findIndex(letters => letters.includes(letter));
   const index = group < 0 ? charCode % KEY_GROUPS.length : group;
-  const normalRate = 1 + ((charCode % 9) - 4) * 0.008;
-  const rate = kind === "clear" ? 0.89 : kind === "miss" ? 0.735 : normalRate;
+  const variation = kind === "hit" ? ((charCode % 9) - 4) * 0.008 : 0;
+  const rate = keySounds[kind].rate + variation;
   const level = kind === "clear" ? 1.085 : kind === "miss" ? bank.missGain[index] : 1;
   const tap = (part: 0 | 1, when: number, volume: number, speed: number) => {
     const src = ctx.createBufferSource();
@@ -149,7 +157,7 @@ function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key
   return {
     press: tap(0, start, level, rate),
     release: (when = ctx.currentTime) =>
-      tap(1, Math.max(when, start + 0.023), level * (kind === "miss" ? 0.72 : 0.88), rate * 0.986),
+      tap(1, Math.max(when, start + 0.023), level * keySounds[kind].release, rate * 0.986),
   };
 }
 
@@ -158,7 +166,9 @@ class SoundEngine {
   private keyboard: KeyboardSound = "mechanical";
   private missSound: MissSound = "buzz";
   private readonly banks = new Map<KeyboardSound, KeyBank>();
-  private readonly preview: AudioScheduledSourceNode[] = [];
+  // Previews and the start tap have no keyup. Cancel their scheduled
+  // sources together on the next action, mute, blur or cancellation.
+  private readonly previewAndStart: AudioScheduledSourceNode[] = [];
   private previewId = 0;
   private activeCue: { node: GainNode; stopOnKey: boolean } | null = null;
   private bonusId = 0;
@@ -238,7 +248,7 @@ class SoundEngine {
       await Promise.all([resumed, tone ? undefined : keys]);
       if (id !== this.previewId || performance.now() > deadline || output.ctx.state !== "running") return;
       if (tone) {
-        this.preview.push(missTone(output, kind));
+        this.previewAndStart.push(missTone(output, kind));
         return;
       }
       const bank = this.banks.get(this.keyboard);
@@ -248,8 +258,8 @@ class SoundEngine {
       for (let i = 0; i < letters.length; i++) {
         const start = output.ctx.currentTime + i * 0.16;
         const pair = recordedKey(output, bank, letters[i], kind === "low" ? "miss" : "hit", start);
-        this.preview.push(pair.press);
-        this.preview.push(pair.release(start + 0.07));
+        this.previewAndStart.push(pair.press);
+        this.previewAndStart.push(pair.release(start + 0.07));
       }
     } catch {
       // A device can disappear mid-preview. Never cancel a newer selection.
@@ -259,14 +269,14 @@ class SoundEngine {
 
   public stopPreview() {
     this.previewId++;
-    for (const source of this.preview) {
+    for (const source of this.previewAndStart) {
       try {
         source.stop();
       } catch {
         // An already stopped source must not block the next key or the other samples.
       }
     }
-    this.preview.length = 0;
+    this.previewAndStart.length = 0;
   }
 
   public setEnabled(value: boolean) {
@@ -303,15 +313,16 @@ class SoundEngine {
     if (ctx.state !== "closed") {
       const now = performance.now();
       const needsResume = ctx.state !== "running";
-      const firstResume = needsResume && !this.awaitingResume;
+      const stateChanged = needsResume !== this.awaitingResume;
       this.awaitingResume = needsResume;
-      if (firstResume || ctx.currentTime !== this.lastAudioTime) {
+      // A successful resume may precede the first rendered audio frame.
+      if (stateChanged || ctx.currentTime !== this.lastAudioTime) {
         this.lastAudioTime = ctx.currentTime;
         this.lastProgressAt = now;
         return;
       }
       // Give resume() time to work and bound retries on a broken device.
-      if (now - this.lastProgressAt < 500 || now < this.nextRecoveryAt) return;
+      if (now - this.lastProgressAt < STALLED_AFTER_MS || now < this.nextRecoveryAt) return;
       this.nextRecoveryAt = now + 5000;
       try {
         master.gain.value = 0;
@@ -356,7 +367,34 @@ class SoundEngine {
     if (audio) await Promise.all([audio.resumed, audio.keys, audio.reflections]);
   }
 
-  public playStart() {
+  // A timer is not a user gesture. Skip a stale cue without tearing down
+  // an output that is waiting for the next real key to resume it.
+  private canPlayNow() {
+    const ctx = this.output?.ctx;
+    return ctx?.state === "running" &&
+      (ctx.currentTime !== this.lastAudioTime || performance.now() - this.lastProgressAt < STALLED_AFTER_MS);
+  }
+
+  public playStartKey() {
+    if (!this.enabled) return;
+    this.checkOutput();
+    const tap = () => this.press("Space", " ", "start");
+    if (this.output?.ctx.state === "running") return tap();
+    this.stopPreview();
+    const audio = this.prepareOutput();
+    if (!audio) return;
+    if (!audio.resumed) return tap();
+    // A suspended audio clock queues sounds indefinitely. As for an
+    // extension, only play a prompt response to the original gesture.
+    const id = this.previewId;
+    const deadline = performance.now() + 80;
+    void audio.resumed.then(() => {
+      if (id === this.previewId && performance.now() <= deadline && audio.output.ctx.state === "running") tap();
+    });
+  }
+
+  public playStart({ skipIfSuspended = false } = {}) {
+    if (skipIfSuspended && !this.canPlayNow()) return this.stopPreview();
     this.playCue(START_NOTES, true);
   }
 
@@ -437,6 +475,7 @@ class SoundEngine {
     this.checkOutput();
     if (!this.output) void this.prepare();
     if (!this.output) return;
+    if (kind === "start" && !this.canPlayNow()) return;
     const { ctx, keys, miss } = this.output;
     if (ctx.state !== "running") void ctx.resume().catch(() => {});
     this.release(code);
@@ -453,20 +492,28 @@ class SoundEngine {
       const click = ctx.createOscillator();
       const gain = ctx.createGain();
       click.type = "triangle";
-      click.frequency.setValueAtTime(kind === "miss" ? 680 : kind === "clear" ? 1200 : 1560, now);
+      click.frequency.setValueAtTime(keySounds[kind].fallbackHz, now);
       click.frequency.exponentialRampToValueAtTime(220, now + 0.018);
       gain.gain.setValueAtTime(kind === "miss" ? 0.5 : 0.3, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
       click.connect(gain).connect(kind === "miss" ? miss : keys);
       click.start(now);
       click.stop(now + decay + 0.002);
+      if (kind === "start") this.previewAndStart.push(click);
       if (now >= this.retryKeysAt) {
         this.retryKeysAt = now + 2;
         void this.loadKeys(ctx);
       }
       return;
     }
-    const { release } = recordedKey(this.output, bank, key, kind, ctx.currentTime);
+    const now = ctx.currentTime;
+    const { press, release } = recordedKey(this.output, bank, key, kind, now);
+    if (kind === "start") {
+      // The same short stroke for a tap, a held Space or a retry. No keyup required.
+      this.previewAndStart.push(press);
+      this.previewAndStart.push(release(now + 0.052));
+      return;
+    }
     // Recover from lost keyup events, without doubling the click on a late release.
     this.held.set(code, {
       timer: window.setTimeout(() => this.release(code), 225),
