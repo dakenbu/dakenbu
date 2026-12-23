@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parse } from "jsonc-parser";
 import { describe, expect, it } from "vitest";
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
@@ -118,6 +119,11 @@ describe("Open challenge OGP / X share cards", () => {
 });
 
 describe("Slack link previews", () => {
+  it("routes both About URLs through the Worker before serving the SPA", () => {
+    const config = parse(readFileSync("wrangler.jsonc", "utf8"));
+    expect(config.assets.run_worker_first).toEqual(expect.arrayContaining(["/about", "/about/"]));
+  });
+
   it.each([
     ["/demo", "タイピング体験", "demo"],
     ["/practice", "自主練", "practice"],
@@ -130,6 +136,7 @@ describe("Slack link previews", () => {
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
     ["/guide/google-chat", "Google Chat 連携ガイド", "google-chat"],
     ["/about", "打鍵部について", "about"],
+    ["/about/", "打鍵部について", "about"],
     ["/terms", "利用規約", "terms"],
     ["/privacy", "プライバシーポリシー", "privacy"],
     ["/login", "ログイン・新規登録", "login"],
@@ -156,7 +163,7 @@ describe("Slack link previews", () => {
     expect(res.headers.has("etag")).toBe(false);
     const html = await res.text();
     expect(html).not.toContain("private-token");
-    expect(html).toContain(`property="og:url" content="${origin}${path}"`);
+    expect(html).toContain(`property="og:url" content="${origin}${path.replace(/\/$/, "")}"`);
     for (const key of ["og", "twitter"]) {
       expect(html).toContain(`"${key}:title" content="${title}｜打鍵部"`);
       expect(html).toContain(`"${key}:image" content="${origin}/og-${image}.png"`);
