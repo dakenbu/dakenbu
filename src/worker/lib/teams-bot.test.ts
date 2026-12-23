@@ -215,7 +215,7 @@ describe("Teams Bot helpers", () => {
     ).toEqual({ valid: false, reason: "invalid_signature" });
   });
 
-  it("dispatches proactive Adaptive Card notifications via Teams Bot Connector API", async () => {
+  it.each(["accepted", "auth", "lost"])("uses the Teams Connector only after authentication (%s)", async outcome => {
     const encryptionKey = "test-secret-key-for-teams-bot-0123456789";
     const encryptedUrl = await encryptSecret(
       JSON.stringify({
@@ -247,10 +247,12 @@ describe("Teams Bot helpers", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("login.microsoftonline.com")) {
+        if (outcome === "auth") return new Response("", { status: 401 });
         return new Response(JSON.stringify({ access_token: "bot-access-token", expires_in: 3600 }), {
           status: 200,
         });
       }
+      if (outcome === "lost") throw new TypeError("offline");
       return new Response(JSON.stringify({ id: "activity-1" }), { status: 201 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -273,6 +275,18 @@ describe("Teams Bot helpers", () => {
       },
     });
 
+    if (outcome === "auth") {
+      expect(res).toEqual({ ok: false, error: expect.stringContaining("認証") });
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(insertedLogs).toHaveLength(0);
+      return;
+    }
+    if (outcome === "lost") {
+      expect(res).toMatchObject({ ok: false, code: "delivery_unconfirmed" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(insertedLogs).toHaveLength(0);
+      return;
+    }
     expect(res).toEqual({ ok: true });
     expect(insertedLogs).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);

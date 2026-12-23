@@ -365,6 +365,8 @@ export async function getTeamsBotAccessToken(
   return data.access_token;
 }
 
+export class TeamsBotAuthError extends Error {}
+
 export async function sendTeamsBotActivity(params: {
   creds: TeamsBotCredentials;
   serviceUrl: string;
@@ -378,7 +380,9 @@ export async function sendTeamsBotActivity(params: {
     throw new Error("許可されていない Teams Service URL です");
   }
 
-  const token = await getTeamsBotAccessToken(creds, fetchImpl);
+  const token = await getTeamsBotAccessToken(creds, fetchImpl).catch(() => {
+    throw new TeamsBotAuthError("Teams アプリの認証に失敗しました。認証設定を確認してください。");
+  });
   const base = normalizeServiceUrl(serviceUrl);
   const endpoint = replyToId
     ? `${base}/v3/conversations/${encodeURIComponent(conversationId)}/activities/${encodeURIComponent(replyToId)}`

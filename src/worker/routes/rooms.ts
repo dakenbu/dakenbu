@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
@@ -14,7 +14,7 @@ import { encryptSecret, generateOpaqueToken, generateRandomSlug, hashPassword, s
 import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import { generateTeamsLinkCode } from "../lib/teams-bot";
-import { dispatchRoomWebhook, validateWebhookUrl } from "../lib/webhook";
+import { dispatchRoomWebhook, validateWebhookUrl, webhookVersion } from "../lib/webhook";
 import { deleteWithLiveRooms } from "./live";
 
 const roomRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -71,6 +71,7 @@ async function ownedRooms(db: DrizzleD1Database<typeof schema>, ownerId: string,
     provider: hooks.provider,
     enabled: hooks.enabled,
     urlHint: hooks.urlHint,
+    ...(roomId === undefined ? {} : { encryptedUrl: hooks.encryptedUrl }),
     channelLabel: hooks.channelLabel,
     workspaceName: hooks.workspaceName,
     memberCount: db.$count(roomMembers, eq(roomMembers.roomId, rooms.id)).as("memberCount"),
@@ -96,7 +97,7 @@ async function ownedRooms(db: DrizzleD1Database<typeof schema>, ownerId: string,
       totalPlays: row.totalPlays,
       createdAt: room.createdAt,
     };
-    return { summary, rankingApiKeyHash: room.rankingApiKeyHash };
+    return { summary, rankingApiKeyHash: room.rankingApiKeyHash, encryptedUrl: row.encryptedUrl };
   });
 }
 
@@ -190,7 +191,14 @@ roomRoutes.get("/:roomId", async (c) => {
   };
 
   c.header("Cache-Control", "no-store");
-  return c.json({ room: { ...owned.summary, rankingKeyVersion: await keyVersion(owned.rankingApiKeyHash) }, packs, integrations });
+  return c.json({
+    room: {
+      ...owned.summary,
+      rankingKeyVersion: await keyVersion(owned.rankingApiKeyHash),
+      webhookVersion: owned.encryptedUrl ? await webhookVersion(owned.encryptedUrl) : undefined,
+    },
+    packs, integrations,
+  });
 });
 
 // A version identifies the key shown as active in the admin tab, without exposing its stored hash.
@@ -448,85 +456,49 @@ roomRoutes.post("/:roomId/teams-link-code", async (c) => {
   });
 });
 
-roomRoutes.post("/:roomId/webhook/test", async (c) => {
+async function manualNotification(c: Context<{ Bindings: AppBindings }>, kind: "test" | "weekly_digest") {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
 
   const roomId = c.req.param("roomId");
+  if (!roomId) return c.notFound();
   const db = drizzle(c.env.DB, { schema });
-  const room = await db.query.rooms.findFirst({
-    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
-  });
+  const { rooms, roomWebhooks: hooks, notificationLogs: logs } = schema;
+  const [room] = await db.select({ name: rooms.name, slug: rooms.slug, encryptedUrl: hooks.encryptedUrl })
+    .from(rooms).leftJoin(hooks, eq(hooks.roomId, rooms.id))
+    .where(and(eq(rooms.id, roomId), eq(rooms.ownerId, user.id)));
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
+  if (!room.encryptedUrl) return c.json({ error: "Webhookが設定されていません" }, 400);
 
-  const oneMinuteAgo = Date.now() - 60_000;
-  const recentTests = await db
-    .select({ id: schema.notificationLogs.id })
-    .from(schema.notificationLogs)
-    .where(
-      and(
-        eq(schema.notificationLogs.roomId, roomId),
-        eq(schema.notificationLogs.eventType, "test"),
-        gte(schema.notificationLogs.createdAt, oneMinuteAgo),
-      ),
-    );
-  if (recentTests.length >= 5) {
+  // Use the destination shown to the owner. For older clients, pin it at
+  // request time. Dispatch checks the very row it will use after aggregation.
+  const manualTarget = c.req.header("X-Webhook-Version") ?? await webhookVersion(room.encryptedUrl);
+  const test = kind === "test";
+  const limit = test ? 5 : 3;
+  const recent = await db.$count(logs, and(eq(logs.roomId, roomId), eq(logs.eventType, kind),
+    gte(logs.createdAt, Date.now() - 60_000)));
+  if (recent >= limit) {
     c.header("Retry-After", "60");
-    return c.json({ error: "テスト送信は1分あたり5回までです。少し待ってからお試しください。" }, 429);
+    const label = test ? "テスト送信" : "ダイジェストの手動送信";
+    return c.json({ error: `${label}は1分あたり${limit}回までです。少し待ってからお試しください。` }, 429);
   }
 
-  const result = await dispatchRoomWebhook({
-    db,
-    encryptionKey: getWebhookEncryptionKey(c.env),
-    teamsBot: getTeamsBotCredentials(c.env),
-    roomId,
-    bypassRateLimit: true,
-    event: {
-      type: "test",
-      roomName: room.name,
-      roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}`,
-    },
-  });
-
+  const result = test
+    ? await dispatchRoomWebhook({
+        db, roomId, manualTarget, bypassRateLimit: true,
+        encryptionKey: getWebhookEncryptionKey(c.env),
+        teamsBot: getTeamsBotCredentials(c.env),
+        event: { type: "test", roomName: room.name, roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}` },
+      })
+    : await sendWeeklyDigestForRoom(c.env, roomId, true, manualTarget);
   if (!result.ok) {
-    return c.json({ error: result.error ?? "テスト送信に失敗しました" }, 400);
+    return c.json({ error: result.error, code: result.code }, result.code === "destination_changed" ? 409 : 400);
   }
   return c.json({ ok: true });
-});
+}
 
-roomRoutes.post("/:roomId/webhook/digest", async (c) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) return c.json({ error: "ログインが必要です" }, 401);
-
-  const roomId = c.req.param("roomId");
-  const db = drizzle(c.env.DB, { schema });
-  const room = await db.query.rooms.findFirst({
-    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
-  });
-  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
-
-  const oneMinuteAgo = Date.now() - 60_000;
-  const recentDigests = await db
-    .select({ id: schema.notificationLogs.id })
-    .from(schema.notificationLogs)
-    .where(
-      and(
-        eq(schema.notificationLogs.roomId, roomId),
-        eq(schema.notificationLogs.eventType, "weekly_digest"),
-        gte(schema.notificationLogs.createdAt, oneMinuteAgo),
-      ),
-    );
-  if (recentDigests.length >= 3) {
-    c.header("Retry-After", "60");
-    return c.json({ error: "ダイジェストの手動送信は1分あたり3回までです。少し待ってからお試しください。" }, 429);
-  }
-
-  const result = await sendWeeklyDigestForRoom(c.env, roomId, true);
-  if (!result.ok) {
-    return c.json({ error: result.error ?? "ダイジェスト送信に失敗しました" }, 400);
-  }
-  return c.json({ ok: true });
-});
+roomRoutes.post("/:roomId/webhook/test", c => manualNotification(c, "test"));
+roomRoutes.post("/:roomId/webhook/digest", c => manualNotification(c, "weekly_digest"));
 
 async function insertPackWords(
   db: DrizzleD1Database<typeof schema>,

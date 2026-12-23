@@ -108,7 +108,8 @@ it("uses the same owner-only totals for list and detail, including drafts and or
   queries.mockClear();
   const detail = await (await request("/rooms/room", true)).json() as { room: RoomSummary; packs: WordPackDetail[] };
   expect(queries.mock.calls.length).toBeLessThanOrEqual(4);
-  expect(detail.room).toEqual({ ...rooms[1], rankingKeyVersion: null });
+  expect(detail.room).toEqual({ ...rooms[1], rankingKeyVersion: null, webhookVersion: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+  expect(JSON.stringify(detail)).not.toMatch(/not-for-clients|rankingApiKeyHash|passcodeHash/);
   expect(detail.packs.map(p => p.createdAt)).toEqual([3, 2, 1, 1]);
   expect(Object.fromEntries(detail.packs.map(p => [p.id, [p.wordCount, p.words.map(w => w.id)]]))).toEqual({
     preset: [1, ["p"]], draft: [1, ["d"]], z: [2, ["one", "two"]], a: [0, []],

@@ -655,7 +655,7 @@ describe("Auth, visits, and webhook test rate limits", () => {
     expect(blocked.status).toBe(429);
   });
 
-  it("rate-limits repeated webhook test sends per room", async () => {
+  it.each([["test", 5], ["digest", 3]] as const)("rate-limits manual %s sends per room", async (kind, limit) => {
     const { userId, roomId } = await seedRoomAndPack();
     const webhookUrl = "https://hooks.slack.com/services/T01234567/B01234567/abcdefghijklmnop";
     const encryptedUrl = await encryptSecret(webhookUrl, WEBHOOK_KEY);
@@ -669,20 +669,19 @@ describe("Auth, visits, and webhook test rate limits", () => {
       { uid: userId, exp: BASE_TIME + 3600_000 },
       SESSION_SECRET,
     );
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("ok", { status: 200 })));
-
-    for (let i = 0; i < 5; i++) {
-      const r = await apiFetch(`/api/rooms/${roomId}/webhook/test`, {
-        method: "POST",
-        headers: { Cookie: `dakenbu_session=${sessionToken}` },
-      });
-      expect(r.status).toBe(200);
-    }
-    const blocked = await apiFetch(`/api/rooms/${roomId}/webhook/test`, {
+    const post = vi.fn(async () => new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", post);
+    const send = () => apiFetch(`/api/rooms/${roomId}/webhook/${kind}`, {
       method: "POST",
       headers: { Cookie: `dakenbu_session=${sessionToken}` },
     });
+    for (let i = 0; i < limit; i++) expect((await send()).status).toBe(200);
+    const blocked = await send();
     expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    expect(post).toHaveBeenCalledTimes(limit);
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_001);
+    expect((await send()).status).toBe(200);
   });
 
   it("rate-limits /sessions bursts per member and rejects >18 keys/sec runs", async () => {
@@ -1591,7 +1590,14 @@ describe("Room webhook setup and test delivery", () => {
     if (typeof row?.encrypted_url !== "string") throw new Error("Missing stored webhook");
     expect(await decryptSecret(row.encrypted_url, WEBHOOK_KEY)).toBe(url);
     return {
-      send: () => apiFetch(path + "/test", { method: "POST", headers }),
+      send: (operation = "test", version?: string) => apiFetch(path + "/" + operation, {
+        method: "POST", headers: version ? { ...headers, "X-Webhook-Version": version } : headers,
+      }),
+      version: async () => {
+        const result = await apiFetch("/api/rooms/" + roomId, { headers });
+        return (await result.json() as { room: { webhookVersion: string } }).room.webhookVersion;
+      },
+      replace: (url: string) => apiFetch(path, { method: "PUT", headers, body: JSON.stringify({ url }) }),
       logs: () => db.sqlite.prepare("SELECT event_type FROM notification_logs WHERE room_id = ?").all(roomId),
       roomUrl: `${origin}/r/${slug}`,
     };
@@ -1627,14 +1633,103 @@ describe("Room webhook setup and test delivery", () => {
   });
 
   it.each([
-    ["discord", discord, new Response(null, { status: 204 })],
-    ["google_chat", chat, Response.json({ thread: { name: "spaces/demo/threads/abc" } })],
-  ] as const)("does not report %s success without a message receipt", async (provider, url, response) => {
+    ["discord", discord, new Response(null, { status: 204 }), "test"],
+    ["google_chat", chat, Response.json({ thread: { name: "spaces/demo/threads/abc" } }), "test"],
+    ["discord", discord, new Response(null, { status: 204 }), "digest"],
+    ["google_chat", chat, Response.json({}), "digest"],
+  ] as const)("does not report %s success without a message receipt [case %#]", async (provider, url, response, operation) => {
     vi.stubGlobal("fetch", vi.fn(async () => response));
     const { send, logs } = await setup(url, provider);
+    const result = await send(operation);
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ error: expect.stringContaining("投稿を確認できませんでした"), code: "delivery_unconfirmed" });
+    expect(logs()).toEqual([]);
+  });
+
+  it.each([
+    ["discord", discord, { id: "987654321" }],
+    ["google_chat", chat, { name: "spaces/demo/messages/abc" }],
+  ] as const)("checks a manual %s digest receipt before recording delivery", async (provider, url, receipt) => {
+    const post = vi.fn(async (_url: string) => Response.json(receipt));
+    vi.stubGlobal("fetch", post);
+    const { send, version, logs } = await setup(url, provider);
+    expect((await send("digest", await version())).status).toBe(200);
+    expect(post.mock.calls[0][0]).toBe(provider === "discord" ? discord + "&wait=true" : url);
+    expect(logs()).toEqual([{ event_type: "weekly_digest" }]);
+  });
+
+  it.each(["test", "digest"])("does not send to a replacement chosen in another tab (%s)", async operation => {
+    const post = vi.fn(async () => Response.json({ id: "123" }));
+    vi.stubGlobal("fetch", post);
+    const { send, replace, version, logs } = await setup(discord, "discord");
+    const expected = await version();
+    expect(expected).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await replace(discord.replace("123456789012345678", "234567890123456789"))).status).toBe(200);
+    const current = await version();
+    expect(current).not.toBe(expected);
+    const stale = await send(operation, expected);
+    expect(stale.status).toBe(409);
+    expect(post).not.toHaveBeenCalled();
+    expect(logs()).toEqual([]);
+    expect((await send(operation, current)).status).toBe(200);
+    expect(post).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("rechecks the destination if a digest races a replacement (version supplied: %s)", async explicit => {
+    const post = vi.fn(async () => Response.json({ id: "123" }));
+    vi.stubGlobal("fetch", post);
+    const { send, version, logs } = await setup(discord, "discord");
+    const expected = explicit ? await version() : undefined;
+    const replacement = await encryptSecret(discord.replace("123456789012345678", "234567890123456789"), WEBHOOK_KEY);
+    const prepare = db.d1.prepare.bind(db.d1);
+    let switched = false;
+    vi.spyOn(db.d1, "prepare").mockImplementation(sql => {
+      if (!switched && sql.includes("per_pack")) {
+        switched = true;
+        db.sqlite.prepare("UPDATE room_webhooks SET encrypted_url = ?").run(replacement);
+      }
+      return prepare(sql);
+    });
+    const result = await send("digest", expected);
+    expect(switched).toBe(true);
+    expect(result.status).toBe(409);
+    expect(post).not.toHaveBeenCalled();
+    expect(logs()).toEqual([]);
+  });
+
+  it.each(["test", "digest"])("marks lost provider responses as unconfirmed (%s)", async operation => {
+    const post = vi.fn().mockRejectedValueOnce(new TypeError("network"));
+    vi.stubGlobal("fetch", post);
+    const { send, logs } = await setup(discord, "discord");
+    const result = await send(operation);
+    expect(result.status).toBe(400);
+    expect(await result.json()).toMatchObject({ code: "delivery_unconfirmed" });
+    expect(post).toHaveBeenCalledOnce();
+    expect(logs()).toEqual([]);
+  });
+
+  it.each([403, 503])("distinguishes a provider refusal from an uncertain response (HTTP %s)", async status => {
+    const post = vi.fn().mockResolvedValueOnce(new Response("", { status }));
+    vi.stubGlobal("fetch", post);
+    const { send, logs } = await setup(discord, "discord");
+    const result = await send("digest");
+    expect(result.status).toBe(400);
+    const body = await result.json() as { error: string; code?: string };
+    expect(body.error).toContain(`HTTP ${status}`);
+    expect(body.code).toBe(status === 503 ? "delivery_unconfirmed" : undefined);
+    expect(post).toHaveBeenCalledOnce();
+    expect(logs()).toEqual([]);
+  });
+
+  it("does not encourage another delivery when only the notification log failed", async () => {
+    const post = vi.fn().mockResolvedValueOnce(Response.json({ id: "123456789" }));
+    vi.stubGlobal("fetch", post);
+    const { send, logs } = await setup(discord, "discord");
+    db.sqlite.exec("CREATE TRIGGER no_log BEFORE INSERT ON notification_logs BEGIN SELECT RAISE(ABORT,'log'); END");
     const result = await send();
     expect(result.status).toBe(400);
-    expect(await result.text()).toContain("投稿を確認できませんでした");
+    expect(await result.json()).toMatchObject({ code: "delivery_unconfirmed" });
+    expect(post).toHaveBeenCalledOnce();
     expect(logs()).toEqual([]);
   });
 });

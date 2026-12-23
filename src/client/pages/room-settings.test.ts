@@ -202,6 +202,68 @@ it("opens the room guide separately while editing settings", () => {
   expect(host.querySelector('a[href="/guide/room"]')?.getAttribute("target")).toBe("_blank");
 });
 
+it.each([
+  ["テスト送信", "truncated"],
+  ["週次まとめを今すぐ送信", "truncated"],
+  ["テスト送信", "unconfirmed"],
+  ["週次まとめを今すぐ送信", "unconfirmed"],
+  ["週次まとめを今すぐ送信", "lost-error-body"],
+])("keeps delivery confirmation guidance after a broken response (%s, %s)", async (label, mode) => {
+  const info = detail(null);
+  info.room.webhookProvider = "slack";
+  info.room.webhookVersion = "v".repeat(43);
+  info.room.webhookUrlHint = "Slack";
+  info.room.webhookEnabled = true;
+  vi.mocked(api.getRoomDetail).mockResolvedValue(info);
+  const send = vi.fn().mockResolvedValueOnce(mode === "truncated" ? new Response('{"ok":')
+    : mode === "lost-error-body" ? new Response('{"error":', { status: 400 })
+    : Response.json({ error: "通知先の応答なし", code: "delivery_unconfirmed" }, { status: 400 }));
+  vi.stubGlobal("fetch", send);
+  await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "delivery" })));
+  await click("通知設定");
+  await click(label);
+  act(() => { vi.advanceTimersByTime(5000); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("再送する前に通知先を確認してください");
+  expect(host.textContent).not.toContain("送信しました");
+  expect(send).toHaveBeenCalledOnce();
+  expect(new Headers(send.mock.calls[0][1].headers).get("X-Webhook-Version")).toBe(info.room.webhookVersion);
+  expect(button(label)?.disabled).toBe(true);
+  await click("確認しました");
+  expect(button(label)?.disabled).toBe(false);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it.each(["remove", "replace", "late", "settings"])("keeps an uncertain delivery tied to its destination (%s)", async change => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const info = detail(null);
+  info.room.webhookProvider = "slack";
+  info.room.webhookUrlHint = "Slack";
+  info.room.webhookEnabled = true;
+  vi.mocked(api.getRoomDetail).mockResolvedValue(info);
+  vi.spyOn(api, "saveWebhook").mockResolvedValue({ ok: true, webhook: null });
+  let lose!: (error: Error) => void;
+  const send = vi.spyOn(api, "testWebhook").mockImplementation(() => new Promise((_, reject) => { lose = reject; }));
+  await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "channel" })));
+  await click("通知設定");
+  await click("テスト送信");
+  if (change !== "late") {
+    await act(async () => lose(new TypeError("offline")));
+    expect(button("確認しました")).toBeTruthy();
+  }
+  if (change === "remove") {
+    vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail(null));
+    await click("解除");
+    expect(button("テスト送信")).toBeUndefined();
+  } else {
+    if (change !== "settings") type(host.querySelector<HTMLInputElement>("#webhook-url")!, "https://example.invalid/new");
+    await click("通知設定を保存");
+    if (change === "late") await act(async () => lose(new TypeError("offline")));
+    expect(button("テスト送信")?.disabled).toBe(change === "settings");
+  }
+  expect(!!button("確認しました")).toBe(change === "settings");
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it.each(["cancelled", "invalid_state"])("explains a callback with no matching room on the dashboard (%s)", async reason => {
   history.replaceState({}, "", "/dashboard?integration_error=" + reason);
   vi.spyOn(api, "listRooms").mockResolvedValue({ rooms: [] });

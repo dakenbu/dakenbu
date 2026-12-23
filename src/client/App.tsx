@@ -195,7 +195,7 @@ function Site({ path }: { path: string }) {
       if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
-      return <RoomAdminPage roomId={adminRoomMatch[1]} />;
+      return <RoomAdminPage key={adminRoomMatch[1]} roomId={adminRoomMatch[1]} />;
     }
 
     const temporary = path.match(/^\/live(?:\/([a-zA-Z0-9_-]{22}))?\/?$/);
