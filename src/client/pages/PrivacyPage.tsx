@@ -1,10 +1,11 @@
 import { hasUsage } from "../lib/usage";
 import { Link, restoreArticlePosition } from "../lib/router";
-import { officialXAccount } from "../lib/site";
+import { isOfficialSite, officialXAccount } from "../lib/site";
 import { CHALLENGES, CHALLENGE_IDS, OPEN_NOTICE_LIMIT } from "../lib/challenges";
 
 export default function PrivacyPage() {
   const xAccount = officialXAccount();
+  const official = isOfficialSite();
   return (
     <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 sm:px-6">
       <Link to="/" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
@@ -13,7 +14,7 @@ export default function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日　2026年12月23日</p>
+        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日　2026年12月24日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">
@@ -24,6 +25,12 @@ export default function PrivacyPage() {
               <strong className="text-[#202622]">管理者アカウント情報：</strong>
               メールアドレス、管理者名、パスワード（ソルト付きハッシュとして保存）または Google アカウントの識別子
             </li>
+            {official && (
+              <li>
+                <strong className="text-[#202622]">メールでのお問い合わせ：</strong>
+                送信元のメールアドレスとお問い合わせの内容
+              </li>
+            )}
             <li>
               <strong className="text-[#202622]">ルーム参加者の情報：</strong>
               入力されたニックネーム、ブラウザに保存されるランダムな匿名トークン、タイピングのスコア・速度・正確率等のプレイ記録
@@ -104,6 +111,7 @@ export default function PrivacyPage() {
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">2. 利用目的</h2>
           <ul className="mt-2.5 space-y-1.5 text-[#58605A]">
             <li>・管理者認証およびルーム・カスタム問題集の管理機能の提供</li>
+            {official && <li>・お問い合わせへの返信や、記録の削除などのご依頼に対応するため</li>}
             <li>・ルーム内の週間ランキング・歴代記録・伸び幅賞の集計および表示、番付APIの提供</li>
             <li>・全体練習の同時開始、進み具合の共有、採点、結果発表と履歴の表示</li>
             <li>・基礎練習の腕前の復元と、同じ級・段位の合格通知の重複防止</li>
@@ -120,6 +128,11 @@ export default function PrivacyPage() {
           <p className="mt-2.5 text-[#58605A]">
             法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams / Google Chat Webhook 宛てに、通常プレイのニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1 / Durable Objects）を利用しています。
           </p>
+          {official && (
+            <p className="mt-2.5 text-[#58605A]">
+              お問い合わせの受信には外部のメールサービスを利用しています。公開窓口に届いたメールは運営者に転送されます。
+            </p>
+          )}
           <p className="mt-2.5 text-[#58605A]">
             通常のルームのURLを知っている人は、入室前でも週間・歴代の番付を閲覧できます。合言葉の有無にかかわらず、管理者が有効にした場合、専用キーを持つ人は
             <Link to="/docs/api" className="font-bold text-pine underline">番付API</Link>
