@@ -67,14 +67,34 @@ it.each([
   }
 });
 
-it("links the footer and privacy notice to the operator and private contact on the public site", async () => {
-  vi.stubEnv("APP_URL", "https://dakenbu.com");
+it("opens the About heading from the footer without skipping the article", async () => {
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
+  const { host, unmount } = await renderAt("/terms");
+  try {
+    const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
+    expect(about.textContent).toBe("打鍵部について");
+    about.focus();
+    await act(async () => about.click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(location.pathname).toBe("/about");
+    expect(document.activeElement).toBe(host.querySelector("main h1"));
+  } finally {
+    unmount();
+  }
+});
+
+it.each(["https://dakenbu.com", ""])("opens the private contact from the privacy notice with APP_URL=%s", async appUrl => {
+  vi.stubEnv("APP_URL", appUrl);
   vi.stubEnv("VITE_CONTACT_URL", "https://example.org/form");
   vi.stubGlobal("scrollTo", vi.fn());
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
   const { host, unmount } = await renderAt("/privacy");
+  const original = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   try {
-    expect(host.querySelector('main a[href="/about#contact"]')?.textContent).toBe("お問い合わせ先");
+    const contact = host.querySelector<HTMLAnchorElement>('main a[href="/about#contact"]')!;
+    expect(contact.textContent).toBe("お問い合わせ先");
     expect(host.textContent).toContain("送信元のメールアドレスとお問い合わせの内容");
     expect(host.textContent).toContain("お問い合わせへの返信");
     const issues = host.querySelector<HTMLAnchorElement>('main a[href$="/issues"]')!;
@@ -85,12 +105,13 @@ it("links the footer and privacy notice to the operator and private contact on t
     for (const term of ["公開", "個人情報", "招待URL", "合言葉", "Webhook URL", "番付APIの専用キー"]) {
       expect(warning).toContain(term);
     }
-    const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
-    expect(about.textContent).toBe("打鍵部について");
-    await act(async () => about.click());
+    contact.focus();
+    await act(async () => contact.click());
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect(location.pathname).toBe("/about");
+    expect(location.pathname + location.hash).toBe("/about#contact");
     const page = host.querySelector("article")!;
+    expect(document.activeElement).toBe(page.querySelector("#contact"));
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
     expect(page.querySelector('a[href="https://example.org/form"]')).toBeNull();
     expect(page.querySelector('#contact a[href$="/issues"]')!.parentElement!.textContent).toBe(warning);
     expect(page.textContent).toContain("藤本 純治");
@@ -114,7 +135,14 @@ it("links the footer and privacy notice to the operator and private contact on t
     expect(document.activeElement).toBe(mail);
     expect(Array.from(page.querySelectorAll('a[href^="mailto:"]'), el => el.getAttribute("href"))).toEqual(["mailto:" + address]);
     expect(page.textContent?.match(/[\w.+-]+@[\w.-]+/g)).toEqual([address]);
+    const about = host.querySelector<HTMLAnchorElement>('footer a[href="/about"]')!;
+    about.focus();
+    await act(async () => about.click());
+    expect(location.pathname + location.hash).toBe("/about");
+    expect(document.activeElement).toBe(page.querySelector("h1"));
+    expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 0, behavior: "instant" });
   } finally {
+    HTMLElement.prototype.scrollIntoView = original;
     unmount();
   }
 });
