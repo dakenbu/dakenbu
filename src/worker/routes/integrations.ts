@@ -577,17 +577,6 @@ integrationRoutes.post("/teams/messages", async (c) => {
       return c.json({ ok: true });
     }
 
-    // Consume code (single-use)
-    await db
-      .update(schema.teamsLinkCodes)
-      .set({ consumedAt: now })
-      .where(
-        and(
-          eq(schema.teamsLinkCodes.code, linkRow.code),
-          isNull(schema.teamsLinkCodes.consumedAt),
-        ),
-      );
-
     const tenantId =
       activity.channelData?.tenant?.id?.trim() || activity.conversation.tenantId?.trim() || "";
     const teamId = activity.channelData?.team?.id?.trim() || null;
@@ -615,38 +604,28 @@ integrationRoutes.post("/teams/messages", async (c) => {
       getWebhookEncryptionKey(c.env),
     );
 
-    const existing = await db.query.roomWebhooks.findFirst({
-      where: eq(schema.roomWebhooks.roomId, room.id),
-    });
-
-    if (existing) {
-      await db
-        .update(schema.roomWebhooks)
-        .set({
-          provider: "teams_bot",
-          encryptedUrl: encryptedTarget,
-          urlHint: "Microsoft Teams（アプリ）",
-          workspaceName,
-          channelLabel,
-          externalTargetId: channelConversationId,
-          enabled: 1,
-          updatedAt: now,
-        })
-        .where(eq(schema.roomWebhooks.roomId, room.id));
-    } else {
-      await db.insert(schema.roomWebhooks).values({
-        id: crypto.randomUUID(),
-        roomId: room.id,
-        provider: "teams_bot",
-        encryptedUrl: encryptedTarget,
-        urlHint: "Microsoft Teams（アプリ）",
-        workspaceName,
-        channelLabel,
-        externalTargetId: channelConversationId,
-        enabled: 1,
-        createdAt: now,
-        updatedAt: now,
-      });
+    // The metadata lookup can outlive the code or race another channel.
+    // Link and consume together, only while the original code is still valid.
+    const linkedAt = Date.now();
+    const [linked] = await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO room_webhooks (id, room_id, provider, encrypted_url, url_hint,
+          workspace_name, channel_label, external_target_id, enabled, created_at, updated_at)
+        SELECT ?1, room_id, 'teams_bot', ?2, 'Microsoft Teams（アプリ）', ?3, ?4, ?5, 1, ?6, ?6
+        FROM teams_link_codes WHERE code = ?7 AND room_id = ?8 AND created_at = ?9
+          AND consumed_at IS NULL AND expires_at >= ?6
+        ON CONFLICT(room_id) DO UPDATE SET
+          provider = excluded.provider, encrypted_url = excluded.encrypted_url, url_hint = excluded.url_hint,
+          workspace_name = excluded.workspace_name, channel_label = excluded.channel_label,
+          external_target_id = excluded.external_target_id, enabled = 1, updated_at = excluded.updated_at`)
+        .bind(crypto.randomUUID(), encryptedTarget, workspaceName, channelLabel, channelConversationId,
+          linkedAt, linkRow.code, room.id, linkRow.createdAt),
+      c.env.DB.prepare(`UPDATE teams_link_codes SET consumed_at = ?1
+        WHERE code = ?2 AND room_id = ?3 AND created_at = ?4 AND consumed_at IS NULL AND expires_at >= ?1`)
+        .bind(linkedAt, linkRow.code, room.id, linkRow.createdAt),
+    ]);
+    if (linked.meta.changes !== 1) {
+      await reply(buildTextActivity("連携コードは使用済みか、有効期限が切れています。管理画面で新しいコードを発行してください。"));
+      return c.json({ ok: true });
     }
 
     await reply(

@@ -8,6 +8,7 @@ import { pbkdf2Sync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
+import * as teamsBot from "../lib/teams-bot";
 import { decryptSecret, encryptSecret, hashPassword, sha256Base64Url, signSessionToken, verifyPassword } from "../lib/crypto";
 import { roomGreeting } from "../../shared/room-greeting";
 import { getJstWeekKey } from "../../shared/scoring";
@@ -2411,5 +2412,90 @@ describe("live room boundary", () => {
       expect(pause.deadline).toBe(BASE_TIME + 5000);
       expect(resume).toEqual({ op: "reconcile", operation: pause.operation });
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("Teams link code consumption", () => {
+  async function setup() {
+    const { roomId, userId } = await seedRoomAndPack();
+    Object.assign(env, { TEAMS_BOT_APP_ID: "test", TEAMS_BOT_APP_PASSWORD: "test", TEAMS_BOT_TENANT_ID: "tenant" });
+    db.sqlite.prepare("INSERT INTO teams_link_codes VALUES ('DKB-123456', ?, ?, ?, NULL, ?)")
+      .run(roomId, userId, BASE_TIME + 60_000, BASE_TIME);
+    vi.spyOn(teamsBot, "verifyBotFrameworkJwt").mockResolvedValue({ valid: true });
+    const reply = vi.spyOn(teamsBot, "sendTeamsBotActivity").mockResolvedValue({ ok: true, status: 200 });
+    const meta = vi.spyOn(teamsBot, "fetchTeamsChannelMeta").mockResolvedValue({ workspaceName: null, channelLabel: null });
+    const link = (id: string) => apiFetch("/api/integrations/teams/messages", {
+      method: "POST", body: JSON.stringify({
+        type: "message", text: "link DKB-123456", serviceUrl: "https://smba.trafficmanager.net/test/",
+        conversation: { id, conversationType: "channel" },
+      }),
+    });
+    return { reply, meta, link };
+  }
+
+  it("retains only the last issued code when two admin tabs request a replacement", async () => {
+    const { link } = await setup();
+    const token = await signSessionToken({ uid: "user-1", exp: BASE_TIME + 60_000 }, SESSION_SECRET);
+    vi.spyOn(teamsBot, "generateTeamsLinkCode").mockReturnValueOnce("DKB-000001").mockReturnValueOnce("DKB-000002");
+    const issue = () => apiFetch("/api/rooms/room-1/teams-link-code", {
+      method: "POST", headers: { Cookie: "dakenbu_session=" + token }, body: "{}",
+    });
+    expect((await Promise.all([issue(), issue()])).map(r => r.status)).toEqual([200, 200]);
+    expect(db.sqlite.prepare("SELECT code FROM teams_link_codes").all()).toEqual([{ code: "DKB-000002" }]);
+    await link("obsolete");
+    expect(db.sqlite.prepare("SELECT * FROM room_webhooks").get()).toBeUndefined();
+  });
+
+  it("accepts only the first channel to finish and never overwrites it on a late completion", async () => {
+    const { link, meta, reply } = await setup();
+    let signalStarted!: () => void;
+    let resume!: () => void;
+    const started = new Promise<void>(resolve => { signalStarted = resolve; });
+    const suspended = new Promise<void>(resolve => { resume = resolve; });
+    meta.mockImplementationOnce(async () => {
+      signalStarted();
+      await suspended;
+      return { workspaceName: null, channelLabel: null };
+    });
+    const late = link("late");
+    await started;
+    expect((await link("winner")).status).toBe(200);
+    resume();
+    expect((await late).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT provider,external_target_id FROM room_webhooks").all())
+      .toEqual([{ provider: "teams_bot", external_target_id: "winner" }]);
+    expect(reply).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(reply.mock.calls[0][0].activity)).toContain("連携が完了しました");
+    expect(reply.mock.calls[1][0].activity.text).toContain("使用済み");
+  });
+
+  it("atomically replaces an existing destination and consumes its code only on success", async () => {
+    const { link, reply } = await setup();
+    db.sqlite.exec(`INSERT INTO room_webhooks (id, room_id, provider, encrypted_url, url_hint, enabled, created_at, updated_at)
+      VALUES ('old', 'room-1', 'slack', 'unused', 'hint', 0, 1, 2);
+      CREATE TRIGGER abort_update BEFORE UPDATE ON room_webhooks BEGIN SELECT RAISE(ABORT,'test'); END`);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await link("first")).status).toBe(500);
+    expect(db.sqlite.prepare("SELECT consumed_at FROM teams_link_codes").get()?.consumed_at).toBeNull();
+    expect(db.sqlite.prepare("SELECT provider FROM room_webhooks").get()?.provider).toBe("slack");
+    expect(reply).not.toHaveBeenCalled();
+    db.sqlite.exec("DROP TRIGGER abort_update");
+    expect((await link("second")).status).toBe(200);
+    expect(db.sqlite.prepare("SELECT id,provider,enabled,external_target_id,created_at FROM room_webhooks").all())
+      .toEqual([{ id: "old", provider: "teams_bot", enabled: 1, external_target_id: "second", created_at: 1 }]);
+    expect(db.sqlite.prepare("SELECT consumed_at FROM teams_link_codes").get()?.consumed_at).toBe(BASE_TIME);
+    expect(JSON.stringify(reply.mock.calls[0][0].activity)).toContain("連携が完了しました");
+  });
+
+  it("rechecks expiry after the metadata lookup", async () => {
+    const { link, meta, reply } = await setup();
+    meta.mockImplementationOnce(async () => {
+      vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_001);
+      return { workspaceName: null, channelLabel: null };
+    });
+    expect((await link("late")).status).toBe(200);
+    expect(reply.mock.calls[0][0].activity.text).toContain("有効期限");
+    expect(db.sqlite.prepare("SELECT * FROM room_webhooks").all()).toEqual([]);
+    expect(db.sqlite.prepare("SELECT consumed_at FROM teams_link_codes").get()?.consumed_at).toBeNull();
   });
 });

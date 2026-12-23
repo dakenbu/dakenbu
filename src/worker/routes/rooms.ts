@@ -416,23 +416,19 @@ roomRoutes.post("/:roomId/teams-link-code", async (c) => {
   const now = Date.now();
   const expiresAt = now + 10 * 60 * 1000; // 10 minutes
 
-  // Clean up expired codes and any previous unconsumed codes for this room
-  await db
-    .delete(schema.teamsLinkCodes)
-    .where(or(eq(schema.teamsLinkCodes.roomId, roomId), lt(schema.teamsLinkCodes.expiresAt, now)));
-
+  // Replace the previous code in the same transaction. Two open admin
+  // tabs must not leave two valid codes, even if a candidate collides.
   let code = "";
   for (let attempt = 0; attempt < 5; attempt++) {
     const candidate = generateTeamsLinkCode();
     try {
-      await db.insert(schema.teamsLinkCodes).values({
-        code: candidate,
-        roomId: room.id,
-        userId: user.id,
-        expiresAt,
-        consumedAt: null,
-        createdAt: now,
-      });
+      await db.batch([
+        db.delete(schema.teamsLinkCodes)
+          .where(or(eq(schema.teamsLinkCodes.roomId, roomId), lt(schema.teamsLinkCodes.expiresAt, now))),
+        db.insert(schema.teamsLinkCodes).values({
+          code: candidate, roomId, userId: user.id, expiresAt, consumedAt: null, createdAt: now,
+        }),
+      ]);
       code = candidate;
       break;
     } catch {
