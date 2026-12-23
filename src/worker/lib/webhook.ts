@@ -12,6 +12,7 @@ import { buildTeamsPayload, isTeamsWorkflow } from "./teams";
 import {
   isAllowedTeamsServiceUrl,
   sendTeamsBotProactive,
+  TeamsBotAuthError,
   type TeamsBotTarget,
 } from "./teams-bot";
 
@@ -550,22 +551,45 @@ export async function trainingNotification(
   return { provider, target };
 }
 
+export type DeliveryResult =
+  | { ok: true }
+  | { ok: false; error: string; code?: "delivery_unconfirmed" | "destination_changed" };
+
+// A redacted URL can be identical for different destinations. Use the
+// stored installation, without putting its URL or ciphertext on the wire.
+export function webhookVersion(encryptedUrl: string) {
+  return sha256Base64Url("webhook-version:" + encryptedUrl);
+}
+
+// The service may already have accepted a message when its reply or our
+// receipt log is lost. Do not invite a second delivery in that case.
+function deliveryError(error: string, status?: number): DeliveryResult {
+  return status === undefined || status >= 500 || status === 408
+    ? { ok: false, error, code: "delivery_unconfirmed" }
+    : { ok: false, error };
+}
+
 export async function dispatchRoomWebhook(params: {
   db: DrizzleD1Database<typeof schema>;
   encryptionKey: string;
   teamsBot?: TeamsBotCredentials | null;
   roomId: string;
   event: WebhookEventPayload;
+  manualTarget?: string;
   memberId?: string;
   trainingTarget?: string;
   packId?: string;
   bypassRateLimit?: boolean;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<DeliveryResult> {
   const { db, encryptionKey, teamsBot, roomId, event, memberId, packId, bypassRateLimit } = params;
 
   const webhook = await db.query.roomWebhooks.findFirst({
     where: eq(schema.roomWebhooks.roomId, roomId),
   });
+
+  if (params.manualTarget !== undefined && (!webhook || await webhookVersion(webhook.encryptedUrl) !== params.manualTarget)) {
+    return { ok: false, code: "destination_changed", error: "通知先が変更されました。画面を再読み込みして通知先を確認してください。" };
+  }
 
   if (!webhook || (!webhook.enabled && event.type !== "test")) {
     return { ok: false, error: "Webhookが設定されていないか無効です" };
@@ -640,7 +664,7 @@ export async function dispatchRoomWebhook(params: {
             error: "Teams チャネルへの投稿権限がありません。アプリが削除された場合は再連携してください。",
           };
         }
-        return { ok: false, error: `Teams アプリ送信エラー (HTTP ${res.status})` };
+        return deliveryError(`Teams アプリ送信エラー (HTTP ${res.status})`, res.status);
       }
 
       await db.insert(schema.notificationLogs).values({
@@ -654,9 +678,10 @@ export async function dispatchRoomWebhook(params: {
       });
 
       return { ok: true };
-    } catch {
+    } catch (err) {
+      if (err instanceof TeamsBotAuthError) return { ok: false, error: err.message };
       console.error(JSON.stringify({ level: "error", msg: "teams_bot_fetch_exception", roomId }));
-      return { ok: false, error: "Teams アプリへの送信中にネットワークエラーが発生しました" };
+      return deliveryError("Teams アプリの送信結果を確認できませんでした");
     }
   }
 
@@ -669,8 +694,9 @@ export async function dispatchRoomWebhook(params: {
   const body = buildWebhookPayload(webhook.provider, event);
 
   // Discord can acknowledge unsaved messages unless we request confirmation.
-  const confirmDiscord = event.type === "test" && webhook.provider === "discord";
-  const confirmChat = event.type === "test" && webhook.provider === "google_chat";
+  const manual = event.type === "test" || params.manualTarget !== undefined;
+  const confirmDiscord = manual && webhook.provider === "discord";
+  const confirmChat = manual && webhook.provider === "google_chat";
   let destination = webhookUrl;
   if (confirmDiscord) {
     const url = new URL(webhookUrl);
@@ -696,7 +722,7 @@ export async function dispatchRoomWebhook(params: {
           status: res.status,
         }),
       );
-      return { ok: false, error: `Webhook送信エラー (HTTP ${res.status})` };
+      return deliveryError(`Webhook送信エラー (HTTP ${res.status})`, res.status);
     }
 
     if (confirmDiscord || confirmChat) {
@@ -705,7 +731,7 @@ export async function dispatchRoomWebhook(params: {
         ? typeof receipt?.id === "string" && /^\d+$/.test(receipt.id)
         : typeof receipt?.name === "string" && /^spaces\/[^/]+\/messages\/[^/]+$/.test(receipt.name);
       if (!confirmed) {
-        return { ok: false, error: "投稿を確認できませんでした。再送する前に通知先をご確認ください。" };
+        return deliveryError("投稿を確認できませんでした。再送する前に通知先をご確認ください。");
       }
     }
 
@@ -724,6 +750,6 @@ export async function dispatchRoomWebhook(params: {
     console.error(
       JSON.stringify({ level: "error", msg: "webhook_fetch_exception", roomId }),
     );
-    return { ok: false, error: "Webhook送信中にネットワークエラーが発生しました" };
+    return deliveryError("Webhookの送信結果を確認できませんでした");
   }
 }

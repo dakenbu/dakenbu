@@ -5,7 +5,7 @@ import { DEFAULT_NOTIFY_CONFIG, type NotifyConfig } from "../../shared/types";
 import * as schema from "../db/schema";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "./env";
 import { fetchWeeklyGrowth } from "./leaderboard";
-import { dispatchRoomWebhook } from "./webhook";
+import { dispatchRoomWebhook, type DeliveryResult } from "./webhook";
 
 export function parseNotifyConfig(json: string): NotifyConfig {
   try {
@@ -20,7 +20,8 @@ export async function sendWeeklyDigestForRoom(
   env: AppBindings,
   roomId: string,
   bypassConfigCheck = false,
-): Promise<{ ok: boolean; error?: string }> {
+  manualTarget?: string,
+): Promise<DeliveryResult> {
   const db = drizzle(env.DB, { schema });
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.id, roomId) });
   if (!room) return { ok: false, error: "ルームが見つかりません" };
@@ -86,6 +87,7 @@ export async function sendWeeklyDigestForRoom(
     encryptionKey: getWebhookEncryptionKey(env),
     teamsBot: getTeamsBotCredentials(env),
     roomId,
+    manualTarget,
     bypassRateLimit: true,
     event: {
       type: "weekly_digest",

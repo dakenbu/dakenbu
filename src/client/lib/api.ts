@@ -38,30 +38,42 @@ async function request<T>(path: string, init?: RequestInit, fallbackMessage?: st
     credentials: init?.credentials ?? "include",
   });
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & T;
+  const data = await res.json().catch(() => null) as T & { error?: string; code?: string } | null;
   if (!res.ok) {
-    throw new ApiError(data?.error || fallbackMessage || `エラーが発生しました (${res.status})`, res.status, data?.code);
+    const code = data?.code ?? (data?.error ? undefined : "response_unreadable");
+    throw new ApiError(data?.error || fallbackMessage || `エラーが発生しました (${res.status})`, res.status, code);
   }
+  if (data === null) throw new Error("unconfirmed");
   return data;
 }
 
 // Losing a response does not undo the operation. End the wait locally,
 // but never report success on a truncated body or resend automatically.
-async function requestConfirmation(path: string, init: RequestInit) {
+async function requestChecked<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean, fallback?: string) {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   if (init.signal?.aborted) cancel();
   init.signal?.addEventListener("abort", cancel);
-  const timer = window.setTimeout(cancel, 15_000);
+  const timer = globalThis.setTimeout(cancel, 15_000);
   try {
-    const result = await request<{ ok: boolean }>(path, { ...init, signal: controller.signal },
-      "処理の完了を確認できませんでした。画面を更新してください。");
-    if (controller.signal.aborted || result?.ok !== true) throw new Error("unconfirmed");
+    const result = await request<T>(path, { ...init, signal: controller.signal }, fallback);
+    if (controller.signal.aborted || !confirmed(result)) throw new Error("unconfirmed");
     return result;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
     init.signal?.removeEventListener("abort", cancel);
   }
+}
+
+function requestConfirmation(path: string, init: RequestInit) {
+  return requestChecked<{ ok: boolean }>(path, init, data => data?.ok === true,
+    "処理の完了を確認できませんでした。画面を更新してください。");
+}
+
+function sendNotification(roomId: string, kind: "test" | "digest", version?: string) {
+  return requestConfirmation(`/api/rooms/${roomId}/webhook/${kind}`, {
+    method: "POST", headers: version ? { "X-Webhook-Version": version } : {},
+  });
 }
 
 export const api = {
@@ -134,10 +146,8 @@ export const api = {
     }),
   createTeamsLinkCode: (roomId: string) =>
     request<TeamsLinkCodeResponse>(`/api/rooms/${roomId}/teams-link-code`, { method: "POST" }),
-  testWebhook: (roomId: string) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}/webhook/test`, { method: "POST" }),
-  sendWeeklyDigest: (roomId: string) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}/webhook/digest`, { method: "POST" }),
+  testWebhook: (roomId: string, version?: string) => sendNotification(roomId, "test", version),
+  sendWeeklyDigest: (roomId: string, version?: string) => sendNotification(roomId, "digest", version),
 
   // Custom Packs
   createPack: (

@@ -89,6 +89,8 @@ export interface RoomSummary {
   hasPasscode: boolean;
   rankingApiEnabled: boolean;
   webhookProvider: WebhookProvider | null;
+  /** Opaque destination version, present only in the owner's linked room details. */
+  webhookVersion?: string;
   webhookEnabled: boolean;
   webhookUrlHint: string | null;
   webhookChannelLabel: string | null;

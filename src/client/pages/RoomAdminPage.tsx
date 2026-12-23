@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   isTeamsProvider,
   providerDisplayName,
@@ -22,6 +22,10 @@ import { RoomGuideLink } from "./RoomGuidePage";
 
 interface RoomAdminPageProps {
   roomId: string;
+}
+
+function isRejection(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status < 500 && err.status !== 408;
 }
 
 export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
@@ -49,6 +53,17 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [notifyConfig, setNotifyConfig] = useState<NotifyConfig | null>(null);
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
+  const [deliveryWarning, setDeliveryWarning] = useState("");
+  const destinationVersion = useRef(0);
+  const resetDelivery = useCallback(() => {
+    destinationVersion.current++;
+    setTestingWebhook(false);
+    setDeliveryWarning("");
+  }, []);
+  // A destination can also change through OAuth or the Teams link flow.
+  // Saving just the event preferences must keep any pending warning.
+  useEffect(resetDelivery, [resetDelivery, room?.webhookVersion, room?.webhookProvider, room?.webhookUrlHint,
+    room?.webhookWorkspaceName, room?.webhookChannelLabel]);
 
   const [roomName, setRoomName] = useState("");
   const [passcode, setPasscode] = useState("");
@@ -143,6 +158,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           url: webhookUrl.trim() || undefined,
           enabled: webhookEnabled,
         });
+        // Two different URLs can have the same redacted hint.
+        if (webhookUrl.trim()) resetDelivery();
       }
       if (!setup) await api.updateRoom(room.id, { notifyConfig });
       setWebhookUrl("");
@@ -160,6 +177,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const handleSaveTeamsWebhook = async (url: string) => {
     if (!room) return;
     await api.saveWebhook(room.id, { url, enabled: true });
+    resetDelivery();
     setWebhookUrl("");
     showMessage("ok", "Microsoft Teams との連携が完了しました。「テスト送信」で動作確認できます。");
     await loadDetail();
@@ -169,6 +187,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const handleSaveGoogleChatWebhook = async (url: string) => {
     if (!room) return;
     await api.saveWebhook(room.id, { url, enabled: true });
+    resetDelivery();
     setWebhookUrl("");
     showMessage("ok", "Google Chat との連携が完了しました。「テスト送信」で動作確認できます。");
     await loadDetail();
@@ -179,6 +198,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     if (!room || !window.confirm("登録済みのWebhook URLを削除しますか？")) return;
     try {
       await api.saveWebhook(room.id, { remove: true });
+      resetDelivery();
       showMessage("ok", "Webhookを削除しました");
       await loadDetail();
     } catch (err) {
@@ -186,33 +206,32 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  const handleTestWebhook = async () => {
-    if (!room) return;
+  const sendNotification = async (kind: "test" | "digest") => {
+    if (!room || testingWebhook || deliveryWarning) return;
+    const destination = destinationVersion.current;
     setTestingWebhook(true);
     try {
-      await api.testWebhook(room.id);
-      showMessage("ok", isTeamsProvider(room.webhookProvider)
-        ? "Teams が送信を受け付けました。チャネルに「打鍵部｜接続テスト」が届いたか確認してください。"
-        : "テスト通知を送信しました。通知先をご確認ください。");
+      const send = kind === "test" ? api.testWebhook : api.sendWeeklyDigest;
+      await send(room.id, room.webhookVersion);
+      if (destination !== destinationVersion.current) return;
+      if (kind === "test") {
+        showMessage("ok", isTeamsProvider(room.webhookProvider)
+          ? "Teams が送信を受け付けました。チャネルに「打鍵部｜接続テスト」が届いたか確認してください。"
+          : "テスト通知を送信しました。通知先をご確認ください。");
+      } else {
+        showMessage("ok", isTeamsProvider(room.webhookProvider)
+          ? "Teams が週次まとめを受け付けました。チャネルでご確認ください。"
+          : "今週のダイジェストを送信しました。");
+      }
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "テスト送信に失敗しました");
+      if (destination !== destinationVersion.current) return;
+      // An HTTP 400 may itself carry a missing provider receipt. If its
+      // body was lost, the status alone cannot establish a refusal.
+      if (isRejection(err) && err.code !== "delivery_unconfirmed" &&
+          !(err.status === 400 && err.code === "response_unreadable")) showMessage("err", err.message);
+      else setDeliveryWarning(kind === "test" ? "テスト通知" : "週次まとめ");
     } finally {
-      setTestingWebhook(false);
-    }
-  };
-
-  const handleSendDigest = async () => {
-    if (!room) return;
-    setTestingWebhook(true);
-    try {
-      await api.sendWeeklyDigest(room.id);
-      showMessage("ok", isTeamsProvider(room.webhookProvider)
-        ? "Teams が週次まとめを受け付けました。チャネルでご確認ください。"
-        : "今週のダイジェストを送信しました。");
-    } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "ダイジェスト送信に失敗しました");
-    } finally {
-      setTestingWebhook(false);
+      if (destination === destinationVersion.current) setTestingWebhook(false);
     }
   };
 
@@ -767,16 +786,16 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={testingWebhook || savingWebhook || Boolean(webhookUrl.trim())}
-                    onClick={() => void handleTestWebhook()}
+                    disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
+                    onClick={() => void sendNotification("test")}
                     className="rounded-sm bg-[#176448] px-3 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
                   >
                     テスト送信
                   </button>
                   <button
                     type="button"
-                    disabled={testingWebhook || savingWebhook || Boolean(webhookUrl.trim())}
-                    onClick={() => void handleSendDigest()}
+                    disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
+                    onClick={() => void sendNotification("digest")}
                     className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
                   >
                     週次まとめを今すぐ送信
@@ -790,6 +809,15 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   </button>
                 </div>
               </div>
+            )}
+
+            {room.webhookUrlHint && deliveryWarning && (
+              <p role="alert" className="mt-2 text-sm text-[#B83B2A]">
+                {deliveryWarning}の送信を確認できませんでした。再送する前に通知先を確認してください。
+                <button type="button" className="ml-2 text-pine underline" onClick={() => setDeliveryWarning("")}>
+                  確認しました
+                </button>
+              </p>
             )}
 
             {/* Unified Slack / Discord / Teams buttons */}
