@@ -3,3 +3,4 @@ export { default } from "./index";
 export { RoomLive } from "./live/object";
 export { TemporaryLive } from "./live/temporary";
 export { TemporaryQuota } from "./live/quota";
+export { TemporaryDirectory } from "./live/directory";

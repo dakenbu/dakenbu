@@ -9,6 +9,7 @@ import { checkHostSignal, checkLiveStart, lobbyGeometry } from "./check-live-sta
 
 assert.ok(config.exports.TemporaryLive);
 assert.ok(config.exports.TemporaryQuota);
+assert.ok(config.exports.TemporaryDirectory);
 const mf = localWorker();
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
