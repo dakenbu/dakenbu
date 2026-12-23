@@ -2,11 +2,10 @@ import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
+import { normalizeWordReading, wordReadingError, samePackWords, WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
-import { normalizeReading } from "../../shared/typing-engine";
 import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary } from "../../shared/types";
-import { roomPackDetails } from "../db/room-packs";
+import { createRoomPack, roomPackDetails, updateRoomPack } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
@@ -45,10 +44,17 @@ const webhookSchema = z.object({
   remove: z.boolean().optional(),
 });
 
-const wordInputSchema = z.object({
+const draftWordSchema = z.object({
   display: z.string().trim().min(1).max(WORD_LIMITS.display),
-  reading: z.string().trim().min(1).max(WORD_LIMITS.reading),
-  hint: z.string().trim().max(WORD_LIMITS.hint).optional().nullable(),
+  reading: z.string().trim().min(1),
+  hint: z.string().trim().max(WORD_LIMITS.hint).nullish().transform(value => value || null),
+});
+
+const wordInputSchema = draftWordSchema.extend({
+  reading: z.string().transform(normalizeWordReading).superRefine((reading, ctx) => {
+    const message = wordReadingError(reading);
+    if (message) ctx.addIssue({ code: "custom", message });
+  }),
 });
 
 const packInputSchema = z.object({
@@ -60,6 +66,14 @@ const packInputSchema = z.object({
     .array(wordInputSchema)
     .min(ROOM_PACK_LIMITS.min, `お題は${ROOM_PACK_LIMITS.min}問以上登録してください`)
     .max(ROOM_PACK_LIMITS.max, `1パックあたり最大${ROOM_PACK_LIMITS.max}問まで登録できます`),
+});
+
+const editPackSchema = z.object({
+  editVersion: z.string().max(64).optional(),
+  title: packInputSchema.shape.title,
+  description: z.string().trim().max(160).optional(),
+  isActive: z.boolean().optional(),
+  words: z.array(draftWordSchema).max(ROOM_PACK_LIMITS.max).optional(),
 });
 
 // The list and detail endpoints expose the same fields. Count members and scores
@@ -500,27 +514,6 @@ async function manualNotification(c: Context<{ Bindings: AppBindings }>, kind: "
 roomRoutes.post("/:roomId/webhook/test", c => manualNotification(c, "test"));
 roomRoutes.post("/:roomId/webhook/digest", c => manualNotification(c, "weekly_digest"));
 
-async function insertPackWords(
-  db: DrizzleD1Database<typeof schema>,
-  packId: string,
-  words: z.infer<typeof wordInputSchema>[],
-) {
-  const wordRows = words.map((w, idx) => ({
-    id: crypto.randomUUID(),
-    packId,
-    display: w.display,
-    reading: normalizeReading(w.reading).toLowerCase(),
-    hint: w.hint || null,
-    sortOrder: idx,
-  }));
-
-  // Six bound values per word. Keep each statement within the D1 parameter limit.
-  const chunkSize = 15;
-  for (let i = 0; i < wordRows.length; i += chunkSize) {
-    await db.insert(schema.words).values(wordRows.slice(i, i + chunkSize));
-  }
-}
-
 roomRoutes.post("/:roomId/packs", async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
@@ -538,32 +531,12 @@ roomRoutes.post("/:roomId/packs", async (c) => {
   });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  if (user.plan === "free") {
-    const count = await db.$count(schema.wordPacks, eq(schema.wordPacks.roomId, roomId));
-    if (count >= FREE_MAX_CUSTOM_PACKS) {
-      return c.json(
-        {
-          error: `カスタム問題集は1ルーム最大${FREE_MAX_CUSTOM_PACKS}件まで作成できます`,
-        },
-        403,
-      );
-    }
-  }
-
   const packId = crypto.randomUUID();
-  const now = Date.now();
-
-  await db.insert(schema.wordPacks).values({
-    id: packId,
-    roomId,
-    title: parsed.data.title,
-    description: parsed.data.description,
-    visibility: "private",
-    isActive: parsed.data.isActive ? 1 : 0,
-    createdAt: now,
-  });
-
-  await insertPackWords(db, packId, parsed.data.words);
+  const created = await createRoomPack(c.env.DB, roomId, packId, parsed.data,
+    user.plan === "free" ? FREE_MAX_CUSTOM_PACKS : null);
+  if (!created) {
+    return c.json({ error: `カスタム問題集は1ルーム最大${FREE_MAX_CUSTOM_PACKS}件まで作成できます` }, 403);
+  }
 
   const notifyCfg = parseNotifyConfig(room.notifyConfigJson);
   if (parsed.data.notifyOnCreate && parsed.data.isActive && notifyCfg.onNewPack) {
@@ -595,7 +568,7 @@ roomRoutes.put("/:roomId/packs/:packId", async (c) => {
   const roomId = c.req.param("roomId");
   const packId = c.req.param("packId");
   const body = await c.req.json().catch(() => null);
-  const parsed = packInputSchema.safeParse(body);
+  const parsed = editPackSchema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message ?? "入力内容を確認してください" }, 400);
   }
@@ -611,18 +584,27 @@ roomRoutes.put("/:roomId/packs/:packId", async (c) => {
   });
   if (!existingPack) return c.json({ error: "編集可能なカスタムパックが見つかりません" }, 404);
 
-  await db
-    .update(schema.wordPacks)
-    .set({
-      title: parsed.data.title,
-      description: parsed.data.description,
-      isActive: parsed.data.isActive ? 1 : 0,
-    })
-    .where(eq(schema.wordPacks.id, packId));
-
-  await db.delete(schema.words).where(eq(schema.words.packId, packId));
-
-  await insertPackWords(db, packId, parsed.data.words);
+  const { title, description, isActive, words, editVersion } = parsed.data;
+  const conflict = "別の画面で問題集が更新されました。ページを再読み込みしてから編集してください。";
+  // An editor opened before migration only knows the original, empty version.
+  if ((editVersion ?? "") !== existingPack.editVersion) return c.json({ error: conflict }, 409);
+  const publishing = isActive === true && !existingPack.isActive;
+  const current = words || publishing
+    ? await db.select().from(schema.words).where(eq(schema.words.packId, packId)).orderBy(schema.words.sortOrder)
+    : [];
+  // Older editors send the original words even on a title/visibility edit.
+  // Leave legacy spellings and IDs alone. Recheck before publishing a draft.
+  const changed = words && !samePackWords(current, words);
+  let replacement;
+  if (changed || publishing) {
+    const checked = packInputSchema.shape.words.safeParse(words ?? current);
+    if (!checked.success) return c.json({ error: checked.error.issues[0]?.message ?? "読みを確認してください" }, 400);
+    if (changed && !samePackWords(current, checked.data)) replacement = checked.data;
+  }
+  const updated = await updateRoomPack(c.env.DB, roomId, packId, existingPack.editVersion, {
+    title, description: description ?? existingPack.description, isActive: isActive ?? Boolean(existingPack.isActive),
+  }, replacement);
+  if (!updated) return c.json({ error: conflict }, 409);
 
   return c.json({ ok: true });
 });

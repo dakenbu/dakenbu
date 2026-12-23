@@ -6,6 +6,13 @@ export interface WordDraft {
   hint: string;
 }
 
+type PackWord = { display: string; reading: string; hint?: string | null };
+
+export function samePackWords(a: readonly PackWord[], b: readonly PackWord[]) {
+  return a.length === b.length && a.every((word, i) => word.display === b[i].display &&
+    word.reading === b[i].reading && (word.hint || null) === (b[i].hint || null));
+}
+
 export interface ParsedWordDraft extends WordDraft {
   lineNumber: number;
   error: string | null;

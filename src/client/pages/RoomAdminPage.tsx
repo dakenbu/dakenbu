@@ -7,7 +7,7 @@ import {
   type RoomSummary,
   type WordPackDetail,
 } from "../../shared/types";
-import { ROOM_PACK_LIMITS, type WordDraft } from "../../shared/csv-import";
+import { normalizeWordReading, ROOM_PACK_LIMITS, samePackWords, wordReadingError, type WordDraft } from "../../shared/csv-import";
 import { AiImportModal } from "../components/AiImportModal";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
 import { RankingKeySettings } from "../components/RankingKeySettings";
@@ -73,7 +73,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [deleteError, setDeleteError] = useState("");
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const [editingPackId, setEditingPackId] = useState<string | "new" | null>(null);
+  // A refresh of the room must not advance the version of a draft already on screen.
+  const [editingPack, setEditingPack] = useState<WordPackDetail | "new" | null>(null);
   const [packTitle, setPackTitle] = useState("");
   const [packDesc, setPackDesc] = useState("");
   const [packActive, setPackActive] = useState(true);
@@ -87,6 +88,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [showTeamsModal, setShowTeamsModal] = useState(false);
   const [showGoogleChatModal, setShowGoogleChatModal] = useState(false);
   const [savingPack, setSavingPack] = useState(false);
+  const [saveCheck, setSaveCheck] = useState<{ message: string; checked: boolean } | null>(null);
+  const needsCheck = editingPack === "new" && saveCheck?.checked === false;
 
   const showMessage = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -292,7 +295,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   };
 
   const openNewPack = () => {
-    setEditingPackId("new");
+    setSaveCheck(null);
+    setEditingPack("new");
     setPackTitle("");
     setPackDesc("");
     setPackActive(true);
@@ -305,7 +309,8 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   };
 
   const openEditPack = (pack: WordPackDetail) => {
-    setEditingPackId(pack.id);
+    setSaveCheck(null);
+    setEditingPack(pack);
     setPackTitle(pack.title);
     setPackDesc(pack.description);
     setPackActive(pack.isActive);
@@ -318,33 +323,41 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     );
   };
 
+  const hasInput = (w: WordDraft) => Boolean(w.display.trim() || w.reading.trim() || w.hint.trim());
+  const usedRows = wordDrafts.filter(hasInput);
   const handleAiImported = (imported: WordDraft[]) => {
-    setWordDrafts((prev) => {
-      const nonEmpty = prev.filter((w) => w.display.trim() || w.reading.trim());
-      return [...nonEmpty, ...imported];
-    });
+    setWordDrafts(prev => [...prev.filter(hasInput), ...imported]);
     showMessage("ok", `${imported.length} 問を取り込みました。内容を確認して保存してください。`);
   };
 
   const handleSavePack = async (e: FormEvent) => {
     e.preventDefault();
-    if (!room || !editingPackId) return;
-    const cleanedWords = wordDrafts
-      .map((w) => ({
-        display: w.display.trim(),
-        reading: w.reading.trim(),
-        hint: w.hint.trim() || null,
-      }))
-      .filter((w) => w.display && w.reading);
+    if (!room || !editingPack || savingPack || needsCheck) return;
+    const original = editingPack === "new" ? undefined : editingPack;
+    const metadataOnly = original && samePackWords(original.words, usedRows);
+    const validate = !metadataOnly || (!original.isActive && packActive);
+    const cleanedWords: Array<{ display: string; reading: string; hint: string | null }> = [];
+    for (const [index, draft] of (validate ? wordDrafts : []).entries()) {
+      const display = draft.display.trim();
+      const reading = normalizeWordReading(draft.reading);
+      const hint = draft.hint.trim() || null;
+      if (!display && !reading && !hint) continue;
+      const error = !display ? "表示テキストが空です" : wordReadingError(reading);
+      if (error) {
+        showMessage("err", `${index + 1}問目の${error}`);
+        return;
+      }
+      cleanedWords.push({ display, reading, hint });
+    }
 
-    if (cleanedWords.length < ROOM_PACK_LIMITS.min || cleanedWords.length > ROOM_PACK_LIMITS.max) {
+    if (validate && (cleanedWords.length < ROOM_PACK_LIMITS.min || cleanedWords.length > ROOM_PACK_LIMITS.max)) {
       showMessage("err", `お題は${ROOM_PACK_LIMITS.min}〜${ROOM_PACK_LIMITS.max}問で入力してください`);
       return;
     }
 
     setSavingPack(true);
     try {
-      if (editingPackId === "new") {
+      if (editingPack === "new") {
         await api.createPack(room.id, {
           title: packTitle.trim(),
           description: packDesc.trim(),
@@ -354,18 +367,40 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         });
         showMessage("ok", "カスタム問題集を作成しました");
       } else {
-        await api.updatePack(room.id, editingPackId, {
+        await api.updatePack(room.id, editingPack.id, {
+          editVersion: editingPack.editVersion,
           title: packTitle.trim(),
           description: packDesc.trim(),
           isActive: packActive,
-          words: cleanedWords,
+          words: metadataOnly ? undefined : cleanedWords,
         });
         showMessage("ok", "カスタム問題集を更新しました");
       }
-      setEditingPackId(null);
+      setEditingPack(null);
       await loadDetail();
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "問題集の保存に失敗しました");
+      if (isRejection(err)) {
+        showMessage("err", err.message);
+      } else {
+        // Refresh only the list. Keep the draft and its original edit
+        // version even when the previous write may have gone through.
+        let message = "一覧を取得できませんでした。";
+        try {
+          const latest = await api.getRoomDetail(room.id, AbortSignal.timeout(15_000));
+          if (editingPack === "new") {
+            const matches = latest.packs.some(pack => pack.roomId === room.id &&
+              pack.title === packTitle.trim() && samePackWords(pack.words, cleanedWords));
+            message = matches ? "一覧に同じタイトルとお題の問題集があります。" : "一覧にはまだ同じ問題集がありません。";
+          } else {
+            const saved = latest.packs.find(pack => pack.id === editingPack.id);
+            message = saved ? `一覧のタイトルは「${saved.title}」です。` : "一覧にこの問題集が見つかりません。";
+          }
+          setPacks(latest.packs);
+        } catch {
+          // The list may also be unavailable while the connection recovers.
+        }
+        setSaveCheck({ message, checked: false });
+      }
     } finally {
       setSavingPack(false);
     }
@@ -489,14 +524,14 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {/* TAB 1: PACKS */}
       {!setup && tab === "packs" && (
         <div className="mt-6 space-y-8">
-          {editingPackId ? (
+          {editingPack ? (
             <form
               onSubmit={(e) => void handleSavePack(e)}
               className="border border-[#B8B4A4] bg-[#FCFBF7] p-6"
             >
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D6D3C7] pb-3">
                 <h2 className="text-base font-bold text-[#202622]">
-                  {editingPackId === "new" ? "カスタム問題集を作成" : "カスタム問題集を編集"}
+                  {editingPack === "new" ? "カスタム問題集を作成" : "カスタム問題集を編集"}
                 </h2>
                 <button
                   type="button"
@@ -541,7 +576,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   />
                   <span>プレイ画面に表示する</span>
                 </label>
-                {editingPackId === "new" && (
+                {editingPack === "new" && (
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -557,7 +592,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold text-[#202622]">
-                    収録ワード（現在 {wordDrafts.filter((w) => w.display && w.reading).length} 問 / {ROOM_PACK_LIMITS.min}〜{ROOM_PACK_LIMITS.max}問）
+                    収録ワード（現在 {usedRows.length} 問 / {ROOM_PACK_LIMITS.min}〜{ROOM_PACK_LIMITS.max}問）
                   </span>
                   <button
                     type="button"
@@ -618,17 +653,33 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 </div>
               </div>
 
+              {saveCheck && (
+                <div role="alert" className="mt-5 space-y-2 border-l-2 border-[#B83B2A] pl-3 text-sm">
+                  <p>{editingPack === "new" ? "作成" : "更新"}を確認できませんでした。{saveCheck.message}</p>
+                  <a href={`/dashboard/rooms/${room.id}?tab=packs`} target="_blank" rel="noopener noreferrer" className="text-pine underline">
+                    問題集の一覧を別のタブで開く
+                  </a>
+                  {editingPack === "new" && (
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={saveCheck.checked} disabled={savingPack}
+                        onChange={e => setSaveCheck({ ...saveCheck, checked: e.target.checked })} />
+                      一覧を確認したので、新しく作成する
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="mt-6 flex justify-end gap-2 border-t border-[#D6D3C7] pt-4">
                 <button
                   type="button"
-                  onClick={() => setEditingPackId(null)}
+                  disabled={savingPack}
+                  onClick={() => setEditingPack(null)}
                   className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
                 >
                   キャンセル
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPack}
+                  disabled={savingPack || needsCheck}
                   className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
                 >
                   {savingPack ? "保存中…" : "問題集を保存"}
@@ -1112,7 +1163,7 @@ export function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
       {showAiModal && (
         <AiImportModal
-          remaining={Math.max(0, ROOM_PACK_LIMITS.max - wordDrafts.filter(w => w.display.trim() || w.reading.trim()).length)}
+          remaining={Math.max(0, ROOM_PACK_LIMITS.max - usedRows.length)}
           onClose={() => setShowAiModal(false)}
           onImport={handleAiImported}
         />

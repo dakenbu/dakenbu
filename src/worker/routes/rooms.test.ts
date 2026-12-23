@@ -7,6 +7,7 @@ import worker from "../index";
 import { signSessionToken } from "../lib/crypto";
 import type { AppBindings } from "../lib/env";
 import { runWeeklyDigestCron, sendWeeklyDigestForRoom } from "../lib/digest";
+import { pruneRoomSessions } from "./play";
 import { clearRateLimits } from "../lib/rate-limit";
 import * as webhook from "../lib/webhook";
 
@@ -192,7 +193,7 @@ it.each([
   });
 });
 
-it("saves normalized words and their order across batch boundaries for both creation and editing", async () => {
+it("saves normalized words and their order for both creation and editing", async () => {
   const words = Array.from({ length: 16 }, (_, i) => ({
     display: " 語" + i, reading: " ゴＡ" + i, hint: i % 2 ? " 注 " : "",
   }));
@@ -207,7 +208,7 @@ it("saves normalized words and their order across batch boundaries for both crea
     display: "語" + i, reading: "ごa" + i, hint: i % 2 ? "注" : null, sort_order: i,
   }));
   expect(read()).toEqual(saved);
-  const edited = await save(path + "/" + packId, "PUT", { title: "Edited", words: words.reverse() });
+  const edited = await save(path + "/" + packId, "PUT", { editVersion: (await detail(packId)).editVersion, title: "Edited", words: words.reverse() });
   expect(edited.status).toBe(200);
   expect(read()).toEqual(saved.reverse().map((word, i) => ({ ...word, sort_order: i })));
 });
@@ -225,6 +226,77 @@ it("applies free plan limits only to the owner's rooms and the custom packs in t
   const body = { title: "Last pack", notifyOnCreate: false, words: Array(3).fill({ display: "A", reading: "a" }) };
   expect((await save("/rooms/room/packs", "POST", body)).status).toBe(201);
   expect((await save("/rooms/room/packs", "POST", body)).status).toBe(403);
+});
+
+const packPath = "/rooms/room/packs";
+async function detail(packId = "z") {
+  const res = await (await request("/rooms/room", true)).json() as { packs: WordPackDetail[] };
+  return res.packs.find(p => p.id === packId)!;
+}
+
+const editWords = ["A", "B", "C"].map(display => ({ display, reading: display.toLowerCase() }));
+const start = (packId: string, firstWordId?: string) =>
+  playerRequest("sessions", { anonymousToken: "token-for-z", packId, firstWordId });
+
+it("keeps IDs across metadata edits and validates each run against its own pre-edit words", async () => {
+  addScores();
+  db.sqlite.exec("INSERT INTO words (id,pack_id,display,reading,sort_order) VALUES ('three','z','C','c',2)");
+  const edit = async (title: string, words = editWords, isActive = true) =>
+    save(packPath + "/z", "PUT", { editVersion: (await detail()).editVersion, title, words, isActive });
+  const ids = () => db.sqlite.prepare("SELECT id FROM words WHERE pack_id='z' ORDER BY sort_order").all().map(row => row.id);
+  const original = ids();
+  const first = await (await start("z", "one")).json() as { sessionId: string };
+  expect((await edit("renamed")).status).toBe(200);
+  expect(ids()).toEqual(original);
+  expect(db.sqlite.prepare("SELECT * FROM play_session_words").all()).toHaveLength(0);
+  const changed = editWords.map(w => ({ ...w, reading: "x" }));
+  expect((await edit("changed", changed)).status).toBe(200);
+  const next = ids()[0] as string;
+  expect((await start("z", "one")).status).toBe(409);
+  const second = await (await start("z", next)).json() as { sessionId: string };
+  expect((await edit("hidden", editWords, false)).status).toBe(200);
+  expect((await start("z")).status).toBe(404);
+  expect((await request("/r/lab/packs/z/words")).status).toBe(404);
+  expect(db.sqlite.prepare("SELECT * FROM play_session_words").all()).toHaveLength(2);
+  vi.mocked(Date.now).mockReturnValue(now + 60_000);
+  const data = scoreData("z", 1, second.sessionId);
+  expect((await playerRequest("scores", data)).status).toBe(400);
+  data.wordLogs[0].wordId = next;
+  expect((await playerRequest("scores", data)).status).toBe(200);
+  expect((await playerRequest("scores", scoreData("z", 2, first.sessionId))).status).toBe(200);
+  await pruneRoomSessions(db.d1, now + 150_000 + 3_600_000);
+  expect(db.sqlite.prepare("SELECT * FROM play_session_words").all()).toHaveLength(2);
+  await pruneRoomSessions(db.d1, now + 150_001 + 3_600_000);
+  expect(db.sqlite.prepare("SELECT * FROM play_session_words").all()).toHaveLength(0);
+});
+
+it.each(["draft", "foreign"])("does not serve or start an unavailable pack (%s)", async packId => {
+  addScores();
+  expect((await start(packId)).status).toBe(404);
+  expect((await request("/r/lab/packs/" + packId + "/words")).status).toBe(404);
+  expect(db.sqlite.prepare("SELECT * FROM play_sessions").all()).toHaveLength(0);
+});
+
+it.each(["POST", "PUT"] as const)("rolls back a failed 16th word, including metadata and snapshots (%s)", async method => {
+  addScores();
+  seedSession("z");
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const read = () => ["word_packs", "words", "play_session_words"].map(t => db.sqlite.prepare("SELECT * FROM " + t).all());
+  const original = read();
+  db.sqlite.exec(`CREATE TRIGGER reject_word BEFORE INSERT ON words WHEN NEW.sort_order = 15
+    BEGIN SELECT RAISE(ABORT, 'test'); END`);
+  const result = await save(packPath + (method === "PUT" ? "/z" : ""), method, {
+    title: "edit", isActive: false, words: Array(16).fill(editWords[0]),
+  });
+  expect(result.status).toBe(500);
+  expect(read()).toEqual(original);
+});
+
+it.each(["研究", "ゐ", "ヱ", "ゕ", "ゖ", "😀", "a\tb"])("rejects an untypeable reading %s before writing", async reading => {
+  const body = { title: "edit", words: [...editWords, { display: "語", reading }] };
+  expect((await save(packPath, "POST", body)).status).toBe(400);
+  expect((await save(packPath + "/z", "PUT", body)).status).toBe(400);
+  expect(db.sqlite.prepare("SELECT * FROM words WHERE pack_id='z'").all()).toHaveLength(2);
 });
 
 it.each([500, 501, 1080, 1081])("bounds short words by feasible keystrokes (%i words)", async count => {
@@ -278,6 +350,20 @@ it("continues a weekly digest after one room's query fails without logging servi
   expect(log).toHaveBeenCalledWith("weekly_digest_failed", expect.any(String));
 });
 
+it("keeps legacy spellings and IDs intact when the owner hides or renames a pack", async () => {
+  const words = [{ display: "A", reading: "ゐ" }, { display: "B", reading: "あ い" }, editWords[2]];
+  db.sqlite.exec(`UPDATE words SET reading='ゐ' WHERE id='one';
+    UPDATE words SET reading='あ い' WHERE id='two';
+    INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES ('three','z','C','c',2)`);
+  const read = () => db.sqlite.prepare("SELECT * FROM words WHERE pack_id='z' ORDER BY sort_order").all();
+  const before = read();
+  expect((await save(packPath + "/z", "PUT", { title: "hide", isActive: false, words })).status).toBe(200);
+  expect((await save(packPath + "/z", "PUT", { editVersion: (await detail()).editVersion, title: "rename" })).status).toBe(200);
+  expect((await request("/r/lab/packs/z/words")).status).toBe(404);
+  expect((await save(packPath + "/z", "PUT", { editVersion: (await detail()).editVersion, title: "publish", isActive: true })).status).toBe(400);
+  expect(read()).toEqual(before);
+});
+
 it("breaks equal growth by member and pack like the room growth board", async () => {
   addScores();
   const send = watchLeaderNotifications();
@@ -288,4 +374,32 @@ it("breaks equal growth by member and pack like the room growth board", async ()
                                             ('c2','room','z','z',1000,1,100,100,0,1,?,4)`).run(getJstWeekKey(), getJstWeekKey());
   await sendWeeklyDigestForRoom(env, "room", true);
   expect(send.mock.calls[0][0].event).toMatchObject({ growthMvp: { nickname: "B", improvement: 100 } });
+});
+
+it("allows just one simultaneous creation into the last free slot, with no orphan words or extra notice", async () => {
+  const addPack = db.sqlite.prepare("INSERT INTO word_packs (id,room_id,title,created_at) VALUES (?,'room','P',0)");
+  for (let i = 3; i < FREE_MAX_CUSTOM_PACKS - 1; i++) addPack.run("pack" + i);
+  const send = watchLeaderNotifications();
+  db.sqlite.exec(`UPDATE rooms SET notify_config_json='{"onNewPack":true}' WHERE id='room'`);
+  const create = (title: string) => save(packPath, "POST", { title, words: editWords });
+  const results = await Promise.all([create("first"), create("second")]);
+  expect(results.map(r => r.status).sort()).toEqual([201, 403]);
+  expect(db.sqlite.prepare("SELECT count(*) n FROM word_packs WHERE room_id='room'").get()?.n).toBe(FREE_MAX_CUSTOM_PACKS);
+  expect(db.sqlite.prepare("SELECT count(*) n FROM words").get()?.n).toBe(8);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("saves only one complete version from concurrent editors and rejects stale metadata", async () => {
+  const { editVersion } = await detail();
+  const edit = (title: string) => save(packPath + "/z", "PUT", {
+    editVersion, title, words: editWords.map(w => ({ ...w, display: title })),
+  });
+  const results = await Promise.all([edit("first"), edit("second")]);
+  expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+  const pack = await detail();
+  expect(pack.editVersion).not.toBe(editVersion);
+  expect(pack.words.map(w => w.display)).toEqual(Array(3).fill(pack.title));
+  expect((await save(packPath + "/z", "PUT", { editVersion, title: "stale" })).status).toBe(409);
+  expect((await save(packPath + "/z", "PUT", { title: "old client", words: editWords })).status).toBe(409);
+  expect(await detail()).toEqual(pack);
 });

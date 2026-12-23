@@ -72,6 +72,7 @@ export interface WordPackSummary {
 }
 
 export interface WordPackDetail extends WordPackSummary {
+  editVersion?: string;
   words: WordItem[];
 }
 

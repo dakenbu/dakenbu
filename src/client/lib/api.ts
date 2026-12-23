@@ -114,12 +114,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getRoomDetail: (roomId: string) =>
+  getRoomDetail: (roomId: string, signal?: AbortSignal) =>
     request<{
       room: RoomSummary & { rankingKeyVersion: string | null };
       packs: WordPackDetail[];
       integrations: IntegrationAvailability;
-    }>(`/api/rooms/${roomId}`),
+    }>(`/api/rooms/${roomId}`, { signal }),
   updateRoom: (
     roomId: string,
     payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },
@@ -160,21 +160,22 @@ export const api = {
       words: Array<{ display: string; reading: string; hint?: string | null }>;
     },
   ) =>
-    request<{ packId: string }>(`/api/rooms/${roomId}/packs`, {
+    requestChecked<{ packId: string }>(`/api/rooms/${roomId}/packs`, {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+    }, data => !!data?.packId),
   updatePack: (
     roomId: string,
     packId: string,
     payload: {
+      editVersion?: string;
       title: string;
       description?: string;
       isActive?: boolean;
-      words: Array<{ display: string; reading: string; hint?: string | null }>;
+      words?: Array<{ display: string; reading: string; hint?: string | null }>;
     },
   ) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}/packs/${packId}`, {
+    requestConfirmation(`/api/rooms/${roomId}/packs/${packId}`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
