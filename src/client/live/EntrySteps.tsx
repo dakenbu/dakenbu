@@ -56,27 +56,41 @@ export function guardComposition(event: KeyboardEvent) {
   if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
 }
 
+const phraseExamples = ["さくら", "打鍵部", "ラボ７", "Lab-24", "ねこ🐾"];
+
 export function PhraseField({ creating, disabled }: { creating?: boolean; disabled: boolean }) {
   const [show, setShow] = useState(false);
   // Password fields can disable the Japanese input method. Prefer a
   // masked text field, falling back to native masking where unsupported.
   const canMask = typeof CSS !== "undefined" && CSS.supports?.("-webkit-text-security", "disc");
   return <div className="mt-5">
-    <label htmlFor="live-passcode" className="block text-sm font-bold">合言葉</label>
+    <div className="flex items-baseline gap-2">
+      <label htmlFor="live-passcode" className="text-sm font-bold">合言葉</label>
+      {creating && <span id="phrase-length" className="text-xs text-ink-muted">3〜32文字</span>}
+    </div>
     <div className="relative">
       <input id="live-passcode" name="passcode" className={entryField + " pr-22" + (canMask && !show ? " live-phrase-mask" : "")}
         type={show || canMask ? "text" : "password"} autoCapitalize="off" autoComplete="off" autoCorrect="off"
-        readOnly={disabled} spellCheck={false} aria-describedby="phrase-help" />
+        readOnly={disabled} spellCheck={false} aria-describedby={creating ? "phrase-length phrase-help" : "phrase-help"} />
       <button type="button" className="absolute inset-y-0 right-0 inline-flex min-w-20 cursor-pointer items-center justify-center gap-1 text-sm font-bold text-pine"
         aria-pressed={show} onClick={() => setShow(!show)}>
         {show ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}{show ? "隠す" : "表示"}
       </button>
     </div>
-    <p id="phrase-help" className="mt-2 text-xs leading-5 text-ink-muted">
-      {!show && !canMask && "日本語を入力するには「表示」を押してください。"}
-      {creating ? "日本語も使えます。3〜32文字で決めてください。合言葉はあとで確認できません。作る前に控えてください。" :
-        "主催者から聞いた合言葉を入力してください。英字の大文字と小文字は区別します。"}
-    </p>
+    <div id="phrase-help" className="mt-2 text-xs leading-5 text-ink-muted">
+      {!show && !canMask && <p>日本語を入力するには「表示」を押してください。</p>}
+      {creating ? <>
+        <p>ひらがな、カタカナ、漢字、記号、絵文字、<span className="inline-block">全角・半角の英数字が使えます。</span></p>
+        <p className="flex items-baseline gap-2 text-ink">
+          <span className="font-bold">例</span>
+          <span className="text-balance">
+            {phraseExamples.map((word, i) =>
+              <span key={word} className="inline-block">{word}{i < phraseExamples.length - 1 && "、"}</span>)}
+          </span>
+        </p>
+        <p className="mt-1">作成後は確認できません。<span className="inline-block">先に控えてください。</span></p>
+      </> : <p>主催者から聞いた合言葉を入力してください。<span className="inline-block">全角と半角、</span>英字の大文字と小文字は区別します。</p>}
+    </div>
   </div>;
 }
 
