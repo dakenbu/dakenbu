@@ -2,6 +2,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { LIVE_CAPACITY } from "../../shared/room-live";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
@@ -30,7 +31,8 @@ describe("home practice navigation", () => {
     expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で、何問打てる？`);
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
-      "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？", "打鍵部へ入部：ひとりで練習する", "ルームでできること",
+      "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？",
+      "打鍵部へ入部：ひとりで練習する", "仮入部：みんなで練習する", "ルームでできること",
     ]);
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
@@ -61,13 +63,28 @@ describe("home practice navigation", () => {
     expect(action.getAttribute("href")).toBe(user ? "/dashboard" : "/login?mode=register");
     expect(action.textContent).toContain(user ? "管理画面を開く" : "ルームを作る");
     expect(section.querySelector("#room-accounts")?.textContent).toBe("登録は作る人だけ。参加者は登録不要です。");
-    expect(page.querySelectorAll('a[href="/live"]')).toHaveLength(1);
-    expect(section.textContent).toMatch(/一時ルーム。部屋番号と合言葉.*招待リンク/);
-    expect(section.querySelector('a#live-guide[href="/live"]')?.textContent?.trim()).toBe("全体練習を開く（全員登録不要）");
+    expect(section.querySelector('a[href="/live"]')?.textContent?.trim()).toBe("全体練習へ（全員登録不要）");
     expect(page.querySelector('a[href="/guide/room#live"]')).toBeTruthy();
     expect(page.querySelector("#ranking-example")?.textContent).toContain("藤本研");
     expect(page.querySelector("#room-invite")?.textContent).toMatch(/登録はルームを作る人だけ.*登録なしで参加/);
     expect(page.querySelector('a[aria-describedby="room-invite"]')?.getAttribute("href")).toBe(action.getAttribute("href"));
+  });
+
+  it.each([null, member])("ひとりの練習に続けて、全体練習の参加方法と入口を表示する (case %#)", user => {
+    const page = home(user);
+    const solo = page.querySelector('section[aria-labelledby="training"]')!;
+    const group = page.querySelector('section[aria-labelledby="live"]')!;
+    expect(solo.nextElementSibling).toBe(group);
+    expect(group.querySelector("#live-conditions")?.textContent).toBe("全員登録不要");
+    const card = group.querySelector('a#live-guide[href="/live"]')!;
+    expect(card.querySelector("h3")?.textContent).toBe("一時ルームで全体練習");
+    expect(card.getAttribute("aria-labelledby")).toBe("live-action");
+    expect(card.querySelector("#live-action")?.textContent?.trim()).toBe("全体練習を開く");
+    expect(card.getAttribute("aria-describedby")).toBe("live-intro live-conditions");
+    const intro = card.querySelector("#live-intro")!.textContent;
+    expect(intro).toContain(`2〜${LIVE_CAPACITY}人で同じお題を${GAME_DURATION_SEC}秒間`);
+    expect(intro).toMatch(/部屋番号と合言葉.*招待リンク/);
+    expect(card.querySelector("a, button")).toBeNull();
   });
 
   it.each([null, member])("keeps practice, chat setup and the room guide accessible (case %#)", user => {

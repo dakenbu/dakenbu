@@ -133,6 +133,22 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
   assert.equal(await page.locator(".tracking-wider").innerText(), preview, "画面を回転しても第1問を保ちます");
 });
 
+test("トップの自主練からTabで全体練習へ進み、Enterで専用ページを開ける", async t => {
+  const { page } = await openHome(t);
+  await page.locator("#practice-guide").focus();
+  await page.keyboard.press("Tab");
+  const card = page.getByRole("link", { name: "全体練習を開く", exact: true });
+  assert.ok(await card.evaluate(el => el === document.activeElement));
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().isNavigationRequest() && r.url() === origin + "/live"),
+    page.keyboard.press("Enter"),
+  ]);
+  assert.equal(response.headers()["referrer-policy"], "no-referrer");
+  await page.getByRole("button", { name: "参加する", exact: true }).click();
+  await page.getByLabel("部屋番号", { exact: true }).waitFor();
+  await page.getByLabel("合言葉", { exact: true }).waitFor();
+});
+
 test("トップは横向きのスマホでも公開タイピングを先に表示し、Tabでも順にたどれる", async t => {
   const { page, trial, course } = await openHome(t, { touch: true });
   for (const [width, height] of [[390, 844], [844, 390], [640, 360], [568, 320], [320, 568]]) {

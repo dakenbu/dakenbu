@@ -1,4 +1,7 @@
+import { Laptop } from "lucide-react";
 import type { ReactNode } from "react";
+import { LIVE_CAPACITY } from "../../shared/room-live";
+import { GAME_DURATION_SEC } from "../../shared/scoring";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { Link } from "../lib/router";
 import { TrainingPreview } from "../training/TrainingPreview";
@@ -42,7 +45,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
   const props = {
     id: `${id}-guide`,
     "aria-labelledby": `${id}-action`,
-    "aria-describedby": `${id}-intro training-conditions`,
+    "aria-describedby": `${id}-intro ${to === "/live" ? "live" : "training"}-conditions`,
     className: `${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`,
   };
   const content = (
@@ -58,6 +61,8 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
       </span>
     </>
   );
+  // Load /live with its own document-level referrer policy.
+  if (to === "/live") return <a href={to} {...props}>{content}</a>;
   return <Link to={to} {...props} {...(to === "/training" && trainingPage.intent)}>{content}</Link>;
 }
 
@@ -70,6 +75,24 @@ function PassagePreview() {
       </div>
       <div className="pt-2 font-mono text-lg tracking-wide text-ink-muted">
         <span className="text-pine">suzushi</span><span className="bg-pine text-white">i</span>kazega
+      </div>
+    </div>
+  );
+}
+
+function LivePreview() {
+  return (
+    <div aria-hidden="true" className="mx-auto max-w-64 text-center text-pine">
+      <div className="border-b border-rule pb-2 text-sm font-bold">
+        スタートまで <span className="mx-1 font-mono text-2xl">3</span> 秒
+      </div>
+      <div className="mt-3 grid grid-cols-3">
+        {SAMPLE_BOARD.map(({ name }) => (
+          <div key={name} className="text-xs text-ink-muted">
+            <Laptop className="mx-auto mb-1 text-pine" size={32} strokeWidth={1.5} />
+            {name}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -104,6 +127,21 @@ export function HomePage(props: DemoProps) {
               preview={<PassagePreview />}
               action="自主練メニューを見る"
               to="/practice"
+            />
+          </section>
+          <section className="pt-8" aria-labelledby="live">
+            <PracticeHeading id="live" title="仮入部：みんなで練習する" conditions="全員登録不要" />
+            <PracticeEntry
+              id="live"
+              title="一時ルームで全体練習"
+              intro={<>
+                2〜{LIVE_CAPACITY}人で同じお題を<span className="inline-block">{GAME_DURATION_SEC}秒間打ちます。</span><br />
+                部屋番号と合言葉か、<span className="inline-block">招待リンクで参加。</span>
+                <span className="mt-1 block text-xs sm:hidden">パソコンとキーボードが必要です。</span>
+              </>}
+              preview={<LivePreview />}
+              action="全体練習を開く"
+              to="/live"
             />
           </section>
           <section className="mt-12 border-t border-rule pt-8" aria-labelledby="room-features">
