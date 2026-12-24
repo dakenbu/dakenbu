@@ -2184,11 +2184,11 @@ it.each(["ended", "absent", "expired"] as const)("returns a chooser receipt to p
     expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
     expect(document.activeElement?.textContent).toBe("問題集を選ぶ");
     expect(button("一時ルームを作る")).toBeUndefined();
-    const select = host.querySelector("select")!;
-    await act(async () => {
-      select.value = "preset-ja-academic";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const packs = Array.from(host.querySelectorAll<HTMLInputElement>('input[name="pack"]'));
+    expect(packs.map(p => p.checked)).toEqual([true, false, false]);
+    await act(async () => packs[1]!.click());
+    expect(packs.map(p => p.checked)).toEqual([false, true, false]);
+    expect(history.state).toMatchObject({ liveStep: "pack", livePack: "preset-ja-academic" });
     await click("招待方法へ");
     expect(host.textContent).toContain("論文・レポート");
     expect(history.state).toMatchObject({ liveStep: "invite", livePack: "preset-ja-academic", liveParent: "pack" });

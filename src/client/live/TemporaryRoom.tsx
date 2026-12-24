@@ -279,7 +279,22 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         <section className="live-sheet mt-5 p-5 sm:p-7">
           <StepTitle key="pack">{pending ? "作成結果が未確認です" : "問題集を選ぶ"}</StepTitle>
           {packMessage && <p role="status" className="mt-3 text-sm font-bold text-pine">{packMessage}</p>}
-          <div className="mt-5"><PresetSelect selected={selected} choose={choose} disabled={!!pending} /></div>
+          <fieldset className="mt-4 min-w-0 space-y-2" disabled={!!pending}>
+            <legend className="sr-only">問題集</legend>
+            {TEMP_PACKS.map(({ id, title, examples }) =>
+              <label key={id} className={`block rounded border px-3 py-2.5 ${pending ? "cursor-not-allowed" : "cursor-pointer"}
+                ${selected === id ? "border-pine bg-pine-tint text-pine" : "border-rule hover:border-rule-strong"}`}>
+                <span className="flex items-center gap-2.5 font-bold">
+                  <input type="radio" name="pack" value={id} className="size-4 shrink-0 accent-pine"
+                    aria-label={title} aria-describedby={id + "-examples"} checked={selected === id} onChange={() => choose(id)} />
+                  {title}
+                </span>
+                <span id={id + "-examples"} className="-mx-[0.5em] mt-1 block text-sm text-ink-muted">
+                  <span className="sr-only">出題例</span>
+                  {examples.map(example => <span key={example} className="inline-block">「{example}」</span>)}
+                </span>
+              </label>)}
+          </fieldset>
           <p className="mt-4 text-sm text-ink-muted">{pending ? "問題集を選び直す前に、先ほどの部屋が作成されたか確認してください。" :
             "2〜20人・1回60秒。待機中の人がいなければ、あとから問題集を変更できます。"}</p>
           <button type="button" className={entrySubmit} onClick={() => go("invite")}>{pending ? "作成結果の確認へ" : "招待方法へ"}</button>
