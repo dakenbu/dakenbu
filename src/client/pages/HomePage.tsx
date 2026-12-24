@@ -1,4 +1,3 @@
-import { Laptop } from "lucide-react";
 import type { ReactNode } from "react";
 import { LIVE_CAPACITY } from "../../shared/room-live";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
@@ -8,6 +7,7 @@ import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
 import { HomeDemo, type DemoProps } from "./home/HomeDemo";
 import { RoomIntro } from "./home/Intro";
+import groupPracticeImage from "./home/group-practice.webp";
 import windowImage from "./home/window.webp";
 
 const PRACTICE_CARD =
@@ -93,13 +93,18 @@ function PassagePreview() {
 
 function LivePreview() {
   return (
-    <div aria-hidden="true" className="mx-auto grid max-w-72 grid-cols-3 text-center text-sm tracking-normal text-ink-muted">
-      {SAMPLE_BOARD.map(({ name }) => (
-        <div key={name}>
-          <Laptop className="mx-auto mb-1.5 text-pine" size={40} strokeWidth={1.5} />
-          {name}
-        </div>
-      ))}
+    <div aria-hidden="true" className="mx-auto max-w-[21.75rem]">
+      <img
+        src={groupPracticeImage}
+        alt=""
+        width={1044}
+        height={348}
+        loading="lazy"
+        className="h-auto w-full mix-blend-multiply"
+      />
+      <div className="mt-1.5 grid grid-cols-3 text-center text-sm tracking-normal text-ink-muted">
+        {SAMPLE_BOARD.map(({ name }) => <span key={name}>{name}</span>)}
+      </div>
     </div>
   );
 }
