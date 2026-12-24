@@ -42,7 +42,7 @@ function send(exports: Cloudflare.Exports, id: string, command: TempCommand | Te
 const phrase = z.string().transform(roomPhrase).refine(validPhrase);
 const intent = z.object({ key: temporarySecret });
 const createInput = z.discriminatedUnion("method", [
-  presetChoice.extend({ ...intent.shape, method: z.literal("number"), passcode: phrase }),
+  presetChoice.extend({ ...intent.shape, method: z.enum(["number", "number-v2"]), passcode: phrase }),
   presetChoice.extend({ ...intent.shape, method: z.literal("link"), passcode: z.never().optional() }),
 ]);
 const admitInput = z.union([
@@ -73,6 +73,9 @@ temporaryRoutes.post("/create", async c => {
   const parsed = createInput.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return invalid();
   const input = parsed.data;
+  if (input.method === "number-v2" && c.env.LIVE_PHRASE_REVEAL !== "1") {
+    return c.json({ error: "作成できませんでした。時間をおいてもう一度お試しください。" }, 400);
+  }
   const exports: Cloudflare.Exports = c.executionCtx.exports;
   const secret = getSessionSecret(c.env);
   const lease = await leaseOf(input.key);
@@ -90,7 +93,7 @@ temporaryRoutes.post("/create", async c => {
     const { expiresAt } = z.object({ expiresAt: z.number().int().gt(Date.now()) }).parse(await reservation.json());
     const id = await roomId(lease, expiresAt, secret);
     let entry: NumberedEntry | undefined;
-    if (input.method === "number") {
+    if (input.method !== "link") {
       assignment = crypto.randomUUID();
       const result = await directoryRequest(exports, { op: "assign", id, assignment, expiresAt });
       if (!result.ok) throw new Error("assignment unavailable");
@@ -99,7 +102,10 @@ temporaryRoutes.post("/create", async c => {
     }
     sent = id;
     const guest = crypto.randomUUID().replaceAll("-", "");
-    const created = await send(exports, id, { op: "create", lease, packId: input.packId, expiresAt, guest, entry });
+    const created = await send(exports, id, {
+      op: "create", lease, packId: input.packId, expiresAt, guest, entry,
+      displayPhrase: input.method === "number-v2" ? input.passcode : undefined,
+    });
     if (!created.ok) {
       c.executionCtx.waitUntil(abandon(exports, lease, undefined, assignment).catch(() => undefined));
       return created;

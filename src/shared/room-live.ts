@@ -103,7 +103,7 @@ export type LiveClientMessage =
   | { type: "progress"; id: string; seq: number; correctKeys: number };
 
 export type LiveServerMessage =
-  | { type: "state"; view: LiveView; now: number; check?: string }
+  | { type: "state"; view: LiveView; now: number; check?: string; supportsPhraseReveal?: true }
   | { type: "pong"; sent: number; now: number }
   | { type: "pack"; id: string; version: number; words: WordItem[] }
   | { type: "order"; id: string; version: number; order: number[] }

@@ -36,6 +36,18 @@ export function validLiveName(value: string) {
 }
 
 export type Invitation = "number" | "link";
+
+// One-shot, temporary-room socket messages only. Never part of a snapshot.
+export interface RevealPhrase {
+  type: "revealPhrase";
+  id: string;
+  requestId: string;
+}
+export type PhraseReply =
+  | { type: "phraseRevealed"; id: string; requestId: string; phrase: string; remainingMs: number }
+  | { type: "phraseUnavailable"; id: string; requestId: string };
+export const PHRASE_INTERVAL = 1000;
+
 export type EntryRoute = "number" | "passcode" | "link";
 export interface Admission {
   id: string;

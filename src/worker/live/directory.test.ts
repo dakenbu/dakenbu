@@ -26,7 +26,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup() {
+function setup(flag?: string) {
   const tasks: Promise<unknown>[] = [];
   const waitUntil = (task: Promise<unknown>) => tasks.push(task);
   const storage = () => {
@@ -34,7 +34,7 @@ function setup() {
     dispose.push(() => database.close());
     return { storage: { sql, setAlarm: vi.fn(async () => {}) }, waitUntil } as unknown as DurableObjectState;
   };
-  const env = { APP_URL: "http://localhost" } as AppBindings;
+  const env = { APP_URL: "http://localhost", LIVE_PHRASE_REVEAL: flag } as AppBindings;
   const quotaStore = storage(), directoryStore = storage();
   const quota = new TemporaryQuota(quotaStore, env);
   const directory = new TemporaryDirectory(directoryStore, env);
@@ -67,7 +67,7 @@ function setup() {
   };
   const numbers = () => directoryStore.storage.sql.exec("SELECT * FROM numbers").toArray();
   const leases = () => quotaStore.storage.sql.exec("SELECT * FROM leases").toArray();
-  return { post, create, rooms, directory, numbers, leases, tasks };
+  return { post, create, rooms, directory, numbers, leases, tasks, env };
 }
 
 it("normalizes only the specified characters and counts Unicode code points", () => {
@@ -97,6 +97,48 @@ it("requires explicit link-only creation and never falls back to it on a bad pas
   expect(created.code).toBeUndefined();
   expect(numbers()).toEqual([]);
   expect((await post(created.id + "/ticket", { guest: id(7), tab: id(9) })).ok).toBe(true);
+});
+
+it.each([undefined, "", "0", "true", "unknown"])("rejects number-v2 before reservation when the server switch is %s", async flag => {
+  const { post, numbers, leases, rooms } = setup(flag);
+  const result = await post("create", { ...input, method: "number-v2" });
+  expect(result.status).toBe(400);
+  expect(numbers().length + leases().length + rooms.size).toBe(0);
+});
+
+it.each(["number", "number-v2"])("keeps %s creation, recovery, entry and HTTP state free of the display value", async method => {
+  const { post, numbers, leases, env } = setup("1");
+  const original = TemporaryLive.prototype.fetch;
+  let disclosures = 0;
+  const phrase = roomPhrase(input.passcode);
+  vi.spyOn(TemporaryLive.prototype, "fetch").mockImplementation(async function (this: TemporaryLive, req) {
+    const command = await req.clone().json<{ op: string; displayPhrase?: string }>();
+    if (JSON.stringify(command).includes(phrase)) {
+      expect(command.op).toBe("create");
+      expect(command.displayPhrase === phrase).toBe(true);
+      disclosures++;
+    }
+    return original.call(this, req);
+  });
+  const result = await post("create", { ...input, method });
+  expect(result.status).toBe(201);
+  const room = await result.json<Creation>();
+  const clear = (data: unknown) => expect(JSON.stringify(data).normalize("NFC").includes(phrase)).toBe(false);
+  clear([room, numbers(), leases()]);
+  env.LIVE_PHRASE_REVEAL = "";
+  const recover = await post("recover", { key: input.key });
+  expect(recover.status).toBe(200);
+  clear(await recover.json());
+  for (const route of [{ code: room.code }, { id: room.id }]) {
+    const entry = await post("enter", { ...route, guest: id(17), passcode: phrase });
+    expect(entry.status).toBe(200);
+    clear(await entry.json());
+  }
+  const credentials = { guest: room.guest, host: room.host, tab: id(18) };
+  for (const op of ["ticket", "status", "history"]) clear(await (await post(room.id + "/" + op, credentials)).json());
+  expect((await post(room.id + "/revealPhrase", credentials)).ok).toBe(false);
+  expect(disclosures).toBe(method === "number-v2" ? 1 : 0);
+  clear([numbers(), leases()]);
 });
 
 it("requires a room-bound admission on every protected operation including invitation tickets", async () => {

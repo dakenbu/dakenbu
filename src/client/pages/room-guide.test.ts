@@ -67,6 +67,17 @@ it.each([
   }
 });
 
+it("explains the temporary host display and disposal independently of the code history", async () => {
+  vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
+  const { host, unmount } = await renderAt("/privacy");
+  try {
+    expect(host.textContent).toContain("再表示を受け付けるのは募集中だけで、作成から最長60分");
+    expect(host.textContent).toContain("タイマーが遅れた場合も期限以降は再表示を受け付けません");
+    expect(host.textContent).toContain("データベースやブラウザの保存領域に記録しません");
+    expect(host.textContent).not.toContain("合言葉そのものは保存しません");
+  } finally { unmount(); }
+});
+
 it("opens the About heading from the footer without skipping the article", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   vi.spyOn(api, "getMe").mockResolvedValue({ user: null, googleEnabled: false });
