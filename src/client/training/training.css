@@ -160,7 +160,12 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
   position: absolute;
   inset: 0 -19.1cqw 0 -21.7cqw;
   pointer-events: none;
+  color-scheme: light dark;
   mask-image: linear-gradient(black 67%, rgb(0 0 0 / .72) 81%, transparent 99%);
+}
+/* Safari's Adaptive Dark Mode can paint the gradient mask over the entire keyboard. */
+@media (prefers-color-scheme: dark) {
+  .drill-hands { mask-image: none; overflow: clip; }
 }
 .drill-hand {
   position: absolute;

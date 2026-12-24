@@ -12,8 +12,12 @@
   margin-top: 1rem;
   font-size: clamp(1.55rem, 3.9vw, 2.25rem);
 }
-.home-picture, .home-scene {
+/* Let Safari adapt the surrounding paper without recoloring the illustrations. */
+.home-art {
+  color-scheme: light dark;
   mix-blend-mode: multiply;
+}
+.home-picture, .home-scene {
   filter: brightness(1.1) saturate(.86);
 }
 .home-picture {
@@ -67,6 +71,13 @@
 }
 .home-steps li:nth-child(2) .home-scene { background-position: center }
 .home-steps li:nth-child(3) .home-scene { background-position: right center }
+@media (prefers-color-scheme: dark) {
+  .home-art {
+    mix-blend-mode: normal;
+    filter: drop-shadow(0 0 .8px #F7F6F0);
+  }
+  .home-scene { background-image: url("./room-dark.webp") }
+}
 .home-step-arrow {
   position: absolute;
   left: 100%;

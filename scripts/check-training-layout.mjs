@@ -28,6 +28,52 @@ async function practiceBrowser(viewport) {
   return page;
 }
 
+test("ダーク表示ではトップの挿絵を透過し、手のマスクでキーボードを覆わない", async t => {
+  const page = await practiceBrowser({ width: 393, height: 852 });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const portraits = [];
+  page.on("request", request => {
+    if (/\/typing-.*\.webp$/.test(request.url())) portraits.push(request.url());
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("http://localhost/");
+  const hero = page.locator(".home-picture");
+  const hands = page.locator(".drill-hands");
+  await hero.evaluate(image => image.decode());
+  const dark = await hero.evaluate(image => image.currentSrc);
+  assert.deepEqual(portraits, [dark]);
+  const mask = () => hands.evaluate(el => getComputedStyle(el).maskImage);
+  assert.equal(await mask(), "none");
+  const art = page.locator(".home-picture, .home-scene, #practice-guide img, #live-guide img");
+  const images = await art.evaluateAll(async elements => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const result = [];
+    for (const element of elements) {
+      const style = getComputedStyle(element);
+      const image = new Image();
+      image.src = element.currentSrc || element.src || style.backgroundImage.match(/url\("(.+)"\)/)[1];
+      await image.decode();
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.drawImage(image, 0, 0);
+      result.push([style.mixBlendMode, ctx.getImageData(0, 0, 1, 1).data[3]]);
+    }
+    return result;
+  });
+  assert.equal(images.length, 6);
+  for (const image of images) assert.deepEqual(image, ["normal", 0]);
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForFunction(src => {
+    const image = document.querySelector(".home-picture");
+    return image.currentSrc !== src && image.naturalWidth > 0;
+  }, dark);
+  assert.notEqual(await mask(), "none");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForFunction(src => document.querySelector(".home-picture").currentSrc === src, dark);
+  assert.equal(await mask(), "none");
+});
+
 test("フォントが届く前にトップを開き、基礎練習を一度だけ先読みし、音声は試聴時に取得する", async t => {
   const page = await practiceBrowser();
   t.after(() => page.close());
