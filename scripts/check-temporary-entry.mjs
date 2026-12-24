@@ -13,7 +13,7 @@ console.log(useWebKit ? "WebKit" : "Chrome", browser.version());
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const field = (page, name) => page.getByLabel(name, { exact: true });
 const name = page => field(page, "ニックネーム");
-const phrase = page => field(page, "合言葉");
+const phrase = page => page.getByLabel(/^合言葉(?:を決める)?$/);
 const code = page => field(page, "部屋番号");
 const submit = page => button(page, "参加して待機");
 const errors = [];
@@ -118,6 +118,7 @@ try {
   await button(host, "招待方法へ").click();
   await progress(host, 2);
   await capture(host, "mobile-method");
+  await host.getByRole("radio", { name: "招待リンク＋合言葉" }).check();
   const canReveal = !!await host.getByText(/募集中は主催者だけが合言葉を見返せます/).count();
   const reveal = async page => {
     await page.bringToFront();

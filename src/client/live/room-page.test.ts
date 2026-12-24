@@ -1723,6 +1723,40 @@ it("does not report a creation after the 12-second client deadline when the serv
   }
 });
 
+it.each([
+  ["number", "部屋番号＋合言葉"],
+  ["link-phrase", "招待リンク＋合言葉"],
+  ["link", "招待リンクだけ"],
+] as const)("creates a room with the intended invitation requirements (%s)", async (choice, label) => {
+  const previous = location.href;
+  history.replaceState({ liveStep: "invite" }, "", "/live");
+  const id = "m".repeat(22);
+  const code = choice === "link" ? undefined : "k7m";
+  const expiresAt = Date.now() + 3600000;
+  vi.stubEnv("OFFER_PHRASE_REVEAL", "");
+  const post = vi.spyOn(api, "temporary").mockResolvedValueOnce({
+    id, host: crypto.randomUUID(), guest: "a".repeat(32), code, expiresAt, now: Date.now(),
+  });
+  try {
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    const choices = Array.from(host.querySelectorAll<HTMLInputElement>('input[name="method"]'));
+    expect(choices.map(input => input.checked)).toEqual([true, false, false]);
+    const field = () => host.querySelector<HTMLInputElement>('[name="passcode"]');
+    const input = field()!;
+    input.value = "もみじ";
+    await act(async () => choices.find(r => r.getAttribute("aria-label") === label)!.click());
+    expect(field()).toBe(code ? input : null);
+    expect(host.querySelector('input[name="method"]:checked')?.getAttribute("value")).toBe(choice);
+    await click("一時ルームを作る");
+    const body = JSON.parse(JSON.stringify(post.mock.calls[0][1]));
+    expect(body.method).toBe(code ? "number" : "link");
+    if (code) expect(body.passcode).toBe("もみじ");
+    else expect(body).not.toHaveProperty("passcode");
+    expect(JSON.stringify(sessionStorage)).not.toContain("もみじ");
+    expect(location.pathname).toBe("/live/" + id);
+  } finally { history.replaceState(null, "", previous); }
+});
+
 it("does not create an unusable temporary room when WebSocket is unavailable", async () => {
   vi.stubGlobal("WebSocket", undefined);
   const create = vi.spyOn(api, "temporary");
@@ -2211,7 +2245,7 @@ it.each([false, true])("only checks the initial creation when the page cache res
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
     expect(document.activeElement?.textContent).toBe("問題集を選ぶ");
     await click("招待方法へ");
-    expect(document.activeElement?.textContent).toBe("招待方法を選ぶ");
+    expect(document.activeElement?.textContent).toBe("参加者に何を伝えますか？");
     const passcode = host.querySelector<HTMLInputElement>('[name="passcode"]')!;
     expect(passcode.type).toBe("password");
     expect(host.textContent).toContain("日本語を入力するには「表示」を押してください");

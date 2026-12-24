@@ -7,6 +7,7 @@ import { TEMP_PACKS } from "../../shared/room-live";
 import { INVALID_PHRASE, roomPhrase, validPhrase, validRoomCode, type Creation, type Invitation } from "../../shared/temporary-entry";
 import { ApiError } from "../lib/api";
 import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseField, StepBar, StepTitle, useStepRequest } from "./EntrySteps";
+import { initialInvite, InviteChoices } from "./Invitation";
 import { Link, navigate } from "../lib/router";
 import {
   canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
@@ -82,7 +83,8 @@ const lifetime = "初回も再戦も、作成から60分後までスタートで
 function InvitationForm({ selected, onCreated, back, chooseAgain }: {
   selected: string; onCreated: () => void; back: () => void; chooseAgain?: (message: string) => void;
 }) {
-  const [method, setMethod] = useState<Invitation>("number");
+  const [choice, setChoice] = useState(initialInvite);
+  const method: Invitation = choice === "link" ? "link" : "number";
   const [error, setError] = useState("");
   const [receipt, setReceipt] = useState(pendingCreation);
   const [canReload] = useState(canRememberEntry);
@@ -166,21 +168,14 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
       <button className={entrySubmit} disabled={busy} onClick={recover}>{busy ? "確認中…" : "作成結果を確認する"}</button>
       <Back onClick={goBack} />
     </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
-      <StepTitle>招待方法を選ぶ</StepTitle>
+      <StepTitle>参加者に何を伝えますか？</StepTitle>
       <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　2〜20人・1回60秒</p>
-      <fieldset className="mt-4 space-y-2" disabled={busy}>
-        <legend className="sr-only">招待方法</legend>
-        {(["number", "link"] as const).map(mode =>
-          <label key={mode} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded border px-3 py-3 text-sm font-bold ${mode === method ? "border-pine bg-pine-tint text-pine" : "border-rule"}`}>
-            <input type="radio" name="method" value={mode} className="size-4 shrink-0 accent-pine" checked={method === mode}
-              onChange={() => { setMethod(mode); setError(""); }} />
-            {mode === "number" ? "部屋番号と合言葉で招待" : "招待リンクだけで招待"}
-          </label>)}
-      </fieldset>
-      {method === "number" ? <>
-        <p className="mt-3 text-sm leading-6">作成すると3文字の部屋番号が決まります。招待URLで伝える場合も合言葉が必要です。</p>
-        <PhraseField creating disabled={busy} />
-      </> : <p className="mt-3 text-sm leading-6">部屋番号は発行しません。リンクを知っている人は誰でも参加できます。</p>}
+      <InviteChoices selected={choice} disabled={busy} choose={next => {
+        setChoice(next);
+        setError("");
+        history.replaceState({ ...history.state, liveInvite: next }, "");
+      }} />
+      {method === "number" && <PhraseField creating disabled={busy} />}
       <p className="mt-4 text-xs leading-5 text-ink-muted" id="temporary-policy">{guestNotice}</p>
       {!canReload && <p className="mt-3 text-sm text-shu" role="alert">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
       {error && <p className="mt-3 text-sm text-shu" role="alert">{error}</p>}

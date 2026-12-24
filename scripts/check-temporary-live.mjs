@@ -88,8 +88,13 @@ try {
   await button(host, "作る").click();
   await button(host, "招待方法へ").click();
   const canReveal = numbered && !!await host.getByText(/募集中は主催者だけが合言葉を見返せます/).count();
-  if (numbered) await host.getByLabel("合言葉", { exact: true }).fill(phrase);
-  else await host.getByLabel("招待リンクだけで招待").check();
+  if (numbered) {
+    assert.ok(await host.getByRole("radio", { name: "部屋番号＋合言葉" }).isChecked());
+    await host.getByLabel("合言葉を決める", { exact: true }).fill(phrase);
+  } else {
+    await host.getByRole("radio", { name: "招待リンクだけ", exact: true }).check();
+    assert.equal(await host.locator("[name=passcode]").count(), 0);
+  }
   await button(host, "一時ルームを作る").click();
   if (numbered) assert.match(await host.locator("[data-room-code]").innerText(), /^[a-hjkm-np-z2-9]{3}$/);
   await host.setViewportSize({ width: 320, height: 568 });
