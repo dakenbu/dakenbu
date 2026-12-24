@@ -666,7 +666,11 @@ it.each(["", "1"])("matches the creation notice to the selected protocol and nev
   try {
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
     const help = host.querySelector("#phrase-help")!.textContent!;
-    expect(help.includes("作成後は確認できません")).toBe(!flag);
+    expect(help.includes("作成後も、募集中は主催者だけが合言葉を見返せます")).toBe(!!flag);
+    expect(help.includes("進行画面で「合言葉を表示」")).toBe(!!flag);
+    expect(help.includes("再表示は作成から最長60分")).toBe(!!flag);
+    expect(help.includes("このルームでは合言葉を再表示できません")).toBe(!flag);
+    expect(help.includes("控えてください")).toBe(!flag);
     expect(help.includes("サーバーのメモリ")).toBe(!!flag);
     host.querySelector<HTMLInputElement>('[name="passcode"]')!.value = "　か\u3099っこう　";
     await click("一時ルームを作る");
