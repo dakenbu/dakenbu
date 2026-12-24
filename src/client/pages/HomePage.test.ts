@@ -30,7 +30,7 @@ describe("home practice navigation", () => {
     expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で、何問打てる？`);
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
-      "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？", "ひとりで練習する", "ルームでできること",
+      "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？", "打鍵部へ入部：ひとりで練習する", "ルームでできること",
     ]);
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
