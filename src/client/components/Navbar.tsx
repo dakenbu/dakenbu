@@ -102,7 +102,7 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
                 仲間と使う <span aria-hidden="true" className="max-[22.5rem]:hidden">↓</span>
               </a>}
               <Link to="/login" className="inline-flex min-h-11 items-center font-bold text-pine underline-offset-4 hover:underline">
-                管理者ログイン
+                ログイン
               </Link>
             </>
           ) : (

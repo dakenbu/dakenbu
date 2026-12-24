@@ -76,7 +76,7 @@ it("uses the daily pack, arms the same first word and records only actual starts
   click(".home-try");
   expect(host.querySelector(".home-question, #room-guide, a[href='#room-guide'], .home-courses")).toBeNull();
   expect(host.querySelectorAll("h1")).toHaveLength(1);
-  expect(host.querySelector("header nav")?.textContent).toBe("管理者ログイン");
+  expect(host.querySelector("header nav")?.textContent).toBe("ログイン");
   expect(host.querySelector("header a[href*='register']")).toBeNull();
   expect(host.textContent).toContain("最初の1打で計測開始");
   expect(host.querySelector(".tracking-wider")?.textContent).toBe("asa");
@@ -229,6 +229,19 @@ it.each(["/", "/demo"])("the wordmark ends a run on %s without recording a finis
   expect(visit.mock.calls).toEqual([["start"]]);
   expect(beginVisit).toHaveBeenCalledTimes(1);
   expect(api.getDemoPacks).toHaveBeenCalledTimes(1);
+});
+
+it("links to login and explains guest participation on both login and registration", async () => {
+  await openHome();
+  const login = 'header nav a[href="/login"]';
+  expect(host.querySelector(login)?.textContent).toBe("ログイン");
+  click(login);
+  const description = "ログインすると、ルームの作成やお題の編集、通知の設定ができます。ルームへの参加は登録不要です。";
+  expect(host.querySelector('main form[action="/api/auth/login"]')).toBeTruthy();
+  expect(host.querySelector("main p")?.textContent).toBe(description);
+  click('header nav a[href="/login?mode=register"]');
+  expect(host.querySelector('main form[action="/api/auth/register"]')).toBeTruthy();
+  expect(host.querySelector("main p")?.textContent).toBe(description);
 });
 
 it("drops the focused demo on the way to login and restores the entire home page on return", async () => {
