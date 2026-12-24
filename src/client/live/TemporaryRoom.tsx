@@ -267,7 +267,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
               <ArrowRight size={19} aria-hidden />
             </button>)}
         </div>
-        <p className="mt-5 text-sm text-ink-muted">主催者は進行だけでも、一緒に打っても構いません。</p>
+        <p className="mt-5 text-sm text-ink-muted">主催者も一緒に打てます。</p>
       </section>
     </> : step === "check" ? <CheckRoom back={back} /> :
       step === "pack" ? <>
