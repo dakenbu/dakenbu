@@ -3,6 +3,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LiveResult, LiveServerMessage } from "../../shared/room-live";
+import { roomPhrase, validPhrase } from "../../shared/temporary-entry";
 import { api, ApiError } from "../lib/api";
 import RoomLivePage from "./RoomLivePage";
 import TemporaryStart from "./TemporaryRoom";
@@ -628,6 +629,32 @@ it("requires a separate leave confirmation for each unanswered application", asy
     await act(async () => PageSocket.current.deliver({ type: "error", version: 1, id: "one",
       op: "join", phase: "lobby", message: "受付できませんでした。" }));
   }
+});
+
+it("suggests valid passphrases only to the host creating a numbered room", async () => {
+  const prior = location.href;
+  history.replaceState({ liveStep: "invite" }, "", "/live");
+  try {
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    const field = host.querySelector<HTMLInputElement>('[name="passcode"]')!;
+    expect(field.value).toBe("");
+    const description = field.getAttribute("aria-describedby")!.split(" ")
+      .map(id => document.getElementById(id)!.textContent).join(" ");
+    expect(description).toContain("3〜32文字");
+    expect(description).toContain("全角・半角の英数字");
+    const examples = ["さくら", "打鍵部", "ラボ７", "Lab-24", "ねこ🐾"];
+    for (const word of examples) {
+      expect(description).toContain(word);
+      expect(validPhrase(roomPhrase(word))).toBe(true);
+    }
+    await act(async () => host.querySelector<HTMLInputElement>('[value="link"]')!.click());
+    expect(host.querySelector("#phrase-help")).toBeNull();
+    await click("戻る");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="参加する"]')!.click());
+    const help = host.querySelector("#phrase-help")!.textContent;
+    expect(help).toContain("全角と半角、英字の大文字と小文字は区別します");
+    for (const word of examples) expect(help).not.toContain(word);
+  } finally { history.replaceState(null, "", prior); }
 });
 
 it.each([["k7m", 1, "k7m"], ["k7m", 0, ""], ["k7m", -1, ""], ["0il", 1, ""]] as const)(
