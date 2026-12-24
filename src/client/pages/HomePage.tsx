@@ -8,6 +8,7 @@ import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
 import { HomeDemo, type DemoProps } from "./home/HomeDemo";
 import { RoomIntro } from "./home/Intro";
+import windowImage from "./home/window.webp";
 
 const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
@@ -68,13 +69,23 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
 
 function PassagePreview() {
   return (
-    <div aria-hidden="true" className="mx-auto max-w-64 border-l-2 border-pine/35 pl-4 text-left text-base leading-8">
-      <div className="border-b border-rule text-ink-muted">研究室の窓を開けると、</div>
-      <div className="border-b border-rule">
-        <span className="bg-pine-tint font-bold text-pine underline underline-offset-4">涼しい風が</span>入ってきた。
-      </div>
-      <div className="pt-2 font-mono text-lg tracking-wide text-ink-muted">
-        <span className="text-pine">suzushi</span><span className="bg-pine text-white">i</span>kazega
+    <div aria-hidden="true" className="@container flex items-center justify-center gap-[min(3.5%,0.875rem)]">
+      <img
+        src={windowImage}
+        alt=""
+        width={420}
+        height={420}
+        loading="lazy"
+        className="h-auto w-35 min-w-0 max-w-[42%] mix-blend-multiply"
+      />
+      <div className="w-[12em] max-w-full shrink-0 text-left text-base leading-8 @max-[20rem]:text-sm @max-[20rem]:leading-6.5">
+        <div className="border-b border-rule text-ink-muted">研究室の窓を開けると、</div>
+        <div className="border-b border-rule">
+          <span className="bg-pine-tint font-bold text-pine underline underline-offset-4">涼しい風が</span>入ってきた。
+        </div>
+        <div className="pt-2 font-mono text-lg tracking-wide text-ink-muted @max-[20rem]:text-base">
+          <span className="text-pine">suzushi</span><span className="bg-pine text-white">i</span>kazega
+        </div>
       </div>
     </div>
   );
