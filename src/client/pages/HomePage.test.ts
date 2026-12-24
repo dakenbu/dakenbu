@@ -70,6 +70,15 @@ describe("home practice navigation", () => {
     expect(page.querySelector('a[aria-describedby="room-invite"]')?.getAttribute("href")).toBe(action.getAttribute("href"));
   });
 
+  it("自主練の窓と打鍵例をリンクの読み上げから外す", () => {
+    const card = home(null).querySelector('#practice-guide[href="/practice"]')!;
+    expect(card.getAttribute("aria-labelledby")).toBe("practice-action");
+    const preview = card.querySelector('div[aria-hidden="true"]')!;
+    expect(preview.querySelector('img[alt=""][loading="lazy"]')).toBeTruthy();
+    expect(preview.textContent).toContain("研究室の窓を開けると、涼しい風が入ってきた。");
+    expect(preview.textContent).toContain("suzushiikazega");
+  });
+
   it.each([null, member])("ひとりの練習に続けて、全体練習の参加方法と入口を表示する (case %#)", user => {
     const page = home(user);
     const solo = page.querySelector('section[aria-labelledby="training"]')!;
