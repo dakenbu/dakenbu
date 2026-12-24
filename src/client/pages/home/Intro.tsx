@@ -28,7 +28,7 @@ export function Introduction() {
         <span className="inline-block"><strong className="text-pine">タイピング練習サイト</strong>です。</span>
       </p>
       <h1 className="home-question font-black leading-snug">
-        <span className="inline-block">{GAME_DURATION_SEC}秒で、</span><span className="inline-block">何問打てる？</span>
+        <span className="inline-block">{GAME_DURATION_SEC}秒で</span><span className="inline-block">何問打てる？</span>
       </h1>
       <img
         src={image}
@@ -59,11 +59,15 @@ export function PublicCourses() {
         {courses.map(id => {
           const course = CHALLENGES[id];
           return (
-            <Link key={id} to={course.path} className="home-course group">
-              <PhysicsFigure topic={id} compact className="w-12 shrink-0 text-pine md:w-16" />
-              <span>
-                <strong className="block text-base font-black group-hover:text-pine sm:text-lg">{course.label}</strong>
-                <span className="-ml-1.5 block text-[13px] text-ink-muted sm:text-sm">「{course.sample}」</span>
+            <Link key={id} to={course.path} className="home-course group @container">
+              <PhysicsFigure topic={id} compact className="w-9 shrink-0 text-pine @min-[17rem]:w-12 @min-[19rem]:w-16" />
+              <span className="text-[13px] @min-[18rem]:text-sm">
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <strong className="text-base font-black group-hover:text-pine @min-[18rem]:text-lg">{course.label}</strong>
+                  <span className="text-xs text-ink-muted">全{course.wordCount}問</span>
+                </span>
+                <span className="mt-0.5 block text-balance">{course.homeDescription}</span>
+                <span className="-ml-1.5 block text-ink-muted">「{course.sample}」</span>
               </span>
               <PageLinkIcon className="ml-auto text-pine" />
             </Link>
@@ -71,7 +75,7 @@ export function PublicCourses() {
         })}
       </div>
       <p className="mt-3 text-xs leading-relaxed text-ink-muted sm:text-sm">
-        遊んだあと、希望者だけが<span className="inline-block">ニックネームで公開ランキングに参加できます。</span>
+        遊んだあと、希望者は<span className="inline-block">ニックネームで公開ランキングに参加できます。</span>
       </p>
     </section>
   );
@@ -88,7 +92,7 @@ export function RoomIntro({ user }: { user: AuthUser | null }) {
     <section id="room-guide" aria-labelledby="room-heading" className="scroll-mt-20 border-y border-rule pt-5">
       <h2 id="room-heading" className="home-heading">仲間と使う「ルーム」って？</h2>
       <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-        研究室や職場の仲間で使う練習ページです。<span className="inline-block">同じ問題集で、毎週の最高得点を競えます。</span>
+        研究室や職場の仲間で使う練習ページです。<span className="inline-block">同じ問題集で毎週の最高得点を競えます。</span>
       </p>
       <ol className="home-steps">
         {steps.map(([name, detail], index) => (
@@ -115,7 +119,7 @@ export function RoomIntro({ user }: { user: AuthUser | null }) {
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-4 border-t border-dashed border-rule py-3 text-center text-sm">
-        <span className="text-ink-muted">パソコンで一斉に打てる一時ルーム。</span>
+        <span className="text-ink-muted">みんなで一斉に打てる一時ルーム。</span>
         {/* Load /live with its own document-level referrer policy. */}
         <a href="/live" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine hover:underline">
           全体練習へ（全員登録不要） <PageLinkIcon />

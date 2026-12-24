@@ -1,6 +1,7 @@
 interface Challenge {
   title: string;
   label: string;
+  homeDescription: string;
   intro: string;
   path: `/open/${string}`;
   sample: string;
@@ -18,6 +19,7 @@ const catalog = {
   quantum: {
     title: "量子力学タイピング",
     label: "量子力学",
+    homeDescription: "打った用語を解説でおさらい",
     intro: "60秒で何語打てる？　結果画面で用語の解説も読めます。",
     path: "/open/quantum",
     sample: "量子もつれ",
@@ -34,6 +36,7 @@ const catalog = {
   physics: {
     title: "物理学者なら打てるタイピング",
     label: "物理あるある",
+    homeDescription: "講義やゼミで耳にするひと言",
     intro: "講義やゼミで耳にするひと言を、60秒でいくつ打てる？",
     path: "/open/often",
     sample: "あとは自明である",
