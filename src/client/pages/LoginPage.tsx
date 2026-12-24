@@ -186,8 +186,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#58605A]">
-          ルームの作成・お題の編集・Slack / Discord / Teams / Google Chat 通知の設定を行う管理者アカウントです。
-          参加するユーザは登録不要です。
+          ログインすると、ルームの作成やお題の編集、通知の設定ができます。ルームへの参加は登録不要です。
         </p>
 
         {googleEnabled && (
