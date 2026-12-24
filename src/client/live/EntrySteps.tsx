@@ -88,7 +88,10 @@ export function PhraseField({ creating, disabled }: { creating?: boolean; disabl
               <span key={word} className="inline-block">{word}{i < phraseExamples.length - 1 && "、"}</span>)}
           </span>
         </p>
-        <p className="mt-1">作成後は確認できません。<span className="inline-block">先に控えてください。</span></p>
+        {import.meta.env.OFFER_PHRASE_REVEAL === "1" ? <p className="mt-1">
+          募集中は主催者だけが合言葉を見返せます。見返せるのは作成から最長60分です。
+          再表示のため、合言葉をサーバーのメモリに一時的に保管します。ほかのサービスのパスワードは使わないでください。
+        </p> : <p className="mt-1">作成後は確認できません。<span className="inline-block">先に控えてください。</span></p>}
       </> : <p>主催者から聞いた合言葉を入力してください。<span className="inline-block">全角と半角、</span>英字の大文字と小文字は区別します。</p>}
     </div>
   </div>;

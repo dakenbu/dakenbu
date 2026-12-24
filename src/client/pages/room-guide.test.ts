@@ -192,6 +192,9 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     const live = article.querySelector("#live")!.textContent;
     expect(live).toContain("2〜20人");
     expect(live).toContain("3文字の部屋番号");
+    expect(live).toContain("「合言葉を表示」");
+    expect(live).toContain("募集中に主催者だけが合言葉を見返せます");
+    expect(live).toContain("最長10秒間");
     expect(live).toContain("ひらがなで『さくら』");
     expect(live).toContain("全角と半角、英字の大文字と小文字は区別します");
     expect(live).toContain("名前の入力中は席を確保しません");

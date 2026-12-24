@@ -87,6 +87,7 @@ try {
   await capture(host, "temporary-start");
   await button(host, "作る").click();
   await button(host, "招待方法へ").click();
+  const canReveal = numbered && !!await host.getByText(/募集中は主催者だけが合言葉を見返せます/).count();
   if (numbered) await host.getByLabel("合言葉", { exact: true }).fill(phrase);
   else await host.getByLabel("招待リンクだけで招待").check();
   await button(host, "一時ルームを作る").click();
@@ -224,6 +225,12 @@ try {
     if (n > 1) await Promise.all(players.map(page => button(page, "次も参加する").click()));
     if (hostOnly && n === 2) await host.setViewportSize({ width: 640, height: 360 });
     await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
+    if (canReveal) {
+      await host.bringToFront();
+      await button(host, "合言葉を表示").click();
+      await button(host, "隠す").waitFor();
+      assert.ok(await host.locator(".live-host-word").evaluate((el, value) => el.textContent === value, phrase));
+    }
     const start = button(host, "準備OKの人でスタート");
     await start.scrollIntoViewIfNeeded();
     const waiting = await lobbyGeometry(hostOnly ? [...players, host] : players);
@@ -232,7 +239,10 @@ try {
     }
     await start.click();
     const [opening] = await Promise.all([
-      checkLiveStart(players, undefined, waiting),
+      checkLiveStart(players, async () => {
+        assert.equal(await button(host, "合言葉を表示").count(), 0);
+        assert.ok(!await host.locator("main").textContent().then(text => text.includes(phrase)));
+      }, waiting),
       hostOnly && checkHostSignal(host, waiting.at(-1)),
     ]);
     await Promise.all(players.map((page, i) => page.keyboard.type(opening[i])));
@@ -309,8 +319,12 @@ try {
   console.log("Closed in all browsers. No saved rooms, memberships, scores, or notifications.");
 } catch (error) {
   for (const [i, page] of pages.entries()) {
-    console.log((await page.locator("main").innerText({ timeout: 1200 }).catch(() => "")).slice(0, 460));
-    await capture(page, "temporary-failure-" + i).catch(() => {});
+    const text = await page.locator("main").innerText({ timeout: 1200 }).catch(() => "");
+    console.log(text.replaceAll(phrase, "[hidden]").slice(0, 460));
+    if (!numbered) await capture(page, "temporary-failure-" + i).catch(() => {});
+  }
+  if (JSON.stringify(errors).includes(phrase) || String(error.stack).includes(phrase)) {
+    throw new Error("Temporary live check failed (test value omitted)");
   }
   console.log(errors);
   throw error;

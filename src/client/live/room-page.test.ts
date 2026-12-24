@@ -3,7 +3,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LiveResult, LiveServerMessage } from "../../shared/room-live";
-import { roomPhrase, validPhrase } from "../../shared/temporary-entry";
+import { roomPhrase, validPhrase, type PhraseReply } from "../../shared/temporary-entry";
 import { api, ApiError } from "../lib/api";
 import RoomLivePage from "./RoomLivePage";
 import TemporaryStart from "./TemporaryRoom";
@@ -23,9 +23,10 @@ class PageSocket {
   onmessage?: (event: { data: string }) => void;
   onclose?: (event: { code: number }) => void;
   constructor() { PageSocket.current = this; }
-  send() {}
+  onopen?: () => void;
+  send(_text: string) {}
   close() { this.readyState = 3; }
-  deliver(message: LiveServerMessage) { this.onmessage?.({ data: JSON.stringify(message) }); }
+  deliver(message: LiveServerMessage | PhraseReply) { this.onmessage?.({ data: JSON.stringify(message) }); }
 }
 
 beforeEach(() => {
@@ -655,6 +656,209 @@ it("suggests valid passphrases only to the host creating a numbered room", async
     expect(help).toContain("全角と半角、英字の大文字と小文字は区別します");
     for (const word of examples) expect(help).not.toContain(word);
   } finally { history.replaceState(null, "", prior); }
+});
+
+it.each(["", "1"])("matches the creation notice to the selected protocol and never downgrades on refusal (%s)", async flag => {
+  const prior = location.href;
+  vi.stubEnv("OFFER_PHRASE_REVEAL", flag);
+  const post = vi.spyOn(api, "temporary").mockRejectedValue(new ApiError("送信内容を確認してください。", 400));
+  history.replaceState({ liveStep: "invite" }, "", "/live");
+  try {
+    await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+    const help = host.querySelector("#phrase-help")!.textContent!;
+    expect(help.includes("作成後は確認できません")).toBe(!flag);
+    expect(help.includes("サーバーのメモリ")).toBe(!!flag);
+    host.querySelector<HTMLInputElement>('[name="passcode"]')!.value = "　か\u3099っこう　";
+    await click("一時ルームを作る");
+    expect(post).toHaveBeenCalledTimes(1);
+    const create = post.mock.calls[0][1] as { method: string; passcode: string };
+    expect(create.method).toBe(flag ? "number-v2" : "number");
+    expect(create.passcode === "がっこう").toBe(true);
+    expect(button("作成結果を確認する")).toBeUndefined();
+    if (flag) expect(host.textContent).toContain("作成できませんでした。時間をおいてもう一度お試しください。");
+  } finally { history.replaceState(null, "", prior); }
+});
+
+async function hostWithPhrase() {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const slug = "F".repeat(22);
+  const value = "<img>  部活🐾";
+  new TemporaryAccess(slug, "original");
+  vi.spyOn(api, "temporary").mockResolvedValueOnce({ ticket: "confirmed" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  const socket = PageSocket.current;
+  const send = vi.spyOn(socket, "send");
+  const requests = () => send.mock.calls.map(([frame]) => JSON.parse(frame)).filter(m => m.type === "revealPhrase");
+  const deliver = (i: number) => socket.deliver({
+    ...requests()[i], type: "phraseRevealed", phrase: value, remainingMs: 9000,
+  });
+  const initial = { type: "state", supportsPhraseReveal: true, now: Date.now(), view: {
+      owner: true, version: 1, temporary: { code: "k7m", expiresAt: Date.now() + 20000, hasHistory: false },
+      round: { kind: "lobby", id: "lobby", number: 1, title: "日常", packId: "preset-ja-daily", count: 0,
+        seat: null, readyCount: 0, ready: false, canStart: false, expiresAt: Date.now() + 18000 },
+    } } as const;
+  await act(async () => { socket.onopen!(); socket.deliver(initial); });
+  const toggle = button("合言葉を表示")!;
+  const text = () => host.querySelector(".live-host-word")?.textContent;
+  const checks = () => send.mock.calls.map(([frame]) => JSON.parse(frame)).filter(m => m.type === "ping" && m.check);
+  return { toggle, text, value, deliver, socket, requests, initial, checks };
+}
+
+it.each(["space", "pointer"])("a %s release after a deadline cannot turn hide or cancel into another request", async input => {
+  const { toggle, text, requests, deliver, value, socket } = await hostWithPhrase();
+  const start = () => toggle.dispatchEvent(input === "space"
+    ? new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })
+    : new PointerEvent("pointerdown", { button: 0, pointerId: 1, bubbles: true }));
+  const release = () => act(() => { toggle.click(); });
+  for (const waiting of [false, true]) {
+    act(() => socket.deliver({ type: "pong", sent: performance.now(), now: Date.now() }));
+    start();
+    release();
+    const count = requests().length;
+    if (!waiting) act(() => deliver(count - 1));
+    act(() => vi.advanceTimersByTime((waiting ? 3000 : 9000) - 1));
+    expect(button(waiting ? "取り消す" : "隠す")).toBe(toggle);
+    start();
+    act(() => vi.advanceTimersByTime(1));
+    expect(button("合言葉を表示")).toBe(toggle);
+    release();
+    expect(requests()).toHaveLength(count);
+    expect(text() === "").toBe(true);
+  }
+  start();
+  release();
+  expect(requests()).toHaveLength(3);
+  start();
+  act(() => deliver(2));
+  expect(text() === value).toBe(true);
+  release();
+  expect(text() === "").toBe(true);
+});
+
+it.each(["render", "pong", "version", "frame"])("clears on %s before a delayed timer can fire", async first => {
+  const { socket, initial, text, checks, deliver, requests } = await hostWithPhrase();
+  await click("合言葉を表示");
+  act(() => deliver(0));
+  expect(!!text()).toBe(true);
+  if (first === "version") {
+    act(() => socket.deliver({ ...initial, view: { ...initial.view, version: undefined as unknown as number } }));
+  } else {
+    vi.setSystemTime(Date.now() + 40 * 60000);
+    if (first === "render") await click("自分も打つ");
+    if (first === "pong") act(() => socket.deliver({ type: "pong", sent: performance.now(), now: initial.now }));
+    if (first === "frame") act(() => vi.advanceTimersToNextFrame());
+  }
+  expect(!text()).toBe(true);
+  expect(button("合言葉を表示")).toBeUndefined();
+  expect(checks()).toHaveLength(1);
+  act(() => socket.deliver({ ...initial, check: checks()[0].check }));
+  expect(button("合言葉を表示")).toBeDefined();
+  expect(requests()).toHaveLength(1);
+});
+
+it.each([2999, 3000])("separates the two socket checks after a slow HTTP return (%i ms)", async delay => {
+  const { socket, initial, checks, requests, deliver, text } = await hostWithPhrase();
+  await click("合言葉を表示");
+  act(() => deliver(0));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(!text()).toBe(true);
+  vi.mocked(api.temporary).mockImplementation(() => new Promise(() => {}));
+  hidden.mockReturnValue(false);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+  const reply = (index: number) => act(() => {
+    socket.deliver({ ...initial, now: Date.now(), check: checks()[index].check });
+  });
+  advance(2499);
+  expect(checks()).toHaveLength(1);
+  advance(1);
+  expect(checks()).toHaveLength(2);
+  expect(checks()[0].check).not.toBe(checks()[1].check);
+  reply(1);
+  expect(button("自分も打つ")).toBeDefined();
+  expect(button("合言葉を表示")).toBeUndefined();
+  advance(delay - 2500);
+  reply(0);
+  if (delay === 3000) {
+    expect(button("合言葉を表示")).toBeUndefined();
+    advance(2000);
+    expect(checks()).toHaveLength(3);
+    expect(new Set(checks().map(message => message.check)).size).toBe(3);
+    reply(0);
+    expect(button("合言葉を表示")).toBeUndefined();
+    reply(2);
+  }
+  expect(button("合言葉を表示")).toBeDefined();
+  expect(requests()).toHaveLength(1);
+  expect(text() === "").toBe(true);
+});
+
+it("restores a cached host page with a fresh connection and no automatic disclosure", async () => {
+  const { socket, initial, text, deliver } = await hostWithPhrase();
+  await click("合言葉を表示");
+  act(() => deliver(0));
+  expect(!!text()).toBe(true);
+  act(() => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); });
+  expect(!text()).toBe(true);
+  expect(socket.readyState).toBe(3);
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "restored" });
+  await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  const restored = PageSocket.current;
+  expect(restored).not.toBe(socket);
+  const send = vi.spyOn(restored, "send");
+  act(() => {
+    restored.onopen!();
+    socket.deliver(initial);
+    deliver(0);
+  });
+  expect(button("合言葉を表示")).toBeUndefined();
+  expect(!text()).toBe(true);
+  act(() => {
+    vi.advanceTimersByTime(1000);
+    restored.deliver({ ...initial, now: Date.now() });
+  });
+  const count = () => send.mock.calls.filter(([frame]) => JSON.parse(frame).type === "revealPhrase").length;
+  expect(count()).toBe(0);
+  expect(text() === "").toBe(true);
+  await click("合言葉を表示");
+  expect(count()).toBe(1);
+});
+
+it("keeps the word out of React text, live regions and the page cache and cancels delayed replies", async () => {
+  const { toggle, text, value, deliver, requests } = await hostWithPhrase();
+  expect(requests()).toHaveLength(0);
+  toggle.focus();
+  await click("合言葉を表示");
+  await click("取り消す");
+  await click("合言葉を表示");
+  act(() => deliver(0));
+  expect(text() === "").toBe(true);
+  expect(button("取り消す")).toBe(toggle);
+  act(() => deliver(1));
+  expect(text() === value).toBe(true);
+  expect(host.querySelector(".live-host-word img")).toBeNull();
+  expect([...host.querySelectorAll('[role="status"], [aria-live], button')].some(el => el.textContent?.includes(value))).toBe(false);
+  expect(button("隠す")).toBe(toggle);
+  const escape = new KeyboardEvent("keydown", { key: "Escape", isComposing: true, cancelable: true, bubbles: true });
+  act(() => { toggle.dispatchEvent(escape); });
+  expect(escape.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(toggle);
+  expect(toggle.getAttribute("aria-disabled")).toBe("true");
+  await click("合言葉を表示");
+  expect(requests()).toHaveLength(2);
+  act(() => vi.advanceTimersByTime(1000));
+  const repeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, cancelable: true, bubbles: true });
+  toggle.dispatchEvent(repeat);
+  expect(repeat.defaultPrevented).toBe(true);
+  await click("合言葉を表示");
+  act(() => deliver(2));
+  expect(text() === value).toBe(true);
+  act(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect(text() === "").toBe(true);
+  });
+  expect(JSON.stringify([localStorage, sessionStorage, history.state, location.href]).includes(value)).toBe(false);
 });
 
 it.each([["k7m", 1, "k7m"], ["k7m", 0, ""], ["k7m", -1, ""], ["0il", 1, ""]] as const)(

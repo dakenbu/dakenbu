@@ -5,6 +5,48 @@
   border-radius: 0 0 7px 7px;
 }
 .live-phrase-mask { -webkit-text-security: disc; }
+.live-host-phrase {
+  --phrase-height: 4.5rem;
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  align-items: center;
+  column-gap: .75rem;
+  margin-top: .5rem;
+  min-height: var(--phrase-height);
+}
+.live-host-word {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  /* An emoji sequence may be one indivisible glyph cluster. Keep both
+     writing directions inside the column and reserve one line for its label. */
+  overflow: auto;
+  max-height: calc(var(--phrase-height) - 1rem);
+}
+/* Stack the button when enlarged text leaves too little room beside it. */
+.live-page > header:has(.live-host-phrase) { container: live-invite / inline-size }
+@container live-invite (max-width: 44.5rem) {
+  .live-host-phrase { --phrase-height: 5rem }
+}
+@container live-invite (max-width: 30.5rem) {
+  .live-host-phrase { --phrase-height: 6rem }
+  .live-host-word { font-size: .875rem; line-height: 1.25rem }
+}
+@container live-invite (max-width: 23rem) {
+  .live-host-phrase { --phrase-height: 7.25rem }
+}
+@container live-invite (width < 18rem) {
+  .live-host-phrase {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 2.75rem 1fr;
+    row-gap: .5rem;
+    min-height: calc(var(--phrase-height) + 3.25rem);
+  }
+  .live-host-phrase > p { grid-row: 1 / -1 }
+}
+@media print {
+  .live-host-phrase { display: none }
+}
 .live-sheet input:focus-visible,
 .live-sheet select:focus-visible {
   outline: 2px solid var(--color-pine);

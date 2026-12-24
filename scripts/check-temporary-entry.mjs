@@ -109,6 +109,16 @@ try {
   await button(host, "招待方法へ").click();
   await progress(host, 2);
   await capture(host, "mobile-method");
+  const canReveal = !!await host.getByText(/募集中は主催者だけが合言葉を見返せます/).count();
+  const reveal = async page => {
+    await page.bringToFront();
+    await button(page, "合言葉を表示").click();
+    await button(page, "隠す").waitFor();
+    assert.ok(await page.locator(".live-host-word").evaluate((el, value) => el.textContent === value, word));
+    await button(page, "隠す").click();
+    assert.ok(!await page.locator("main").textContent().then(s => s.includes(word)));
+    await checkStorage(page);
+  };
   await button(host, "一時ルームを作る").click();
   assert.equal((await cursor(phrase(host)))[0], true);
   const input = "　" + word.normalize("NFD") + " ";
@@ -162,6 +172,7 @@ try {
   await checkStorage(host);
   assert.ok(!await host.locator("main").innerText().then(s => s.includes(word)));
   await capture(host, "mobile-host");
+  if (canReveal) await reveal(host);
   const position = await board.boundingBox();
   assert.ok(position && position.y > 40 && position.y + position.height < 740);
   await button(host, "自分も打つ").click();
@@ -508,11 +519,17 @@ try {
   duplicate.setDefaultTimeout(10000);
   await duplicate.getByText(/元のタブで続けてください/).waitFor();
   assert.equal(await button(duplicate, "準備OKの人でスタート").count(), 0);
+  assert.equal(await button(duplicate, "合言葉を表示").count(), 0);
   await button(duplicate, "接続し直す").click();
   await duplicate.getByText("準備OK 20人／20人").waitFor();
+  if (canReveal) {
+    await reveal(duplicate);
+    console.log("Verified display after recovery and explicit handoff at full capacity.");
+  }
   await button(host, "進行中のルームに戻る").click();
   await host.getByText(/別のタブで進行中です/).waitFor();
   assert.equal(await button(host, "準備OKの人でスタート").count(), 0);
+  assert.equal(await button(host, "合言葉を表示").count(), 0);
   await host.getByRole("link", { name: /全体練習に戻る/ }).click();
   await button(host, "参加する").click();
   await enter(host);

@@ -143,10 +143,14 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
     const key = randomLiveId();
     rememberCreation(key);
     setError("");
-    void run<Creation>("create", { key, packId: selected, method, passcode }, (data, at) => {
+    const reveal = method === "number" && import.meta.env.OFFER_PHRASE_REVEAL === "1";
+    void run<Creation>("create", { key, packId: selected, method: reveal ? "number-v2" : method, passcode }, (data, at) => {
       if ((method === "number") !== !!data.code) throw new Error("invalid invitation");
       finish(data, at);
     }, err => {
+      if (reveal && err instanceof ApiError && err.status === 400) {
+        return clear("作成できませんでした。時間をおいてもう一度お試しください。");
+      }
       if (err instanceof ApiError && [400, 403, 429].includes(err.status)) return clear(err.message);
       setReceipt(key);
       setError("作成できたか確認できませんでした。作成結果を確認してください。");

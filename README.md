@@ -80,6 +80,8 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 ### 全体練習
 
 **その場で集まるなら**、全体練習（`/live`）で「作る」を選び、問題集と合言葉を決めます。画面に出る3文字の部屋番号と合言葉を会場で伝えてください。参加者は「参加する」から部屋を確認し、名前を入れて「参加して待機」を押します。招待リンクだけで参加できる部屋も作れます。
+作成時に再表示の案内がある部屋では、募集中に主催者だけが「合言葉を表示」で最長10秒間、合言葉を確認できます。画面を共有している相手にも見えます。[再表示の設定と切り替え手順](docs/room-live-temporary.md#配備時の設定)
+
 主催者も参加者もアカウントは不要です。各回の番付と自己ベストは一時ルームが終了するまで見返せます。同じタブなら再読み込みしても履歴に戻れます。
 初回も再戦も、作成から60分後までスタートできます。通常は60分で終了し、残り2分を切って始めた場合だけ、その開始から2分後まで延長します。最長で作成から62分です。募集中に主催者が2分間不在になった場合も一時ルームが終了し、成績はすべて消えます。[一時ルームの仕様](docs/room-live-temporary.md)
 
@@ -174,6 +176,9 @@ OVERTIME_BROWSER=webkit npm run test:overtime  # Playwright用WebKitの導入済
 npm run test:room-live  # ビルド後に一時DBと Chrome で全体練習を2人で1回確認
 LIVE_SAVE=1 npm run test:room-live  # 保存を選んで募集し、閉じた後に履歴を確認
 npm run test:temporary-entry  # 部屋番号と合言葉、作成結果の復元、残り1席への同時申込を確認
+LIVE_PHRASE_REVEAL=1 npm run build  # ローカルで再表示を有効にして検証するためのビルド
+npm run test:host-phrase    # 使い捨ての一時ルームで主催者・参加者の表示と通信を確認
+LIVE_ENTRY_BROWSER=webkit npm run test:host-phrase  # Playwright用WebKitで同じ操作を確認
 npm run test:temporary-live  # 登録なしで2回打ち、履歴の閲覧範囲と終了時の消去を確認
 npm run deploy:dry-run  # デプロイせずにビルドとパッケージングを確認
 ```
