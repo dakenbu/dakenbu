@@ -84,7 +84,7 @@ export function HomePage(props: DemoProps) {
         <>
           <RoomIntro user={user} />
           <section className="pt-8" aria-labelledby="training">
-            <PracticeHeading id="training" title="ひとりで練習する" conditions="登録不要" />
+            <PracticeHeading id="training" title="打鍵部へ入部：ひとりで練習する" conditions="登録不要" />
             <PracticeEntry
               id="training"
               title="はじめてのタイピング"
