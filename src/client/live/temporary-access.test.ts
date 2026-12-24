@@ -12,6 +12,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("keeps the sharing preference local to the host, including across a ticket rotation", () => {
+  const id = "c".repeat(22);
+  const access = new TemporaryAccess(id, "original", undefined, Date.now(), true);
+  access.stage({ ticket: "t", nextHost: "rotated" });
+  access.confirm(true);
+  const reload = new TemporaryAccess(id);
+  expect(reload.linkFirst).toBe(true);
+  expect(reload.proof).toEqual({ guest: access.proof.guest, host: "rotated" });
+  expect(new TemporaryAccess("other", "host").linkFirst).toBe(false);
+  reload.confirm(false);
+  expect(new TemporaryAccess(id).linkFirst).toBe(false);
+});
+
 it("retains a former host's seat and history proof without restoring host authority", () => {
   const id = "t".repeat(22);
   const now = Date.now();

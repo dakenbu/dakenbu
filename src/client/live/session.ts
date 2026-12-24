@@ -158,6 +158,7 @@ export class LiveSession {
   get phrase() { return this.link.phrase; }
   get canReload() { return this.link.access?.canReload ?? true; }
   get hasHostKey() { return !!this.link.access?.proof.host; }
+  get linkFirst() { return this.link.access?.linkFirst === true; }
   get entryRoute() { return this.link.access?.route ?? "link"; }
   get invitation() {
     const access = this.link.access!;

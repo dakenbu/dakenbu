@@ -102,10 +102,10 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
     return () => window.removeEventListener("pageshow", restore);
   }, []);
 
-  function finish(data: Creation, at: number) {
+  function finish(data: Creation, at: number, linkFirst: boolean) {
     if (!isAdmission(data) || !/^[\da-f-]{36}$/i.test(data.host) ||
         (data.code !== undefined && !validRoomCode(data.code))) throw new Error("invalid creation");
-    new TemporaryAccess(data.id, data.host, data, at);
+    new TemporaryAccess(data.id, data.host, data, at, !!data.code && linkFirst);
     rememberCreation();
     onCreated();
     // Back brings the host to the chooser, never to a resubmittable form.
@@ -120,11 +120,11 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
   function recover() {
     if (busy || !receipt) return;
     setError("");
-    void run<Creation | { absent: true } | { pending: true } | { ended: true }>("recover", { key: receipt }, (result, at) => {
+    void run<Creation | { absent: true } | { pending: true } | { ended: true }>("recover", { key: receipt.key }, (result, at) => {
       if ("ended" in result) return clear("一時ルームはすでに終了しました。新しい部屋を作れます。");
       if ("absent" in result) return clear("進行中のルームはありません。もう一度作成できます。");
       if ("pending" in result) return setError("まだ作成中です。少し待ってから、もう一度確認してください。");
-      finish(result, at);
+      finish(result, at, receipt.linkFirst === true);
     }, err => {
       if (err instanceof ApiError && err.code === "claimed") return clear(err.message);
       setError(err instanceof ApiError ? err.message : "接続できませんでした。もう一度確認してください。");
@@ -143,18 +143,19 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
       return;
     }
     const key = randomLiveId();
-    rememberCreation(key);
+    const linkFirst = choice === "link-phrase";
+    const request = rememberCreation(key, linkFirst);
     setError("");
     const reveal = method === "number" && import.meta.env.OFFER_PHRASE_REVEAL === "1";
     void run<Creation>("create", { key, packId: selected, method: reveal ? "number-v2" : method, passcode }, (data, at) => {
       if ((method === "number") !== !!data.code) throw new Error("invalid invitation");
-      finish(data, at);
+      finish(data, at, linkFirst);
     }, err => {
       if (reveal && err instanceof ApiError && err.status === 400) {
         return clear("作成できませんでした。時間をおいてもう一度お試しください。");
       }
       if (err instanceof ApiError && [400, 403, 429].includes(err.status)) return clear(err.message);
-      setReceipt(key);
+      setReceipt(request);
       setError("作成できたか確認できませんでした。作成結果を確認してください。");
     });
   }
