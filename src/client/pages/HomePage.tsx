@@ -82,18 +82,13 @@ function PassagePreview() {
 
 function LivePreview() {
   return (
-    <div aria-hidden="true" className="mx-auto max-w-64 text-center text-pine">
-      <div className="border-b border-rule pb-2 text-sm font-bold">
-        スタートまで <span className="mx-1 font-mono text-2xl">3</span> 秒
-      </div>
-      <div className="mt-3 grid grid-cols-3">
-        {SAMPLE_BOARD.map(({ name }) => (
-          <div key={name} className="text-xs text-ink-muted">
-            <Laptop className="mx-auto mb-1 text-pine" size={32} strokeWidth={1.5} />
-            {name}
-          </div>
-        ))}
-      </div>
+    <div aria-hidden="true" className="mx-auto grid max-w-72 grid-cols-3 text-center text-sm tracking-normal text-ink-muted">
+      {SAMPLE_BOARD.map(({ name }) => (
+        <div key={name}>
+          <Laptop className="mx-auto mb-1.5 text-pine" size={40} strokeWidth={1.5} />
+          {name}
+        </div>
+      ))}
     </div>
   );
 }
