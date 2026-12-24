@@ -4,7 +4,10 @@ import { randomRequestId as randomLiveId } from "../lib/request-id";
 
 export { randomLiveId };
 
-type Access = { guest: string; host?: string; pending?: string; until: number; retryAt?: number; route?: EntryRoute; applied?: boolean };
+type Access = {
+  guest: string; host?: string; pending?: string; until: number; retryAt?: number;
+  route?: EntryRoute; applied?: boolean; linkFirst?: true;
+};
 export type TempDeadline = { expiresAt: number; now: number; guest?: string };
 export type TempTicket = { ticket: string; nextHost?: string; usedPending?: boolean } & Partial<TempDeadline>;
 
@@ -71,18 +74,19 @@ export function currentHostRoom() {
   return latest;
 }
 
-// Keep only the opaque receipt while creation is unresolved. A reload
-// may query it, but never resubmits the pack or the passphrase.
+// Keep the display preference with its receipt, not with the last open
+// form. Recovery sends only the key, never the pack or the passphrase.
 const receiptKey = "dakenbu_live_receipt";
-let pending: { key: string; until: number } | undefined;
+let pending: { key: string; until: number; linkFirst?: true } | undefined;
 let memoryOnly = false;
-export function rememberCreation(key?: string) {
-  pending = key ? { key, until: Date.now() + TEMP_LIFETIME } : undefined;
+export function rememberCreation(key?: string, linkFirst = false) {
+  pending = key ? { key, until: Date.now() + TEMP_LIFETIME, linkFirst: linkFirst || undefined } : undefined;
   try {
     if (pending) sessionStorage.setItem(receiptKey, JSON.stringify(pending));
     else sessionStorage.removeItem(receiptKey);
     memoryOnly = false;
   } catch { memoryOnly = true; }
+  return pending;
 }
 
 export function pendingCreation() {
@@ -91,7 +95,8 @@ export function pendingCreation() {
   try {
     if (!memoryOnly) pending = JSON.parse(sessionStorage.getItem(receiptKey) ?? "null");
   } catch { /* Keep the receipt on this page. */ }
-  if (pending && /^[a-f0-9]{32}$/.test(pending.key) && pending.until > Date.now()) return pending.key;
+  if (pending && typeof pending.key === "string" && /^[a-f0-9]{32}$/.test(pending.key) &&
+      Number.isFinite(pending.until) && pending.until > Date.now()) return pending;
   rememberCreation();
 }
 
@@ -100,10 +105,11 @@ export class TemporaryAccess {
   private data: Access;
   canReload = false;
 
-  constructor(id: string, host?: string, deadline?: TempDeadline, requestedAt = Date.now()) {
+  constructor(id: string, host?: string, deadline?: TempDeadline, requestedAt = Date.now(), linkFirst = false) {
     prune();
     this.id = id;
     this.data = (!host && read(id)) || { guest: deadline?.guest ?? randomLiveId(), host, until: Date.now() + TEMP_LIFETIME };
+    if (host && linkFirst) this.data.linkFirst = true;
     if (deadline) this.shorten(deadline.expiresAt, deadline.now, requestedAt);
     if (host) this.allowHost();
     this.store();
@@ -166,6 +172,7 @@ export class TemporaryAccess {
   }
 
   get route() { return this.data.route ?? "link"; }
+  get linkFirst() { return this.data.linkFirst === true; }
 
   grant(info: Admission, route: EntryRoute, requestedAt: number) {
     // Returning through a board code must not replace a name, seat or
@@ -252,6 +259,7 @@ export class TemporaryAccess {
       // already have a name and scores in the room, just like an invitee.
       this.data.route ??= "link";
       delete this.data.host;
+      delete this.data.linkFirst;
     }
     else if (!hadRetry) return;
     delete this.data.pending;
