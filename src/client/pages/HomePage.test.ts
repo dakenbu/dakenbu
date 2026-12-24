@@ -94,7 +94,11 @@ describe("home practice navigation", () => {
     expect(intro).toContain(`2〜${LIVE_CAPACITY}人で同じお題を${GAME_DURATION_SEC}秒間`);
     expect(intro).toMatch(/部屋番号と合言葉.*招待リンク/);
     expect(card.textContent).not.toContain("スタートまで");
-    expect(card.querySelectorAll('div[aria-hidden="true"] svg')).toHaveLength(3);
+    const preview = card.querySelector('div[aria-hidden="true"]')!;
+    expect(preview.querySelector('img[alt=""][loading="lazy"]')).toBeTruthy();
+    expect(Array.from(preview.querySelectorAll("span"), label => label.textContent)).toEqual([
+      "田中（M1）", "佐藤（B4）", "鈴木（教員）",
+    ]);
     expect(card.querySelector("a, button")).toBeNull();
   });
 
