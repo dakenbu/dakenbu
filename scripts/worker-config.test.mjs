@@ -1,9 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { extraDatabase, config } from "./worker-config.ts";
+import { loadSiteConfig } from "./site-config.ts";
 
 const valid = { binding: "EXTRA_DB", database_name: "separate-test" };
 const id = "0000000a-0000-4000-a000-000000000001";
 afterEach(() => vi.unstubAllEnvs());
+
+it.each([["", false, false], ["invalid", false, false], ["server", true, false], ["1", true, true]])(
+  "gates the temporary-room creation UI behind a supported server (%s)", (phase, accept, offer) => {
+    vi.stubEnv("LIVE_PHRASE_REVEAL", phase);
+    const site = loadSiteConfig("test");
+    expect([site.acceptPhraseReveal, site.offerPhraseReveal]).toEqual([accept, offer]);
+  });
 
 it("selects a separate optional D1 binding without requiring a remote ID in a local build", () => {
   vi.stubEnv("EXTRA_DB_ID", "");

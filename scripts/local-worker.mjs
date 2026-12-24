@@ -58,6 +58,7 @@ export function localWorker() {
       },
       env: {
         DB: { type: "d1", id: "local-test" }, ASSETS: { type: "assets" },
+        LIVE_PHRASE_REVEAL: { type: "text", value: config.env.LIVE_PHRASE_REVEAL?.value === "1" ? "1" : "" },
         APP_URL: { type: "text", value: "http://127.0.0.1" }, SESSION_SECRET: { type: "text", value: sessionSecret },
       },
       assets: { ...config.assets, hasUserWorker: true, directory: assets },

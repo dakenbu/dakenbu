@@ -60,7 +60,11 @@ export const temporaryCommand = z.discriminatedUnion("op", [
 ]);
 export type TempCommand = z.infer<typeof temporaryCommand>;
 export type NumberedEntry = { code: string; assignment: string; verifier: string };
-export type TempCreate = { op: "create"; lease: string; packId: string; expiresAt: number; guest: string; entry?: NumberedEntry };
+// Keep the one-time handoff separate from the retained entry/verifier.
+export type TempCreate = {
+  op: "create"; lease: string; packId: string; expiresAt: number; guest: string;
+  entry?: NumberedEntry; displayPhrase?: string;
+};
 export type TempAdmit = { op: "admit"; verifier: string; assignment?: string; guest: string };
 export type TempRecover = { op: "recover"; lease: string };
 export type TempCancel = { op: "cancel"; lease: string };

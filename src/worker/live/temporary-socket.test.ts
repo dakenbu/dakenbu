@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage } from "../../shared/room-live";
+import type { PhraseReply } from "../../shared/temporary-entry";
 import { dayAt, type LiveMeasure, type ObserveLive } from "./metrics";
 import { TemporaryLive } from "./temporary";
 import { TEMP_LEASE_TTL } from "./protocol";
@@ -17,7 +18,7 @@ class FakeSocket {
   static OPEN = 1;
   peer!: FakeSocket;
   readyState = 1;
-  out: LiveServerMessage[] = [];
+  out: (LiveServerMessage | PhraseReply)[] = [];
   code?: number;
   reason?: string;
   events = new Map<string, (event: { data: string; code?: number; wasClean?: boolean }) => void>();
@@ -79,23 +80,30 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function who(i: number) {
   return { tab: (200 + i).toString(16).padStart(32, "0"), guest: i.toString(16).padStart(32, "0") };
 }
 
-async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive) {
-  const release = vi.fn(async () => Response.json({ ok: true, validUntil: Date.now() + TEMP_LEASE_TTL }));
+async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive,
+  options?: { displayPhrase?: string; leaseLimit?: number }) {
+  const release = vi.fn(async () => Response.json({ ok: true, validUntil: options?.leaseLimit ?? Date.now() + TEMP_LEASE_TTL }));
   const ctx = {
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => fn(),
     waitUntil: () => {},
-    exports: { TemporaryQuota: { getByName: () => ({ fetch: release }) } },
+    exports: {
+      TemporaryQuota: { getByName: () => ({ fetch: release }) },
+      TemporaryDirectory: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) },
+    },
   } as unknown as DurableObjectState;
   const room = new TemporaryLive(ctx, { observeLive } as never);
   const url = "https://temporary.internal/";
   const post = (data: object) => room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
-  const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local" });
+  const entry = options ? { code: "k7m", assignment: "assignment", verifier: "test-verifier" } : undefined;
+  const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local",
+    entry, displayPhrase: options?.displayPhrase });
   expect(create.ok).toBe(true);
   expect(release).toHaveBeenCalledExactlyOnceWith("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id: "local", confirm: true }),
@@ -122,8 +130,241 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
     const fresh = new TemporaryLive(ctx, { observeLive } as never);
     return (body: object) => fresh.fetch(new Request(url, { method: "POST", body: JSON.stringify(body) }));
   };
-  return { host, post, connect, ticket, auth, waiting, release, restart };
+  const admit = async (n: number) => {
+    const response = await post({ op: "admit", ...who(n), verifier: entry?.verifier });
+    const { guest } = await response.json<{ guest: string }>();
+    return connect({ ...who(n), guest });
+  };
+  return { host, post, connect, ticket, auth, waiting, release, restart, admit };
 }
+
+const displayPhrase = "がっこう  LabＡ🐾";
+function requestPhrase(peer: FakeSocket, id = peer.view.round!.id) {
+  const requestId = crypto.randomUUID().replaceAll("-", "");
+  const before = peer.out.length;
+  peer.receive({ type: "revealPhrase", id, requestId });
+  const replies = peer.out.slice(before).filter(m => m.type === "phraseRevealed" || m.type === "phraseUnavailable");
+  expect(replies.length).toBeLessThanOrEqual(1);
+  const reply = replies.at(0);
+  if (reply) {
+    expect(reply.id === id && reply.requestId === requestId).toBe(true);
+    if (reply.type === "phraseRevealed") {
+      expect(reply.phrase === displayPhrase).toBe(true);
+      return reply.remainingMs;
+    }
+    expect(Object.keys(reply).sort()).toEqual(["id", "requestId", "type"]);
+    return "unavailable";
+  }
+}
+
+function watchBuffer() {
+  let retained: Uint8Array | undefined;
+  const encode = TextEncoder.prototype.encode;
+  vi.spyOn(TextEncoder.prototype, "encode").mockImplementation(function (this: TextEncoder, input) {
+    const bytes = encode.call(this, input);
+    if (input === displayPhrase) retained = bytes;
+    return bytes;
+  });
+  return () => retained?.every(value => value === 0);
+}
+
+it("answers only the current director, without refreshing the seat, clock or socket", async () => {
+  const events: LiveMeasure[] = [];
+  const { host, connect, admit, post, ticket, auth } = await setup(undefined, async (_, batch) => { events.push(...batch); }, { displayPhrase });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const sameGuest = await connect({ ...who(0), tab: who(3).tab });
+  const guest = await admit(1);
+  const id = owner.view.round!.id;
+  const before = owner.view;
+  const status = () => post({ ...who(0), host: key.nextHost, op: "status" }).then(r => r.json<{ view: unknown }>());
+  expect(owner.out.some(m => m.type === "state" && m.supportsPhraseReveal)).toBe(true);
+  expect(JSON.stringify([owner.out, sameGuest.out, guest.out, await status()]).includes(displayPhrase)).toBe(false);
+  for (const viewer of [guest, sameGuest]) expect(requestPhrase(viewer)).toBe("unavailable");
+  expect(requestPhrase(owner, crypto.randomUUID())).toBe("unavailable");
+  expect(requestPhrase(owner)).toBe(10_000);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(requestPhrase(owner)).toBe("unavailable");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(requestPhrase(owner)).toBe(9000);
+  await vi.advanceTimersByTimeAsync(8999);
+  expect(requestPhrase(owner)).toBe(1);
+  expect((await status()).view).toEqual(before);
+  expect(JSON.stringify([events, guest.out, sameGuest.out]).includes("supportsPhraseReveal")).toBe(false);
+  expect(JSON.stringify([events, guest.out, sameGuest.out, owner.out.filter(m => m.type !== "phraseRevealed")])
+    .includes(displayPhrase)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(owner.readyState).toBe(3);
+  expect(requestPhrase(owner, id)).toBeUndefined();
+  const next = await connect({ ...who(0), tab: who(4).tab, host: key.nextHost });
+  expect(requestPhrase(next)).toBe("unavailable");
+  await vi.advanceTimersByTimeAsync(999);
+  expect(requestPhrase(next)).toBe(9001);
+  next.close(1000, "done");
+  // With no heartbeat from a director after the takeover, a request cannot extend the lobby.
+  vi.setSystemTime(base + 130000);
+  expect((await post({ op: "status", ...who(0) })).status).toBe(410);
+});
+
+it.each(["link", "legacy"])("keeps %s rooms verifier-only even for their host", async method => {
+  const { host, connect } = await setup(undefined, undefined, method === "link" ? undefined : {});
+  const owner = await connect({ ...who(0), host });
+  expect(requestPhrase(owner)).toBe("unavailable");
+  expect(JSON.stringify(owner.out)).not.toContain("supportsPhraseReveal");
+});
+
+it("rejects an unauthenticated or malformed request without sending any phrase", async () => {
+  const { host, connect, waiting, admit } = await setup(undefined, undefined, { displayPhrase });
+  const owner = await connect({ ...who(0), host });
+  const req = { type: "revealPhrase", id: owner.view.round!.id, requestId: "f".repeat(32) };
+  const anonymous = await waiting();
+  anonymous.receive(req);
+  expect(anonymous.code).toBe(1008);
+  for (const invalid of [{ ...req, extra: 1 }, { ...req, requestId: "a" }, { ...req, id: "1" }]) {
+    const guest = await admit(2);
+    guest.receive(invalid);
+    expect(guest.code).toBe(1008);
+  }
+  owner.receive({ ...req, owner: true });
+  expect(owner.code).toBe(1008);
+  expect(JSON.stringify([owner.out, anonymous.out]).includes(displayPhrase)).toBe(false);
+});
+
+it("never sends a phrase to a replaced socket, even when both tabs share a guest ID", async () => {
+  const { host, ticket, auth, post } = await setup(undefined, undefined, { displayPhrase });
+  const first = await ticket({ ...who(0), host });
+  const old = await auth(first.ticket);
+  const other = { ...who(0), tab: who(3).tab, host: first.nextHost };
+  expect((await post({ op: "ticket", ...other })).status).toBe(429);
+  old.closeDelay = 300;
+  const next = await ticket({ ...who(0), host: first.nextHost });
+  const fresh = await auth(next.ticket);
+  expect(requestPhrase(old)).toBeUndefined();
+  expect(requestPhrase(fresh)).toBe(10_000);
+  expect(JSON.stringify(old.out).includes(displayPhrase)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(requestPhrase(fresh)).toBe(9000);
+});
+
+it.each(["error", "close"])("wipes before ignoring a replaced socket's delayed %s", async type => {
+  const wiped = watchBuffer();
+  const { host, ticket, auth } = await setup(base + 2000 + TEMP_FINISH_WINDOW, undefined, { displayPhrase });
+  const first = await ticket({ ...who(0), host });
+  const old = await auth(first.ticket);
+  old.closeDelay = 10000;
+  const next = await ticket({ ...who(0), host: first.nextHost });
+  const current = await auth(next.ticket);
+  expect(wiped()).toBe(false);
+  vi.setSystemTime(base + 2000);
+  old.peer.events.get(type)!({ data: "" });
+  expect(wiped()).toBe(true);
+  expect(requestPhrase(current)).toBe("unavailable");
+});
+
+it.each(["timer", "request", "late", "lease", "cancel", "close", "abandoned"] as const)(
+  "zeroes the retained bytes at the first terminal event (%s)", async mode => {
+    const wiped = watchBuffer();
+    const short = ["timer", "request", "late"].includes(mode);
+    const { host, ticket, auth, post } = await setup(short ? base + 2000 + TEMP_FINISH_WINDOW : undefined,
+      undefined, { displayPhrase, leaseLimit: mode === "lease" ? base + 2000 : undefined });
+    expect(wiped()).toBe(false);
+    if (mode === "cancel") {
+      expect((await post({ op: "cancel", lease: "local" })).ok).toBe(true);
+    } else if (mode === "abandoned") {
+      await vi.advanceTimersByTimeAsync(119999);
+      expect(wiped()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+    } else {
+      const key = await ticket({ ...who(0), host });
+      const owner = await auth(key.ticket);
+      const id = owner.view.round!.id;
+      if (mode === "close") {
+        expect((await post({ ...who(0), host: key.nextHost, op: "close", id })).ok).toBe(true);
+      } else {
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(requestPhrase(owner)).toBe(1);
+        expect(wiped()).toBe(false);
+        if (mode === "timer") await vi.advanceTimersByTimeAsync(1);
+        else vi.setSystemTime(base + (mode === "late" ? 7000 : 2000));
+        if (mode === "timer") expect(wiped()).toBe(true);
+        expect(requestPhrase(owner, id)).toBe(short && mode !== "late" ? "unavailable" : undefined);
+        if (short && mode !== "late") {
+          owner.receive({ type: "ping", sent: 0, check: "a".repeat(32) });
+          const last = owner.out.at(-1);
+          expect(last?.type === "state" && last.supportsPhraseReveal).toBe(true);
+        }
+      }
+    }
+    expect(wiped()).toBe(true);
+  });
+
+it.each(["request", "timer"])("wipes at the first %s after a delayed 60-minute cutoff", async first => {
+  const wiped = watchBuffer();
+  const { host, ticket, auth } = await setup(undefined, undefined, { displayPhrase });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const cutoff = base + TEMP_START_WINDOW;
+  const id = owner.view.round!.id;
+  while (Date.now() < cutoff - 5000) {
+    await vi.advanceTimersByTimeAsync(5000);
+    owner.ping();
+  }
+  await vi.advanceTimersByTimeAsync(4000);
+  owner.ping();
+  expect(requestPhrase(owner)).toBe(1000);
+  expect(wiped()).toBe(false);
+  // Moving the wall clock keeps the time until the next fake timer intact.
+  // The connection, host presence and lease still extend past 60:05.
+  vi.setSystemTime(cutoff + (first === "timer" ? 4000 : 5000));
+  expect(wiped()).toBe(false);
+  if (first === "timer") await vi.advanceTimersByTimeAsync(1000);
+  else expect(requestPhrase(owner, id)).toBeUndefined();
+  expect(Date.now()).toBe(cutoff + 5000);
+  expect(wiped()).toBe(true);
+  expect(requestPhrase(owner, id)).toBeUndefined();
+  expect(owner.out.filter(m => m.type === "phraseRevealed")).toHaveLength(1);
+});
+
+it.each(["rematch", "final", "exact"])("ends display on start and handles the next lobby (%s)", async mode => {
+  const wiped = watchBuffer();
+  const cutoff = mode === "rematch" ? undefined : base + TEMP_FINISH_WINDOW + 2000;
+  const { host, ticket, auth, admit, post } = await setup(cutoff, undefined, { displayPhrase });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const manage = (op: string, id: string, other = {}) => post({ ...who(0), op, id, host: key.nextHost, ...other });
+  const oldId = owner.view.round!.id;
+  expect((await manage("pack", oldId, { packId: TEMP_PACKS[1].id })).ok).toBe(true);
+  const id = owner.view.round!.id;
+  expect(requestPhrase(owner, oldId)).toBe("unavailable");
+  const guests = await Promise.all(Array.from({ length: mode === "rematch" ? 20 : 2 }, (_, n) => admit(n + 1)));
+  for (const guest of guests) {
+    for (let i = 0; i < 3; i++) guest.ping();
+    guest.receive({ type: "join", id, nickname: "参加者" });
+    guest.receive({ type: "ready", id });
+  }
+  expect(owner.view.round?.count).toBe(guests.length);
+  expect(requestPhrase(owner)).toBe(mode === "rematch" ? 10000 : 2000);
+  await vi.advanceTimersByTimeAsync(mode === "exact" ? 2000 : 1000);
+  expect(wiped()).toBe(mode === "exact");
+  expect((await manage("start", id)).ok).toBe(true);
+  expect(requestPhrase(owner, id)).toBe("unavailable");
+  expect(wiped()).toBe(mode !== "rematch");
+  expect(guests.some(g => JSON.stringify(g.out).includes(displayPhrase))).toBe(false);
+  for (let i = 0; i < 15; i++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    owner.ping();
+  }
+  if (mode === "rematch") {
+    expect(owner.view.round?.kind).toBe("lobby");
+    expect(owner.view.round?.id).not.toBe(id);
+    expect(requestPhrase(owner, id)).toBe("unavailable");
+    expect(requestPhrase(owner)).toBe(10000);
+  } else {
+    expect(owner.view.temporary?.closed).toBe(true);
+    expect(owner.view.temporary?.hasHistory).toBe(true);
+    expect(requestPhrase(owner, id)).toBe("unavailable");
+  }
+});
 
 it.each(["lost", "wrong", "acknowledged", "host"])("counts only publicly confirmed rooms as unplayed (%s)", async mode => {
   const events: LiveMeasure[] = [];

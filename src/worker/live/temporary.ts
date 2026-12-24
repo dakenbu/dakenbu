@@ -1,10 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
+import { PHRASE_INTERVAL, roomPhrase, validPhrase, type PhraseReply, type RevealPhrase } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
 import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
 import { constantTimeEqual } from "../lib/crypto";
 import {
-  directoryRequest, quotaRequest, statusOnly, TEMP_LEASE_TTL, type NumberedEntry, type TempAdmit,
+  directoryRequest, quotaRequest, statusOnly, TEMP_LEASE_TTL, temporarySecret, type NumberedEntry, type TempAdmit,
   type TempCancel, type TempCommand, type TempConfirmed, type TempCreate, type TempRecover,
 } from "./protocol";
 import { LiveMeter } from "./metrics";
@@ -23,6 +25,7 @@ const busy = () => problem("接続が混み合っています。", 429, "busy");
 const RENEW_AFTER = 2 * 60_000;
 const RENEW_RETRY = 15_000;
 const encoder = new TextEncoder();
+const revealInput = z.strictObject({ type: z.literal("revealPhrase"), id: z.uuid(), requestId: temporarySecret });
 
 async function leaseDeadline(response: Response) {
   if (!response.ok) {
@@ -52,6 +55,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private host?: string;
   private creator?: string;
   private entry?: NumberedEntry;
+  // The capability survives the cutoff. The bytes and rate limit belong to this room alone.
+  private supportsPhraseReveal = false;
+  #phrase?: Uint8Array;
+  private lastReveal = -Infinity;
   // Numbered rooms issue their own guest credentials after verifying the
   // phrase. A client-supplied guest ID alone cannot open a protected room.
   private admitted = new Set<string>();
@@ -67,6 +74,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   async fetch(request: Request): Promise<Response> {
     const now = Date.now();
+    this.expirePhrase(now);
     if (request.headers.get("Upgrade") === "websocket") {
       return this.event(now, () => this.open(), false);
     }
@@ -74,6 +82,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     // process an on-time submission before a later deadline event.
     return this.ctx.blockConcurrencyWhile(async () => {
       const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand | TempAdmit | TempRecover>();
+      this.expirePhrase(Date.now());
       if (command.op === "confirmed") {
         if (!this.room || command.lease !== this.lease) return ended();
         this.confirmed = true;
@@ -99,7 +108,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     });
   }
 
-  private async create({ packId, lease, expiresAt, entry, guest }: TempCreate) {
+  private async create({ packId, lease, expiresAt, entry, guest, displayPhrase }: TempCreate) {
+    if (displayPhrase !== undefined &&
+        (!entry || typeof displayPhrase !== "string" || !validPhrase(displayPhrase) || roomPhrase(displayPhrase) !== displayPhrase)) {
+      return creationFailed();
+    }
     const sentAt = Date.now();
     if (this.room || expiresAt <= sentAt) return ended();
     // Leave the object empty until the reservation is confirmed. If the
@@ -115,6 +128,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code);
     this.missedUntil = 0;
     this.entry = entry;
+    this.supportsPhraseReveal = displayPhrase !== undefined;
+    this.lastReveal = -Infinity;
+    if (displayPhrase !== undefined && now < this.room.lastStart) this.#phrase = encoder.encode(displayPhrase);
     this.creator = guest;
     this.admitted.add(guest);
     this.claimed = this.recovered = false;
@@ -203,9 +219,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     ws.addEventListener("message", e => this.event(Date.now(), room => this.message(room, ws, e.data),
       () => !!this.peers.get(ws)?.viewer));
     const close = (lost: boolean) => {
+      const now = Date.now();
+      // A replaced socket can deliver the first event after the cutoff.
+      this.expirePhrase(now);
       const data = this.peers.get(ws);
       if (!data) return;
-      const now = Date.now();
       this.event(now, () => {
         if (!this.peers.has(ws)) return; // Already expired in this event.
         if (lost && data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
@@ -264,6 +282,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     if (++data.messages > 15 || typeof raw !== "string" || raw.length > 512) return invalid();
     let input: unknown;
     try { input = JSON.parse(raw); } catch { return invalid(); }
+    if (input && typeof input === "object" && "type" in input && input.type === "revealPhrase") {
+      const request = revealInput.safeParse(input);
+      if (!request.success || !data.viewer) return invalid();
+      return this.reveal(room, ws, data.viewer, request.data);
+    }
     const parsed = socketInput.safeParse(input);
     if (!parsed.success) return invalid();
     const msg = parsed.data;
@@ -311,11 +334,50 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     if (state.version === version) this.push(room, ws, data, now);
   }
 
+  private discardPhrase() {
+    this.#phrase?.fill(0);
+    this.#phrase = undefined;
+  }
+
+  private expirePhrase(now: number) {
+    if (!this.#phrase) return;
+    const room = this.room;
+    const round = room?.state.round;
+    if (!room || !round || room.closedForEntry || now >= room.lastStart || now >= this.validUntil ||
+        (round.kind === "lobby" && now >= Math.min(round.expiresAt, round.ownerUntil))) {
+      this.discardPhrase();
+    }
+  }
+
+  private reveal(room: TemporaryPractice, ws: WebSocket, viewer: Viewer, { id, requestId }: RevealPhrase) {
+    // Re-read the authenticated endpoint at dispatch. Do not refresh presence,
+    // include the reply in push(), or pass plaintext to the shared sender.
+    const now = Date.now();
+    this.expirePhrase(now);
+    const peer = this.peers.get(ws);
+    if (peer?.viewer !== viewer || ws.readyState !== WebSocket.OPEN || peer.expires <= now) return;
+    const round = room.state.round;
+    let reply: PhraseReply = { type: "phraseUnavailable", id, requestId };
+    if (this.room === room && this.entry && this.supportsPhraseReveal && this.#phrase &&
+        this.creator === viewer.member?.id && room.isDirector(viewer) &&
+        round?.kind === "lobby" && round.id === id && now - this.lastReveal >= PHRASE_INTERVAL) {
+      const remainingMs = Math.min(room.lastStart, round.expiresAt, round.ownerUntil, this.validUntil, peer.expires) - now;
+      if (remainingMs > 0) {
+        reply = { type: "phraseRevealed", id, requestId, phrase: new TextDecoder().decode(this.#phrase), remainingMs };
+      }
+    }
+    try {
+      ws.send(JSON.stringify(reply));
+      if (reply.type === "phraseRevealed") this.lastReveal = now;
+    } catch { /* No retry or logging for a closed endpoint. */ }
+  }
+
   private push(room: TemporaryPractice, ws: WebSocket, data: Connection, now: number, check?: string) {
     if (!data.viewer) return;
     const view = room.view(data.viewer);
     sendPack(ws, data, view, room.state, room.pack);
-    send(ws, { type: "state", view, now, check });
+    const supportsPhraseReveal = this.supportsPhraseReveal && room.isDirector(data.viewer) ? true : undefined;
+    send(ws, { type: "state", view, now, check, supportsPhraseReveal });
   }
 
   private drop(ws: WebSocket, code: number, reason: string, replacing = false) {
@@ -327,6 +389,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   }
 
   private finish(release = true, cancelled = false) {
+    this.discardPhrase();
+    this.supportsPhraseReveal = false;
     const now = Date.now();
     const missedStart = this.room?.state.round?.kind === "lobby" && now > this.room.lastStart;
     // HTTP status and the socket's final message can cross, even when
@@ -362,7 +426,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const lease = this.lease!;
     this.renewAt = now + RENEW_RETRY;
     this.ctx.waitUntil(quotaRequest(this.ctx.exports, lease, { renew: true }).then(async response => {
+      this.expirePhrase(Date.now());
       const limit = await leaseDeadline(response);
+      this.expirePhrase(Date.now());
       if (this.lease !== lease) return;
       if (response.status === 409) return this.finish(false);
       // A slow reply may arrive after a later retry. Never let it replace
@@ -371,16 +437,18 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       if (Date.now() >= Math.min(this.validUntil, limit)) return this.finish();
       this.extendLease(now, limit);
       this.schedule();
-    }).catch(() => { /* Retry without delaying messages or extending the deadline. */ }));
+    }).catch(() => { this.expirePhrase(Date.now()); }));
   }
 
   private event<T>(now: number, apply: (room: TemporaryPractice) => T, sample: boolean | (() => boolean) = true): T | Response {
     const room = this.room;
     if (!room) return ended(now < this.missedUntil);
+    this.expirePhrase(now);
     if (now >= this.validUntil || !room.advance(now)) {
       this.finish();
       return ended(now < this.missedUntil);
     }
+    this.expirePhrase(now);
     this.meter?.checkReady(room.state, now);
     for (const [ws, data] of this.peers) if (data.expires <= now) {
       if (data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
@@ -388,6 +456,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     this.tickets = this.tickets.filter(t => t.expires > now);
     const response = apply(room);
+    this.expirePhrase(Date.now());
     if (this.room && now >= this.renewAt) this.renew(now);
     if (this.room && this.published !== room.state.version) {
       this.published = room.state.version;
@@ -407,7 +476,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   private schedule() {
     if (!this.room) return;
-    const at = Math.min(this.room.deadline, this.validUntil, this.renewAt, ...this.tickets.map(t => t.expires),
+    const at = Math.min(this.room.deadline, this.#phrase ? this.room.lastStart : Infinity,
+      this.validUntil, this.renewAt, ...this.tickets.map(t => t.expires),
       ...[...this.peers.values()].map(data => data.expires));
     if (this.scheduled === at) return;
     clearTimeout(this.timer);

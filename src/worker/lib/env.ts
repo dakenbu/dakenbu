@@ -15,6 +15,7 @@ export interface OpenRankingUpdate {
 export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"> {
   observeLive?: ObserveLive;
   liveMeasuresPaused?: boolean;
+  LIVE_PHRASE_REVEAL?: string;
   onOpenRankingUpdate?: (update: OpenRankingUpdate) => Promise<void>;
   EMAIL_FROM?: string;
   ASSETS?: Fetcher;

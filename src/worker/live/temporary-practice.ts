@@ -199,6 +199,10 @@ export class TemporaryPractice {
     disconnected(this.state, viewer, now, false);
   }
 
+  isDirector(viewer: Viewer) {
+    return viewer.owner && !!this.director?.online && this.director.tab === viewer.tab && this.director.id === viewer.member?.id;
+  }
+
   private hostingElsewhere(viewer: Viewer) {
     return !!this.director && this.director.id === viewer.member?.id && this.director.tab !== viewer.tab;
   }
