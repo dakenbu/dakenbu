@@ -77,7 +77,7 @@ function entryPack() {
   return TEMP_PACKS.find(pack => pack.id === history.state?.livePack)?.id ?? TEMP_PACKS[0].id;
 }
 
-const lifetime = "初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者が2分間不在になると一時ルームが終了します。";
+const lifetime = "初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者との通信が2分間途絶えると、一時ルームは終了します。";
 
 function InvitationForm({ selected, onCreated, back, chooseAgain }: {
   selected: string; onCreated: () => void; back: () => void; chooseAgain?: (message: string) => void;
