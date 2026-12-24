@@ -228,7 +228,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
               {!staged && readiness}
             </div>
             {lobby.count === 0 && <p className="mt-5 text-sm leading-6 text-ink-muted">
-              参加者を待っています。{view?.temporary?.code ? "部屋番号と合言葉を伝えてください。" : "招待URLを共有してください。"}進行だけをする場合は、参加の操作は不要です。
+              参加者を待っています。{!view?.temporary && "招待URLを共有してください。"}進行だけをする場合は、参加の操作は不要です。
             </p>}
             <ul className="mt-3 max-h-80 divide-y divide-rule overflow-y-auto">
               {lobby.roster.map((s, i) => <li key={s.seatVersion ?? i} className="flex items-center justify-between gap-3 py-2.5 text-sm">

@@ -106,7 +106,7 @@ try {
     Array.from(el.querySelectorAll("p, button")).every(item => item.getBoundingClientRect().right <= innerWidth)));
   await button(host, "キャンセル").click();
   await host.setViewportSize({ width: 1160, height: 860 });
-  await button(host, "招待URLをコピー").click();
+  await button(host, "招待リンクをコピー").click();
   const invite = await host.evaluate(() => window.invite);
   assert.equal(invite, host.url());
   const path = new URL(invite).pathname;
@@ -147,7 +147,7 @@ try {
   await button(guest, "参加して待機").click();
   await guest.getByText("準備OK・開始待ち").waitFor();
   await host.reload();
-  await button(host, "招待URLをコピー").waitFor();
+  await button(host, "招待リンクをコピー").waitFor();
   // A tab opened with an opener starts with a copy of sessionStorage.
   // It must not be able to displace the host who still holds the socket.
   const popup = host.waitForEvent("popup");

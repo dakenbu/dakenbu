@@ -197,7 +197,7 @@ it.each(["pack", "result"] as const)("does not reopen the host form when the rem
   });
   await publish(1);
   expect(button("次も参加する")).toBeDefined();
-  const copy = button("招待URLをコピー")!;
+  const copy = button("招待リンクをコピー")!;
   copy.focus();
   await publish(2);
   expect(button("進行だけに戻る")).toBeUndefined();
@@ -1727,7 +1727,7 @@ it.each([
   ["number", "部屋番号＋合言葉"],
   ["link-phrase", "招待リンク＋合言葉"],
   ["link", "招待リンクだけ"],
-] as const)("creates a room with the intended invitation requirements (%s)", async (choice, label) => {
+] as const)("keeps the host's choice from creation to the lobby (%s)", async (choice, label) => {
   const previous = location.href;
   history.replaceState({ liveStep: "invite" }, "", "/live");
   const id = "m".repeat(22);
@@ -1736,7 +1736,7 @@ it.each([
   vi.stubEnv("OFFER_PHRASE_REVEAL", "");
   const post = vi.spyOn(api, "temporary").mockResolvedValueOnce({
     id, host: crypto.randomUUID(), guest: "a".repeat(32), code, expiresAt, now: Date.now(),
-  });
+  }).mockResolvedValueOnce({ ticket: "created" });
   try {
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
     const choices = Array.from(host.querySelectorAll<HTMLInputElement>('input[name="method"]'));
@@ -1754,6 +1754,19 @@ it.each([
     else expect(body).not.toHaveProperty("passcode");
     expect(JSON.stringify(sessionStorage)).not.toContain("もみじ");
     expect(location.pathname).toBe("/live/" + id);
+    await act(async () => root.render(createElement(RoomLivePage, { slug: id, temporary: true })));
+    await act(async () => PageSocket.current.deliver({ type: "state", now: Date.now(), view: {
+      version: 1, owner: true, temporary: { code, expiresAt, hasHistory: false },
+      round: { kind: "lobby", id: "first", number: 1, title: "日常", packId: "preset-ja-daily",
+        count: 0, readyCount: 0, seat: null, ready: false, canStart: false, expiresAt, roster: [] },
+    } }));
+    const share = host.querySelector('[aria-label="参加者に伝えるもの"]')!;
+    expect(share.textContent).toContain(label);
+    expect(share.querySelector("[data-room-code]")?.textContent).toBe(code);
+    expect(share.querySelector("button")?.textContent).toBe("招待リンクをコピー");
+    expect(share.textContent).not.toContain("もみじ");
+    expect(share.textContent).toContain(!code ? "合言葉なし" : choice === "number" ?
+      "リンクでも同じ合言葉が必要です" : "リンクとは別に合言葉を伝えてください");
   } finally { history.replaceState(null, "", previous); }
 });
 

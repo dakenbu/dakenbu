@@ -134,7 +134,7 @@ export async function checkReturningHost(host, button, mf) {
     });
   });
   await host.reload();
-  await button(host, "招待URLをコピー").waitFor();
+  await button(host, "招待リンクをコピー").waitFor();
   const refusal = host.waitForResponse(r => r.url().endsWith("/ticket"));
   await host.reload();
   assert.equal((await refusal).status(), 429);
@@ -145,7 +145,7 @@ export async function checkReturningHost(host, button, mf) {
   await host.reload();
   assert.equal((await again).status(), 429);
   await host.getByText(/再接続しています/).waitFor();
-  await button(host, "招待URLをコピー").waitFor({ timeout: 16000 });
+  await button(host, "招待リンクをコピー").waitFor({ timeout: 16000 });
   await expectExpiry(previousClosed.promise);
   assert.equal(connections, 2);
   console.log("Two consecutive host reloads recovered automatically after the original socket expired.");
@@ -168,7 +168,7 @@ export async function checkReturningHost(host, button, mf) {
     assert.equal(await button(host, label).count(), 0);
   }
   grant.resolve();
-  await button(host, "招待URLをコピー").waitFor();
+  await button(host, "招待リンクをコピー").waitFor();
   await button(host, "準備OKの人でスタート").waitFor();
   console.log("Host restored without a guest view before the old socket's close event.");
 

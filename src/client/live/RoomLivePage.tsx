@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, Copy, Keyboard } from "lucide-react";
+import { Keyboard } from "lucide-react";
 import { LIVE_CAPACITY } from "../../shared/room-live";
 import type { RoomPublicInfo } from "../../shared/types";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks } from "../lib/usage";
 import { api, ApiError } from "../lib/api";
-import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate } from "../lib/router";
 import { CheckRoom, StepBar } from "./EntrySteps";
+import { HostInvitation, Invite } from "./Invitation";
 import { capacityNotice, reasons, stepCount, TemporaryName } from "./TemporaryName";
 import { Entry, Lobby, Recruit, waitingAtBoard } from "./Lobby";
 import { History } from "./History";
@@ -18,26 +18,6 @@ import { LiveSession } from "./session";
 import "./live.css";
 
 const roomTime = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-function Invite({ path }: { path: string }) {
-  const [copied, setCopied] = useState<boolean>();
-  const url = location.origin + path;
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 2500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  return <div>
-    <button type="button" className="btn-keycap-light px-3 py-2 text-xs font-bold sm:text-sm"
-      onClick={async () => setCopied(await copyToClipboard(url))}>
-      {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-      {copied ? "コピーしました" : "招待URLをコピー"}
-    </button>
-    {copied === false && <label className="mt-3 block text-xs">こちらをコピーしてください
-      <input aria-label="全体練習の招待URL" readOnly value={url} className="mt-1 block border border-rule bg-paper-white px-2 py-1"
-        onFocus={e => e.currentTarget.select()} /></label>}
-  </div>;
-}
 
 export default function RoomLivePage({ slug, ownerName, temporary = false, signedIn = false }: {
   slug: string; ownerName?: string; temporary?: boolean; signedIn?: boolean | null;
@@ -250,7 +230,6 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     {view?.temporary && round?.kind !== "game" && <>
       <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm leading-6 text-ink-muted">
-          {view.owner && round && (view.temporary.code ? "招待URLから入る場合も合言葉が必要です。" : "リンクを知っている人は誰でも参加できます。")}
           {round?.kind === "lobby" && <>
             {!view.owner && "スタートは"}
             {roomTime.format(round.expiresAt)}
@@ -291,19 +270,16 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
           {temporary && <p className="mb-1 text-sm font-bold text-pine">一時ルーム{view?.owner && " · 主催者"}</p>}
           <h1 className="flex items-center gap-2.5 text-3xl font-bold"><Keyboard size={32} strokeWidth={1.7} aria-hidden />全体練習</h1>
         </div>
-        {view?.owner && view.temporary?.code && round && <div className={round.kind === "game" ? "invisible" : "text-pine"}>
-          <span className="block text-xs font-bold">部屋番号</span>
-          <strong className="block font-mono text-5xl leading-tight tracking-widest sm:text-6xl" data-room-code>{view.temporary.code}</strong>
+        {view?.owner && !temporary && <div className={round?.kind === "game" ? "invisible" : ""}>
+          <Invite path={`/r/${slug}/live`} />
         </div>}
-        {view?.owner && (!temporary || (round && status === "online" && !hidden)) &&
-          <div className={`flex flex-wrap items-center gap-2 ${round?.kind === "game" ? "invisible" : ""}`}>
-            <Invite path={temporary ? `/live/${slug}` : `/r/${slug}/live`} />
-            {hostLobby && !hostEntry && !hostRematch &&
-              <button type="button" className="btn-keycap-light px-3 py-2 text-xs font-bold sm:text-sm"
-                disabled={busy || !!pending || round.count >= LIVE_CAPACITY}
-                onClick={() => setPlayAlong(true)}>自分も打つ</button>}
-          </div>}
+        {hostLobby && status === "online" && !hidden && !hostEntry && !hostRematch &&
+          <button type="button" className="btn-keycap-light px-3 py-2 text-xs font-bold sm:text-sm"
+            disabled={busy || !!pending || round.count >= LIVE_CAPACITY}
+            onClick={() => setPlayAlong(true)}>自分も打つ</button>}
       </div>
+      {view?.owner && view.temporary && round && <HostInvitation slug={slug} code={view.temporary.code}
+        linkFirst={session.linkFirst} reserve={round.kind === "game" || status !== "online" || !!hidden} />}
       {view?.owner && view.temporary?.code && round && session.phrase &&
         <HostPhraseControl phrase={session.phrase} reserve={round.kind === "game" || status !== "online" || !!hidden} />}
       {temporary && (staged || otherSeat && !nameStep) && !hostEntry &&
@@ -312,7 +288,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
           hidden || status !== "online" ? "接続を確認中" : round.count >= LIVE_CAPACITY ? "空き待ち" : "参加の確認"} /> :
         <StepBar done={steps} total={steps} reserve={round?.kind === "game"}
           label={view?.owner && !joining && !otherSeat ? "招待できます" : guestHeading}
-          hint={otherSeat ? seatHint : view?.owner && view.temporary?.code ? "合言葉も別に伝えてください" : undefined} />}
+          hint={otherSeat ? seatHint : undefined} />}
       </section>}
       {hostLobby && !hostEntry && <div className="text-sm [&>p:first-child]:mt-2" role="status">
         {status === "online" && !hidden && <>
