@@ -76,7 +76,7 @@ function PassagePreview() {
         width={420}
         height={420}
         loading="lazy"
-        className="h-auto w-35 min-w-0 max-w-[42%] mix-blend-multiply"
+        className="home-art h-auto w-35 min-w-0 max-w-[42%]"
       />
       <div className="w-[12em] max-w-full shrink-0 text-left text-base leading-8 @max-[20rem]:text-sm @max-[20rem]:leading-6.5">
         <div className="border-b border-rule text-ink-muted">研究室の窓を開けると、</div>
@@ -100,7 +100,7 @@ function LivePreview() {
         width={1044}
         height={348}
         loading="lazy"
-        className="h-auto w-full mix-blend-multiply"
+        className="home-art h-auto w-full"
       />
       <div className="mt-1.5 grid grid-cols-3 text-center text-sm tracking-normal text-ink-muted">
         {SAMPLE_BOARD.map(({ name }) => <span key={name}>{name}</span>)}

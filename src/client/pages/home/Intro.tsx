@@ -1,14 +1,26 @@
 import { ArrowRight } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { GAME_DURATION_SEC } from "../../../shared/scoring";
 import type { AuthUser } from "../../../shared/types";
 import { PageLinkIcon } from "../../components/PageLinkIcon";
 import { PhysicsFigure } from "../../components/PhysicsFigure";
 import { CHALLENGES, CHALLENGE_IDS } from "../../lib/challenges";
 import { Link } from "../../lib/router";
+import typingDarkImage from "./typing-dark.webp";
 import typingImage from "./typing.webp";
 import "./home.css";
 
+// WebKit fetches both the fallback and dark source of a dynamically mounted picture.
+const dark = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+function watchAppearance(onChange: () => void) {
+  dark?.addEventListener("change", onChange);
+  return () => dark?.removeEventListener("change", onChange);
+}
+
 export function Introduction() {
+  const image = useSyncExternalStore(
+    watchAppearance, () => dark?.matches ? typingDarkImage : typingImage, () => typingImage,
+  );
   return (
     <>
       <p className="home-definition text-[15px] leading-relaxed sm:text-base md:text-[17px]">
@@ -19,11 +31,11 @@ export function Introduction() {
         <span className="inline-block">{GAME_DURATION_SEC}秒で、</span><span className="inline-block">何問打てる？</span>
       </h1>
       <img
-        src={typingImage}
+        src={image}
         width={1038}
         height={630}
         fetchPriority="high"
-        className="home-picture"
+        className="home-art home-picture"
         alt="机に向かい、楽しそうにキーボードを打つ部員"
       />
     </>
@@ -81,7 +93,7 @@ export function RoomIntro({ user }: { user: AuthUser | null }) {
       <ol className="home-steps">
         {steps.map(([name, detail], index) => (
           <li key={name}>
-            <div className="home-scene" aria-hidden="true" />
+            <div className="home-art home-scene" aria-hidden="true" />
             <div>
               <div className="text-[15px] font-bold md:text-base">
                 <span className="mr-2 font-mono text-[13px] text-pine" aria-hidden="true">0{index + 1}</span>
