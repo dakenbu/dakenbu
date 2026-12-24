@@ -15,6 +15,7 @@ const usage = (mode: string) => local.usage === true && local.database && extraD
 export default defineConfig(({ mode }) => ({
   define: {
     "import.meta.env.ANONYMOUS_USAGE": JSON.stringify(usage(mode) ? "1" : ""),
+    "import.meta.env.OFFER_PHRASE_REVEAL": JSON.stringify(loadSiteConfig(mode).offerPhraseReveal ? "1" : ""),
     "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig(mode).appUrl?.origin ?? ""),
   },
   plugins: [challengeWords(), trainingPreload, react(), tailwindcss(), cloudflare({ persistState: { path: ".wrangler/state" } })],

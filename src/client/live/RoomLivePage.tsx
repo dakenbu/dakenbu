@@ -11,6 +11,7 @@ import { CheckRoom, StepBar } from "./EntrySteps";
 import { capacityNotice, reasons, stepCount, TemporaryName } from "./TemporaryName";
 import { Entry, Lobby, Recruit, waitingAtBoard } from "./Lobby";
 import { History } from "./History";
+import { HostPhraseControl } from "./HostPhraseControl";
 import { FinishRoom, Registration, temporaryFallback } from "./TemporaryRoom";
 import { Outcome, Results, RoundView } from "./RoundView";
 import { LiveSession } from "./session";
@@ -162,6 +163,12 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         };
       }
     }
+    // After a host has scrolled back to the invitation, preserve the visible
+    // title through the countdown if the cue and a full guide row already fit.
+    if (temporary && view?.owner && joining && round?.kind === "game" && box.top >= top) {
+      const cue = board.querySelector(".stage-cue")?.getBoundingClientRect();
+      if (cue && cue.bottom + cue.height <= window.innerHeight) return;
+    }
     if (box.top < top || box.bottom > window.innerHeight) {
       board.scrollIntoView?.({ block: box.height > window.innerHeight - top ? "start" : "nearest", behavior: "instant" });
     }
@@ -297,6 +304,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
                 onClick={() => setPlayAlong(true)}>自分も打つ</button>}
           </div>}
       </div>
+      {view?.owner && view.temporary?.code && round && session.phrase &&
+        <HostPhraseControl phrase={session.phrase} reserve={round.kind === "game" || status !== "online" || !!hidden} />}
       {temporary && (staged || otherSeat && !nameStep) && !hostEntry &&
       <section className={`mt-3 ${round?.kind === "game" ? "invisible" : ""}`}>
         {hostRematch ? <StepBar total={1} done={0} label="再戦" hint={pending ? "受付を確認中" :

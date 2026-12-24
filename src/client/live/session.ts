@@ -135,6 +135,7 @@ export class LiveSession {
         if (this.screen.joining) this.checkJoin = true;
       }
       if (status === "deleted" || status === "missing" || status === "entry" || status === "signed-out") {
+        this.phrase?.disconnect(true);
         this.cancelRefresh();
         this.identity++;
         this.pack = this.order = undefined;
@@ -154,6 +155,7 @@ export class LiveSession {
     }, msg => this.message(msg), temporary);
   }
 
+  get phrase() { return this.link.phrase; }
   get canReload() { return this.link.access?.canReload ?? true; }
   get hasHostKey() { return !!this.link.access?.proof.host; }
   get entryRoute() { return this.link.access?.route ?? "link"; }
@@ -219,6 +221,7 @@ export class LiveSession {
 
   mount = () => {
     this.stopped = false;
+    const unmountPhrase = this.phrase?.mount();
     void this.link.connect();
     const timer = window.setInterval(() => this.tick(), 100);
     const pagehide = (event: PageTransitionEvent) => {
@@ -246,6 +249,7 @@ export class LiveSession {
     window.addEventListener("storage", logout);
     return () => {
       this.stopped = true;
+      unmountPhrase?.();
       this.cancelRefresh();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", this.visibility);
@@ -318,7 +322,7 @@ export class LiveSession {
         this.synchronize();
         break;
       }
-      case "state": this.receive(msg, "socket", msg.check); break;
+      case "state": this.receive(msg, "socket"); break;
       case "pong": this.synchronize(); break;
       case "error": {
         const view = this.screen.view;
@@ -357,10 +361,22 @@ export class LiveSession {
     }
   }
 
-  private receive({ view, now }: Snapshot, source: "socket" | "status" | "action", check?: string) {
+  private receive(snapshot: Snapshot & { check?: string; supportsPhraseReveal?: true }, source: "socket" | "status" | "action") {
+    let { view } = snapshot;
+    const { now } = snapshot;
+    const check = source === "socket" ? snapshot.check : undefined;
     const old = this.screen.view;
     if (this.stopped || ["entry", "missing", "deleted", "signed-out"].includes(this.screen.status)) return;
-    if (old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt))) return "stale";
+    if (!Number.isSafeInteger(view.version) || view.version < 0 || !Number.isSafeInteger(now) || now < 0) {
+      this.phrase?.observe(snapshot, source === "socket", "unknown");
+      return "stale";
+    }
+    const stale = old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt));
+    const equal = old && old.version === view.version && now === this.lastSnapshotAt;
+    // The session's resumeCheck cannot authorize a reveal. HostPhrase checks
+    // its own nonce before reporting a fresh confirmation to the session.
+    const checked = this.phrase?.observe(snapshot, source === "socket", stale ? "stale" : equal ? "equal" : "new");
+    if (stale) return "stale";
     if (!this.link.access && ((old?.owner && !view.owner) || (old?.signedIn && !view.signedIn))) {
       return this.link.end("signed-out");
     }
@@ -386,7 +402,7 @@ export class LiveSession {
       // An ordinary queued update can predate this return. A matching
       // check, like the HTTP snapshot, was requested after it.
       if (document.hidden) this.needsValidation = true;
-      else if (source === "status" || (check && check === this.resumeCheck)) this.needsValidation = false;
+      else if (source === "status" || checked || (check && check === this.resumeCheck)) this.needsValidation = false;
       changes.hidden = this.needsValidation || this.screen.status !== "online" || needsDeadlineCheck(view, this.retentionTime);
       if (!changes.hidden) {
         this.resumeCheck = undefined;
@@ -529,6 +545,7 @@ export class LiveSession {
   };
 
   private tick() {
+    this.phrase?.tick();
     const { view, result, run, attempt, previous, status } = this.screen;
     const now = this.now();
     const local = performance.now();
@@ -649,6 +666,7 @@ export class LiveSession {
       this.patch({ issue: err instanceof ApiError ? err.message : "通信に失敗しました。接続を確認してやり直してください。" });
     } finally {
       window.clearTimeout(timer);
+      this.phrase?.setBlocked(false);
       this.patch({ busy: false });
     }
   }
@@ -698,6 +716,7 @@ export class LiveSession {
     options: { packId?: string; saveHistory?: boolean; seatVersion?: number } = {}) => this.task(async signal => {
     const view = this.screen.view;
     if (!view?.owner || this.screen.joining) return;
+    if (op === "start" || op === "close" || op === "pack") this.phrase?.setBlocked(true);
     const identity = this.identity;
     const epoch = this.visibilityEpoch;
     const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {

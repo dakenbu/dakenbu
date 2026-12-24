@@ -1,7 +1,9 @@
 import {
   LIVE_BUSY, LIVE_HEARTBEAT, LIVE_RETRY, type LiveClientMessage, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
+import type { PhraseReply, RevealPhrase } from "../../shared/temporary-entry";
 import { api, ApiError } from "../lib/api";
+import { HostPhrase } from "./host-phrase";
 import { readStoredMember } from "../lib/room-member";
 import { RoomClock } from "./clock";
 import { randomLiveId, TemporaryAccess, type TempTicket } from "./temporary-access";
@@ -15,6 +17,7 @@ export class LiveConnection {
   readonly clock = new RoomClock();
   readonly slug: string;
   readonly access?: TemporaryAccess;
+  readonly phrase?: HostPhrase;
   private readonly tab = randomLiveId();
   private readonly onMessage: (message: LiveServerMessage) => void;
   private readonly onStatus: (status: LinkState, missedStart?: boolean) => void;
@@ -32,8 +35,12 @@ export class LiveConnection {
     this.slug = slug;
     this.onStatus = onStatus;
     this.onMessage = onMessage;
-    if (temporary) this.access = new TemporaryAccess(slug);
-    else this.token = readStoredMember(slug)?.anonymousToken;
+    if (temporary) {
+      this.access = new TemporaryAccess(slug);
+      this.phrase = new HostPhrase(message => {
+        try { return this.send(message); } catch { return false; }
+      });
+    } else this.token = readStoredMember(slug)?.anonymousToken;
   }
 
   async post<T>(op: string, body: object = {}, signal?: AbortSignal) {
@@ -56,13 +63,14 @@ export class LiveConnection {
     }
   }
 
-  send(message: LiveClientMessage) {
+  send(message: LiveClientMessage | RevealPhrase) {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
     this.socket.send(JSON.stringify(message));
     return true;
   }
 
   close() {
+    this.phrase?.disconnect();
     this.generation++;
     window.clearTimeout(this.reconnectTimer);
     window.clearInterval(this.heartbeatTimer);
@@ -130,11 +138,18 @@ export class LiveConnection {
       let authenticated = false;
       const ping = () => this.send({ type: "ping", sent: performance.now() });
       socket.onopen = () => {
-        if (this.socket === socket) this.send({ type: "auth", ticket: info.ticket });
+        if (this.socket !== socket) return;
+        this.phrase?.auth();
+        this.send({ type: "auth", ticket: info.ticket });
       };
       socket.onmessage = event => {
         if (this.socket !== socket) return;
-        const msg: LiveServerMessage = JSON.parse(event.data);
+        this.phrase?.tick();
+        const msg: LiveServerMessage | PhraseReply = JSON.parse(event.data);
+        if (msg.type === "phraseRevealed" || msg.type === "phraseUnavailable") {
+          if (authenticated) this.phrase?.reply(msg);
+          return;
+        }
         if (msg.type === "deleted" || msg.type === "signed-out") {
           return this.end(msg.type, msg.type === "deleted" ? msg.missedStart : undefined);
         }
@@ -169,7 +184,7 @@ export class LiveConnection {
       this.lastPong = performance.now();
       this.heartbeatTimer = window.setInterval(() => {
         if (performance.now() - this.lastPong >= LIVE_HEARTBEAT * 2) this.retry("connect");
-        else if (authenticated) ping();
+        else if (authenticated && !this.phrase?.heartbeat()) ping();
       }, LIVE_HEARTBEAT);
     } catch (err) {
       if (generation !== this.generation) return;
