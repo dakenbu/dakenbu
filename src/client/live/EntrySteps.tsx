@@ -64,8 +64,8 @@ export function PhraseField({ creating, disabled }: { creating?: boolean; disabl
   // masked text field, falling back to native masking where unsupported.
   const canMask = typeof CSS !== "undefined" && CSS.supports?.("-webkit-text-security", "disc");
   return <div className="mt-5">
-    <div className="flex items-baseline gap-2">
-      <label htmlFor="live-passcode" className="text-sm font-bold">合言葉</label>
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <label htmlFor="live-passcode" className="text-sm font-bold">{creating ? "合言葉を決める" : "合言葉"}</label>
       {creating && <span id="phrase-length" className="text-xs text-ink-muted">3〜32文字</span>}
     </div>
     <div className="relative">
