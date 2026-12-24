@@ -103,12 +103,10 @@ export function RoomIntro({ user }: { user: AuthUser | null }) {
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-4 border-t border-dashed border-rule py-3 text-center text-sm">
-        <span className="text-ink-muted">
-          パソコンで一斉に打てる一時ルーム。<span className="inline-block">部屋番号と合言葉か、招待リンクで参加。</span>
-        </span>
+        <span className="text-ink-muted">パソコンで一斉に打てる一時ルーム。</span>
         {/* Load /live with its own document-level referrer policy. */}
-        <a id="live-guide" href="/live" className="inline-flex min-h-11 scroll-mt-28 items-center gap-1 font-bold text-pine hover:underline">
-          全体練習を開く（全員登録不要） <PageLinkIcon />
+        <a href="/live" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine hover:underline">
+          全体練習へ（全員登録不要） <PageLinkIcon />
         </a>
       </div>
     </section>
