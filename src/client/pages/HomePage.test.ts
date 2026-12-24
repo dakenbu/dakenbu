@@ -84,6 +84,8 @@ describe("home practice navigation", () => {
     const intro = card.querySelector("#live-intro")!.textContent;
     expect(intro).toContain(`2〜${LIVE_CAPACITY}人で同じお題を${GAME_DURATION_SEC}秒間`);
     expect(intro).toMatch(/部屋番号と合言葉.*招待リンク/);
+    expect(card.textContent).not.toContain("スタートまで");
+    expect(card.querySelectorAll('div[aria-hidden="true"] svg')).toHaveLength(3);
     expect(card.querySelector("a, button")).toBeNull();
   });
 
