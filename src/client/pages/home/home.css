@@ -142,8 +142,8 @@
   .home-question { margin-top: .25rem; font-size: 1.5rem }
   .home-picture { margin: 0 0 .5rem; max-width: 8rem }
   .home-courses { padding-block: .625rem }
-  .home-courses > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .home-course { padding: .5rem .7rem }
+  .home-courses > .grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.25rem), 1fr)) }
+  .home-course { gap: .375rem; padding: .5rem }
 }
 
 /* Keep the full guide above the fold with an external keyboard in landscape. */

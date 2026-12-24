@@ -28,7 +28,7 @@ describe("home practice navigation", () => {
   it("腕試しの読み込み前から、紹介・公開タイピング・ルーム・練習の順に案内する", () => {
     const page = home(null);
     expect(page.querySelector("p")?.textContent).toBe("打鍵部は、ひとりでも仲間とも楽しめるタイピング練習サイトです。");
-    expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で、何問打てる？`);
+    expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で何問打てる？`);
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
       "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？",
@@ -37,14 +37,17 @@ describe("home practice navigation", () => {
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
     expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字で打ちます`);
-    expect(courses.textContent).toContain("遊んだあと、希望者だけがニックネームで公開ランキングに参加");
+    expect(courses.textContent).toContain("遊んだあと、希望者はニックネームで公開ランキングに参加できます。");
     expect(courses.querySelector("a")?.pathname).toBe("/open/often");
+    expect(courses.querySelector('a[href="/open/often"]')?.textContent).toContain("講義やゼミで耳にするひと言");
+    expect(courses.querySelector('a[href="/open/quantum"]')?.textContent).toContain("打った用語を解説でおさらい");
     for (const id of CHALLENGE_IDS) {
-      const { path, label, sample } = CHALLENGES[id];
+      const { path, label, sample, wordCount } = CHALLENGES[id];
       const links = page.querySelectorAll(`a[href="${path}"]`);
       expect(links).toHaveLength(1);
       expect(courses.contains(links[0])).toBe(true);
       expect(links[0].textContent).toContain(label);
+      expect(links[0].textContent).toContain(`全${wordCount}問`);
       expect(links[0].textContent).toContain(`「${sample}」`);
     }
   });
@@ -52,7 +55,7 @@ describe("home practice navigation", () => {
   it.each([null, member])("shows an example room and distinguishes registration from guest play (case %#)", user => {
     const page = home(user);
     const section = page.querySelector("#room-guide")!;
-    expect(section.textContent).toContain("研究室や職場の仲間");
+    expect(section.textContent).toContain("研究室や職場の仲間で使う練習ページです。同じ問題集で毎週の最高得点を競えます。");
     const steps = Array.from(section.querySelectorAll("ol li"), li => li.textContent);
     expect(steps).toHaveLength(3);
     expect(steps[0]).toContain("藤本研");
@@ -63,6 +66,7 @@ describe("home practice navigation", () => {
     expect(action.getAttribute("href")).toBe(user ? "/dashboard" : "/login?mode=register");
     expect(action.textContent).toContain(user ? "管理画面を開く" : "ルームを作る");
     expect(section.querySelector("#room-accounts")?.textContent).toBe("登録は作る人だけ。参加者は登録不要です。");
+    expect(section.textContent).toContain("みんなで一斉に打てる一時ルーム。");
     expect(section.querySelector('a[href="/live"]')?.textContent?.trim()).toBe("全体練習へ（全員登録不要）");
     expect(page.querySelector('a[href="/guide/room#live"]')).toBeTruthy();
     expect(page.querySelector("#ranking-example")?.textContent).toContain("藤本研");
