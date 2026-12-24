@@ -198,7 +198,9 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("ひらがなで『さくら』");
     expect(live).toContain("全角と半角、英字の大文字と小文字は区別します");
     expect(live).toContain("名前の入力中は席を確保しません");
-    expect(live).toContain("招待リンクだけで招待");
+    expect(live).toContain("「部屋番号＋合言葉」と「招待リンク＋合言葉」");
+    expect(live).toContain("リンクに合言葉は含まれないので、別に伝えてください");
+    expect(live).toContain("「招待リンクだけ」なら、リンクを知っている人は誰でも合言葉なしで参加できます");
     expect(live).toContain("準備OKの人でスタート");
     expect(article.querySelector('#live a[href="/live"]')).toBeTruthy();
     expect(live).toContain("初回も再戦も、作成から60分後までスタートできます");

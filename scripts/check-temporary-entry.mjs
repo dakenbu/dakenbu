@@ -175,6 +175,7 @@ try {
   await button(host, "作成結果を確認する").click();
   const board = host.locator("[data-room-code]");
   const number = await board.innerText();
+  await host.getByText("リンクとは別に合言葉を伝えてください。").waitFor();
   assert.equal(number, lost.code);
   assert.match(number, /^[a-hjkm-np-z2-9]{3}$/);
   assert.equal(host.url(), origin + "/live/" + lost.id);
@@ -194,8 +195,9 @@ try {
   const url = host.url();
   await host.evaluate(() => history.back());
   await button(host, "進行中のルームに戻る").click();
-  await button(host, "招待URLをコピー").waitFor();
+  await button(host, "招待リンクをコピー").waitFor();
   assert.equal(await board.innerText(), number);
+  await host.getByText("リンクとは別に合言葉を伝えてください。").waitFor();
   assert.equal(host.url(), url);
   assert.equal(creates, 1);
   await host.setViewportSize({ width: 1120, height: 840 });
