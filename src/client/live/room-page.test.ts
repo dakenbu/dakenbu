@@ -1725,6 +1725,7 @@ it("does not create an unusable temporary room when WebSocket is unavailable", a
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
   expect(host.textContent).toContain("初回も再戦も、作成から60分後までスタートできます。");
   expect(host.textContent).toContain("残り2分を切って始めたときだけ、開始から2分後まで延長します。");
+  expect(host.textContent).toContain("募集中に主催者との通信が2分間途絶えると、一時ルームは終了します。");
   expect(host.textContent).not.toContain("10分");
   expect(host.textContent).toMatch(/WebSocket.*トップページから一人で練習/);
   expect(button("一時ルームを作る")).toBeUndefined();

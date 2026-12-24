@@ -205,7 +205,7 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("通常は作成から60分で終了します");
     expect(live).toContain("作成から59分後に始めると61分後に終了します");
     expect(live).toContain("延長中に次の回は始められません");
-    expect(live).toContain("募集中に主催者が2分間不在になったときも終了します");
+    expect(live).toContain("募集中に主催者との通信が2分間途絶えると、一時ルームは終了します。");
     expect(live).toContain("画面上部の「一時ルームを終了」");
     expect(live).toContain("募集は10分間です");
     expect(live).toContain("全体練習の成績を保存する");
