@@ -49,6 +49,15 @@ function nearCutoff() {
 }
 
 describe("temporary practice", () => {
+  it.each(TEMP_PACKS)("takes three distinct $title examples from the pool after the opening greeting", ({ id, title, examples }) => {
+    const { pack } = new TemporaryPractice(id, base, end);
+    expect(pack.title).toBe(title);
+    expect(examples).toHaveLength(3);
+    expect(new Set(examples).size).toBe(3);
+    const prompts = pack.words.slice(1).map(word => word.display);
+    for (const example of examples) expect(prompts).toContain(example);
+  });
+
   it.each([-1, 0, 1])("recruits only when collection fixes a reveal before the cutoff (offset %i ms)", offset => {
     const { room, one, two, id, logs, endsAt, late } = nearCutoff();
     room.advance(endsAt);

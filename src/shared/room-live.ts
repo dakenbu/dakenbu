@@ -10,10 +10,11 @@ export const TEMP_START_WINDOW = 60 * 60_000;
 export const TEMP_FINISH_WINDOW = 2 * 60_000;
 // The hard limit is also the maximum lifetime of a slot and its credentials.
 export const TEMP_LIFETIME = TEMP_START_WINDOW + TEMP_FINISH_WINDOW;
+// Keep the chooser lightweight. Only the worker needs the full set of prompts.
 export const TEMP_PACKS = [
-  { id: "preset-ja-daily", title: "日常" },
-  { id: "preset-ja-academic", title: "論文・レポート" },
-  { id: "preset-ja-it-ai", title: "情報科学・AI" },
+  { id: "preset-ja-daily", title: "日常", examples: ["コーヒーを一杯飲む", "進捗どうですか", "一駅乗り過ごした"] },
+  { id: "preset-ja-academic", title: "論文・レポート", examples: ["本研究の目的は", "仮説を検証する", "参考文献を引用する"] },
+  { id: "preset-ja-it-ai", title: "情報科学・AI", examples: ["勾配降下法", "API連携", "大規模言語モデル"] },
 ] as const;
 export const LIVE_HEARTBEAT = 5000;
 export const LIVE_BUSY = 4005;
