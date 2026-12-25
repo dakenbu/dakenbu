@@ -31,14 +31,14 @@ describe("home practice navigation", () => {
     expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で何問打てる？`);
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
-      "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？",
+      "今すぐ挑戦できる公開タイピング", "仲間と使う「ルーム」って？",
       "打鍵部へ入部", "ルームでできること",
     ]);
     expect(page.querySelector("h2:not(.home-heading)")).toBeNull();
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
     expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字で打ちます`);
-    expect(courses.textContent).toContain("遊んだあと、希望者はニックネームで公開ランキングに参加できます。");
+    expect(courses.textContent).toContain("挑戦後、希望者はニックネームで公開ランキングに参加できます。");
     expect(courses.querySelector("a")?.pathname).toBe("/open/often");
     expect(courses.querySelector('a[href="/open/often"]')?.textContent).toContain("講義やゼミで耳にするひと言");
     expect(courses.querySelector('a[href="/open/quantum"]')?.textContent).toContain("打った用語を解説でおさらい");
