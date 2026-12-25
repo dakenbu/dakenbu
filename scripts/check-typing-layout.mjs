@@ -70,9 +70,10 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
     await resizeHome(page, width, height);
     const card = await course.boundingBox();
     const button = await trial.boundingBox();
+    await practiceToolsPosition(page.locator(".home-demo"));
     assert.ok(card.y + card.height <= height, `幅${width}pxで物理あるあるが画面外`);
     assert.equal(card.y < button.y, width < 640);
-    assert.ok(await course.locator("span span").evaluate(el => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
+    assert.ok(await course.getByText(/^「.+」$/).evaluate(el => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
       `幅${width}pxで短いお題が折り返します`);
     assert.ok(await page.locator(".home-shortcut").isVisible());
     await captureIntro(page, "home", width, height);
@@ -86,11 +87,12 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
   assert.equal(await page.evaluate(() => scrollY), 0);
   await trial.click();
   await page.getByText("最初の1打で計測開始").waitFor();
+  await practiceToolsPosition(page.locator(".demo-head"));
   assert.equal(await page.locator(".tracking-wider").innerText(), "ohayougozaimasu");
   await page.keyboard.press("Escape");
   await trial.waitFor();
   await page.setViewportSize({ width: 1280, height: 720 });
-  const options = page.getByRole("button", { name: "お題を選ぶ・設定" });
+  const options = page.getByRole("button", { name: "お題を選ぶ", exact: true });
   await options.click();
   const academic = page.getByRole("button", { name: "論文・レポート", exact: true });
   await academic.click();
@@ -120,7 +122,7 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
   await settings.waitFor({ state: "hidden" });
   assert.equal(await options.getAttribute("aria-expanded"), "true");
   for (const name of [/打鍵音/, "練習設定"]) {
-    await page.getByRole("button", { name }).click();
+    await page.locator(".home-demo").getByRole("button", { name }).click();
     if (name === "練習設定") await page.getByRole("button", { name: "設定を閉じる" }).click();
     await page.keyboard.press("Space");
     await page.getByText("最初の1打で計測開始").waitFor();
@@ -166,7 +168,7 @@ test("トップは横向きのスマホでも公開タイピングを先に表�
     await page.keyboard.press("Tab");
     assert.ok(await course.evaluate(el => el === document.activeElement));
   }
-  await page.getByRole("button", { name: "お題を選ぶ・設定" }).tap();
+  await page.getByRole("button", { name: "お題を選ぶ", exact: true }).tap();
   await page.getByRole("button", { name: "論文・レポート", exact: true }).tap();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   if (homeSnapshots) {
@@ -210,7 +212,7 @@ test("トップでSpaceの案内を隠すタッチ端末では、外付けキー
 
 test("トップの設定をマウスで操作しホイールで読み進めても、Spaceは画面外の操作を起動しない", async t => {
   const { page, trial } = await openHome(t);
-  await page.getByRole("button", { name: "お題を選ぶ・設定" }).click();
+  await page.getByRole("button", { name: "お題を選ぶ", exact: true }).click();
   await page.getByRole("button", { name: "日常", exact: true }).click();
   await page.mouse.wheel(0, 850);
   await page.waitForFunction(() => scrollY > 600);

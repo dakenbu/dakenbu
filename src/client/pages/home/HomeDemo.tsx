@@ -62,6 +62,14 @@ function DemoStart({ packs, selected, onSelect, preview, pickAgain }: {
   }, [pickAgain]);
   return (
     <section className="home-demo" aria-label={`${GAME_DURATION_SEC}秒の腕試し`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <button type="button" aria-expanded={expanded} aria-controls="demo-options" onMouseDown={keepPageShortcut}
+          onClick={() => setExpanded(!expanded)}
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1 text-[13px] font-bold text-pine hover:underline">
+          お題を選ぶ <ChevronDown size={16} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
+        </button>
+        <PracticeSettings {...preview.sound} onMouseDown={keepPageShortcut} />
+      </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3">
         <button type="button" onClick={preview.onStart} className="home-try btn-keycap min-h-11 px-4 py-2.5 text-[15px] font-bold"
           aria-describedby="demo-requirements">
@@ -71,14 +79,7 @@ function DemoStart({ packs, selected, onSelect, preview, pickAgain }: {
           登録不要<span className="block">パソコンか<span className="inline-block whitespace-nowrap">外付けキーボードで</span></span>
         </p>
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-4">
-        <span className="home-shortcut text-xs text-ink-muted"><kbd ref={preview.shortcutRef} className="keycap-badge">Space</kbd> でも開始</span>
-        <button type="button" aria-expanded={expanded} aria-controls="demo-options" onMouseDown={keepPageShortcut}
-          onClick={() => setExpanded(!expanded)}
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1 text-[13px] font-bold text-pine hover:underline">
-          お題を選ぶ・設定 <ChevronDown size={16} aria-hidden="true" className={expanded ? "rotate-180" : ""} />
-        </button>
-      </div>
+      <p className="home-shortcut mt-2 text-xs text-ink-muted"><kbd ref={preview.shortcutRef} className="keycap-badge">Space</kbd> でも開始</p>
       <div id="demo-options" hidden={!expanded} className="mt-1 border-y border-rule py-3 text-center">
         <div ref={choices} tabIndex={-1} role="group" aria-label="腕試しのお題" className="flex flex-wrap justify-center gap-x-1">
           {packs.map(pack => (
@@ -95,11 +96,8 @@ function DemoStart({ packs, selected, onSelect, preview, pickAgain }: {
           {preview.word.reading !== preview.word.display && <p className="text-xs text-ink-muted">{preview.word.reading}</p>}
           <p className="font-mono text-pine [overflow-wrap:anywhere]">{preview.romaji}</p>
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-          <PracticeSettings {...preview.sound} onMouseDown={keepPageShortcut} />
-          <button type="button" onClick={preview.onStart} aria-describedby="demo-input"
-            className="btn-keycap-light px-3 py-2 text-sm font-bold">このお題で試す <ArrowRight size={16} aria-hidden="true" /></button>
-        </div>
+        <button type="button" onClick={preview.onStart} aria-describedby="demo-input"
+          className="btn-keycap-light px-3 py-2 text-sm font-bold">このお題で試す <ArrowRight size={16} aria-hidden="true" /></button>
         <p id="demo-input" className="mt-3 text-xs text-ink-muted">パソコンか外付けキーボードで、半角英数を入力してください。</p>
       </div>
     </section>
