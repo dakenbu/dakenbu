@@ -8,6 +8,7 @@ export function ChallengeBoard(props: GameBoardProps) {
   return (
     <TypingExercise
       board={props}
+      settings={{ label: "音の設定" }}
       title={<h1 className="stage-title">{props.packTitle}</h1>}
       number={<><span aria-hidden="true">Q.</span>{number}</>}
       nextLabel="次の問題"

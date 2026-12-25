@@ -25,7 +25,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
   readyOptions?: ReactNode;
   title?: ReactNode;
   promptFeedback?: ReactNode;
-  settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError" | "onDismiss">;
+  settings?: Pick<ComponentProps<typeof PracticeSettings>, "label" | "children" | "stopVoice" | "storageError" | "onDismiss">;
   nextLabel: string;
   abortLabel?: string;
 }) {
