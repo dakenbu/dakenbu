@@ -128,7 +128,7 @@ WebSocket を使えない環境では、参加前に理由と通常プレイへ�
 | 入室前、見送り、次の回から参加、別ルーム、期限切れ、ルーム削除 | 対象外の名簿・結果を取得できない。通常のスコア、週間集計、番付API、通知件数が変わらない。 |
 | 保存の指定なし、保存あり、再戦、募集を閉じて再度募集、履歴の続き | 保存を選んだ募集と再戦だけが残る。管理者と参加者の閲覧範囲が各ページで一致し、ルーム削除後は取得できない。 |
 
-まず同じ Wi-Fi で実機を含む20人が2回続けて遊ぶ。[通常の入室制限](../src/shared/room-limits.ts)は維持し、再戦や再接続で入室を繰り返さない。開始・進捗・提出には全体練習専用の頻度と容量の制限を設ける。実機では Safari と Chrome で[接続先の制限](../public/_headers)と [WebSocket 接続](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src)も確かめる。
+まず、同じ Wi-Fi に接続した20人で全体練習を2回続けて行う。参加端末には実機も含める。[通常の入室制限](../src/shared/room-limits.ts)は維持し、再戦や再接続で入室を繰り返さない。開始・進捗・提出には全体練習専用の頻度と容量の制限を設ける。実機では Safari と Chrome で[接続先の制限](../public/_headers)と [WebSocket 接続](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/connect-src)も確かめる。
 
 試験目標は、同時に撮影した前面の実機画面で開始表示の最初と最後の差が200ミリ秒以内、通常の通信で終了から発表まで5秒以内、20人全員の提出が各回1件ずつ確定すること。端末数、試行数、最大のずれ、未着件数を記録する。公開前に[Worker 設定](../cloudflare.config.ts)で SQLite を使う Durable Object の登録と[利用量・料金](https://developers.cloudflare.com/durable-objects/platform/pricing/)を確認し、ルームガイドとプライバシーの説明を更新する。
 

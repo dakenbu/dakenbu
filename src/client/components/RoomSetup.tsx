@@ -60,7 +60,10 @@ export function RoomSetup({ room, step, inviteUrl }: {
       )}
       {step === "notify" && (
         <>
-          <p className="mt-3 text-sm">番付の更新などをチャットに知らせたい場合は、通知先を選んでください。通知なしでもすぐに遊べます。</p>
+          <p className="mt-3 text-sm">
+            番付の更新などをチャットに知らせたい場合は、通知先を選んでください。
+            <span className="inline-block">通知なしでもすぐに練習できます。</span>
+          </p>
           <div className="mt-5 flex flex-wrap items-center gap-5">
             <Link className={primary} to={`${admin}?setup=ready`}>
               {room.webhookUrlHint ? "準備を完了する" : "あとで設定"}

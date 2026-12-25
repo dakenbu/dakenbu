@@ -25,6 +25,8 @@ it.each([true, false])("offers a selectable invitation and independent next acti
 });
 
 it("allows skipping notifications and entering the new room", () => {
-  expect(render("notify")).toMatch(/href="\/dashboard\/rooms\/abc\?setup=ready"[^>]*>あとで設定/);
+  const notify = render("notify");
+  expect(notify).toContain("通知なしでもすぐに練習できます。");
+  expect(notify).toMatch(/href="\/dashboard\/rooms\/abc\?setup=ready"[^>]*>あとで設定/);
   expect(render("ready")).toMatch(/href="\/r\/lab"[^>]*>自分で打ってみる/);
 });

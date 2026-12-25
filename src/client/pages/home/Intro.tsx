@@ -49,7 +49,7 @@ export function PublicCourses() {
   return (
     <section className="home-courses border-t border-rule py-4 sm:py-5" aria-labelledby="special-typing">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id="special-typing" className="home-heading">今すぐ遊べる公開タイピング</h2>
+        <h2 id="special-typing" className="home-heading">今すぐ挑戦できる公開タイピング</h2>
         <span className="text-xs font-bold text-pine sm:text-sm">登録不要・スマホ対応</span>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-ink-muted sm:text-sm">
@@ -75,7 +75,7 @@ export function PublicCourses() {
         })}
       </div>
       <p className="mt-3 text-xs leading-relaxed text-ink-muted sm:text-sm">
-        遊んだあと、希望者は<span className="inline-block">ニックネームで公開ランキングに参加できます。</span>
+        挑戦後、希望者は<span className="inline-block">ニックネームで公開ランキングに参加できます。</span>
       </p>
     </section>
   );
