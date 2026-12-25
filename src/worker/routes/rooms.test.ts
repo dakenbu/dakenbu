@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parse } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { getJstWeekKey } from "../../shared/scoring";
@@ -397,6 +399,27 @@ it.each([
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0].event.type).toBe(expected);
   expect(response.result.notifiedReason).not.toContain("通知しました");
+});
+
+it("sends a weekly digest only to opted-in rooms on the configured Friday noon JST trigger", async () => {
+  const crons: string[] = parse(readFileSync("wrangler.jsonc", "utf8")).triggers.crons;
+  const fridayNoon = "0 3 * * FRI";
+  expect(crons.sort()).toEqual([fridayNoon, "0 9 * * *"]);
+  const send = watchLeaderNotifications();
+  db.sqlite.exec(`UPDATE rooms SET notify_config_json='{"onWeeklyDigest":true}' WHERE id='room'`);
+
+  for (const cron of crons) {
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as ExecutionContext;
+    const scheduledTime = Date.parse(cron === fridayNoon ? "2026-12-25T12:00:00+09:00" : "2026-12-25T18:00:00+09:00");
+    await worker.scheduled({ cron, scheduledTime } as ScheduledController, env, ctx);
+    await Promise.all(pending);
+    expect(send).toHaveBeenCalledTimes(cron === fridayNoon ? 1 : 0);
+    if (cron === fridayNoon) {
+      expect(send.mock.calls[0][0]).toMatchObject({ roomId: "room", event: { type: "weekly_digest" } });
+    }
+    send.mockClear();
+  }
 });
 
 it("uses first achievement for tied digest ranks and counts every play across packs", async () => {
