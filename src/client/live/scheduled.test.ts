@@ -67,6 +67,18 @@ it("hides both prompts through the player notice and each second of the shared c
   expect(host.textContent).toContain("次　駅");
 });
 
+it("keeps the same sound and settings buttons through the shared start", () => {
+  const tools = host.querySelector(".practice-tools")!;
+  const sound = tools.querySelector("button[aria-pressed]")!;
+  const settings = tools.querySelector('button[aria-haspopup="dialog"]')!;
+  expect(settings.textContent).toBe("練習設定");
+  expect(key(" ", {}, performance.now(), sound).defaultPrevented).toBe(false);
+  expect(key("Enter", {}, performance.now(), settings).defaultPrevented).toBe(false);
+  tick(scheduled.startMs);
+  expect(host.querySelector(".practice-tools")).toBe(tools);
+  expect(host.querySelector(".tracking-wider")?.textContent).toBe("a");
+});
+
 it("accepts the first shared key at T before the scheduled callback runs", () => {
   vi.spyOn(performance, "now").mockReturnValue(scheduled.startMs);
   key("a", {}, scheduled.startMs - 1);

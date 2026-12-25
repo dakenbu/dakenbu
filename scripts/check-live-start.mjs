@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { checkStage, waitingGeometry } from "./typing-stage.mjs";
+import { checkStage, practiceToolsPosition, waitingGeometry } from "./typing-stage.mjs";
 
 export function lobbyGeometry(pages) {
   return Promise.all(pages.map(page => waitingGeometry(page.getByRole("region", { name: "全体練習の開始待ち" }))));
@@ -19,7 +19,7 @@ export async function checkHostSignal(page, waiting) {
 // silently postpone a test of early keystrokes until they count against a player.
 export async function checkLiveStart(pages, duringCountdown, waiting) {
   const boards = pages.map(page => page.getByRole("region", { name: "全体練習の打鍵画面" }));
-  await Promise.all(boards.map(async (board, i) => {
+  const tools = await Promise.all(boards.map(async (board, i) => {
     if (waiting) {
       // With a delayed start message a player may join during the count.
       await board.locator(".stage-notice, .start-countdown").waitFor({ timeout: 8000 });
@@ -34,11 +34,13 @@ export async function checkLiveStart(pages, duringCountdown, waiting) {
     }), "全体練習の見出しが隠れています");
     assert.equal(await board.locator(".tracking-wider, .animate-caret").count(), 0);
     assert.doesNotMatch(await board.textContent(), /おはようございます|こんにちは|こんばんは|次　/);
+    return practiceToolsPosition(board.locator(".stage-head"));
   }));
   await duringCountdown?.();
   const prompts = await Promise.all(boards.map(async (board, i) => {
     await board.getByText("打/秒").first().waitFor({ timeout: 8000 });
     assert.equal(await board.locator(".start-countdown").count(), 0);
+    assert.deepEqual(await practiceToolsPosition(board.locator(".stage-head")), tools[i]);
     if (waiting) await checkStage(board, waiting[i]);
     if (waiting) assert.ok(await board.locator(".tracking-wider").evaluate(el => {
       const box = el.getBoundingClientRect();

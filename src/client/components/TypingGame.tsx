@@ -112,7 +112,6 @@ function StartSignal({ startMs, count }: ScheduledStart) {
     return () => window.clearInterval(timer);
   }, [startMs]);
   return <div className="text-center">
-    <div className="stage-head" />
     <div className="stage-cue">
       <GroupStartCue seconds={seconds} count={count} />
     </div>
@@ -776,14 +775,27 @@ export function TypingGame({
     );
   }
 
-  if (!active && scheduled) return <StartSignal {...scheduled} />;
-
   const sound = soundButtonProps(phase, soundOn, toggleSound);
   if (phase === "ready" && !usesCountdown && previewWord && renderFirstKeyPreview) {
     return renderFirstKeyPreview({ word: previewWord, romaji: previewRomaji, sound, onStart: startGame, shortcutRef });
   }
 
-  const startControls = !active && (
+  // Keep both tools at the right edge when the exit button appears.
+  const toolbar = (
+    <div className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-x-1 text-xs text-ink-muted">
+      <span className="font-mono">{durationSec}s</span>
+      <div className="ml-auto flex items-center gap-3 sm:gap-5">
+        {active && <button type="button" onClick={abortGame}
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 hover:text-ink sm:px-1">
+          <kbd className="keycap-badge">Esc</kbd>
+          <span>終了</span>
+        </button>}
+        <PracticeSettings {...sound} timing={phase === "playing"} />
+      </div>
+    </div>
+  );
+
+  const startControls = !active && !scheduled && (
     <div className="flex flex-col items-center gap-4">
       <button
         type="button"
@@ -796,7 +808,6 @@ export function TypingGame({
       </button>
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">
         <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
-        {!usesCountdown && <PracticeSettings {...sound} />}
       </div>
       <p className="text-[11px] font-medium text-ink-muted">半角英数（直接入力）で打ってください</p>
       <p className="text-[11px] font-medium text-ink-muted sm:hidden">
@@ -806,7 +817,8 @@ export function TypingGame({
   );
   if (!active && !usesCountdown) {
     return (
-      <div className="py-10 text-center sm:py-12">
+      <div className="demo-stage mx-auto max-w-3xl py-6 text-center sm:py-10">
+        {toolbar}
         {previewWord ? (
           <div>
             <div className="text-3xl font-bold text-ink sm:text-4xl">{previewWord.display}</div>
@@ -825,20 +837,7 @@ export function TypingGame({
   return (
     <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "demo-stage mx-auto max-w-3xl py-6 [overflow-wrap:anywhere] sm:py-10"}>
       <div className={usesCountdown ? "stage-head" : "demo-head"}>
-        <div className="mb-3 flex items-center justify-between text-xs text-ink-muted">
-          <span className="font-mono">{durationSec}s</span>
-          <div className="flex items-center gap-4">
-            <PracticeSettings {...sound} timing={phase === "playing"} />
-            {active && <button
-              type="button"
-              onClick={abortGame}
-              className={`inline-flex cursor-pointer items-center gap-1.5 hover:text-ink ${usesCountdown ? "" : "min-h-11 px-1"}`}
-            >
-              <kbd className="keycap-badge">Esc</kbd>
-              <span>終了</span>
-            </button>}
-          </div>
-        </div>
+        {toolbar}
 
         {active && <>
           <div className="h-[3px] w-full bg-[#D6D3C7]">
@@ -870,7 +869,7 @@ export function TypingGame({
           )}
         </>}
       </div>
-      {!active ? (
+      {!active && scheduled ? <StartSignal {...scheduled} /> : !active ? (
         <div className="text-center">
           <div className="stage-cue">
             <p className="stage-title" data-long={typeof packTitle === "string" && packTitle.length > 24}>{words.length ? packTitle : "お題を読み込み中…"}</p>
