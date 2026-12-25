@@ -9,7 +9,7 @@ export type { CheerVoice } from "../../shared/cheer-voices";
 // Even tiny clips stay separate from the JS. The browser only loads the clip it plays.
 export const voices = collectVoices(
   lines,
-  import.meta.glob<string>("/src/client/audio/cheers/*/name.txt", { eager: true, query: "?raw", import: "default" }),
+  import.meta.glob<string>("/src/client/audio/cheers/*/{name,description}.txt", { eager: true, query: "?raw", import: "default" }),
   clips,
 );
 

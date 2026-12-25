@@ -543,7 +543,7 @@ function startEndurance(reading: string) {
 
 function chooseSetting(dialog: HTMLDialogElement, label: string) {
   act(() => {
-    const button = Array.from(dialog.querySelectorAll("button")).find(node => node.textContent === label);
+    const button = Array.from(dialog.querySelectorAll("button")).find(node => (node.getAttribute("aria-label") ?? node.textContent) === label);
     expect(button, label).toBeDefined();
     button!.click();
   });
