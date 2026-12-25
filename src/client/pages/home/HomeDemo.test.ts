@@ -167,7 +167,11 @@ it("allows Space to start the current pack immediately after opening the chooser
 
 it("keeps both specialist packs accessible, respects focused controls and restores the last choice on Esc", async () => {
   await openHome("/demo");
-  for (const selector of [toggle, ".home-try", "a[href='/open/often']"]) {
+  const tools = host.querySelector(".home-demo .practice-tools")!;
+  expect(tools.closest("[hidden]")).toBeNull();
+  expect(tools.querySelector("[aria-haspopup]")?.textContent).toBe("練習設定");
+  expect(host.querySelector(toggle)?.textContent?.trim()).toBe("お題を選ぶ");
+  for (const selector of [toggle, ".home-try", "a[href='/open/often']", ".practice-tools [aria-pressed]", ".practice-tools [aria-haspopup]"]) {
     for (const name of [" ", "Enter"]) expect(key(name, host.querySelector(selector)!).defaultPrevented).toBe(false);
   }
   click(toggle);
@@ -184,7 +188,8 @@ it("keeps both specialist packs accessible, respects focused controls and restor
     expect(options.textContent).toContain(item.words[0].display);
     expect(host.querySelector(".home-try")?.textContent).toContain(item.title);
   }
-  const dialog = options.querySelector("dialog")!;
+  expect(options.querySelector(".practice-tools")).toBeNull();
+  const dialog = host.querySelector(".home-demo dialog") as HTMLDialogElement;
   dialog.open = true;
   for (const name of [" ", "Enter", "Escape"]) expect(key(name).defaultPrevented).toBe(false);
   expect(host.querySelector(".home-try")).toBeTruthy();
