@@ -157,7 +157,7 @@ export function GoogleChatSetupModal({
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+            className="btn-keycap-light px-4 py-2 text-xs font-bold"
           >
             キャンセル
           </button>

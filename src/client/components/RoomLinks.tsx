@@ -1,6 +1,6 @@
 import { Link } from "../lib/router";
 
-const style = "rounded-sm border border-rule-strong bg-paper-white px-3 py-1.5 font-bold text-ink hover:bg-paper-sub";
+const style = "btn-keycap-light px-3 py-1.5 font-bold";
 
 export function RoomLinks({ slug, rankingLabel }: { slug: string; rankingLabel: string }) {
   return <>

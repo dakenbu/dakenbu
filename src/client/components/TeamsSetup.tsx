@@ -196,14 +196,14 @@ export function TeamsSetupModal({
                             <button
                               type="button"
                               onClick={() => void handleCopyCommand()}
-                              className="rounded-sm bg-[#176448] px-3 py-1.5 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+                              className="btn-keycap px-3 py-1.5 text-xs font-bold"
                             >
                               {copiedCmd ? "コピーしました" : "コマンドをコピー"}
                             </button>
                             <button
                               type="button"
                               onClick={() => void issueCode()}
-                              className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-2.5 py-1.5 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+                              className="btn-keycap-light px-2.5 py-1.5 text-xs font-bold"
                             >
                               再発行
                             </button>
@@ -243,7 +243,7 @@ export function TeamsSetupModal({
                 type="button"
                 disabled={busy}
                 onClick={onClose}
-                className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+                className="btn-keycap-light px-4 py-2 text-xs font-bold"
               >
                 閉じる
               </button>
@@ -310,7 +310,7 @@ export function TeamsSetupModal({
                 type="button"
                 disabled={saving}
                 onClick={onClose}
-                className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+                className="btn-keycap-light px-4 py-2 text-xs font-bold"
               >
                 キャンセル
               </button>

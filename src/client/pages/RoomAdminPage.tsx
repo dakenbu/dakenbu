@@ -457,7 +457,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <button
                 type="button"
                 onClick={() => void copyInviteUrl()}
-                className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-2.5 py-0.5 text-[11px] font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
+                className="btn-keycap-light px-2.5 py-1 text-[11px] font-bold"
               >
                 {copiedUrl ? "コピー済み" : "招待URLをコピー"}
               </button>
@@ -536,7 +536,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowAiModal(true)}
-                  className="rounded-sm border border-[#176448] bg-[#E7F0EC] px-3.5 py-1.5 text-xs font-bold text-[#114D37] hover:bg-[#d6e7e0] cursor-pointer"
+                  className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
                 >
                   CSV / AI出力から一括取込
                 </button>
@@ -599,7 +599,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     onClick={() =>
                       setWordDrafts((prev) => [...prev, { display: "", reading: "", hint: "" }])
                     }
-                    className="rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-2.5 py-1 text-xs font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
+                    className="btn-keycap-light px-2.5 py-1 text-xs font-bold"
                   >
                     ＋ 行を追加
                   </button>
@@ -673,14 +673,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   type="button"
                   disabled={savingPack}
                   onClick={() => setEditingPack(null)}
-                  className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+                  className="btn-keycap-light px-4 py-2 text-xs font-bold"
                 >
                   キャンセル
                 </button>
                 <button
                   type="submit"
                   disabled={savingPack || needsCheck}
-                  className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+                  className="btn-keycap px-5 py-2 text-xs font-bold"
                 >
                   {savingPack ? "保存中…" : "問題集を保存"}
                 </button>
@@ -699,7 +699,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   <button
                     type="button"
                     onClick={openNewPack}
-                    className="rounded-sm bg-[#176448] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+                    className="btn-keycap px-4 py-2 text-xs font-bold"
                   >
                     ＋ カスタム問題集を作る
                   </button>
@@ -839,7 +839,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     type="button"
                     disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
                     onClick={() => void sendNotification("test")}
-                    className="rounded-sm bg-[#176448] px-3 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+                    className="btn-keycap px-3 py-1.5 font-bold"
                   >
                     テスト送信
                   </button>
@@ -847,7 +847,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     type="button"
                     disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
                     onClick={() => void sendNotification("digest")}
-                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] disabled:opacity-50 cursor-pointer"
+                    className="btn-keycap-light px-3 py-1.5 font-bold"
                   >
                     週次まとめを今すぐ送信
                   </button>
@@ -1120,7 +1120,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     type="button"
                     disabled={settingsBusy}
                     onClick={() => void saveBasicSettings(true)}
-                    className="rounded-sm border border-[#B8B4A4] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+                    className="btn-keycap-light px-3 py-2 text-xs font-bold"
                   >
                     合言葉を解除
                   </button>
@@ -1132,7 +1132,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             <button
               type="submit"
               disabled={settingsBusy}
-              className="rounded-sm bg-[#176448] px-5 py-2 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+              className="btn-keycap px-5 py-2 text-sm font-bold"
             >
               基本設定を保存
             </button>
