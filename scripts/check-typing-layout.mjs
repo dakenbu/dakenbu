@@ -479,6 +479,7 @@ for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568],
       }
       await start.scrollIntoViewIfNeeded();
       const before = await waitingGeometry(board);
+      const tools = await practiceToolsPosition(board);
       const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
       assert.ok(clientWidth <= width);
       if (mobile) await start.tap();
@@ -488,9 +489,11 @@ for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568],
         await board.locator(".start-countdown").filter({ hasText: `開始まで${seconds}秒` }).waitFor();
         assert.equal(await hidden.count(), 0);
         await checkStage(board, before);
+        assert.deepEqual(await practiceToolsPosition(board), tools);
       }
       await board.locator(".prompt-cursor, .room-word").waitFor();
       await checkStage(board, before);
+      assert.deepEqual(await practiceToolsPosition(board), tools);
       assert.equal(await page.evaluate(() => document.documentElement.clientWidth), clientWidth);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), clientWidth);
       await page.keyboard.press("Escape");
