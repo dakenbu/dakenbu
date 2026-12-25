@@ -448,7 +448,7 @@ function renderPage([title, description], icon) {
     body { margin: 0; background: #F7F6F0; color: #202622; font-family: "Zen Kaku Gothic New", "Hiragino Sans", sans-serif; }
     main { margin: 48px 76px; border-top: 10px solid #176448; border-bottom: 2px solid #176448; height: 532px; }
     header { display: flex; align-items: center; gap: 20px; margin: 48px 0 52px; font-size: 44px; font-weight: 700; }
-    img { width: 78px; }
+    img { width: 78px; border-radius: 14px; }
     h1 { font-size: ${title.length > 15 ? 74 : 94}px; line-height: 1.3; margin: 0; color: #176448; }
     p { margin: 30px 0; font-size: 36px; line-height: 1.6; text-wrap: pretty; }
   </style>
