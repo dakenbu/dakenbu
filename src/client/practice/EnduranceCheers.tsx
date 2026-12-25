@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { useCheerSettings } from "../training/CheerSettings";
 import { createCheerPlayer, voices } from "../training/cheer-voices";
 import { createCheerPicker, playbackKind, type Cheer } from "../training/cheers";
@@ -56,9 +56,9 @@ export function useEnduranceCheers() {
   }
 
   // Each attempt gets a new clock and streaks, but draws from the same page's history.
-  function createSchedule(seconds: number) {
+  const createSchedule = useCallback((seconds: number) => {
     return createEnduranceCheers(seconds, Math.random, pick);
-  }
+  }, [pick]);
 
   function show(line: Cheer | undefined, left: number, timed = false) {
     if (!line) return;

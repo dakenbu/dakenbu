@@ -16,12 +16,13 @@ function ignoreControlGap(event: TouchEvent<HTMLDivElement>) {
   if (hit && event.currentTarget.contains(hit) && !hit.closest("button, dialog")) event.preventDefault();
 }
 
-export function TypingExercise({ board, overtime = false, number, status, announcement, settings, title, promptFeedback, nextLabel, abortLabel = "中断" }: {
+export function TypingExercise({ board, overtime = false, number, status, announcement, settings, readyOptions, title, promptFeedback, nextLabel, abortLabel = "中断" }: {
   board: TypingBoardProps;
   overtime?: boolean;
   number: ReactNode;
   status: ReactNode;
   announcement?: ReactNode;
+  readyOptions?: ReactNode;
   title?: ReactNode;
   promptFeedback?: ReactNode;
   settings?: Pick<ComponentProps<typeof PracticeSettings>, "children" | "stopVoice" | "storageError" | "onDismiss">;
@@ -62,6 +63,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
               resumeInput={overtime && active ? field : undefined} {...settings} />
           </div>
         </div>
+        {!active && readyOptions}
         {active && !statusBelow && status}
       </div>
       <div className="prompt">
