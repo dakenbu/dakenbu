@@ -19,8 +19,9 @@ export function Wordmark({ scrolled = false, icon }: { scrolled?: boolean; icon?
         >
           だけんぶ
         </span>
+        {/* On a narrow resize the desktop font would briefly push the nav off-screen. */}
         <span
-          className={`pl-[0.12em] font-black leading-none tracking-[0.12em] transition-all duration-200 ${
+          className={`pl-[0.12em] font-black leading-none tracking-[0.12em] transition-all duration-200 max-[22.5rem]:transition-none ${
             scrolled ? "text-xl" : "text-2xl sm:text-3xl"
           }`}
         >

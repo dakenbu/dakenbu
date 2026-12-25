@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { LIVE_CAPACITY } from "../../shared/room-live";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -6,6 +6,7 @@ import { Link } from "../lib/router";
 import { TrainingPreview } from "../training/TrainingPreview";
 import { trainingPage } from "../training/route";
 import { HomeDemo, type DemoProps } from "./home/HomeDemo";
+import { HomeGuide } from "./home/HomeGuide";
 import { RoomIntro } from "./home/Intro";
 import groupPracticeImage from "./home/group-practice.webp";
 import windowImage from "./home/window.webp";
@@ -110,6 +111,16 @@ function LivePreview() {
 
 export function HomePage(props: DemoProps) {
   const { user, focused } = props;
+  // On a direct visit the browser can look for the fragment before React mounts.
+  // Run only on page entry, not when the guide reappears after a demo.
+  useLayoutEffect(() => {
+    const hash = window.location.hash;
+    if ((hash !== "#how-to" && hash !== "#room-guide") || window.scrollY || document.activeElement !== document.body) return;
+    const guide = document.getElementById(hash.slice(1));
+    guide?.scrollIntoView?.({ behavior: "instant" });
+    guide?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <div className="home-page mx-auto max-w-[57rem] px-4 pt-5 sm:px-6 sm:pt-8">
       <HomeDemo {...props} />
@@ -157,7 +168,8 @@ export function HomePage(props: DemoProps) {
               />
             </section>
           </section>
-          <section className="mt-12 border-t border-rule pt-8" aria-labelledby="room-features">
+          <HomeGuide />
+          <section className="mt-6 border-t border-rule pt-8" aria-labelledby="room-features">
             <h2 id="room-features" className="home-heading">ルームでできること</h2>
             <div className="mt-5 space-y-10">
               <div>

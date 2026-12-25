@@ -143,6 +143,247 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
   assert.equal(await page.locator(".tracking-wider").innerText(), preview, "画面を回転しても第1問を保ちます");
 });
 
+test("ページ内リンクは途中を通って移動し、同じリンクの再選択や戻る・進むにも対応する", async t => {
+  const { page } = await openHome(t);
+  const guide = page.getByRole("link", { name: "使い方", exact: true });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    window.positions = [];
+    window.addEventListener("scroll", () => window.positions.push(scrollY));
+  });
+  await guide.click();
+  await landed(page, "how-to");
+  assert.ok(await page.evaluate(() => window.positions.some(y => y > 0 && y < scrollY - 20)));
+  const count = await page.evaluate(() => history.length);
+  await page.evaluate(() => scrollTo(0, 350));
+  await guide.click();
+  await landed(page, "how-to");
+  assert.equal(await page.evaluate(() => history.length), count);
+  await page.getByRole("link", { name: "仲間と使う" }).click();
+  await landed(page, "room-guide");
+  await page.goBack();
+  await page.waitForURL(origin + "/#how-to");
+  await landed(page, "how-to");
+  await page.goForward();
+  await page.waitForURL(origin + "/#room-guide");
+  await landed(page, "room-guide");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const offset = await guide.evaluate(link => {
+    link.click();
+    const target = document.getElementById("how-to");
+    return target.getBoundingClientRect().top - parseFloat(getComputedStyle(target).scrollMarginTop);
+  });
+  assert.ok(Math.abs(offset) < 2);
+});
+
+test("使い方の直リンクを開くと目次が見え、Tabで最初の体験を選べる", async t => {
+  const { page, trial } = await openHome(t);
+  for (const [width, height] of [[1280, 860], [320, 568]]) {
+    await resizeHome(page, width, height);
+    await page.goto("about:blank");
+    await page.goto(origin + "/#how-to");
+    await trial.waitFor();
+    await page.waitForFunction(() => document.querySelector("header").offsetHeight <= 53);
+    const guide = page.locator("#how-to");
+    const bounds = await guide.boundingBox();
+    assert.ok(bounds.y + bounds.height <= height && (await guide.getByRole("heading").boundingBox()).y >= 53);
+    await page.keyboard.press("Tab");
+    assert.ok(await guide.getByRole("button").first().evaluate(el => el === document.activeElement));
+  }
+});
+
+test("ヘッダーの使い方から記録を残さずに打ち、変更した音がそのまま腕試しに反映される", async t => {
+  const { page, trial } = await openHome(t);
+  const nav = page.getByRole("link", { name: "使い方", exact: true });
+  const guide = page.getByRole("region", { name: "使い方：打鍵部の作法" });
+  const dialog = page.getByRole("dialog");
+  const options = guide.locator("li button");
+  const saved = () => page.evaluate(() => JSON.stringify(localStorage));
+  const initial = await saved();
+  for (const width of [320, 361, 390, 768, 1280]) {
+    await resizeHome(page, width, 720);
+    const logo = await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).boundingBox();
+    const link = await nav.boundingBox();
+    assert.ok(link.x >= logo.x + logo.width && link.height >= 44);
+    assert.equal(await nav.evaluate(el => el.parentElement.clientHeight), link.height);
+  }
+  await nav.press("Enter");
+  await page.waitForURL(origin + "/#how-to");
+  await landed(page, "how-to");
+  await page.waitForFunction(() => document.querySelector("header").offsetHeight <= 53);
+  const heading = await guide.getByRole("heading").boundingBox();
+  assert.ok(heading.y >= 53 && heading.y < 160);
+  await page.keyboard.press("Tab");
+  assert.ok(await options.first().evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Space");
+  assert.equal(await dialog.getByRole("heading").innerText(), "ローマ字の打ち方を試す");
+  assert.equal(await dialog.evaluate(el => document.getElementById(el.getAttribute("aria-describedby")).innerText),
+    "表示されるローマ字は一例です。\n下の打ち方はどれも正解です。");
+  const examples = dialog.getByRole("group", { name: "試す文字を選ぶ" });
+  const textbox = dialog.getByRole("textbox");
+  const feedback = dialog.getByRole("status");
+  await page.keyboard.type("x");
+  assert.match(await feedback.innerText(), /もう一度/);
+  for (const [kana, spellings] of Object.entries({
+    し: ["shi", "si", "ci"], ち: ["chi", "ti"], つ: ["tsu", "tu"], ふ: ["fu", "hu"],
+  })) {
+    const choice = examples.getByRole("button", { name: new RegExp("^" + kana) });
+    assert.ok((await choice.innerText()).includes(spellings.join("／")));
+    if (kana !== "し") {
+      await choice.click();
+      assert.equal(await textbox.inputValue(), "");
+    }
+    assert.equal(await choice.getAttribute("aria-pressed"), "true");
+    assert.equal(await textbox.getAttribute("aria-label"), kana + "をローマ字で入力");
+    assert.equal(await textbox.getAttribute("placeholder"), spellings[0]);
+    for (const keys of spellings) {
+      await page.keyboard.type(keys);
+      assert.equal(await textbox.inputValue(), keys);
+      assert.match(await feedback.innerText(), /正解/);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await options.first().evaluate(el => el === document.activeElement));
+
+  await resizeHome(page, 320, 568);
+  const press = name => dialog.getByRole("button", { name, exact: true }).click();
+  await options.first().click();
+  await press("S");
+  await press("I");
+  assert.match(await dialog.getByRole("status").innerText(), /正解/);
+  await press("打ち直す");
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "");
+  await press("目次に戻る");
+  assert.equal(await saved(), initial);
+  await options.nth(1).click();
+  assert.equal(await dialog.getByRole("heading").innerText(), "打鍵音を変更する");
+  assert.equal(await dialog.getByRole("button", { name: "練習設定" }).count(), 0);
+  assert.match(await dialog.innerText(), /練習画面では\s*「\s*練習設定」から変更できます。/);
+  assert.equal(await saved(), initial);
+  const keyboards = dialog.getByRole("group", { name: "打鍵音の種類" });
+  assert.ok((await keyboards.boundingBox()).y < (await dialog.locator(".misses").boundingBox()).y);
+  for (const [name, key] of [["メカニカル", "mechanical"], ["静電容量式", "capacitive"], ["パンタグラフ", "pantograph"]]) {
+    const choice = keyboards.getByRole("button", { name: new RegExp(name) });
+    await choice.click();
+    assert.equal(await choice.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_sound_keyboard")), key);
+  }
+  await press("ポン");
+  assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_sound_miss")), "pop");
+  await press("なし");
+  assert.match(await dialog.getByRole("status").innerText(), /正しく打ったときだけ/);
+  assert.equal(await dialog.getByRole("button", { name: "正しく打った音を試す" }).count(), 0);
+  const sound = dialog.getByRole("switch", { name: "打鍵音" });
+  await sound.click();
+  assert.equal(await sound.getAttribute("aria-checked"), "false");
+  await press("目次に戻る");
+  const board = page.locator(".home-demo");
+  assert.equal(await board.locator(".practice-tools [aria-pressed]").getAttribute("aria-pressed"), "false");
+  await board.getByRole("button", { name: "練習設定" }).click();
+  assert.match(await keyboards.locator('[aria-pressed="true"]').innerText(), /パンタグラフ/);
+  assert.equal(await dialog.locator(".misses [aria-pressed=true]").innerText(), "なし");
+  await keyboards.getByRole("button", { name: /静電容量式/ }).click();
+  await press("ブッ");
+  await press("完了");
+  await options.nth(1).click();
+  assert.match(await keyboards.locator('[aria-pressed="true"]').innerText(), /静電容量式/);
+  assert.equal(await dialog.locator(".misses [aria-pressed=true]").innerText(), "ブッ");
+  assert.equal(await dialog.getByRole("switch", { name: "打鍵音" }).getAttribute("aria-checked"), "false");
+  await press("使い方を閉じる");
+  assert.ok(await trial.isVisible());
+  assert.equal(await page.locator(".demo-stage").count(), 0);
+  await page.reload();
+  await trial.waitFor();
+  assert.equal(await board.locator(".practice-tools [aria-pressed]").getAttribute("aria-pressed"), "false");
+});
+
+test("使い方で文字を切り替えると、画面のキーと次の打ち方も切り替わる", async t => {
+  const { page } = await openHome(t, { touch: true });
+  await resizeHome(page, 320, 568);
+  await page.getByRole("button", { name: "ローマ字の打ち方を試す" }).tap();
+  const dialog = page.getByRole("dialog");
+  const examples = dialog.getByRole("group", { name: "試す文字を選ぶ" });
+  for (const width of [390, 375, 320]) {
+    await resizeHome(page, width, 568);
+    assert.ok(await examples.locator(".font-mono").evaluateAll(items =>
+      items.length === 4 && items.every(el => el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1)),
+      `幅${width}pxで打ち方の例が折り返します`);
+  }
+  const press = name => dialog.getByRole("button", { name, exact: true }).tap();
+  const feedback = dialog.getByRole("status");
+  for (const [kana, first, next, last] of [["し", "S", "h か i", "I"], ["ち", "T", "i", "I"],
+    ["つ", "T", "s か u", "U"], ["ふ", "H", "u", "U"]]) {
+    await dialog.getByRole("button", { name: new RegExp("^" + kana) }).tap();
+    assert.ok(await dialog.getByRole("textbox").evaluate(el => el !== document.activeElement && el.value === ""));
+    await press(first);
+    assert.ok((await feedback.innerText()).includes("次は " + next));
+    await press(last);
+    assert.match(await feedback.innerText(), /正解/);
+    const box = await feedback.boundingBox();
+    assert.ok(box.y + box.height <= (await dialog.locator("footer").boundingBox()).y);
+    assert.ok(await dialog.evaluate(el => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth));
+  }
+});
+
+test("幅320pxでも打鍵音の変更から練習設定の案内までがフッターの上に収まる", async t => {
+  const { page } = await openHome(t, { touch: true });
+  await resizeHome(page, 320, 568);
+  await page.getByRole("button", { name: "打鍵音を変更する" }).tap();
+  const dialog = page.getByRole("dialog");
+  const box = await dialog.getByText(/練習画面では/).boundingBox();
+  assert.ok(box.y + box.height <= (await dialog.locator("footer").boundingBox()).y);
+  assert.ok(await dialog.getByRole("group", { name: "打鍵音の種類" }).getByRole("button")
+    .evaluateAll(choices => choices.length === 3 && choices.every(el => el.offsetHeight >= 44)));
+  assert.ok(await dialog.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth));
+});
+
+test("使い方の打鍵と試聴も、ミス音なしと打鍵音オフを区別する", async t => {
+  const { page } = await openHome(t);
+  // Observe existing audio sources without replacing playback or depending on a speaker.
+  await page.evaluate(() => {
+    window.guideSounds = 0;
+    for (const node of [AudioBufferSourceNode, OscillatorNode]) {
+      const start = node.prototype.start;
+      node.prototype.start = function (...args) {
+        window.guideSounds++;
+        return start.apply(this, args);
+      };
+    }
+  });
+  const dialog = page.getByRole("dialog");
+  const press = name => dialog.getByRole("button", { name, exact: true }).click();
+  const count = () => page.evaluate(() => window.guideSounds);
+  const sounded = before => page.waitForFunction(n => window.guideSounds > n, before);
+  await page.getByRole("button", { name: "打鍵音を変更する" }).click();
+  assert.equal(await count(), 0);
+  await dialog.getByRole("button", { name: /パンタグラフ/ }).click();
+  await sounded(0);
+  const afterKeyboard = await count();
+  await press("ポン");
+  await sounded(afterKeyboard);
+  const afterPop = await count();
+  await press("なし");
+  assert.equal(await count(), afterPop);
+  await dialog.getByRole("button", { name: /静電容量式/ }).click();
+  await sounded(afterPop);
+  await press("目次に戻る");
+  await page.getByRole("button", { name: "ローマ字の打ち方を試す" }).click();
+  const before = await count();
+  await page.keyboard.type("x");
+  assert.equal(await count(), before);
+  await page.keyboard.type("s");
+  await sounded(before);
+  await press("打鍵音 ON");
+  const muted = await count();
+  await page.keyboard.type("i");
+  assert.match(await dialog.getByRole("status").innerText(), /正解/);
+  assert.equal(await count(), muted);
+  await press("打鍵音 OFF");
+  await press("S");
+  await sounded(muted);
+});
+
 test("トップの自主練からTabで全体練習へ進み、Enterで専用ページを開ける", async t => {
   const { page } = await openHome(t);
   await page.locator("#practice-guide").focus();
