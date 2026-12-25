@@ -45,6 +45,14 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
   - Never hijack `Enter` or `Space` when focus is on links, buttons, inputs, or switches.
   - Keep copy concrete and natural Japanese (avoid generic SaaS buzzwords and avoid surfacing internal crypto specs on public LP copy).
 
+## Slack and X link previews
+
+- Every new, renamed or moved browser page must ship with its share card and tests in the same change. Update the card when the page's purpose changes. Only `/` uses the home card. Related pages may explicitly share a suitable image. See [the page checklist](README.md#ページごとの共有カード).
+- Register normal pages and room subpages in `src/shared/page-routes.ts`. Use that matcher in both the SPA and the Worker. Map each page to a card in `src/worker/lib/ogp.ts` and supply its copy in `page-cards.json`. Public courses require `og` in `src/shared/challenges.ts`. Published long texts use the manuscript title.
+- Cover both trailing-slash forms in `wrangler.jsonc` (`assets.run_worker_first`) and `src/worker/index.ts`. A direct GET without JavaScript must return the page title, description, canonical `og:url`, matching Open Graph and X tags, and a working 1280×640 PNG. Test old URLs that redirect.
+- Use only public information. Omit query strings, credentials, room names, participant details and results. Keep temporary invite IDs out of all HTML, use `/live` for their card URL and preserve `no-store`, `no-referrer` and `noindex`.
+- Add representative URLs for new dynamic routes and assert the expected title and image in `src/worker/lib/ogp.test.ts`. Run `npm run typecheck` and `npm test -- src/worker/lib/ogp.test.ts`. Inspect new or regenerated images and include them with the change.
+
 ## Long-text typing manuscripts
 
 - For 「長文打ち」 topics, additions and revisions, follow [the manuscript workflow](data/practice/README.md). Start with the reader, the question each passage answers and sources for the key claims.

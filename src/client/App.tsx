@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { isTrainingPath, trainingTitle } from "../shared/training-page";
+import { matchPage, type PageRoute } from "../shared/page-routes";
+import { trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
@@ -25,7 +26,7 @@ const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
 const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 
 export function App() {
-  const path = useLocationPath().replace(/\/$/, "") || "/";
+  const path = useLocationPath();
   const redirectTarget = legacyChallengeRedirect(path);
 
   useEffect(() => {
@@ -46,17 +47,19 @@ export function App() {
       </Suspense>
     );
   }
-  return <Site path={path} />;
+  return <Site route={matchPage(path)} />;
 }
 
-function Site({ path }: { path: string }) {
-  const isHome = path === "/" || path === "/demo";
+function Site({ route }: { route: PageRoute | null }) {
+  const page = route?.page;
+  const room = page === "room" ? route : null;
+  const isHome = page === "/" || page === "/demo";
   const [demoFocused, setDemoFocused] = useState(false);
   const resetDemo = useRef<() => void>(null);
-  const practice = practiceRoute(path);
-  const isRoomIntro = path === "/guide/start";
-  const isRoomGuide = path === roomGuidePath;
-  const isApiGuide = path === "/docs/api";
+  const practice = route && practiceRoute(route.path);
+  const isRoomIntro = page === "/guide/start";
+  const isRoomGuide = page === roomGuidePath;
+  const isApiGuide = page === "/docs/api";
   // Undefined means that the identity check is pending or failed.
   const [identity, setUser] = useState<AuthUser | null>();
   const user = identity ?? null;
@@ -96,27 +99,27 @@ function Site({ path }: { path: string }) {
     } else if (practice) {
       // PassageRun sets its own title when the selected manuscript opens.
       if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";
-    } else if (isTrainingPath(path) || /^\/r\/[^/]+\/training$/.test(path)) {
+    } else if (page === "/training" || room?.section === "training") {
       document.title = trainingTitle;
-    } else if (path === "/login") {
+    } else if (page === "/login") {
       document.title = "ログイン・新規登録 | 打鍵部";
-    } else if (path === "/verify-email") {
+    } else if (page === "/verify-email") {
       document.title = "メールアドレスの確認 | 打鍵部";
-    } else if (path === "/dashboard") {
+    } else if (page === "/dashboard") {
       document.title = "管理画面 | 打鍵部";
-    } else if (/^\/dashboard\/rooms\/[^/]+$/.test(path)) {
+    } else if (page === "settings") {
       document.title = "ルーム設定 | 打鍵部";
-    } else if (path === "/live" || path.startsWith("/live/")) {
+    } else if (page === "/live" || page === "invite") {
       document.title = "一時ルームで全体練習 | 打鍵部";
-    } else if (/^\/r\/[^/]+\/live\/?$/.test(path)) {
+    } else if (room?.section === "live") {
       document.title = "全体練習 | 打鍵部";
-    } else if (/^\/r\/[^/]+\/ranking$/.test(path)) {
+    } else if (room?.section === "ranking") {
       document.title = "週間番付表 | 打鍵部";
-    } else if (/^\/r\/[^/]+$/.test(path)) {
+    } else if (room?.section === "") {
       document.title = "ルームプレイ | 打鍵部";
-    } else if (path === "/about") {
+    } else if (page === "/about") {
       document.title = "打鍵部について | 打鍵部";
-    } else if (path === "/terms") {
+    } else if (page === "/terms") {
       document.title = "利用規約 | 打鍵部";
     } else if (isRoomIntro) {
       document.title = roomIntroTitle + " | 打鍵部";
@@ -124,27 +127,27 @@ function Site({ path }: { path: string }) {
       document.title = roomGuideTitle + " | 打鍵部";
     } else if (isApiGuide) {
       document.title = "番付API | 打鍵部";
-    } else if (path === "/privacy") {
+    } else if (page === "/privacy") {
       document.title = "プライバシーポリシー | 打鍵部";
-    } else if (path === "/guide/teams") {
+    } else if (page === "/guide/teams") {
       document.title = "Microsoft Teams 連携ガイド | 打鍵部";
-    } else if (path === "/guide/google-chat") {
+    } else if (page === "/guide/google-chat") {
       document.title = "Google Chat 連携ガイド | 打鍵部";
     } else {
       document.title = "ページが見つかりません | 打鍵部";
     }
-  }, [path]);
+  }, [route?.path]);
 
   // Perform auth route redirects inside useEffect (never synchronously during render)
   useEffect(() => {
     if (!authLoaded) return;
-    const isProtected = path === "/dashboard" || /^\/dashboard\/rooms\/[^/]+$/.test(path);
+    const isProtected = page === "/dashboard" || page === "settings";
     if (isProtected && !user) {
       navigate("/login");
-    } else if (path === "/login" && user) {
+    } else if (page === "/login" && user) {
       navigate("/dashboard");
     }
-  }, [authLoaded, path, user]);
+  }, [authLoaded, page, user]);
 
   const renderPage = () => {
     if (isHome) {
@@ -153,11 +156,11 @@ function Site({ path }: { path: string }) {
 
     if (practice) return <PracticePage route={practice} />;
 
-    if (isTrainingPath(path)) return <trainingPage.Page />;
+    if (page === "/training") return <trainingPage.Page />;
 
-    if (path === "/about") return <AboutPage />;
+    if (page === "/about") return <AboutPage />;
 
-    if (path === "/terms") {
+    if (page === "/terms") {
       return <TermsPage />;
     }
 
@@ -165,51 +168,50 @@ function Site({ path }: { path: string }) {
     if (isRoomGuide) return <RoomGuidePage />;
     if (isApiGuide) return <RankingApiPage />;
 
-    if (path === "/privacy") {
+    if (page === "/privacy") {
       return <PrivacyPage />;
     }
 
-    if (path === "/guide/teams") {
+    if (page === "/guide/teams") {
       return <TeamsGuidePage />;
     }
 
-    if (path === "/guide/google-chat") {
+    if (page === "/guide/google-chat") {
       return <GoogleChatGuidePage />;
     }
 
-    if (path === "/login") {
+    if (page === "/login") {
       if (authLoaded && user) return null;
       return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={(u) => setUser(u)} />;
     }
 
-    if (path === "/verify-email") {
+    if (page === "/verify-email") {
       return <VerifyEmailPage onAuthSuccess={(u) => setUser(u)} />;
     }
 
-    if (path === "/dashboard") {
+    if (page === "/dashboard") {
       if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
       return <DashboardPage user={user} onAccountDeleted={signedOutHere} />;
     }
 
-    const adminRoomMatch = path.match(/^\/dashboard\/rooms\/([^/]+)$/);
-    if (adminRoomMatch) {
+    if (route?.page === "settings") {
       if (!authLoaded || !user) {
         return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
       }
-      return <roomAdminPage.Page key={adminRoomMatch[1]} roomId={adminRoomMatch[1]} />;
+      return <roomAdminPage.Page key={route.roomId} roomId={route.roomId} />;
     }
 
-    const temporary = path.match(/^\/live(?:\/([a-zA-Z0-9_-]{22}))?\/?$/);
-    if (temporary) {
+    const invite = route?.page === "invite" ? route.invite : undefined;
+    if (page === "/live" || invite) {
       const signedIn = identity === undefined ? null : !!user;
       return <Suspense fallback={<p className="p-10 text-center text-ink-muted">一時ルームを読み込み中…</p>}>
-        {temporary[1] ? <RoomLivePage key={"temp:" + temporary[1]} slug={temporary[1]} temporary signedIn={signedIn} /> :
+        {invite ? <RoomLivePage key={"temp:" + invite} slug={invite} temporary signedIn={signedIn} /> :
           <TemporaryStart signedIn={signedIn} />}
       </Suspense>;
     }
-    if (path.startsWith("/live/")) {
+    if (page === "invite") {
       return <section className="mx-auto max-w-xl px-5 py-12 text-center">
         <h1 className="text-2xl font-bold">全体練習</h1>
         <p className="mt-4">この招待リンクは使えません。</p>
@@ -217,21 +219,18 @@ function Site({ path }: { path: string }) {
       </section>;
     }
 
-    const liveMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)\/live\/?$/);
-    if (liveMatch) {
+    if (room?.section === "live") {
       return <Suspense fallback={<p className="p-10 text-center text-ink-muted">全体練習を読み込み中…</p>}>
-        <RoomLivePage key={liveMatch[1]} slug={liveMatch[1]} ownerName={user?.name} />
+        <RoomLivePage key={room.slug} slug={room.slug} ownerName={user?.name} />
       </Suspense>;
     }
 
-    const rankingMatch = path.match(/^\/r\/([^/]+)\/ranking$/);
-    if (rankingMatch) {
-      return <RoomRankingPage slug={rankingMatch[1]} />;
+    if (room?.section === "ranking") {
+      return <RoomRankingPage slug={room.slug} />;
     }
 
-    const playMatch = path.match(/^\/r\/([a-zA-Z0-9_-]+)(\/training)?$/);
-    if (playMatch) {
-      return <RoomPlayPage key={playMatch[1]} slug={playMatch[1]} training={!!playMatch[2]} />;
+    if (room && (room.section === "" || room.section === "training")) {
+      return <RoomPlayPage key={room.slug} slug={room.slug} training={room.section === "training"} />;
     }
 
     return (

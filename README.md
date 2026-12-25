@@ -193,6 +193,21 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 `wrangler.jsonc` のバインディングを変更したときは、`npm run cf-typegen` で型定義を再生成します。
 全体練習の連続試験は `LIVE_PLAYERS=20 LIVE_ROUNDS=2 npm run test:room-live` で実行できます。[確認項目と実機試験の手順](docs/room-live-details.md)
 
+### ページごとの共有カード
+
+**ページの追加や URL の変更と同時に、Slack や X でリンクを共有したときのカードも用意します。**
+画面の用途が変わったときは、カードの見出し、説明、画像も見直してください。トップページのカードを使うのは `/` だけです。
+たとえば、同じルームでも `/r/<slug>/live` には「全体練習」、`/r/<slug>/ranking` には「週間番付表」を表示します。
+
+1. [画面と Worker が共用する URL の定義](src/shared/page-routes.ts)に、固定のパスは `fixedPages`、ルームのサブページは `roomSections` として登録します。新しい形式の URL を扱う場合は、`matchPage` に判定を加え、[テスト](src/worker/lib/ogp.test.ts)の `dynamicPaths` に架空の ID を使った例を追加します。
+2. [ページとカードの対応](src/worker/lib/ogp.ts)を指定し、[カードの文言](src/worker/lib/page-cards.json)に見出しと説明を書きます。[公開コース](#公開コースを追加する)は科目ごとに `og` を指定します。長文打ちは公開原稿のタイトルを使い、画像は共用します。
+3. `page-cards.json` を編集したら、Google Chrome が使える環境で `node scripts/generate-open-og.mjs --pages-only` を実行します。生成した `public/og-*.png`（1280×640）を開いて、改行と文字切れを確認し、該当する画像を変更に含めます。
+4. 末尾に `/` がある場合もない場合も、[Cloudflare の設定](wrangler.jsonc)の `assets.run_worker_first` と [Worker の経路](src/worker/index.ts)が対象の URL を扱うことを確認します。共有先が JavaScript を実行しなくても、最初の HTML にページのタイトルと説明、正規 URL、画像の URL が必要です。旧 URL から転送する場合は転送先もテストします。
+5. [テスト](src/worker/lib/ogp.test.ts)に期待する見出しと画像を追加し、`npm run typecheck` と `npm test -- src/worker/lib/ogp.test.ts` を実行します。通常の `npm test` でも、登録した URL を Slack と X のクローラーの条件で検査します。
+
+カードには公開情報だけを使います。ルーム名、参加者名、成績、合言葉、URL のクエリは含めません。
+一時ルームの招待 ID は HTML にも含めず、カードの正規 URL は `/live` にそろえます。招待ページの `no-store`、`no-referrer`、`noindex` も維持してください。
+
 ## 公開先と公式Xを設定する
 
 [.env.example](.env.example) を `.env.production.local` にコピーし、公開先に合わせて編集します。
@@ -238,7 +253,7 @@ Fish Audio で未収録分をまとめて生成する方法は、[話者の追�
 
 ## 公開コースを追加する
 
-例として、統計力学を `/open/statmech` で公開する場合は、次の2か所を編集します。
+例として、統計力学を `/open/statmech` で公開する場合は、科目の設定、お題の CSV、共有画像を用意します。
 
 1. [科目一覧](src/shared/challenges.ts)の `catalog` に次の項目を追加します。記載順がトップページと切り替えメニューの表示順です。
 
@@ -246,10 +261,16 @@ Fish Audio で未収録分をまとめて生成する方法は、[話者の追�
    statmech: {
      title: "統計力学タイピング",
      label: "統計力学",
+     homeDescription: "分配関数から相転移まで",
      intro: "分配関数から相転移まで。60秒で何語打てる？",
      path: "/open/statmech",
      sample: "分配関数 ／ 相転移",
      wordCount: 3,
+     og: {
+       description: "分配関数、相転移、自由エネルギーを60秒間打って、公開番付に挑戦できます。",
+       imagePath: "/og-statmech.png",
+       imageAlt: "統計力学タイピング｜打鍵部",
+     },
    },
    ```
 
@@ -262,12 +283,13 @@ Fish Audio で未収録分をまとめて生成する方法は、[話者の追�
    自由エネルギー,じゆうえねるぎー,温度と体積が一定のとき平衡状態で最小になる。
    ```
 
-半角カンマや `"` が入る欄は全体を `"` で囲み、欄内の `"` は `""` と書きます。
+   半角カンマや `"` が入る欄は全体を `"` で囲み、欄内の `"` は `""` と書きます。
+
+3. 科目用の画像を `public/og-statmech.png`（1280×640）に置きます。既存の公開コースと同じレイアウトで生成する場合は、[生成スクリプト](scripts/generate-open-og.mjs)の `CARDS` に科目を追加して、`node scripts/generate-open-og.mjs` を実行してください。
 
 ルームの問題集でも同じ CSV を使えます。一括取込でファイルを選び、内容を確認して保存します（1つの問題集につき3〜200問）。ルームには独立したコピーが D1 に保存されます。公開コースはビルド時に CSV を読み込むため、ルームでの編集は公開コースには反映されません。
 
 科目 ID は半角英小文字で始め、英小文字・数字・ハイフンの48文字以内で指定します。ファイル名と ID をそろえ、公開後は番付や訪問記録に使う ID を変更しないでください。問題 ID は並び順で決まるので、新しい問題は末尾に追加します。
-個別の `og` を指定しなければ共有画像には打鍵部の標準画像を使います。
 
 初回は `npm run db:migrate:local` で未適用のマイグレーションをすべて適用します。以降、科目ごとの DB 変更は不要です。
 `npm run typecheck`、`npm test`、`npm run build`、`node scripts/pack-physics.mjs` を実行し、公開ページとオフライン版で出題と科目切り替えを確認します。

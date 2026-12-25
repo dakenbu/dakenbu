@@ -1,13 +1,14 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { legacyChallengeRedirect } from "../shared/challenges";
+import { fixedPages } from "../shared/page-routes";
 import { isTrainingPath } from "../shared/training-page";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
-import { pageCards, pageOgp, rewriteHtmlOgp } from "./lib/ogp";
+import { pageOgp, rewriteHtmlOgp } from "./lib/ogp";
 import { pruneLiveLogins } from "./live/logins";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
@@ -160,10 +161,9 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
 }
 
 for (const route of [
-  ...Array.from(pageCards.keys()).flatMap(path => [path, path + "/"]),
+  ...fixedPages.flatMap(path => [path, path + "/"]),
   "/practice/long-text/*",
   "/dashboard/rooms/*",
-  "/live",
   "/live/*",
   "/r/*",
   "/quantum",

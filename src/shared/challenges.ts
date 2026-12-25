@@ -10,7 +10,7 @@ interface Challenge {
   notesTitle?: string;
   figure?: "packet" | "pendulum";
   titleBreakAfter?: string;
-  og?: { description: string; imagePath: string; imageAlt: string; countPrefix?: string };
+  og: { description: string; imagePath: string; imageAlt: string; countPrefix?: string };
 }
 
 // Keys are persistent API, score and analytics IDs. Insertion order is display order.
