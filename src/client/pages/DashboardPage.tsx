@@ -189,14 +189,14 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+              className="btn-keycap-light px-4 py-2 text-xs font-bold"
             >
               キャンセル
             </button>
             <button
               type="submit"
               disabled={creating}
-              className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-50 cursor-pointer"
+              className="btn-keycap px-5 py-2 text-xs font-bold"
             >
               {creating ? "作成中…" : "作成してメンバーを招待"}
             </button>
@@ -216,7 +216,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="mt-5 rounded-sm bg-[#176448] px-5 py-2.5 text-sm font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+              className="btn-keycap mt-5 px-5 py-2.5 text-sm font-bold"
             >
               最初のルームを作る
             </button>
@@ -249,7 +249,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   <button
                     type="button"
                     onClick={() => void copyInviteUrl(room)}
-                    className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-1.5 font-bold text-[#202622] hover:bg-[#EFECE2] cursor-pointer"
+                    className="btn-keycap-light px-3 py-1.5 font-bold"
                   >
                     {copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}
                   </button>
@@ -257,7 +257,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   <Link
                     {...roomAdminPage.intent}
                     to={`/dashboard/rooms/${room.id}`}
-                    className="rounded-sm bg-[#176448] px-3.5 py-1.5 font-bold text-[#F7F6F0] hover:bg-[#114D37]"
+                    className="btn-keycap px-3.5 py-1.5 font-bold"
                   >
                     設定・お題管理
                   </Link>
@@ -324,7 +324,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   setDeletePassword("");
                   setDeleteError("");
                 }}
-                className="rounded-sm border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+                className="btn-keycap-light px-3 py-2 text-xs font-bold"
               >
                 キャンセル
               </button>

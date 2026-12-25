@@ -193,7 +193,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           <div className="mt-5">
             <a
               href="/api/auth/google"
-              className="block w-full rounded-sm border border-[#B8B4A4] bg-[#F7F6F0] px-4 py-2.5 text-center text-sm font-bold text-[#202622] transition hover:bg-[#EFECE2]"
+              className="btn-keycap-light w-full px-4 py-2.5 text-sm font-bold"
             >
               Google アカウントで続ける
             </a>

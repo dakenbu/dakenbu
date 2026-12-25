@@ -89,7 +89,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
               <button
                 type="button"
                 onClick={() => void handleCopyPrompt()}
-                className="rounded-sm bg-[#176448] px-3 py-1.5 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] cursor-pointer"
+                className="btn-keycap px-3 py-1.5 text-xs font-bold"
               >
                 {copied ? "コピーしました" : "プロンプトをコピー"}
               </button>
@@ -211,7 +211,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
           <button
             type="button"
             onClick={onClose}
-            className="rounded-sm border border-[#B8B4A4] px-4 py-2 text-xs font-bold text-[#58605A] hover:bg-[#EFECE2] cursor-pointer"
+            className="btn-keycap-light px-4 py-2 text-xs font-bold"
           >
             キャンセル
           </button>
@@ -219,7 +219,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
             type="button"
             disabled={loading || !parsed.validCount || parsed.validCount > remaining}
             onClick={handleConfirm}
-            className="rounded-sm bg-[#176448] px-5 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#114D37] disabled:opacity-40 cursor-pointer"
+            className="btn-keycap px-5 py-2 text-xs font-bold"
           >
             有効な {parsed.validCount} 問を取り込む
           </button>
