@@ -84,7 +84,8 @@ it("打鍵しない間の応援オフとスタイル変更でも連続ミスを�
   press(false, 1100, 2);
   click("応援");
   expect(readEnduranceCheers(audio.voices)).toMatchObject({ cheer: false, cheerStyle: "heckle", voiceId: "A" });
-  expect(host.textContent).not.toContain("ヤジあり");
+  expect(host.textContent).toContain("文字や声で応援。「ヤジあり」も選べます。");
+  expect(host.querySelector(".cheer-style")).toBeNull();
   click("Aを試聴");
   expect(played[0].src).toBe("A/done-5.mp3");
   click("応援");

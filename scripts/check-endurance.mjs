@@ -201,8 +201,30 @@ test("設定を閉じた瞬間までに過ぎた時報だけを飛ばす", async
   assert.equal(await page.evaluate(() => window.requested.length), 1);
 });
 
-test("設定を閉じたときに試聴が止まり、直後の3ミス目のヤジは止まらない", async t => {
+test("応援の説明から声を選び、練習設定を閉じるとWeb Audioの試聴が止まる", async t => {
   const { page, button, toggle } = await openWithClock(t);
+  await page.evaluate(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.previewContext = this.context;
+      return start.apply(this, args);
+    };
+  });
+  await button("練習設定").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "false");
+  assert.ok(await page.getByText("文字や声で応援。「ヤジあり」も選べます。").isVisible());
+  await toggle("応援").click();
+  await button("女性A").click();
+  await button("女性Aを試聴").click();
+  await page.waitForFunction(() => window.previewContext?.state === "running");
+  await button("完了").click();
+  await page.waitForFunction(() => window.previewContext.state === "closed");
+});
+
+test("設定を閉じたときに音声要素の試聴が止まり、直後の3ミス目のヤジは止まらない", async t => {
+  const { page, button, toggle } = await openWithClock(t);
+  // On devices without Web Audio both the preview and the heckle use a media element.
+  await page.evaluate(() => { window.AudioContext = undefined; });
   await button("練習設定").click();
   await toggle("応援").click();
   await button("ヤジあり").click();

@@ -1,5 +1,6 @@
 import { Check, Settings, Volume2, VolumeX, X } from "lucide-react";
 import { memo, useId, useLayoutEffect, useRef, useSyncExternalStore, type MouseEventHandler, type ReactNode, type RefObject } from "react";
+import type { CheerStyle } from "../../shared/training-cheers";
 import { missSounds, soundEngine, type KeyboardSound, type MissSound } from "../lib/sound";
 import "./practice-settings.css";
 
@@ -12,16 +13,21 @@ const misses: Record<MissSound, string> = {
   low: "低い打鍵音", pop: "ポン", buzz: "ブッ", silent: "なし",
 };
 
-export function SettingSwitch({ label, checked, onClick }: {
-  label: string; checked: boolean; onClick: () => void;
+export function SettingSwitch({ label, checked, onClick, description }: {
+  label: string; checked: boolean; onClick: () => void; description?: string;
 }) {
+  const note = useId();
   return (
-    <button type="button" className="setting-switch" role="switch" aria-checked={checked} onClick={onClick}>
-      {label}
-      <span className="toggle-switch" data-checked={checked} aria-hidden="true">
-        <span className="toggle-switch-thumb" />
-      </span>
-    </button>
+    <>
+      <button type="button" className="setting-switch" role="switch" aria-checked={checked}
+        aria-describedby={description ? note : undefined} onClick={onClick}>
+        {label}
+        <span className="toggle-switch" data-checked={checked} aria-hidden="true">
+          <span className="toggle-switch-thumb" />
+        </span>
+      </button>
+      {description && <p className="settings-note" id={note}>{description}</p>}
+    </>
   );
 }
 
@@ -63,6 +69,21 @@ export function SoundChoices({ keyboard, miss, stopVoice }: {
         </div>
       </fieldset>
     </>
+  );
+}
+
+export function CheerStyleChoices({ value, onChange, children }: {
+  value: CheerStyle; onChange: (value: CheerStyle) => void; children?: ReactNode;
+}) {
+  return (
+    <fieldset className="cheer-style">
+      <legend>応援スタイル</legend>
+      <div className="settings-choices">
+        <button type="button" aria-pressed={value === "normal"} onClick={() => onChange("normal")}>ふつう</button>
+        <button type="button" aria-pressed={value === "heckle"} onClick={() => onChange("heckle")}>ヤジあり</button>
+      </div>
+      {children}
+    </fieldset>
   );
 }
 

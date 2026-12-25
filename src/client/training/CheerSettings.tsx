@@ -1,7 +1,7 @@
 import { Volume2 } from "lucide-react";
 import { useState } from "react";
 import type { CheerStyle } from "../../shared/training-cheers";
-import { SettingSwitch } from "../components/PracticeSettings";
+import { CheerStyleChoices, SettingSwitch } from "../components/PracticeSettings";
 import { soundEngine } from "../lib/sound";
 import { previewClip, voices, type CheerVoice, type createCheerPlayer } from "./cheer-voices";
 
@@ -28,19 +28,16 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
   }
 
   const sample = voice && previewClip(voice, cheer ? cheerStyle : "normal");
+  const description = voices.length
+    ? "文字や声で応援。「ヤジあり」も選べます。"
+    : "文字で応援します。「ヤジあり」も選べます。";
   const controls = (
     <>
-      <SettingSwitch label="応援" checked={cheer} onClick={() => changeCheer({ cheer: !cheer })} />
-      {cheer && <fieldset className="cheer-style">
-        <legend>応援スタイル</legend>
-        <div className="settings-choices">
-          <button type="button" aria-pressed={cheerStyle === "normal"}
-            onClick={() => changeCheer({ cheerStyle: "normal" })}>ふつう</button>
-          <button type="button" aria-pressed={cheerStyle === "heckle"}
-            onClick={() => changeCheer({ cheerStyle: "heckle" })}>ヤジあり</button>
-        </div>
+      <SettingSwitch label="応援" checked={cheer} onClick={() => changeCheer({ cheer: !cheer })}
+        description={cheer ? undefined : description} />
+      {cheer && <CheerStyleChoices value={cheerStyle} onChange={style => changeCheer({ cheerStyle: style })}>
         {cheerStyle === "heckle" && <p className="settings-note">ミスが3回続くと「ヘイヘイヘイヘーイ！」などのヤジが飛びます。立て直すと、今度はほめてくれます。</p>}
-      </fieldset>}
+      </CheerStyleChoices>}
       {time && <>
         <SettingSwitch label="残り時間のお知らせ" checked={time.enabled} onClick={() => {
           stopVoice();
