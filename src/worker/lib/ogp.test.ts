@@ -1,12 +1,46 @@
 import { readFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
 import { describe, expect, it } from "vitest";
+import catalog from "virtual:practice-index";
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
+import { type FixedPage, fixedPages, type PageRoute, roomSections } from "../../shared/page-routes";
 import worker from "../index";
 import type { AppBindings } from "./env";
 import { OPEN_CHALLENGE_OGP, pageOgp, rewriteHtmlOgp } from "./ogp";
 
 const baseHtml = readFileSync("index.html", "utf8");
+
+function metaContent(html: string, key: string) {
+  const attr = key.startsWith("og:") ? "property" : "name";
+  const tags = (html.match(/<meta\s[^>]*>/g) ?? []).filter(tag => tag.includes(`${attr}="${key}"`));
+  expect(tags, key).toHaveLength(1);
+  const value = tags[0].match(/\scontent="([^"]*)"/)?.[1] ?? "";
+  expect(value.trim(), key).not.toBe("");
+  return value;
+}
+
+function expectShareCard(html: string, origin: string, canonical: string) {
+  expect(metaContent(html, "og:url")).toBe(origin + canonical);
+  expect(metaContent(html, "twitter:card")).toBe("summary_large_image");
+  const fields = ["title", "description", "image", "image:alt"].map(field => {
+    const value = metaContent(html, "og:" + field);
+    expect(metaContent(html, "twitter:" + field)).toBe(value);
+    if (field === "title" || field === "description") {
+      expect(value).not.toBe(metaContent(baseHtml, "og:" + field));
+    }
+    return value;
+  });
+  const [title, description, imageUrl] = fields;
+  expect(html).toContain(`<title>${title}</title>`);
+  expect(metaContent(html, "description")).toBe(description);
+  const image = new URL(imageUrl);
+  expect(image.origin).toBe(origin);
+  expect(image.pathname).not.toBe("/og-image.png");
+  const png = readFileSync("public" + image.pathname);
+  expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
+  return fields;
+}
 
 describe("Open challenge OGP / X share cards", () => {
   it.each(["/training", "/training/"])("serves %s with the canonical training title and URL", async path => {
@@ -119,12 +153,60 @@ describe("Open challenge OGP / X share cards", () => {
 });
 
 describe("Slack and X link previews", () => {
+  const workerRoutes: string[] = parse(readFileSync("wrangler.jsonc", "utf8")).assets.run_worker_first;
+  const origin = "https://typing.example.org";
   const invite = "AbCdEfGhIjKlMnOpQrStUv";
-  it("routes the About and ranking API guide URLs through the Worker before serving the SPA", () => {
-    const config = parse(readFileSync("wrangler.jsonc", "utf8"));
-    expect(config.assets.run_worker_first).toEqual(expect.arrayContaining(["/about", "/about/", "/docs/api", "/docs/api/"]));
+
+  // Start with the routes the SPA accepts, independently of the card assignments.
+  type DynamicPage = Exclude<PageRoute["page"], FixedPage | "/">;
+  const dynamicPaths = {
+    room: roomSections.map(section => "/r/Lab_1" + (section ? "/" + section : "")),
+    settings: ["/dashboard/rooms/abc"],
+    invite: ["/live/" + invite, "/live/invalid"],
+    passage: catalog.passage.map(({ id }) => "/practice/long-text/" + id),
+  } satisfies Record<DynamicPage, string[]>;
+  const paths = [...fixedPages, ...Object.values(dynamicPaths).flat(), ...CHALLENGE_IDS.map(id => CHALLENGES[id].path)];
+
+  const env = {
+    APP_URL: origin,
+    ASSETS: { fetch: async (request: Request) => {
+      expect(request.url).toBe("https://preview.example.org/");
+      return new Response(baseHtml, { headers: { ETag: "home" } });
+    } },
+  } as unknown as AppBindings;
+
+  async function preview(url: string, agent: string) {
+    const res = await worker.fetch(new Request("https://preview.example.org" + url + "?token=private-token", {
+      headers: { "User-Agent": agent, Accept: "*/*" },
+    }), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.has("etag")).toBe(false);
+    if (url === "/live" || url.startsWith("/live/")) {
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex");
+    }
+    const html = await res.text();
+    expect(html).not.toContain("private-token");
+    expect(html).not.toContain(invite);
+    return html;
+  }
+
+  it.each(paths)("serves a complete card without JavaScript for %s", async path => {
+    const canonical = path.startsWith("/live/") ? "/live" : path;
+    let first: string[] | undefined;
+    for (const url of [path, path + "/"]) {
+      expect(workerRoutes.some(route => route.endsWith("*")
+        ? url.startsWith(route.slice(0, -1)) : route === url), `Missing run_worker_first for ${url}`).toBe(true);
+      for (const agent of ["Slackbot-LinkExpanding 1.0", "Twitterbot/1.0"]) {
+        const card = expectShareCard(await preview(url, agent), origin, canonical);
+        if (first) expect(card, `${agent} ${url}`).toEqual(first);
+        else first = card;
+      }
+    }
   });
 
+  // Check the actual copy and illustration separately from route coverage.
   it.each([
     ["/demo", "タイピング体験", "demo"],
     ["/practice", "自主練", "practice"],
@@ -155,40 +237,15 @@ describe("Slack and X link previews", () => {
     ["/live/", "一時ルームで全体練習", "temporary-live"],
     ["/live/" + invite, "一時ルームで全体練習", "temporary-live"],
     ["/training", "基礎練習", "training"],
-  ])("returns a complete card without JavaScript for %s", async (path, title, image) => {
-    const origin = "https://typing.example.org";
-    const env = {
-      APP_URL: origin,
-      ASSETS: { fetch: async (request: Request) => {
-        expect(new URL(request.url).pathname).toBe("/");
-        return new Response(baseHtml, { headers: { ETag: "home" } });
-      } },
-    } as unknown as AppBindings;
-    const res = await worker.fetch(new Request(origin + path + "?token=private-token", {
-      headers: { "User-Agent": "Slackbot-LinkExpanding 1.0", Accept: "*/*" },
-    }), env);
-    expect(res.status).toBe(200);
-    expect(res.headers.has("etag")).toBe(false);
-    const html = await res.text();
-    expect(html).not.toContain("private-token");
-    expect(html).not.toContain(invite);
-    if (path === "/live" || path.startsWith("/live/")) {
-      expect(res.headers.get("cache-control")).toBe("no-store");
-      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
-      expect(res.headers.get("x-robots-tag")).toBe("noindex");
-    }
-    const canonical = path.startsWith("/live/") ? "/live" : path.replace(/\/$/, "");
-    expect(html).toContain(`property="og:url" content="${origin}${canonical}"`);
-    for (const key of ["og", "twitter"]) {
-      expect(html).toContain(`"${key}:title" content="${title}｜打鍵部"`);
-      expect(html).toContain(`"${key}:image" content="${origin}/og-${image}.png"`);
-      const description = html.match(new RegExp(`"${key}:description"\\s+content="([^"]+)"`))?.[1];
-      expect(description).toBeTruthy();
-      if (image === "about") expect(description).toContain("打鍵部での練習方法");
-      expect(baseHtml).not.toContain(description!);
-    }
-    const png = readFileSync(`public/og-${image}.png`);
-    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
+  ])("selects the expected title and image for %s", async (path, title, image) => {
+    const html = await preview(path, "Slackbot-LinkExpanding 1.0");
+    expect(metaContent(html, "og:title")).toBe(title + "｜打鍵部");
+    expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png`);
+    if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
+  });
+
+  it.each(catalog.passage)("uses the published manuscript title for $id", ({ id, title }) => {
+    expect(pageOgp("/practice/long-text/" + id)?.title).toBe(title + "｜長文打ち｜打鍵部");
   });
 
   it.each(["/r/lab-1/live/extra", "/r/lab-1/unknown", "/r/lab%2F1/live"])(

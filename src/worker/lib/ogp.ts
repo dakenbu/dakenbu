@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import cards from "./page-cards.json";
 import { challengeForPath, mapChallenges } from "../../shared/challenges";
+import { type FixedPage, matchPage, type RoomSection } from "../../shared/page-routes";
 import { trainingTitle } from "../../shared/training-page";
 
 export interface OgpMeta {
@@ -13,32 +14,33 @@ export interface OgpMeta {
 
 type Card = keyof typeof cards;
 
-export const pageCards = new Map<string, Card>([
-  ["/demo", "demo"],
-  ["/training", "training"],
-  ["/practice", "practice"],
-  ["/practice/long-text", "long-text"],
-  ["/practice/endurance", "endurance"],
-  ["/practice/overtime", "overtime"],
-  ["/guide/start", "room"],
-  ["/guide/room", "settings"],
-  ["/guide/teams", "teams"],
-  ["/guide/google-chat", "google-chat"],
-  ["/docs/api", "ranking-api"],
-  ["/about", "about"],
-  ["/terms", "terms"],
-  ["/privacy", "privacy"],
-  ["/login", "login"],
-  ["/verify-email", "verify-email"],
-  ["/dashboard", "dashboard"],
-]);
+const pageCards = {
+  "/demo": "demo",
+  "/training": "training",
+  "/practice": "practice",
+  "/practice/long-text": "long-text",
+  "/practice/endurance": "endurance",
+  "/practice/overtime": "overtime",
+  "/guide/start": "room",
+  "/guide/room": "settings",
+  "/guide/teams": "teams",
+  "/guide/google-chat": "google-chat",
+  "/docs/api": "ranking-api",
+  "/about": "about",
+  "/terms": "terms",
+  "/privacy": "privacy",
+  "/login": "login",
+  "/verify-email": "verify-email",
+  "/dashboard": "dashboard",
+  "/live": "temporary-live",
+} satisfies Record<FixedPage, Card>;
 
-const roomCards = new Map<string, Card>([
-  ["", "room"],
-  ["live", "live"],
-  ["ranking", "ranking"],
-  ["training", "training"],
-]);
+const roomCards = {
+  "": "room",
+  live: "live",
+  ranking: "ranking",
+  training: "training",
+} satisfies Record<RoomSection, Card>;
 
 // Import only published titles, keeping manuscript text out of the Worker.
 const passageTitles = import.meta.glob<string>("../../../data/practice/*.json", {
@@ -58,23 +60,17 @@ function pageMeta(path: string, card: Card): OgpMeta {
 export function pageOgp(pathname: string): OgpMeta | null {
   const topic = challengeForPath(pathname);
   if (topic) return OPEN_CHALLENGE_OGP[topic];
-  const path = pathname.replace(/\/$/, "");
-  const card = pageCards.get(path);
-  if (card) {
-    const meta = pageMeta(path, card);
-    if (path === "/guide/start") {
-      meta.title = "研究室・チームで打鍵部を始める｜打鍵部";
-      meta.description = "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。";
-    } else if (path === "/guide/room") {
-      meta.title = "ルーム設定ガイド｜打鍵部";
-      meta.description = "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
-    }
-    return meta;
-  }
+  const route = matchPage(pathname);
+  if (!route || route.page === "/") return null;
+  const { page, path } = route;
 
-  const passage = path.match(/^\/practice\/long-text\/([^/]+)$/);
-  if (passage) {
-    const title = passageTitles[`../../../data/practice/${passage[1]}.json`];
+  // Never look up private room data. An invite ID can grant entry, so omit it even from og:url.
+  if (page === "invite") return pageMeta("/live", pageCards["/live"]);
+  if (page === "settings") return pageMeta(path, "settings");
+  if (page === "room") return pageMeta(path, roomCards[route.section]);
+
+  if (page === "passage") {
+    const title = passageTitles[`../../../data/practice/${route.id}.json`];
     if (!title) return null;
     return {
       ...pageMeta(path, "long-text"),
@@ -83,21 +79,23 @@ export function pageOgp(pathname: string): OgpMeta | null {
     };
   }
 
-  // Never look up private room data or include query parameters in previews.
-  if (/^\/dashboard\/rooms\/[a-zA-Z0-9_-]+$/.test(path)) return pageMeta(path, "settings");
-  // A temporary invite ID can grant entry. Keep it out of og:url as well.
-  if (path === "/live" || path.startsWith("/live/")) return pageMeta("/live", "temporary-live");
-  const room = path.match(/^\/r\/[a-zA-Z0-9_-]+(?:\/([^/]+))?$/);
-  const roomCard = room && roomCards.get(room[1] ?? "");
-  return roomCard ? pageMeta(path, roomCard) : null;
+  const meta = pageMeta(path, pageCards[page]);
+  if (page === "/guide/start") {
+    meta.title = "研究室・チームで打鍵部を始める｜打鍵部";
+    meta.description = "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。";
+  } else if (page === "/guide/room") {
+    meta.title = "ルーム設定ガイド｜打鍵部";
+    meta.description = "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
+  }
+  return meta;
 }
 
 export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({
-  title: `${course.title}（${course.og?.countPrefix ?? "全"}${course.wordCount}問・公開番付）| 打鍵部`,
-  description: course.og?.description ?? course.intro,
+  title: `${course.title}（${course.og.countPrefix ?? "全"}${course.wordCount}問・公開番付）| 打鍵部`,
+  description: course.og.description,
   path: course.path,
-  imagePath: course.og?.imagePath ?? "/og-image.png?v=3",
-  imageAlt: course.og?.imageAlt ?? "打鍵部",
+  imagePath: course.og.imagePath,
+  imageAlt: course.og.imageAlt,
 }));
 
 function escapeHtml(value: string): string {

@@ -1,0 +1,37 @@
+// The SPA and the Worker must recognize the same pages. Public courses have
+// their own shared catalog in challenges.ts. Only "/" uses the home card.
+export const fixedPages = [
+  "/demo", "/training", "/practice", "/practice/long-text", "/practice/endurance", "/practice/overtime",
+  "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
+  "/about", "/terms", "/privacy", "/login", "/verify-email", "/dashboard", "/live",
+] as const;
+
+export const roomSections = ["", "live", "ranking", "training"] as const;
+export type FixedPage = typeof fixedPages[number];
+export type RoomSection = typeof roomSections[number];
+
+export function matchPage(pathname: string) {
+  const path = pathname.replace(/\/$/, "") || "/";
+  if (path === "/") return { page: "/", path } as const;
+  const fixed = fixedPages.find(candidate => candidate === path);
+  if (fixed) return { page: fixed, path } as const;
+
+  const room = path.match(/^\/r\/([a-zA-Z0-9_-]+)(?:\/([^/]+))?$/);
+  if (room) {
+    const section = roomSections.find(candidate => candidate === (room[2] ?? ""));
+    if (section !== undefined) return { page: "room", path, slug: room[1], section } as const;
+  }
+  const admin = path.match(/^\/dashboard\/rooms\/([a-zA-Z0-9_-]+)$/);
+  if (admin) return { page: "settings", path, roomId: admin[1] } as const;
+  const passage = path.match(/^\/practice\/long-text\/([^/]+)$/);
+  if (passage) return { page: "passage", path, id: passage[1] } as const;
+
+  // A broken invitation still needs the private response headers and error screen.
+  if (path.startsWith("/live/")) {
+    const invite = path.match(/^\/live\/([a-zA-Z0-9_-]{22})$/)?.[1];
+    return { page: "invite", path, invite } as const;
+  }
+  return null;
+}
+
+export type PageRoute = NonNullable<ReturnType<typeof matchPage>>;
