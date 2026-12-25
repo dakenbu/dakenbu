@@ -69,32 +69,39 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  background-color: #176448;
+  background: linear-gradient(180deg, #155D42 0%, #176448 58%, #1C7253 100%);
   color: #F7F6F0;
-  border: 1.5px solid #0E3E2C;
-  border-radius: 5px;
+  border: 1.5px solid #0B3424;
+  border-radius: 8px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 4px 0 #0E3E2C;
+    inset 0 2px 0 rgba(94, 194, 157, 0.42),
+    inset 4px 0 0 rgba(11, 52, 36, 0.42),
+    inset -4px 0 0 rgba(11, 52, 36, 0.48),
+    inset 0 -2.5px 0 rgba(10, 52, 36, 0.42),
+    0 4.5px 0 #0B3424,
+    0 6px 0 0.5px rgba(14, 62, 44, 0.15);
   transform: translateY(0);
   transition:
-    transform 65ms ease,
-    box-shadow 65ms ease,
-    background-color 120ms ease;
+    transform 60ms ease,
+    box-shadow 60ms ease,
+    background 120ms ease;
   cursor: pointer;
   user-select: none;
 }
 
 .btn-keycap:hover:not(:disabled) {
-  background-color: #14583F;
+  background: linear-gradient(180deg, #176749 0%, #1A6F50 58%, #207B59 100%);
 }
 
 .btn-keycap:active:not(:disabled),
 .btn-keycap.is-pressed:not(:disabled) {
-  transform: translateY(3px);
+  transform: translateY(3.5px);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 1px 0 #0E3E2C;
+    inset 0 1px 0 rgba(94, 194, 157, 0.24),
+    inset 4px 0 0 rgba(11, 52, 36, 0.42),
+    inset -4px 0 0 rgba(11, 52, 36, 0.48),
+    inset 0 -1px 0 rgba(10, 52, 36, 0.32),
+    0 1px 0 #0B3424;
 }
 
 .btn-keycap:disabled {
@@ -109,30 +116,37 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  background-color: #FCFBF7;
+  background: linear-gradient(180deg, #F7F5EC 0%, #FCFBF7 62%, #FDFCF9 100%);
   color: #202622;
   border: 1.5px solid #B8B4A4;
-  border-radius: 5px;
+  border-radius: 8px;
   box-shadow:
-    inset 0 1px 0 #FFFFFF,
-    0 3px 0 #B8B4A4;
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 3.5px 0 0 rgba(184, 180, 164, 0.28),
+    inset -3.5px 0 0 rgba(184, 180, 164, 0.34),
+    inset 0 -2.5px 0 rgba(184, 180, 164, 0.32),
+    0 4.5px 0 #B8B4A4,
+    0 6px 0 0.5px rgba(32, 38, 34, 0.08);
   transform: translateY(0);
   transition:
-    transform 65ms ease,
-    box-shadow 65ms ease,
-    background-color 120ms ease;
+    transform 60ms ease,
+    box-shadow 60ms ease,
+    background 120ms ease;
   cursor: pointer;
   user-select: none;
 }
 
 .btn-keycap-light:hover:not(:disabled) {
-  background-color: #F4F1E8;
+  background: linear-gradient(180deg, #F3F0E5 0%, #F8F6EE 62%, #FCFBF7 100%);
 }
 
 .btn-keycap-light:active:not(:disabled) {
-  transform: translateY(2px);
+  transform: translateY(3.5px);
   box-shadow:
-    inset 0 1px 0 #FFFFFF,
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 3.5px 0 0 rgba(184, 180, 164, 0.28),
+    inset -3.5px 0 0 rgba(184, 180, 164, 0.34),
+    inset 0 -1px 0 rgba(184, 180, 164, 0.24),
     0 1px 0 #B8B4A4;
 }
 
@@ -153,12 +167,15 @@
   font-weight: 700;
   line-height: 1.25;
   color: #202622;
-  background: linear-gradient(180deg, #FFFFFF 0%, #F2EFE5 100%);
-  border: 1px solid #BDB9AA;
-  border-radius: 4px;
+  background: linear-gradient(180deg, #F7F5EC 0%, #FCFBF7 65%, #FDFCF9 100%);
+  border: 1px solid #B8B4A4;
+  border-radius: 5px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 2.5px 0 #BDB9AA;
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 2px 0 0 rgba(184, 180, 164, 0.25),
+    inset -2px 0 0 rgba(184, 180, 164, 0.3),
+    inset 0 -1.5px 0 rgba(184, 180, 164, 0.28),
+    0 2.5px 0 #B8B4A4;
 }
 
 .keycap-badge-on-pine {
