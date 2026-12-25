@@ -24,6 +24,7 @@ export const pageCards = new Map<string, Card>([
   ["/guide/room", "settings"],
   ["/guide/teams", "teams"],
   ["/guide/google-chat", "google-chat"],
+  ["/docs/api", "ranking-api"],
   ["/about", "about"],
   ["/terms", "terms"],
   ["/privacy", "privacy"],
