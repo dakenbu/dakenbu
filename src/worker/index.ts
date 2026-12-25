@@ -129,14 +129,6 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     return c.notFound();
   }
 
-  if (path === "/live" || path.startsWith("/live/")) {
-    const page = await c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), { headers: { Accept: "text/html" } }));
-    const headers = new Headers(page.headers);
-    headers.set("Cache-Control", "no-store");
-    headers.set("Referrer-Policy", "no-referrer");
-    headers.set("X-Robots-Tag", "noindex");
-    return new Response(page.body, { status: page.status, headers });
-  }
   const meta = pageOgp(path);
   if (meta) {
     const indexUrl = new URL("/", c.req.url);
@@ -153,6 +145,11 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
     const headers = new Headers(assetRes.headers);
     headers.set("Content-Type", "text/html; charset=UTF-8");
+    if (path === "/live" || path.startsWith("/live/")) {
+      headers.set("Cache-Control", "no-store");
+      headers.set("Referrer-Policy", "no-referrer");
+      headers.set("X-Robots-Tag", "noindex");
+    }
     headers.delete("ETag");
     headers.delete("Content-Length");
     headers.delete("Content-Encoding");

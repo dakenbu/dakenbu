@@ -32,6 +32,13 @@ export const pageCards = new Map<string, Card>([
   ["/dashboard", "dashboard"],
 ]);
 
+const roomCards = new Map<string, Card>([
+  ["", "room"],
+  ["live", "live"],
+  ["ranking", "ranking"],
+  ["training", "training"],
+]);
+
 // Import only published titles, keeping manuscript text out of the Worker.
 const passageTitles = import.meta.glob<string>("../../../data/practice/*.json", {
   eager: true, import: "title",
@@ -77,9 +84,11 @@ export function pageOgp(pathname: string): OgpMeta | null {
 
   // Never look up private room data or include query parameters in previews.
   if (/^\/dashboard\/rooms\/[a-zA-Z0-9_-]+$/.test(path)) return pageMeta(path, "settings");
-  const room = path.match(/^\/r\/[a-zA-Z0-9_-]+(?:\/(ranking|training))?$/);
-  if (!room) return null;
-  return pageMeta(path, room[1] === "ranking" ? "ranking" : room[1] === "training" ? "training" : "room");
+  // A temporary invite ID can grant entry. Keep it out of og:url as well.
+  if (path === "/live" || path.startsWith("/live/")) return pageMeta("/live", "temporary-live");
+  const room = path.match(/^\/r\/[a-zA-Z0-9_-]+(?:\/([^/]+))?$/);
+  const roomCard = room && roomCards.get(room[1] ?? "");
+  return roomCard ? pageMeta(path, roomCard) : null;
 }
 
 export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({

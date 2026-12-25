@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
 import type { AppBindings } from "./env";
-import { OPEN_CHALLENGE_OGP, rewriteHtmlOgp } from "./ogp";
+import { OPEN_CHALLENGE_OGP, pageOgp, rewriteHtmlOgp } from "./ogp";
 
 const baseHtml = readFileSync("index.html", "utf8");
 
@@ -118,7 +118,8 @@ describe("Open challenge OGP / X share cards", () => {
   });
 });
 
-describe("Slack link previews", () => {
+describe("Slack and X link previews", () => {
+  const invite = "AbCdEfGhIjKlMnOpQrStUv";
   it("routes both About URLs through the Worker before serving the SPA", () => {
     const config = parse(readFileSync("wrangler.jsonc", "utf8"));
     expect(config.assets.run_worker_first).toEqual(expect.arrayContaining(["/about", "/about/"]));
@@ -144,8 +145,13 @@ describe("Slack link previews", () => {
     ["/dashboard", "管理画面", "dashboard"],
     ["/dashboard/rooms/abc", "ルーム設定", "settings"],
     ["/r/lab-1", "ルームでタイピング", "room"],
+    ["/r/lab-1/live", "全体練習", "live"],
+    ["/r/Lab_2/live/", "全体練習", "live"],
     ["/r/lab-1/ranking", "週間番付表", "ranking"],
     ["/r/lab-1/training", "基礎練習", "training"],
+    ["/live", "一時ルームで全体練習", "temporary-live"],
+    ["/live/", "一時ルームで全体練習", "temporary-live"],
+    ["/live/" + invite, "一時ルームで全体練習", "temporary-live"],
     ["/training", "基礎練習", "training"],
   ])("returns a complete card without JavaScript for %s", async (path, title, image) => {
     const origin = "https://typing.example.org";
@@ -163,7 +169,14 @@ describe("Slack link previews", () => {
     expect(res.headers.has("etag")).toBe(false);
     const html = await res.text();
     expect(html).not.toContain("private-token");
-    expect(html).toContain(`property="og:url" content="${origin}${path.replace(/\/$/, "")}"`);
+    expect(html).not.toContain(invite);
+    if (path === "/live" || path.startsWith("/live/")) {
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex");
+    }
+    const canonical = path.startsWith("/live/") ? "/live" : path.replace(/\/$/, "");
+    expect(html).toContain(`property="og:url" content="${origin}${canonical}"`);
     for (const key of ["og", "twitter"]) {
       expect(html).toContain(`"${key}:title" content="${title}｜打鍵部"`);
       expect(html).toContain(`"${key}:image" content="${origin}/og-${image}.png"`);
@@ -175,4 +188,8 @@ describe("Slack link previews", () => {
     const png = readFileSync(`public/og-${image}.png`);
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1280, 640]);
   });
+
+  it.each(["/r/lab-1/live/extra", "/r/lab-1/unknown", "/r/lab%2F1/live"])(
+    "does not create a room card for %s", path => expect(pageOgp(path)).toBeNull(),
+  );
 });
