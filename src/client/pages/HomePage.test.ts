@@ -32,8 +32,9 @@ describe("home practice navigation", () => {
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
       "今すぐ遊べる公開タイピング", "仲間と使う「ルーム」って？",
-      "打鍵部へ入部：ひとりで練習する", "仮入部：みんなで練習する", "ルームでできること",
+      "打鍵部へ入部", "ルームでできること",
     ]);
+    expect(page.querySelector("h2:not(.home-heading)")).toBeNull();
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
     expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字で打ちます`);
@@ -83,14 +84,18 @@ describe("home practice navigation", () => {
     expect(preview.textContent).toContain("suzushiikazega");
   });
 
-  it.each([null, member])("ひとりの練習に続けて、全体練習の参加方法と入口を表示する (case %#)", user => {
+  it.each([null, member])("入部案内を一人とみんなの練習に分け、全体練習の参加方法と入口を表示する (case %#)", user => {
     const page = home(user);
-    const solo = page.querySelector('section[aria-labelledby="training"]')!;
-    const group = page.querySelector('section[aria-labelledby="live"]')!;
+    const join = page.querySelector('section[aria-labelledby="join-heading"]')!;
+    expect(join.querySelector("h2#join-heading")?.textContent).toBe("打鍵部へ入部");
+    const solo = join.querySelector('section[aria-labelledby="training"]')!;
+    const group = join.querySelector('section[aria-labelledby="live"]')!;
     expect(solo.nextElementSibling).toBe(group);
+    expect(solo.querySelector("h3#training")?.textContent).toBe("一人で練習する");
+    expect(group.querySelector("h3#live")?.textContent).toBe("みんなで練習する");
     expect(group.querySelector("#live-conditions")?.textContent).toBe("全員登録不要");
     const card = group.querySelector('a#live-guide[href="/live"]')!;
-    expect(card.querySelector("h3")?.textContent).toBe("一時ルームで全体練習");
+    expect(card.querySelector("strong")?.textContent).toBe("一時ルームで全体練習");
     expect(card.getAttribute("aria-labelledby")).toBe("live-action");
     expect(card.querySelector("#live-action")?.textContent?.trim()).toBe("全体練習を開く");
     expect(card.getAttribute("aria-describedby")).toBe("live-intro live-conditions");
@@ -111,10 +116,11 @@ describe("home practice navigation", () => {
     const training = page.querySelector('[aria-labelledby="training"]')!;
     expect(training.querySelector("#training-conditions")?.textContent).toContain("登録不要");
     const beginner = training.querySelector('#training-guide[href="/training"]')!;
+    expect(beginner.querySelector("strong")?.textContent).toBe("はじめてのタイピング");
     expect(beginner.textContent).toMatch(/はじめてのタイピング.*タッチタイピング.*基礎練習を始める/);
     expect(beginner.querySelector("button")).toBeNull();
     const practice = training.querySelector('#practice-guide[href="/practice"]')!;
-    expect(practice.querySelector("h3")?.textContent).toBe("自主練");
+    expect(practice.querySelector("strong")?.textContent).toBe("自主練");
     expect(practice.textContent).toContain("自主練メニューを見る");
     const intro = practice.querySelector("#practice-intro")!.textContent;
     expect(intro).toContain("目的に合わせて練習メニューを選択。");
