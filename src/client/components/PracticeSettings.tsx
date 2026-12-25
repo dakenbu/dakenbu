@@ -1,5 +1,5 @@
 import { Check, Settings, Volume2, VolumeX, X } from "lucide-react";
-import { memo, useId, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
+import { memo, useId, useLayoutEffect, useRef, useSyncExternalStore, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { missSounds, soundEngine, type KeyboardSound, type MissSound } from "../lib/sound";
 import "./practice-settings.css";
 
@@ -25,6 +25,47 @@ export function SettingSwitch({ label, checked, onClick }: {
   );
 }
 
+export function useSoundSettings() {
+  return useSyncExternalStore(soundEngine.subscribe, soundEngine.getSettings, soundEngine.getSettings);
+}
+
+export function toggleSound() {
+  soundEngine.setEnabled(!soundEngine.isEnabled());
+}
+
+export function SoundChoices({ keyboard, miss, stopVoice }: {
+  keyboard: KeyboardSound; miss: MissSound; stopVoice?: () => void;
+}) {
+  return (
+    <>
+      <div className="settings-choices keyboards" role="group" aria-label="打鍵音の種類">
+        {(Object.keys(keyboards) as KeyboardSound[]).map(type => (
+          <button key={type} type="button" aria-pressed={keyboard === type} onClick={() => {
+            stopVoice?.();
+            void soundEngine.selectKeyboard(type);
+          }}>
+            {keyboard === type && <Check size={14} aria-hidden />}
+            {keyboards[type][0]}<small>{keyboards[type][1]}</small>
+          </button>
+        ))}
+      </div>
+      <fieldset>
+        <legend>ミスしたときの音</legend>
+        <div className="settings-choices misses">
+          {missSounds.map(type => (
+            <button key={type} type="button" aria-pressed={miss === type} onClick={() => {
+              stopVoice?.();
+              void soundEngine.selectMissSound(type);
+            }}>
+              {misses[type]}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+    </>
+  );
+}
+
 interface Props {
   "aria-pressed": boolean;
   onClick: () => void;
@@ -38,16 +79,11 @@ interface Props {
   resumeInput?: RefObject<HTMLInputElement | null>;
 }
 
-function readSelection() {
-  return { keyboard: soundEngine.getKeyboard(), miss: soundEngine.getMissSound() };
-}
-
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
   "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice, onDismiss, resumeInput,
 }: Props) {
-  // Even a repeat click can fail to save. Refresh the status on every selection.
-  const [{ keyboard, miss }, setSelection] = useState(readSelection);
+  const { keyboard, miss } = useSoundSettings();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
@@ -99,30 +135,7 @@ export const PracticeSettings = memo(function PracticeSettings({
         <div className="settings-body">
           <SettingSwitch label="打鍵音" checked={enabled} onClick={onClick} />
           <p className="settings-note">{enabled ? "音を選ぶと試聴できます。" : "打鍵音をオンにすると試聴できます。"}</p>
-          <div className="settings-choices keyboards" role="group" aria-label="打鍵音の種類">
-            {(Object.keys(keyboards) as KeyboardSound[]).map(type => (
-              <button key={type} type="button" aria-pressed={keyboard === type} onClick={() => {
-                stopVoice?.();
-                void soundEngine.selectKeyboard(type);
-                setSelection(readSelection());
-              }}>
-                {keyboard === type && <Check size={14} aria-hidden />}
-                {keyboards[type][0]}<small>{keyboards[type][1]}</small>
-              </button>
-            ))}
-          </div>
-          <fieldset>
-            <legend>ミスしたときの音</legend>
-            <div className="settings-choices misses">
-              {missSounds.map(type => (
-                <button key={type} type="button" aria-pressed={miss === type} onClick={() => {
-                  stopVoice?.();
-                  void soundEngine.selectMissSound(type);
-                  setSelection(readSelection());
-                }}>{misses[type]}</button>
-              ))}
-            </div>
-          </fieldset>
+          <SoundChoices keyboard={keyboard} miss={miss} stopVoice={stopVoice} />
           {children}
         </div>
         <footer>

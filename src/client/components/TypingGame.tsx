@@ -10,7 +10,7 @@ import { formatAccuracy, practiceMetrics } from "../lib/practice";
 import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
 import { typingQueue, type PlayMode } from "../lib/typing-queue";
-import { PracticeSettings } from "./PracticeSettings";
+import { PracticeSettings, toggleSound, useSoundSettings } from "./PracticeSettings";
 import "./typing-stage.css";
 
 const COUNTDOWN_SEC = 3;
@@ -212,7 +212,7 @@ export function TypingGame({
 }: TypingGameProps) {
   const [phase, setPhase] = useState<TypingBoardProps["phase"]>("ready");
   const [countdown, setCountdown] = useState(COUNTDOWN_SEC);
-  const [soundOn, setSoundOn] = useState(() => soundEngine.isEnabled());
+  const { enabled: soundOn } = useSoundSettings();
   const [elapsedMs, setElapsedMs] = useState(0);
   const [currentWord, setCurrentWord] = useState<WordItem | null>(null);
   const [nextWord, setNextWord] = useState<WordItem | null>(null);
@@ -331,12 +331,6 @@ export function TypingGame({
       cancel();
     };
   }, []);
-
-  const toggleSound = useCallback(() => {
-    const next = !soundOn;
-    setSoundOn(next);
-    soundEngine.setEnabled(next);
-  }, [soundOn]);
 
   const loadNextWord = useCallback(() => {
     const item = queueRef.current?.next();

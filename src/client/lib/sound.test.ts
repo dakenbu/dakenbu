@@ -75,6 +75,27 @@ afterEach(() => {
 });
 
 describe("打鍵音の種類と試聴", () => {
+  it("同時に開いている練習と使い方に同じ設定を通知し、閉じた方への通知を止める", async () => {
+    const { sound } = await setup();
+    const board = vi.fn(() => sound.getSettings());
+    const guide = vi.fn(() => sound.getSettings());
+    const stopBoard = sound.subscribe(board);
+    const stopGuide = sound.subscribe(guide);
+    const initial = sound.getSettings();
+    expect(sound.getSettings()).toBe(initial);
+    sound.setEnabled(false);
+    await sound.selectMissSound("silent");
+    expect(board).toHaveBeenCalledTimes(2);
+    expect(board.mock.results[1].value).toBe(guide.mock.results[1].value);
+    expect(board.mock.results[1].value).toEqual({ enabled: false, keyboard: "mechanical", miss: "silent" });
+    expect(initial).toEqual({ enabled: true, keyboard: "mechanical", miss: "buzz" });
+    stopGuide();
+    await sound.selectKeyboard("pantograph");
+    expect(guide).toHaveBeenCalledTimes(2);
+    expect(board).toHaveLastReturnedWith({ enabled: false, keyboard: "pantograph", miss: "silent" });
+    stopBoard();
+  });
+
   it("先読みなしで通常の音量を保ち、重なった音のピークを対称に抑える", async () => {
     const { sound, contexts } = await setup();
     await sound.prepare();
