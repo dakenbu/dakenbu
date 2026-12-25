@@ -1,5 +1,5 @@
 import { Volume2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { CheerStyle } from "../../shared/training-cheers";
 import { CheerStyleChoices, SettingSwitch } from "../components/PracticeSettings";
 import { soundEngine } from "../lib/sound";
@@ -16,6 +16,7 @@ export interface CheerSettingsProps {
 export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, onCheer }: CheerSettingsProps,
   time?: { enabled: boolean; onChange: (enabled: boolean) => void }) {
   const [preview, setPreview] = useState<"idle" | "loading" | "failed">("idle");
+  const voiceNote = useId();
 
   function stopVoice() {
     player.reset();
@@ -49,10 +50,16 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
         <div className="drill-voices" role="group" aria-label={time ? "応援とお知らせの声" : "応援の声"}>
           <div className="settings-choices">
             <button type="button" aria-pressed={!voice} onClick={() => changeCheer({ cheerVoice: null })}>文字のみ</button>
-            {voices.map(item => (
-              <button key={item.id} type="button" aria-pressed={voice?.id === item.id}
-                onClick={() => changeCheer({ cheerVoice: item.id })}>{item.name}</button>
-            ))}
+            {voices.map(item => {
+              const note = item.description ? `${voiceNote}-${item.id}` : undefined;
+              return (
+                <button key={item.id} type="button" aria-label={item.name} aria-describedby={note}
+                  aria-pressed={voice?.id === item.id} onClick={() => changeCheer({ cheerVoice: item.id })}>
+                  {item.name}
+                  {item.description && <small id={note}>{item.description}</small>}
+                </button>
+              );
+            })}
           </div>
           {voice && sample && <div className="flex flex-wrap items-center gap-x-2">
             <button type="button" className="voice-preview" aria-busy={preview === "loading"} onClick={() => {

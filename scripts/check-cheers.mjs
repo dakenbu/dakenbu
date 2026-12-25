@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, "../src/client/audio/cheers");
 const csv = readFileSync(join(import.meta.dirname, "../data/training-cheers.csv"), "utf8");
 const lines = compileCheers(csv);
 const folders = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
-const names = {};
+const labels = {};
 const files = {};
 const problems = [];
 
@@ -19,12 +19,12 @@ for (const folder of folders) {
     const key = folder + "/" + file.name;
     const path = join(root, key);
     if (!file.isFile() || !statSync(path).size) problems.push(key);
-    else if (file.name === "name.txt") names[key] = readFileSync(path, "utf8");
+    else if (file.name === "name.txt" || file.name === "description.txt") labels[key] = readFileSync(path, "utf8");
     else files[key] = key;
   }
 }
 
-const voices = collectVoices(lines, names, files);
+const voices = collectVoices(lines, labels, files);
 const used = new Set(voices.flatMap(voice => [...voice.clips.values()]));
 for (const file of Object.keys(files)) if (!used.has(file)) problems.push(file);
 for (const folder of folders) if (!voices.some(v => v.id === folder)) problems.push(folder + "/");

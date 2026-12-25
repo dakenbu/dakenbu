@@ -412,6 +412,16 @@ describe("応援の試聴", () => {
 });
 
 describe("応援の話者と音声", () => {
+  it("同じ表示名でも声の特徴は話者ごとに読み込み、説明がなくても選べる", () => {
+    const speakers = collectVoices(lines, {
+      "a/name.txt": "あおい", "a/description.txt": "明るい声\n",
+      "b/name.txt": "あおい", "c/description.txt": "名前のない声",
+    }, { "a/good-0.mp3": "a", "b/good-0.mp3": "b", "c/good-0.mp3": "c" });
+    expect(speakers.map(s => [s.id, s.name, s.description])).toEqual([
+      ["a", "あおい", "明るい声"], ["b", "あおい", undefined],
+    ]);
+  });
+
   it.each(["男性A", "男性B", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
     const voice = voices.find(item => item.name === name);
     expect(voice).toBeDefined();

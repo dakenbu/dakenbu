@@ -95,13 +95,14 @@
 }
 .keyboards button { padding-block: 13px 10px; font-size: 14px }
 .keyboards svg { position: absolute; top: 5px; right: 6px }
-.keyboards small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--color-ink-muted) }
+.keyboards small, .drill-voices small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--color-ink-muted) }
 .training-settings { border-top: 1px solid var(--color-rule); margin-top: 20px; padding-top: 10px }
 .training-settings > .flex { min-height: 44px; flex-wrap: wrap }
 .training-settings .cheer-style { margin: 6px 0 14px }
 .cheer-style .settings-choices { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .cheer-style .settings-note { margin: 6px 0 0 }
 .drill-voices { margin-top: 6px }
+.drill-voices .settings-choices button { padding-block: 5px }
 .voice-preview {
   display: inline-flex;
   align-items: center;
@@ -117,6 +118,7 @@
   .practice-tools button[aria-pressed] span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .practice-settings { --gutter: 16px }
   .settings-choices { gap: 6px }
+  .drill-voices .settings-choices button { min-height: 44px; padding-block: 1px }
   .keyboards button { padding-block: 16px 8px; font-size: 12px }
   .keyboards svg { top: 2px; right: 3px; width: 12px }
 }
