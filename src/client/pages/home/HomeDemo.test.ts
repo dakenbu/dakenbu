@@ -67,6 +67,28 @@ function key(key: string, target: EventTarget = document.body) {
   return event;
 }
 
+it.each([false, true])("ヘッダーの使い方と目次を腕試し中だけ隠す（ログイン %s）", async signedIn => {
+  if (signedIn) vi.mocked(api.getMe).mockResolvedValue({
+    user: { id: "host", email: "host@example.org", name: "先生", plan: "free" }, googleEnabled: false,
+  });
+  await openHome();
+  const guide = 'header nav a[href="#how-to"]';
+  const link = host.querySelector(guide)!;
+  expect(link.textContent).toContain("使い方");
+  expect(link.nextElementSibling?.getAttribute("href")).toBe(signedIn ? "/dashboard" : "#room-guide");
+  expect(host.querySelectorAll("#how-to")).toHaveLength(1);
+  for (const control of [link, ...host.querySelectorAll("#how-to button")]) {
+    for (const char of [" ", "Enter"]) expect(key(char, control).defaultPrevented).toBe(false);
+  }
+  click(".home-try");
+  expect(host.querySelector(guide)).toBeNull();
+  expect(host.querySelector("#how-to")).toBeNull();
+  key("Escape");
+  expect(host.querySelector(guide)).toBeTruthy();
+  expect(host.querySelector("#how-to")).toBeTruthy();
+  expect(visit).not.toHaveBeenCalled();
+});
+
 it("uses the daily pack, arms the same first word and records only actual starts and finishes", async () => {
   await openHome();
   expect(host.querySelector(".home-try")?.textContent).toContain("日常のことばで試す");

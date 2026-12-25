@@ -32,7 +32,7 @@ describe("home practice navigation", () => {
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
       "今すぐ挑戦できる公開タイピング", "仲間と使う「ルーム」って？",
-      "打鍵部へ入部", "ルームでできること",
+      "打鍵部へ入部", "使い方：打鍵部の作法", "ルームでできること",
     ]);
     expect(page.querySelector("h2:not(.home-heading)")).toBeNull();
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
@@ -51,6 +51,20 @@ describe("home practice navigation", () => {
       expect(links[0].textContent).toContain(`全${wordCount}問`);
       expect(links[0].textContent).toContain(`「${sample}」`);
     }
+  });
+
+  it.each([null, member])("入部案内とルームの機能紹介の間に使い方の目次を置く (case %#)", user => {
+    const page = home(user);
+    const guide = page.querySelector("#how-to")!;
+    expect(guide.previousElementSibling?.getAttribute("aria-labelledby")).toBe("join-heading");
+    expect(guide.nextElementSibling?.getAttribute("aria-labelledby")).toBe("room-features");
+    expect(guide.querySelector("#how-to-title + p")?.textContent).toBe(
+      "ローマ字の打ち方をいろいろ試したり、打鍵音をその場で選んだりできます。",
+    );
+    expect(Array.from(guide.querySelectorAll('button[aria-haspopup="dialog"]'), item => item.textContent)).toEqual([
+      "ローマ字の打ち方を試す", "打鍵音を変更する",
+    ]);
+    expect(guide.querySelector("dialog")).toBeNull();
   });
 
   it.each([null, member])("shows an example room and distinguishes registration from guest play (case %#)", user => {

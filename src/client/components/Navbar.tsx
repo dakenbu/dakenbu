@@ -75,8 +75,11 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
         </Link>
 
         <nav className={`flex items-center max-[22.5rem]:gap-2 max-[22.5rem]:text-xs ${
-          home && !user ? "gap-3 text-xs sm:gap-5 sm:text-sm" : "gap-5 text-sm"
+          home ? "gap-3 text-xs sm:gap-5 sm:text-sm" : "gap-5 text-sm"
         }`}>
+          {home && !home.focused && <Link to="#how-to" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
+            使い方 <span aria-hidden="true" className="max-[25rem]:hidden">↓</span>
+          </Link>}
           {user ? (
             <>
               <Link
