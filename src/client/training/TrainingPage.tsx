@@ -23,6 +23,8 @@ import { TrainingShare } from "./TrainingShare";
 import { RoomNotice, TrainingOptIn, useRoomPasses, type TrainingRoom } from "./RoomTraining";
 import "./training.css";
 
+export { GuideCheers } from "./GuideCheers";
+
 type Session = { id: Lesson; run: Run; done: boolean; cheer?: Cheer; opened?: string[] };
 const primary = "btn-keycap px-5 py-2.5 text-sm font-bold";
 const secondary = "btn-keycap-light px-4 py-2 text-sm font-bold";
