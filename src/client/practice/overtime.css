@@ -189,19 +189,19 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-result .overtime-actions { row-gap: 6px }
   .overtime-actions a { display: inline-flex; align-items: center }
   .overtime-board .practice-settings button { min-height: 44px; min-width: 44px }
-  .overtime-board :is(.practice-tools > button, .exercise-buttons > button) {
+  .overtime-board .exercise-buttons > button {
     min-width: 44px;
     min-height: 44px;
     margin-block: -2px;
   }
 }
 @media (pointer: coarse) and (max-width: 390px) {
-  /* Ending the round is immediate. Separate it from the settings button. */
-  .overtime-board .exercise-buttons > button:last-child { position: relative; margin-left: 8px }
-  .overtime-board .exercise-buttons > button:last-child::before {
+  /* Ending the round is immediate. Separate it from the keyboard button. */
+  .overtime-board .exercise-abort { position: relative; margin-right: 8px }
+  .overtime-board .exercise-abort::before {
     content: "";
     position: absolute;
-    inset: 11px auto 11px -7px;
+    inset: 11px -7px 11px auto;
     border-left: 1px solid var(--line);
     pointer-events: none;
   }
@@ -242,13 +242,14 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
     line-height: 1.1;
     min-height: 30px;
   }
-  .overtime-board .exercise-controls { flex-wrap: wrap }
-  .overtime-board .exercise-buttons { margin-inline-start: auto }
+  /* At large text sizes let the exit and keyboard buttons share the row
+     with the question number. Only the pair of settings wraps together. */
+  .overtime-board .exercise-controls { flex-wrap: wrap; justify-content: end; gap: 4px 8px }
+  .overtime-board .exercise-buttons { display: contents }
   /* Reserve Q.01 before it appears, including when the buttons wrap. */
-  .overtime-board .exercise-number { font-size: 14px; min-width: 4.2ch; min-height: 1lh }
+  .overtime-board .exercise-number { margin-right: auto; font-size: 14px; min-width: 4.2ch; min-height: 1lh }
 }
 @media (max-width: 390px) {
-  .overtime-board .exercise-buttons { gap: 8px }
   .overtime-board .exercise { padding-inline: 10px }
   .overtime-notice, .overtime-missed { font-size: 12px }
   /* Allow two lines each for the reading and the guide at large font sizes
@@ -258,9 +259,10 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-board .typing-stage .prompt-roman { margin-top: 4px; padding-block: 3px }
 }
 @media (max-width: 360px) {
-  .overtime-board .exercise-buttons, .overtime-board .practice-tools { gap: 4px }
+  .overtime-board .exercise-controls, .overtime-board .practice-tools { gap: 4px }
+  .overtime-board .practice-tools button { gap: 3px }
   .overtime-board .exercise-buttons > button { gap: 4px; white-space: nowrap }
-  .overtime-board .exercise-number { white-space: nowrap }
+  .overtime-board .exercise-number { font-size: 13px; letter-spacing: 0; white-space: nowrap }
 }
 @media (max-width: 390px) and (max-height: 600px) {
   .overtime-board .typing-stage .overtime-status,
@@ -283,7 +285,7 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   }
   .overtime-board .typing-stage .overtime-status,
   .overtime-board .typing-stage .overtime-interval { margin-top: 4px }
-  .overtime-board .typing-stage .start-countdown { font-size: 72px; scroll-margin-top: 154px }
+  .overtime-board .typing-stage .start-countdown { font-size: min(72px, var(--stage-cue)); scroll-margin-top: 154px }
 }
 @media (max-width: 450px) and (max-height: 700px) {
   .overtime-page { padding-top: 8px }
@@ -294,6 +296,7 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-options { padding-bottom: 8px; line-height: 1.45 }
   .overtime-options fieldset { margin-block: 7px 5px }
   .overtime-options legend { margin-bottom: 2px }
-  .overtime-board .exercise.typing-stage { --stage-cue: 74px; padding-top: 2px }
+  /* Leave room for two rows of controls and a two-line guide at large text sizes. */
+  .overtime-board .exercise.typing-stage { --stage-cue: clamp(56px, 13svh, 74px); padding-top: 2px }
   .overtime-board .exercise[data-playing=false] .exercise-ready { margin-top: 10px }
 }

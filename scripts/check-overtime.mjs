@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, webkit } from "playwright-core";
 import { localWorker, migrateTestDatabase } from "./local-worker.mjs";
-import { checkStage, waitingGeometry } from "./typing-stage.mjs";
+import { checkStage, practiceToolsPosition, waitingGeometry } from "./typing-stage.mjs";
 
 const worker = localWorker();
 const useWebKit = process.env.OVERTIME_BROWSER === "webkit";
@@ -100,7 +100,8 @@ async function open(t, width, height, {
   assert.equal(await page.locator(prompts).count(), 0);
   const board = page.locator(".exercise");
   await page.evaluate(() => { window.gameMs = 97_000; });
-  if (readyOnly) return { page, activate };
+  const controls = { page, button, activate, field, shot };
+  if (readyOnly) return controls;
   // Respect the button's scroll margins on both engines. Playwright's
   // WebKit scrollIntoViewIfNeeded centres it even above a clipped header.
   if (defer && !shortcut) await start.evaluate(el => el.scrollIntoView({ block: "nearest", behavior: "instant" }));
@@ -112,7 +113,7 @@ async function open(t, width, height, {
   if (title) await checkStage(board, { centerX: title.centerX, centerY: title.centerY });
   await shot("countdown");
   if (!defer) await finishCountdown(page);
-  return { page, button, activate, field, shot };
+  return controls;
 }
 
 const prompts = ".prompt-japanese, .prompt-reading, .prompt-guide, .next-prompt";
@@ -144,7 +145,7 @@ async function checkFit(page) {
   await settleHeader(page);
   const bounds = await page.evaluate(() => {
     const checks = {};
-    for (const css of [".exercise-buttons > button:last-child", ".practice-tools button:last-child", ".prompt-guide, .start-countdown", ".overtime-clock", ".overtime-interval"]) {
+    for (const css of ["button.exercise-abort", ".practice-tools button:last-child", ".prompt-guide, .start-countdown", ".overtime-clock", ".overtime-interval"]) {
       const element = document.querySelector(css);
       const { x, y, width, bottom, height } = element.getBoundingClientRect();
       checks[css] = { y, bottom, reachable: !css.includes("button") || element.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
@@ -425,11 +426,20 @@ for (const touch of [false, true]) {
   });
 }
 
-test("幅320pxで終了と設定の間隔を保ち、設定ダイアログ内のボタンも押しやすくする", async t => {
-  const { page, field, button, activate, shot } = await open(t, 320, 568);
+test("幅320pxで終了と隣のボタンの間隔を保ち、練習設定を右端に置く", async t => {
+  const { page, field, button, activate, shot } = await open(t, 320, 568, { readyOnly: true });
+  const board = page.locator(".exercise");
+  const tools = await practiceToolsPosition(board);
+  await activate(board.locator(".exercise-start"));
+  await finishCountdown(page);
+  assert.deepEqual(await practiceToolsPosition(board), tools);
   const settings = button("練習設定");
-  const box = await settings.boundingBox();
-  assert.ok((await button("終了").boundingBox()).x - box.x - box.width >= 12);
+  const stop = await button("終了").boundingBox();
+  const keyboard = await button("キーボードを開く").boundingBox();
+  const sound = await page.locator(".practice-tools [aria-pressed]").boundingBox();
+  assert.ok(keyboard.x - stop.x - stop.width >= 12);
+  assert.ok(sound.x > keyboard.x + keyboard.width);
+  assert.ok((await settings.boundingBox()).x > sound.x + sound.width);
   await activate(settings);
   const dialog = page.locator("dialog[open]");
   await dialog.waitFor();
@@ -442,16 +452,16 @@ test("幅320pxで終了と設定の間隔を保ち、設定ダイアログ内の
 });
 
 for (const width of [320, 390]) {
-  test(`幅${width}pxで設定と終了の間をタップしても、設定を開かず練習が続く`, async t => {
+  test(`幅${width}pxで終了の右の隙間をタップしても、設定を開かず練習が続く`, async t => {
     const { page, button, field, activate } = await open(t, width, 568);
     await page.keyboard.type("oh");
     await settleHeader(page);
-    const settings = await button("練習設定").boundingBox();
+    const keyboard = await button("キーボードを開く").boundingBox();
     const stop = await button("終了").boundingBox();
     const y = stop.y + stop.height / 2;
     // Browsers can adjust a touch to the nearest button even if a
     // pointer hit test at the same coordinates returns the empty gap.
-    for (const x of [stop.x - 7, (settings.x + settings.width + stop.x) / 2]) {
+    for (const x of [stop.x + stop.width + 7, (stop.x + stop.width + keyboard.x) / 2]) {
       await page.touchscreen.tap(x, y);
       assert.equal(await page.locator("dialog[open], .overtime-result").count(), 0);
       assert.ok(await field.evaluate(el => el.isConnected && document.activeElement === el));

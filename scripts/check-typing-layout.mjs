@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { localWorker, migrateTestDatabase, sessionSecret } from "./local-worker.mjs";
-import { checkStage, waitingGeometry } from "./typing-stage.mjs";
+import { checkStage, practiceToolsPosition, waitingGeometry } from "./typing-stage.mjs";
 
 const worker = localWorker();
 let browser, origin;
@@ -423,6 +423,23 @@ async function checkAbortVisible(board, path) {
     return button.contains(document.elementFromPoint(r.x + r.width / 2, r.top + 1));
   }), abort + "ボタンが隠れています");
 }
+
+test("長文打ちの開始後も練習設定と打鍵音を同じ位置に保つ", async t => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.goto(origin + "/practice/long-text");
+  await page.locator('main a[href^="/practice/long-text/"]').first().click();
+  const board = page.locator(".exercise");
+  await board.waitFor();
+  const tools = await practiceToolsPosition(board);
+  const first = await board.locator(".prompt-guide").innerText();
+  await board.locator(".exercise-start").tap();
+  await board.locator(".prompt-cursor").waitFor();
+  assert.deepEqual(await practiceToolsPosition(board), tools);
+  assert.equal(await board.locator(".prompt-guide").innerText(), first);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+});
 
 for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568], [800, 420], [640, 360], [1200, 960]]) {
   test(`待機・カウント・第1問で枠と視線の位置を保つ (${width}×${height})`, async t => {

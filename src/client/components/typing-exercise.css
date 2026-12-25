@@ -16,8 +16,8 @@
   padding: 16px 32px 36px;
   box-shadow: 0 3px 0 #e9e6dc;
 }
-.exercise-controls { justify-content: space-between; min-height: 40px }
-.exercise-number { color: var(--pine); font: 700 17px var(--mono); letter-spacing: .055em }
+.exercise-controls { justify-content: space-between; min-height: 40px; column-gap: 4px }
+.exercise-number { color: var(--pine); font: 700 17px var(--mono); letter-spacing: .055em; overflow-wrap: anywhere }
 .exercise-number span { margin-right: 3px }
 .exercise-buttons { gap: 22px; color: var(--mute); font-size: 13px }
 .exercise-buttons > button { gap: 7px; min-height: 40px; cursor: pointer; font-weight: 600; touch-action: manipulation }
@@ -66,7 +66,7 @@
   .phone-tip { display: inline }
   .desktop-tip, .exercise-start kbd { display: none }
   .reopen-keyboard { display: flex; justify-content: center; gap: 7px; min-height: 42px; margin: 0 auto 8px; color: var(--pine); text-decoration: underline; text-underline-offset: 3px }
-  .exercise[data-playing=true] { padding: 6px 14px 15px }
+  .exercise[data-playing=true] { padding-bottom: 15px }
   .exercise[data-playing=true] .prompt { padding: 14px 0 0 }
   .exercise-stats b { font-size: 16px }
   .exercise-track { margin: 3px 0 10px }
@@ -74,7 +74,7 @@
   .next-prompt { padding-top: 11px; font-size: 14px }
 }
 @media (max-width: 760px) {
-  .exercise { padding: 12px 20px 28px }
+  .exercise { padding: 12px 16px 28px }
   .prompt-reading { font-size: 14px; letter-spacing: .03em }
   .prompt-roman { margin-top: 12px }
 }
@@ -89,6 +89,9 @@
   .exercise-buttons { gap: 14px; font-size: 12px }
 }
 @media (max-width: 385px) {
+  .exercise-number { font-size: 13px; letter-spacing: .02em }
+  .exercise-buttons { gap: 8px }
+  .exercise-buttons > button { gap: 3px }
   .exercise-stats { column-gap: 9px; font-size: 11px }
   .exercise-stats b { font-size: 14px }
   .exercise-stats svg { display: none }
@@ -131,6 +134,9 @@
 .exercise.typing-stage .exercise-bottom { margin-top: 20px }
 @media (max-width: 760px) {
   .exercise.typing-stage { padding: 12px 16px 20px }
+}
+@media (max-width: 385px) {
+  .exercise, .exercise.typing-stage { padding-inline: 14px }
 }
 /* Starting with Space leaves the input unfocused. Fit two lines of both
    the reading and the guide in the space reserved below the countdown. */

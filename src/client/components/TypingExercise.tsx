@@ -43,9 +43,12 @@ export function TypingExercise({ board, overtime = false, number, status, announ
     <section ref={exercise} className={stage ? "exercise typing-stage" : "exercise"} aria-label="タイピング"
       data-playing={active} data-compact={active && compact} data-timed={timed}>
       <div className={stage ? "stage-head" : undefined}>
-        <div className="exercise-controls">
+        <div className="exercise-controls" onTouchEnd={overtime && active ? ignoreControlGap : undefined}>
           <span className="exercise-number">{word && number}</span>
-          <div className="exercise-buttons" onTouchEnd={overtime && active ? ignoreControlGap : undefined}>
+          <div className="exercise-buttons">
+            {active && <button type="button" className="exercise-abort" onMouseDown={overtime ? keepTypingFocus : undefined} onClick={onAbort}>
+              <X size={16} aria-hidden />{abortLabel}
+            </button>}
             {overtime && active && (
               <button type="button" className="keyboard-toggle" aria-label="キーボードを開く" onMouseDown={keepTypingFocus} onClick={() => {
                 // Dismissing a phone keyboard can leave the invisible input focused.
@@ -57,9 +60,6 @@ export function TypingExercise({ board, overtime = false, number, status, announ
             )}
             <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={phase === "playing"}
               resumeInput={overtime && active ? field : undefined} {...settings} />
-            {active && <button type="button" onMouseDown={overtime ? keepTypingFocus : undefined} onClick={onAbort}>
-              <X size={16} aria-hidden />{abortLabel}
-            </button>}
           </div>
         </div>
         {active && !statusBelow && status}
