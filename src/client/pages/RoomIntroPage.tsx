@@ -40,7 +40,7 @@ const questions = [
     <a className="font-bold text-pine underline underline-offset-4" href={roomGuidePath + "#large-groups"}>操作ごとの上限を見る</a>
   </>],
   ["番付は誰が見られますか？", "招待URLを知っている人は、合言葉を知らなくても番付のニックネームと得点を見られます。招待URLはメンバーだけに共有してください。"],
-  ["プレイするたびにチャットに通知が届きますか？", "チャット連携は任意で、連携した後も「全プレイ結果を毎回通知」は初期状態ではオフです。Slack、Discord、Teams、Google Chat のいずれかで、毎週金曜の17時（日本時間）に届く「週次まとめ」だけを受け取ることもできます。"],
+  ["プレイするたびにチャットに通知が届きますか？", "チャット連携は任意で、連携した後も「全プレイ結果を毎回通知」は初期状態ではオフです。Slack、Discord、Teams、Google Chat のいずれかで、毎週金曜の正午（日本時間）に届く「週次まとめ」だけを受け取ることもできます。"],
 ] as const;
 
 const heading = "border-l-4 border-pine pl-3 text-xl font-bold";

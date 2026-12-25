@@ -1028,7 +1028,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     },
                     {
                       key: "onWeeklyDigest",
-                      label: "週次まとめ（毎週金曜 17:00 JST）",
+                      label: "週次まとめ（毎週金曜 12:00 JST）",
                       desc: "今週TOP3・伸び幅賞・最多プレイ・ルーム累計打鍵数を自動投稿",
                     },
                     {

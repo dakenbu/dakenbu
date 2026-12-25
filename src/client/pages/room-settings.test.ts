@@ -295,6 +295,13 @@ it("updates the list without replacing an edited draft after an uncertain PUT", 
   expect(save.mock.calls[2][2].editVersion).toBe("v2");
 });
 
+it("shows Friday noon JST on the weekly digest switch", async () => {
+  await click("通知設定");
+  const label = "週次まとめ（毎週金曜 12:00 JST）";
+  expect(host.textContent).toContain(label);
+  expect(host.querySelector(`[role="switch"][aria-label="${label}"]`)).not.toBeNull();
+});
+
 it.each([
   ["テスト送信", "truncated"],
   ["週次まとめを今すぐ送信", "truncated"],

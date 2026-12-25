@@ -89,7 +89,7 @@ export default function RoomGuidePage() {
           <h2 className={heading}>通知設定</h2>
           <p>Slack、Discord、<Link className={link} to="/guide/teams">Teams</Link>、<Link className={link} to="/guide/google-chat">Google Chat</Link> から通知先を1か所選びます。新しい通知先を連携すると、以前の通知先には届かなくなります。</p>
           <p className="mt-3">「テスト送信」で送り先を確認し、「通知するイベント」で知らせたい項目を選んで「通知設定を保存」を押します。</p>
-          <p className="mt-3">例えば、週に一度だけ結果を共有したいときは「週次まとめ」だけをオンにします。毎週金曜の17時（日本時間）に今週の上位3人などが届きます。</p>
+          <p className="mt-3">例えば、週に一度だけ結果を共有したいときは「週次まとめ」だけをオンにします。毎週金曜の正午（日本時間）に今週の上位3人などが届きます。</p>
         </section>
         <section id="packs" tabIndex={-1} className={section}>
           <h2 className={heading}>問題集</h2>

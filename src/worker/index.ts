@@ -182,7 +182,8 @@ for (const route of [
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
-    if (controller.cron === "0 8 * * 5") {
+    // Friday 12:00 JST is 03:00 UTC. Cloudflare numbers weekdays from Sunday = 1.
+    if (controller.cron === "0 3 * * FRI") {
       ctx.waitUntil(runWeeklyDigestCron(env));
       return;
     }
