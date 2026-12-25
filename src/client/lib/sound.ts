@@ -40,6 +40,7 @@ const keySounds = {
 };
 type KeySound = keyof typeof keySounds;
 type HeldKey = { timer: number; release: () => void };
+type SoundSettings = Readonly<{ enabled: boolean; keyboard: KeyboardSound; miss: MissSound }>;
 
 // Share one fetch across preview mounts. Let the next load retry a failed asset.
 function audioFile(url: URL) {
@@ -181,6 +182,8 @@ class SoundEngine {
   private readonly held = new Map<string, HeldKey>();
   private enabled = true;
   private storageError = false;
+  private settings?: SoundSettings;
+  private readonly listeners = new Set<() => void>();
 
   constructor() {
     try {
@@ -212,6 +215,16 @@ class SoundEngine {
     return this.missSound;
   }
 
+  // The home guide and the ready board can both be mounted at once.
+  public readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  public readonly getSettings = () => this.settings ??= {
+    enabled: this.isEnabled(), keyboard: this.getKeyboard(), miss: this.getMissSound(),
+  };
+
   public selectKeyboard(keyboard: KeyboardSound) {
     this.cancelPending();
     this.keyboard = keyboard;
@@ -234,6 +247,9 @@ class SoundEngine {
       // Keep the in-memory setting for this page.
       this.storageError = true;
     }
+    // Reselecting the same sound can also reveal a storage failure.
+    this.settings = undefined;
+    for (const listener of this.listeners) listener();
   }
 
   private async playPreview(kind: "hit" | Exclude<MissSound, "silent">) {
