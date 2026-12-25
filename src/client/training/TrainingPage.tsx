@@ -4,6 +4,7 @@ import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useUsage } from "../lib/usage";
 import { Link } from "../lib/router";
+import { scrollWithinPage } from "../lib/page-scroll";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson, type Lesson, type Run } from "./lessons";
@@ -223,7 +224,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
     <nav aria-label="練習を選ぶ" className="divide-y divide-rule border-y border-ink">
       {[basics, dans].filter(group => group.length).map(group => <div key={group[0].lessons[0].id} className="flex flex-wrap gap-x-2 gap-y-1 py-2">
         {group.map(s => <button key={s.lessons[0].id} className="inline-flex items-center gap-1 px-2 py-1 text-sm font-bold text-pine hover:underline"
-          onClick={() => document.getElementById(`stage-${s.lessons[0].id}`)?.scrollIntoView()}>
+          onClick={() => scrollWithinPage(document.getElementById(`stage-${s.lessons[0].id}`))}>
           {lockedBy(progress, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
           {label(s)}
         </button>)}

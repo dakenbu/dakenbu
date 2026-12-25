@@ -98,9 +98,9 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
             </>
           ) : home ? (
             <>
-              {!home.focused && <a href="#room-guide" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
-                仲間と使う <span aria-hidden="true" className="max-[22.5rem]:hidden">↓</span>
-              </a>}
+              {!home.focused && <Link to="#room-guide" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
+                仲間と使う <span aria-hidden="true" className="max-[25rem]:hidden">↓</span>
+              </Link>}
               <Link to="/login" className="inline-flex min-h-11 items-center font-bold text-pine underline-offset-4 hover:underline">
                 ログイン
               </Link>

@@ -250,6 +250,36 @@ for (const [path, id, module] of [
   });
 }
 
+test("ルーム設定ガイドの目次と基礎練習の級選択は、ヘッダー下の余白を保ってスクロールする", async t => {
+  const page = await practiceBrowser({ width: 390, height: 680 });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  async function follow(control, destination) {
+    await control.focus();
+    await page.evaluate(() => {
+      window.positions = [scrollY];
+      window.addEventListener("scroll", () => window.positions.push(scrollY));
+    });
+    await control.press("Enter");
+    await page.waitForFunction(selector => {
+      const section = document.querySelector(selector);
+      return Math.abs(section.getBoundingClientRect().top - parseFloat(getComputedStyle(section).scrollMarginTop)) < 2;
+    }, destination);
+    assert.ok(await page.evaluate(() => window.positions.some(y => y > window.positions[0] + 20 && y < scrollY - 20)));
+  }
+  await page.goto("http://localhost/guide/room");
+  await follow(page.locator('nav a[href="#notifications"]'), "#notifications");
+  assert.equal(page.url(), "http://localhost/guide/room#notifications");
+  assert.equal(await page.locator(":focus").getAttribute("id"), "notifications");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(":focus").getAttribute("href"), "/guide/teams");
+  await page.goto("http://localhost/training");
+  const levels = page.getByRole("navigation", { name: "練習を選ぶ" });
+  await follow(levels.getByRole("button").nth(3), "#" + await page.locator(".drill-grade").nth(3).getAttribute("id"));
+  assert.equal(page.url(), "http://localhost/training");
+});
+
 for (const path of ["/terms", "/guide/room#%70acks"]) {
   test(path + " は再読み込みや「戻る」で読んでいた位置を保つ", async t => {
     const page = await practiceBrowser({ width: 390, height: 510 });

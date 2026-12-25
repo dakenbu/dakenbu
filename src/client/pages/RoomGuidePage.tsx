@@ -17,12 +17,12 @@ export default function RoomGuidePage() {
         通知を設定したり、問題集を作ったりしなくても、標準の問題集ですぐに練習できます。
       </p>
       <nav aria-label="ガイドの目次" className="my-6 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <a className={link} href="#invite">作成と招待</a>
-        <a className={link} href="#live">全体練習</a>
-        <a className={link} href="#large-groups">操作回数の制限</a>
-        <a className={link} href="#notifications">通知設定</a>
-        <a className={link} href="#packs">問題集</a>
-        <a className={link} href="#settings">基本設定</a>
+        <Link className={link} to="#invite">作成と招待</Link>
+        <Link className={link} to="#live">全体練習</Link>
+        <Link className={link} to="#large-groups">操作回数の制限</Link>
+        <Link className={link} to="#notifications">通知設定</Link>
+        <Link className={link} to="#packs">問題集</Link>
+        <Link className={link} to="#settings">基本設定</Link>
       </nav>
       <div className="space-y-8">
         <section id="invite" tabIndex={-1} className={section}>
