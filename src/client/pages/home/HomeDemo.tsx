@@ -131,7 +131,6 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
     abort.current?.();
     setLastResult(null);
     setPickAgain(false);
-    window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
 
   useEffect(() => {
@@ -199,9 +198,9 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
                       管理画面を開く <PageLinkIcon />
                     </Link>
                   ) : (
-                    <a href="#room-guide" className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
+                    <Link to="#room-guide" className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
                       ルームの使い方 <span aria-hidden="true">↓</span>
-                    </a>
+                    </Link>
                   )}
                 </>}
               />

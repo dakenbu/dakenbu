@@ -89,7 +89,7 @@ const steps = [
 
 export function RoomIntro({ user }: { user: AuthUser | null }) {
   return (
-    <section id="room-guide" aria-labelledby="room-heading" className="scroll-mt-20 border-y border-rule pt-5">
+    <section id="room-guide" tabIndex={-1} aria-labelledby="room-heading" className="scroll-mt-20 border-y border-rule pt-5">
       <h2 id="room-heading" className="home-heading">仲間と使う「ルーム」って？</h2>
       <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-[15px]">
         研究室や職場の仲間で使う練習ページです。<span className="inline-block">同じ問題集で毎週の最高得点を競えます。</span>

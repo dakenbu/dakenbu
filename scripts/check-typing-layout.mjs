@@ -51,6 +51,13 @@ async function resizeHome(page, width, height) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function landed(page, id) {
+  await page.waitForFunction(id => {
+    const section = document.getElementById(id);
+    return section && Math.abs(section.getBoundingClientRect().top - parseFloat(getComputedStyle(section).scrollMarginTop)) < 2;
+  }, id);
+}
+
 async function captureIntro(page, prefix, width, height) {
   if (!homeSnapshots) return;
   const room = await page.locator("#room-guide").boundingBox();
@@ -80,11 +87,12 @@ test("トップの腕試しと公開コースが画面に収まり、藤本研�
   }
   await page.getByRole("link", { name: "仲間と使う" }).click();
   await page.waitForURL(origin + "/#room-guide");
+  await landed(page, "room-guide");
   const heading = await page.locator("#room-heading").boundingBox();
   assert.ok(heading.y >= (await page.locator("header").first().boundingBox()).height && heading.y < 180);
   await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).click();
   await page.waitForURL(origin + "/");
-  assert.equal(await page.evaluate(() => scrollY), 0);
+  await page.waitForFunction(() => scrollY === 0);
   await trial.click();
   await page.getByText("最初の1打で計測開始").waitFor();
   await practiceToolsPosition(page.locator(".demo-head"));
@@ -228,10 +236,11 @@ test("トップの説明欄ではSpaceでスクロールでき、記録票から
   async function readRoomGuide() {
     // Test the actual fragment landing. Clicking a locator here can scroll it
     // back into a different position before the key event.
+    await landed(page, "room-guide");
     await page.waitForFunction(() => document.querySelector("header").offsetHeight <= 53);
     const heading = await page.locator("#room-heading").boundingBox();
     assert.ok(heading.y >= 53 && heading.y < 180);
-    assert.ok(await page.evaluate(() => document.activeElement === document.body));
+    assert.ok(await page.evaluate(() => document.activeElement === document.getElementById("room-guide")));
     const before = await page.evaluate(() => scrollY);
     await page.keyboard.press("Enter");
     await page.keyboard.press("Space");

@@ -1,4 +1,5 @@
 import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useState } from "react";
+import { scrollWithinPage } from "./page-scroll";
 
 // document.referrer describes only the first navigation, even after a
 // client-side transition or history traversal within this document.
@@ -13,15 +14,25 @@ export function navigationFocus() {
   return control === document.activeElement ? control : null;
 }
 
-export function navigate(to: string, options?: { replace?: boolean; state?: unknown }): void {
-  if (window.location.pathname + window.location.search + window.location.hash === to) return;
+function changeLocation(to: string, options?: { replace?: boolean; state?: unknown }) {
+  if (window.location.pathname + window.location.search + window.location.hash === to) return false;
   if (options?.replace) {
     window.history.replaceState(options?.state ?? {}, "", to);
   } else {
     window.history.pushState(options?.state ?? {}, "", to);
   }
   window.dispatchEvent(new PopStateEvent("popstate"));
-  window.scrollTo({ top: 0, behavior: "instant" });
+  return true;
+}
+
+export function navigate(to: string, options?: { replace?: boolean; state?: unknown }): void {
+  if (changeLocation(to, options)) window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function fragmentTarget(hash: string) {
+  let id = hash.slice(1);
+  try { id = decodeURIComponent(id); } catch { /* Keep malformed fragments literal. */ }
+  return document.getElementById(id);
 }
 
 function isPlainClick(e: MouseEvent | globalThis.MouseEvent) {
@@ -55,9 +66,7 @@ export function restoreArticlePosition(article: HTMLElement | null, focusFrom?: 
     ? Array.from(article.querySelectorAll("a")).find(el => el.getAttribute("href") === link) ?? null
     : null;
   if (!target && window.location.hash) {
-    let id = window.location.hash.slice(1);
-    try { id = decodeURIComponent(id); } catch { /* Keep malformed fragments literal. */ }
-    const element = document.getElementById(id);
+    const element = fragmentTarget(window.location.hash);
     if (element && article.contains(element)) target = element;
   } else if (!target && focusFrom) {
     target = article.querySelector("h1");
@@ -196,10 +205,22 @@ interface LinkProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
 
 export function Link({ to, navigationState, onClick, onNavigate, ...rest }: LinkProps) {
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (onClick) onClick(e);
+    onClick?.(e);
     if (!isPlainClick(e)) return;
+    const anchor = e.currentTarget;
+    if ((anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download") || anchor.origin !== location.origin) return;
+    const samePage = anchor.pathname === location.pathname && anchor.search === location.search;
+    const target = samePage && anchor.hash ? fragmentTarget(anchor.hash) : null;
+    if (samePage && anchor.hash && !target) return;
     e.preventDefault();
     onNavigate?.();
+    if (samePage) {
+      // Repeat clicks still scroll, without duplicating the history entry.
+      changeLocation(anchor.pathname + anchor.search + anchor.hash, { state: navigationState });
+      target?.focus({ preventScroll: true });
+      scrollWithinPage(target);
+      return;
+    }
     navigate(to, { state: navigationState });
   };
 

@@ -8,7 +8,6 @@ function returnToAboutTitle() {
   if (location.pathname !== "/about" || location.search || location.hash) return;
   const title = document.getElementById("about-title");
   if (!title) return;
-  window.scrollTo({ top: 0, behavior: "instant" });
   title.focus({ preventScroll: true });
 }
 
