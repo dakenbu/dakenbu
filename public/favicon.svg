@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <style>
+    .bevel-top { fill: #258360; }
+    .bevel-rim { stroke: #2D8E6B; }
+    .bevel-lip { stroke: #45AE87; opacity: 0.6; }
+    @media (prefers-color-scheme: dark) {
+      .bevel-top { fill: #309872; }
+      .bevel-rim { stroke: #3BA37D; }
+      .bevel-lip { stroke: #5EC29D; opacity: 0.85; }
+    }
+  </style>
+  <defs>
+    <clipPath id="icon-mask">
+      <rect width="512" height="512" rx="96" />
+    </clipPath>
+    <linearGradient id="keycap-dish" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#155D42" />
+      <stop offset="55%" stop-color="#176448" />
+      <stop offset="100%" stop-color="#1C7253" />
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#icon-mask)">
+    <polygon class="bevel-top" points="0,0 512,0 440,62 72,62" />
+    <polygon points="0,0 72,62 72,394 0,512" fill="#12523B" />
+    <polygon points="512,0 512,512 440,394 440,62" fill="#104A35" />
+    <polygon points="0,512 72,394 440,394 512,512" fill="#0A3424" />
+    <line x1="0" y1="0" x2="70" y2="60" stroke="#3AA07B" stroke-width="5" opacity="0.5" />
+    <line x1="512" y1="0" x2="442" y2="60" stroke="#3AA07B" stroke-width="5" opacity="0.4" />
+    <rect x="52" y="38" width="408" height="374" rx="54" fill="url(#keycap-dish)" />
+    <rect class="bevel-rim" x="54" y="40" width="404" height="370" rx="52" fill="none" stroke-width="5" />
+    <path class="bevel-lip" d="M108 40 H404" stroke-width="5" stroke-linecap="round" />
+    <g transform="translate(96, 68) scale(2.50)" fill="#F7F6F0">
+      <path d="M7 27 H41.5 V39 H7 Z" />
+      <path d="M19.5 7 H32.5 V74 C32.5 83.5 27.5 89 18.5 89 H9 V77 H17.5 C19.5 77 19.5 75.5 19.5 73 Z" />
+      <path d="M7 58.5 L41 47 L43 57 L9 68.5 Z" />
+      <path d="M47 15 H95 V27.5 H47 Z" />
+      <path d="M68 25 H81 V74 C81 83.5 75.5 89 66 89 H52 V77 H64.5 C67.5 77 68 75.5 68 73 Z" />
+    </g>
+    <rect x="160" y="352" width="112" height="17" rx="8.5" fill="#0D3C2B" opacity="0.65" />
+    <rect x="160" y="346" width="112" height="17" rx="8.5" fill="#CFE3DA" />
+    <g transform="translate(328, 272) rotate(-4 60 60) scale(1.20)">
+      <rect x="-8" y="-8" width="116" height="116" rx="23" fill="#F7F6F0" />
+      <rect x="0" y="0" width="100" height="100" rx="16" fill="#B83B2A" />
+      <g fill="#F7F6F0">
+        <path d="M27 11 H36 V21 H27 Z" />
+        <path d="M12 20 H51 V28 H12 Z" />
+        <path d="M19 28 H26 V40 H19 Z" />
+        <path d="M37 28 H44 V40 H37 Z" />
+        <path d="M11 39 H52 V47 H11 Z" />
+        <path fill-rule="evenodd" d="M14 55 H49 V86 H14 Z M23 63 V78 H40 V63 Z" />
+        <path d="M58 15 H67 V88 H58 Z" />
+        <path d="M65 15 H88 V35 L76 47 L89 61 V75 H65 V66 H79 V62 L67 49 V42 L78 32 V24 H65 Z" />
+      </g>
+    </g>
+  </g>
+</svg>
