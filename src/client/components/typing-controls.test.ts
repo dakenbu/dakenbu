@@ -9,14 +9,16 @@ import { TypingInput } from "./TypingInput";
 
 describe("タイピング中の入力とフォーカス", () => {
   it("通常の練習と公開コースの開始前に、消音と音の種類を別々に選べる", () => {
-    for (const board of [undefined, ChallengeBoard]) {
+    for (const [board, label] of [[undefined, "練習設定"], [ChallengeBoard, "音の設定"]] as const) {
       const html = renderToStaticMarkup(createElement(TypingGame, {
         board, packTitle: "打鍵", words: [], onComplete: vi.fn(),
       }));
       expect(html.replace(/<[^>]+>/g, "")).toContain("打鍵音 ON");
-      expect(html).toContain('aria-label="練習設定" aria-haspopup="dialog"');
+      expect(html).toContain(`aria-label="${label}" aria-haspopup="dialog"`);
+      expect(html).toContain(`${label}</button>`);
       expect(html).toContain('<dialog');
       const dialog = html.slice(html.indexOf("<dialog"), html.indexOf("</dialog>"));
+      expect(dialog).toContain(`>${label}</h2>`);
       for (const text of ["メカニカル", "パンタグラフ", "静電容量式", "ミスしたときの音", "低い打鍵音", "ポン", "ブッ", "なし"]) {
         expect(dialog).toContain(text);
       }

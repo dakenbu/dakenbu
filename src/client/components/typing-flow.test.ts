@@ -74,10 +74,10 @@ function mockModal(dialog: HTMLDialogElement) {
   };
 }
 
-function openSettings() {
+function openSettings(label = "練習設定") {
   const dialog = host.querySelector("dialog")!;
   mockModal(dialog);
-  click('[aria-label="練習設定"]');
+  click(`[aria-label="${label}"]`);
   expect(dialog.open).toBe(true);
   return dialog;
 }
@@ -87,7 +87,7 @@ it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound se
   act(() => root.render(createElement(TypingGame, {
     board: ChallengeBoard, packTitle: "腕試し", words, onComplete: vi.fn(),
   })));
-  const dialog = openSettings();
+  const dialog = openSettings("音の設定");
   expect(dialog.textContent).toContain("このブラウザに自動保存");
   saved.mockReturnValue(true);
   click(`.${group} [aria-pressed="true"]`);
@@ -1027,7 +1027,7 @@ it("centres an ordered input when the board and its keyboard margins cannot both
 it("keeps settings keys out of play, restores input, and counts elapsed time in a timed run", () => {
   const onComplete = vi.fn();
   act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "腕試し", words, onComplete })));
-  const before = openSettings();
+  const before = openSettings("音の設定");
   for (const key of [" ", "Enter"]) {
     expect(press(key).defaultPrevented).toBe(false);
     expect(press(key, document.body).defaultPrevented).toBe(false);
@@ -1036,7 +1036,7 @@ it("keeps settings keys out of play, restores input, and counts elapsed time in 
   act(() => before.close());
   startTimedExercise();
   type("hi");
-  const dialog = openSettings();
+  const dialog = openSettings("音の設定");
   for (const key of ["x", " ", "Enter", "Escape"]) {
     expect(press(key).defaultPrevented).toBe(false);
     expect(press(key, document.body).defaultPrevented).toBe(false);

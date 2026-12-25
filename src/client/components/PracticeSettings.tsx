@@ -88,6 +88,7 @@ export function CheerStyleChoices({ value, onChange, children }: {
 }
 
 interface Props {
+  label?: string;
   "aria-pressed": boolean;
   onClick: () => void;
   onMouseDown?: MouseEventHandler<HTMLButtonElement>;
@@ -101,6 +102,7 @@ interface Props {
 
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
+  label = "練習設定",
   "aria-pressed": enabled, onClick, onMouseDown, timing, storageError, children, stopVoice, onDismiss, resumeInput,
 }: Props) {
   const { keyboard, miss } = useSoundSettings();
@@ -131,13 +133,13 @@ export const PracticeSettings = memo(function PracticeSettings({
         {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
         <span>打鍵音<span className="max-[481px]:sr-only"> {enabled ? "ON" : "OFF"}</span></span>
       </button>
-      <button type="button" aria-label="練習設定" aria-haspopup="dialog" onMouseDown={onMouseDown}
+      <button type="button" aria-label={label} aria-haspopup="dialog" onMouseDown={onMouseDown}
         onClick={() => {
           stopVoice?.();
           soundEngine.cancelPending();
           dialog.current?.showModal();
         }}>
-        <Settings size={16} aria-hidden />練習設定
+        <Settings size={16} aria-hidden />{label}
       </button>
     </div>
     <dialog ref={dialog} className="practice-settings" aria-labelledby={title}
@@ -146,7 +148,7 @@ export const PracticeSettings = memo(function PracticeSettings({
       onKeyDown={e => e.stopPropagation()}>
       <div>
         <header>
-          <h2 id={title}>練習設定</h2>
+          <h2 id={title}>{label}</h2>
           <button type="button" aria-label="設定を閉じる" onClick={closeSettings}><X size={20} /></button>
         </header>
         {timing && <p className="settings-timing">設定中も時間の計測は続きます。</p>}

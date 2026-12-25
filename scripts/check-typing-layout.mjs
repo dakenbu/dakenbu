@@ -789,9 +789,11 @@ for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568],
           buttons.map(button => button.getBoundingClientRect().top));
         assert.ok(positions.every((y, i) => !i || y >= positions[i - 1] - 1), "Tab順と表示順が一致しません");
       }
-      if (mobile && path === "/practice/endurance") {
-        await page.getByRole("button", { name: "練習設定" }).tap();
-        const legend = await page.getByText("ミスしたときの音", { exact: true }).boundingBox();
+      const settingsLabel = path.startsWith("/open/") ? "音の設定" : "練習設定";
+      if (mobile && !room) {
+        await board.getByRole("button", { name: settingsLabel, exact: true }).tap();
+        const dialog = page.getByRole("dialog", { name: settingsLabel, exact: true });
+        const legend = await dialog.getByText("ミスしたときの音", { exact: true }).boundingBox();
         assert.ok(legend.width > 60 && legend.height > 10, "設定の凡例が隠れています");
         await page.getByRole("button", { name: "設定を閉じる" }).tap();
       }
@@ -805,7 +807,7 @@ for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568],
       }
       await start.scrollIntoViewIfNeeded();
       const before = await waitingGeometry(board);
-      const tools = await practiceToolsPosition(board);
+      const tools = await practiceToolsPosition(board, settingsLabel);
       const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
       assert.ok(clientWidth <= width);
       if (mobile) await start.tap();
@@ -815,11 +817,11 @@ for (const [width, height] of [[1200, 840], [1366, 768], [390, 844], [320, 568],
         await board.locator(".start-countdown").filter({ hasText: `開始まで${seconds}秒` }).waitFor();
         assert.equal(await hidden.count(), 0);
         await checkStage(board, before);
-        assert.deepEqual(await practiceToolsPosition(board), tools);
+        assert.deepEqual(await practiceToolsPosition(board, settingsLabel), tools);
       }
       await board.locator(".prompt-cursor, .room-word").waitFor();
       await checkStage(board, before);
-      assert.deepEqual(await practiceToolsPosition(board), tools);
+      assert.deepEqual(await practiceToolsPosition(board, settingsLabel), tools);
       assert.equal(await page.evaluate(() => document.documentElement.clientWidth), clientWidth);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), clientWidth);
       await page.keyboard.press("Escape");
