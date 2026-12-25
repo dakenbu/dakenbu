@@ -22,7 +22,8 @@
       "/quantum", "/quantum/", "/physics", "/physics/", "/often", "/often/",
       "/practice", "/practice/*", "/guide/*", "/r/*", "/dashboard", "/dashboard/*",
       "/demo", "/demo/", "/login", "/login/", "/verify-email", "/verify-email/",
-      "/about", "/about/", "/terms", "/terms/", "/privacy", "/privacy/"
+      "/about", "/about/", "/terms", "/terms/", "/privacy", "/privacy/",
+      "/docs/api", "/docs/api/"
     ]
   },
   "d1_databases": [

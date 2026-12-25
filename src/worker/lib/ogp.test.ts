@@ -120,9 +120,9 @@ describe("Open challenge OGP / X share cards", () => {
 
 describe("Slack and X link previews", () => {
   const invite = "AbCdEfGhIjKlMnOpQrStUv";
-  it("routes both About URLs through the Worker before serving the SPA", () => {
+  it("routes the About and ranking API guide URLs through the Worker before serving the SPA", () => {
     const config = parse(readFileSync("wrangler.jsonc", "utf8"));
-    expect(config.assets.run_worker_first).toEqual(expect.arrayContaining(["/about", "/about/"]));
+    expect(config.assets.run_worker_first).toEqual(expect.arrayContaining(["/about", "/about/", "/docs/api", "/docs/api/"]));
   });
 
   it.each([
@@ -136,6 +136,8 @@ describe("Slack and X link previews", () => {
     ["/guide/room", "ルーム設定ガイド", "settings"],
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
     ["/guide/google-chat", "Google Chat 連携ガイド", "google-chat"],
+    ["/docs/api", "番付APIの使い方", "ranking-api"],
+    ["/docs/api/", "番付APIの使い方", "ranking-api"],
     ["/about", "打鍵部について", "about"],
     ["/about/", "打鍵部について", "about"],
     ["/terms", "利用規約", "terms"],
