@@ -84,6 +84,9 @@
   padding: 0 32px 24px;
   scroll-margin-top: 84px;
 }
+/* Leave room for the reading (1.5rem), gap (1rem) and one line of
+   romaji including its underline (2.5rem), even before Q1 is rendered. */
+.live-stage .stage-cue { scroll-margin-bottom: 5rem }
 .live-round-heading {
   display: flex;
   align-items: center;
@@ -133,6 +136,7 @@
 }
 @media (max-height: 420px) {
   .live-stage { --stage-cue: 72px }
+  .live-stage .stage-cue { scroll-margin-bottom: calc(4rem + 4px) }
   .live-stage :is(.start-countdown, .live-timer) { font-size: var(--stage-cue) }
   .live-stage .tracking-wider { margin-top: 4px }
 }

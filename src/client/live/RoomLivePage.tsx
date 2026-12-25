@@ -146,8 +146,11 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     // After a host has scrolled back to the invitation, preserve the visible
     // title through the countdown if the cue and a full guide row already fit.
     if (temporary && view?.owner && joining && round?.kind === "game" && box.top >= top) {
-      const cue = board.querySelector(".stage-cue")?.getBoundingClientRect();
-      if (cue && cue.bottom + cue.height <= window.innerHeight) return;
+      const cue = board.querySelector(".stage-cue");
+      if (cue) {
+        const guideHeight = parseFloat(getComputedStyle(cue).scrollMarginBottom);
+        if (cue.getBoundingClientRect().bottom + guideHeight <= window.innerHeight) return;
+      }
     }
     if (box.top < top || box.bottom > window.innerHeight) {
       board.scrollIntoView?.({ block: box.height > window.innerHeight - top ? "start" : "nearest", behavior: "instant" });

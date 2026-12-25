@@ -232,6 +232,9 @@ try {
     await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
     if (canReveal) {
       await host.bringToFront();
+      // Return to the invitation as a playing host. At 1160 × 860 the
+      // guide fits below the title, but the bottom of the board does not.
+      if (!hostOnly) await host.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
       await button(host, "合言葉を表示").click();
       await button(host, "隠す").waitFor();
       assert.ok(await host.locator(".live-host-word").evaluate((el, value) => el.textContent === value, phrase));
