@@ -59,10 +59,10 @@ describe("home practice navigation", () => {
     expect(guide.previousElementSibling?.getAttribute("aria-labelledby")).toBe("join-heading");
     expect(guide.nextElementSibling?.getAttribute("aria-labelledby")).toBe("room-features");
     expect(guide.querySelector("#how-to-title + p")?.textContent).toBe(
-      "ローマ字の打ち方をいろいろ試したり、打鍵音をその場で選んだりできます。",
+      "ローマ字の打ち方をいろいろ試したり、打鍵音や応援をその場で選んだりできます。",
     );
     expect(Array.from(guide.querySelectorAll('button[aria-haspopup="dialog"]'), item => item.textContent)).toEqual([
-      "ローマ字の打ち方を試す", "打鍵音を変更する",
+      "ローマ字の打ち方を試す", "打鍵音を変更する", "応援機能をオンにする",
     ]);
     expect(guide.querySelector("dialog")).toBeNull();
   });

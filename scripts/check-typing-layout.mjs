@@ -384,6 +384,80 @@ test("使い方の打鍵と試聴も、ミス音なしと打鍵音オフを区�
   await sounded(muted);
 });
 
+test("使い方で選んだ応援は指定した練習だけに保存し、進捗と残り時間のお知らせを保つ", async t => {
+  const { page } = await openHome(t, { touch: true });
+  await resizeHome(page, 320, 568);
+  await page.evaluate(() => {
+    const progress = { guide: false, completed: [], resume: null, layout: "us", exams: { dan4: ["solo"] } };
+    localStorage.setItem("dakenbu_training_v1", JSON.stringify(progress));
+    localStorage.setItem("dakenbu_training_v2", JSON.stringify(progress));
+    localStorage.setItem("dakenbu_endurance_cheers_v1", JSON.stringify({ time: true, cheer: false }));
+  });
+  const dialog = page.getByRole("dialog");
+  const button = name => dialog.getByRole("button", { name, exact: true });
+  const cheer = dialog.getByRole("switch", { name: "応援", exact: true });
+  await page.getByRole("button", { name: "応援機能をオンにする" }).tap();
+  assert.equal(await dialog.getByRole("heading").innerText(), "応援機能をオンにする");
+  assert.equal(await button("練習設定").count(), 0);
+  assert.match(await dialog.innerText(), /練習画面では\s*「\s*練習設定」から変更できます。/);
+  assert.equal(await cheer.getAttribute("aria-checked"), "false");
+  assert.equal(await button("ヤジあり").count(), 0);
+  await cheer.press("Space");
+  assert.equal(await button("ふつう").getAttribute("aria-pressed"), "true");
+  await button("ヤジあり").tap();
+  await dialog.getByText(/ヘイヘイヘイヘーイ/).waitFor();
+  await button("男性A").tap();
+  const sample = await button("男性Aを試聴").boundingBox();
+  assert.ok(sample.height >= 44 && sample.y + sample.height <= (await dialog.locator("footer").boundingBox()).y);
+  assert.equal(await dialog.evaluate(el => el.scrollTop), 0);
+  assert.ok(await dialog.getByRole("group", { name: "応援の声" }).locator("button[aria-describedby]")
+    .evaluateAll(items => items.length === 5 && items.every(el => el.offsetHeight >= 44)));
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")).cheerStyle === "heckle");
+  const progress = await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")));
+  assert.ok(progress.cheer && !progress.guide);
+  assert.deepEqual(progress.exams.dan4, ["solo"]);
+  await button("耐久練習").tap();
+  assert.equal(await cheer.getAttribute("aria-checked"), "false");
+  await cheer.tap();
+  assert.equal(await button("ふつう").getAttribute("aria-pressed"), "true");
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("目次に戻る").tap();
+  for (const [path, style] of [["/training", "ヤジあり"], ["/practice/endurance", "ふつう"]]) {
+    await page.goto(origin + path);
+    await page.getByRole("button", { name: "練習設定", exact: true }).tap();
+    assert.equal(await cheer.getAttribute("aria-checked"), "true");
+    assert.equal(await button(style).getAttribute("aria-pressed"), "true");
+    if (path === "/practice/endurance") {
+      assert.equal(await dialog.getByRole("switch", { name: "残り時間のお知らせ" }).getAttribute("aria-checked"), "true");
+    }
+  }
+});
+
+test("使い方の設定を保存できない場合は、選択を試しつつ保存エラーを確認できる", async t => {
+  const { page } = await openHome(t);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+  });
+  const dialog = page.getByRole("dialog");
+  const press = name => dialog.getByRole("button", { name, exact: true }).click();
+  const warning = dialog.getByRole("alert");
+  await page.getByRole("button", { name: "応援機能をオンにする" }).click();
+  const cheer = dialog.getByRole("switch", { name: "応援", exact: true });
+  await cheer.click();
+  await warning.waitFor();
+  assert.equal(await cheer.getAttribute("aria-checked"), "true");
+  await press("耐久練習");
+  assert.equal(await warning.count(), 0);
+  await cheer.click();
+  await warning.waitFor();
+  await press("目次に戻る");
+  await page.getByRole("button", { name: "打鍵音を変更する" }).click();
+  assert.equal(await warning.count(), 0);
+  await press("なし");
+  assert.match(await warning.innerText(), /保存できません/);
+  assert.equal(await dialog.locator(".misses [aria-pressed=true]").innerText(), "なし");
+});
+
 test("トップの自主練からTabで全体練習へ進み、Enterで専用ページを開ける", async t => {
   const { page } = await openHome(t);
   await page.locator("#practice-guide").focus();

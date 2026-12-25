@@ -3,10 +3,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { JapaneseTypingEngine } from "../../../shared/typing-engine";
 import { SettingSwitch, SoundChoices, toggleSound, useSoundSettings } from "../../components/PracticeSettings";
 import { soundEngine } from "../../lib/sound";
+import { GuideCheers } from "../../training/route";
 
 const topics = {
   romaji: "ローマ字の打ち方を試す",
   sound: "打鍵音を変更する",
+  cheer: "応援機能をオンにする",
 };
 type Topic = keyof typeof topics;
 
@@ -16,9 +18,9 @@ export function HomeGuide() {
     <section id="how-to" tabIndex={-1} aria-labelledby="how-to-title" className="mt-12 scroll-mt-16 border-t border-rule pt-8">
       <h2 id="how-to-title" className="home-heading">使い方：打鍵部の作法</h2>
       <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-[15px]">
-        ローマ字の打ち方をいろいろ試したり、<span className="inline-block">打鍵音をその場で選んだりできます。</span>
+        ローマ字の打ち方をいろいろ試したり、<span className="inline-block">打鍵音や応援をその場で選んだりできます。</span>
       </p>
-      <ul className="mt-3 grid divide-y divide-dashed divide-rule md:grid-cols-2 md:divide-x md:divide-y-0 md:divide-solid">
+      <ul className="mt-3 grid divide-y divide-dashed divide-rule md:grid-cols-3 md:divide-x md:divide-y-0 md:divide-solid">
         {(Object.keys(topics) as Topic[]).map(key => (
           <li key={key} className="md:px-5 md:first:pl-0 md:last:pr-0">
             <button type="button" aria-haspopup="dialog" onClick={() => setTopic(key)}
@@ -35,6 +37,7 @@ export function HomeGuide() {
 
 function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [cheerError, setCheerError] = useState(false);
   const { enabled } = useSoundSettings();
   useLayoutEffect(() => {
     const modal = dialog.current!;
@@ -65,7 +68,7 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
             && (event.target as Element).closest("button")) event.preventDefault();
         }}>
           {topic === "romaji" ? <RomajiTrial /> : <>
-            <GuideSounds />
+            {topic === "sound" ? <GuideSounds /> : <CheerTrial onSaveError={setCheerError} />}
             <p className="mt-3 border-t border-rule pt-3 text-xs text-ink-muted">
               <span className="inline-block">練習画面では</span>
               <span className="inline-block">「<Settings className="inline align-text-bottom" size={14} aria-hidden /> 練習設定」から変更できます。</span>
@@ -73,11 +76,11 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
           </>}
         </div>
         <footer>
-          {soundEngine.hasStorageError()
+          {cheerError || soundEngine.hasStorageError()
             ? <span role="alert" className="text-shu">設定を保存できませんでした。</span>
             : topic === "romaji"
               ? <span>{enabled ? "打鍵音の設定は自動保存" : "打鍵音はオフです。"}</span>
-              : <span>すべての練習に反映<br />このブラウザに自動保存</span>}
+              : <span>{topic === "sound" ? "すべての練習に反映" : "応援は選んだ練習に反映"}<br />このブラウザに自動保存</span>}
           <button type="button" className="btn-keycap-light" onClick={() => dialog.current?.close()}>目次に戻る</button>
         </footer>
       </div>
@@ -187,6 +190,28 @@ function SoundToggle() {
       {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
       <span>打鍵音 {enabled ? "ON" : "OFF"}</span>
     </button>
+  );
+}
+
+function CheerTrial({ onSaveError }: { onSaveError: (failed: boolean) => void }) {
+  const [practice, setPractice] = useState<"基礎練習" | "耐久練習">("基礎練習");
+  return (
+    <>
+      <fieldset className="cheer-style">
+        <legend>応援を設定する練習</legend>
+        <div className="settings-choices">
+          {(["基礎練習", "耐久練習"] as const).map(name => (
+            <button key={name} type="button" aria-pressed={practice === name} onClick={() => {
+              if (practice !== name) {
+                setPractice(name);
+                onSaveError(false);
+              }
+            }}>{name}</button>
+          ))}
+        </div>
+      </fieldset>
+      <GuideCheers key={practice} practice={practice} onSaveError={onSaveError} />
+    </>
   );
 }
 

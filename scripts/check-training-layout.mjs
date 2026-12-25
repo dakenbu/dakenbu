@@ -136,6 +136,61 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
   assert.equal(audio().length, 1);
 });
 
+test("使い方では声を選ぶ前から5人の特徴を1行ずつ読める", async t => {
+  const page = await practiceBrowser({ width: 320, height: 568 });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.goto("http://localhost/");
+  await page.getByRole("button", { name: "応援機能をオンにする" }).click();
+  await page.getByRole("switch", { name: "応援", exact: true }).click();
+  const choices = page.getByRole("group", { name: "応援の声" });
+  for (const [width, height] of [[320, 568], [390, 844], [1280, 720]]) {
+    await page.setViewportSize({ width, height });
+    const notes = await choices.locator("button[aria-describedby]").evaluateAll(buttons => buttons.map(button => {
+      const note = document.getElementById(button.getAttribute("aria-describedby"));
+      const footer = button.closest("dialog").querySelector("footer");
+      const fits = button.contains(note) && note.offsetHeight > 0
+        && note.offsetHeight <= parseFloat(getComputedStyle(note).lineHeight) + 1
+        && button.scrollWidth <= button.clientWidth
+        && button.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top;
+      return [button.getAttribute("aria-label"), note.textContent, fits];
+    }));
+    assert.deepEqual(notes, [
+      ["男性A", "低めで穏やか", true], ["男性B", "張りのある声", true],
+      ["女性A", "高めで明るい", true], ["女性B", "やわらかな声", true], ["女性C", "元気で軽快", true],
+    ], `幅${width}pxでの応援の声`);
+  }
+});
+
+test("使い方でヤジの声を選ぶと基礎練習に引き継ぎ、試聴を押すまで音声を取得しない", async t => {
+  const page = await practiceBrowser({ width: 320, height: 568 });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => localStorage.setItem("dakenbu_sound_enabled", "false"));
+  const requests = [];
+  page.on("request", req => requests.push(new URL(req.url()).pathname));
+  const audio = () => requests.filter(path => /\.(mp3|wav)$/.test(path));
+  const button = name => page.getByRole("button", { name, exact: true });
+  await page.goto("http://localhost/");
+  assert.ok(!requests.some(path => /TrainingPage-|CheerSettings-/.test(path)));
+  await button("応援機能をオンにする").click();
+  await page.getByRole("switch", { name: "応援", exact: true }).click();
+  await button("ヤジあり").click();
+  assert.equal(await button("文字のみ").getAttribute("aria-pressed"), "true");
+  await button("男性A").click();
+  assert.deepEqual(audio(), []);
+  const clip = page.waitForResponse(/\/heckle-0-.*\.(mp3|wav)$/);
+  await button("男性Aを試聴").click();
+  assert.ok((await clip).ok());
+  await page.locator('.voice-preview[aria-busy="false"]').waitFor();
+  assert.equal(await page.getByText("試聴できませんでした。").count(), 0);
+  await button("目次に戻る").click();
+  await page.goto("http://localhost/training");
+  await button("練習設定").click();
+  for (const name of ["ヤジあり", "男性A"]) assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+  assert.equal(audio().length, 1);
+});
+
 test("打鍵音オフでも、試聴のデコードに失敗した後は再クリックで音声要素から再生できる", async t => {
   const page = await openTraining(true);
   t.after(() => page.close());
