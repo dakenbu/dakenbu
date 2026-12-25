@@ -96,6 +96,20 @@ async function typeKeys(field: HTMLInputElement, keys: string) {
   }
 }
 
+it("音声がない環境では文字だけの応援を案内し、オフのままスタイルを紹介する", async () => {
+  vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([]);
+  await mount();
+  const cheer = Array.from(host.querySelectorAll('[role="switch"]')).find(sw => sw.textContent === "応援")!;
+  expect(cheer.getAttribute("aria-checked")).toBe("false");
+  expect(document.getElementById(cheer.getAttribute("aria-describedby")!)?.textContent)
+    .toBe("文字で応援します。「ヤジあり」も選べます。");
+  expect(host.querySelector(".cheer-style, .drill-voices")).toBeNull();
+  await click("応援");
+  expect(cheer.hasAttribute("aria-describedby")).toBe(false);
+  expect(host.querySelector(".cheer-style")).not.toBeNull();
+  expect(host.querySelector(".drill-voices")).toBeNull();
+});
+
 it("ヤジありの選択を保存し、未収録の声でも3ミスで表示して練習中にふつうに戻せる", async () => {
   const clips = new Map([["good-0", "good.mp3"]]);
   vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
@@ -126,7 +140,8 @@ it("ヤジありの選択を保存し、未収録の声でも3ミスで表示し
   expect(host.querySelector('[aria-label="練習用入力欄"]')).toBe(field);
   await click("ヤジあり");
   await click("応援");
-  expect(host.textContent).not.toContain("ヤジあり");
+  expect(host.textContent).toContain("文字や声で応援。「ヤジあり」も選べます。");
+  expect(host.querySelector(".cheer-style")).toBeNull();
   expect(host.querySelector(".drill-cheer")).toBeNull();
   expect(readProgress()).toMatchObject({ cheer: false, cheerStyle: "heckle", cheerVoice: "test" });
 });

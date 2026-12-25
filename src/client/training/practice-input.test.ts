@@ -27,7 +27,7 @@ describe("基礎練習のお題と入力欄", () => {
   it.each([true, false])("ガイドの有無にかかわらず、お題の位置で入力できる（ガイド %s）", guide => {
     const html = practice("intro", guide, "f");
     const fields = html.match(/<input [^>]*type="text"[^>]*>/g) ?? [];
-    expect(html).toContain('aria-checked="false">応援');
+    expect(html).toMatch(/aria-checked="false" aria-describedby="[^"]+">応援/);
     expect(fields).toHaveLength(1);
     const [field = ""] = fields;
     expect(field).toContain('aria-label="練習用入力欄"');
@@ -40,9 +40,13 @@ describe("基礎練習のお題と入力欄", () => {
   });
 
   it("応援がオンのときだけ話者を選べて、文字のみでは試聴を出さない", () => {
-    expect(practice("intro", true, "", false, "a")).not.toContain("応援の声");
-    expect(practice("intro", true, "", false, "a")).not.toContain("ヤジあり");
+    const off = practice("intro", true, "", false, "a");
+    expect(off).toContain("文字や声で応援。「ヤジあり」も選べます。");
+    expect(off).not.toContain("応援の声");
+    expect(off).not.toContain("応援スタイル");
+    expect(off).not.toContain(">ヤジあり</button>");
     const silent = practice("intro", true, "", true);
+    expect(silent).not.toContain("「ヤジあり」も選べます。");
     expect(silent).toContain("応援スタイル");
     expect(silent).toContain('aria-pressed="true">ふつう');
     expect(silent).toContain('aria-pressed="false">ヤジあり');
