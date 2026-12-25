@@ -1,5 +1,5 @@
 .endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) { padding-top: 16px }
-.endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) > :is(nav, p, .endurance-options, .endurance-records) { display: none }
+.endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) > :is(nav, p, .endurance-records) { display: none }
 .endurance-page:has([data-compact=true]):has(.exercise[data-playing=true]) > h1 { margin-bottom: 12px; font-size: 18px }
 /* Keep the controls clear as the keyboard opens and closes. Reserve the
    expanded navbar height (h-20 plus border) in the short viewport. */
@@ -13,7 +13,7 @@ header:has(+ main .endurance-board [data-compact=true]) {
 .endurance-page .exercise-stats b { font-variant-numeric: tabular-nums }
 .endurance-page button:focus-visible, .endurance-page summary:focus-visible { outline: 2px solid var(--color-pine); outline-offset: 3px }
 
-.endurance-options { margin-bottom: 22px }
+.endurance-options { padding-top: 8px }
 .endurance-options fieldset + fieldset { margin-top: 16px }
 .endurance-options legend, .endurance-result h3 { font-size: 15px; font-weight: 700 }
 .endurance-options legend { margin-bottom: 7px }
@@ -49,7 +49,6 @@ header:has(+ main .endurance-board [data-compact=true]) {
   .endurance-page { padding-top: 18px }
   .endurance-page > nav { margin-bottom: 8px }
   .endurance-page > p { margin-block: 4px 14px }
-  .endurance-options { margin-bottom: 14px }
   .endurance-options fieldset + fieldset { margin-top: 10px }
   .endurance-page .exercise:not(.typing-stage)[data-playing=false] .prompt { padding-top: 12px }
   .endurance-page .exercise:not(.typing-stage) .exercise-ready { margin-top: 20px }
@@ -128,9 +127,7 @@ header:has(+ main .endurance-board [data-compact=true]) {
   .endurance-options fieldset button { font-size: 13px }
 }
 @media (max-width: 385px) {
-  .endurance-page .exercise-number { font-size: 13px }
-  .endurance-page .practice-tools, .endurance-page .exercise-buttons { gap: 8px; font-size: 12px }
-  .endurance-page .practice-tools button, .endurance-page .exercise-buttons > button { gap: 3px }
+  .endurance-page .practice-tools button { gap: 3px }
 }
 @container (max-width: 480px) {
   .endurance-stats { grid-template-columns: 1fr 1.2fr }
@@ -144,12 +141,10 @@ header:has(+ main .endurance-board [data-compact=true]) {
   .endurance-switch button, .endurance-page summary, .endurance-options fieldset button { min-height: 44px }
 }
 
-/* The controls live outside the keyed run. Keep their focus and live region
-   when changing packs, while sharing the same space as the in-play stats. */
+/* The conditions and in-play stats share the space below the toolbar. */
 .endurance-board {
   --stage-head: 192px;
   --stage-tail: 256px;
-  --side: 32px;
 }
 .endurance-board:has([data-compact=true]) { min-height: 0 }
 /* A visual-viewport-only keyboard still needs scroll space below the board. */
@@ -159,33 +154,10 @@ header:has(+ main .endurance-board [data-compact=true]) {
 .endurance-board .typing-stage .start-countdown { scroll-margin-block: calc(var(--stage-head) + 64px) 96px }
 /* Allow two lines for longer prompts without moving the centre of the cue. */
 .endurance-board .typing-stage .prompt-japanese[data-long=true] { font-size: clamp(22px, 4.15vw, 34px) }
-.endurance-board:has(.exercise[data-playing=false]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  /* The first track accounts for the board border and padding. Then the
-     conditions, sound settings, title and start button follow Tab order. */
-  grid-template-rows: auto auto auto auto 1fr;
-}
-.endurance-board > .exercise[data-playing=false] {
-  display: grid;
-  grid-area: 1 / 1 / 6;
-  grid-template-rows: subgrid;
-}
-.endurance-board .exercise[data-playing=false] .stage-head { grid-row: 3; min-height: 40px }
-.endurance-board .exercise[data-playing=false] .prompt { grid-row: 4 }
-.endurance-board .exercise[data-playing=false] .exercise-ready { grid-row: 5 }
-.endurance-board .endurance-options {
-  grid-area: 2 / 1;
-  z-index: 1;
-  min-height: calc(var(--stage-head) - 40px);
-  margin: 0 calc(var(--side) + 1px);
-  padding-top: 8px;
-}
-.endurance-board:has(.exercise[data-playing=true]) .endurance-options,
 .endurance-board:has(.exercise[data-playing=true]) + .endurance-records { display: none }
 .endurance-board .typing-stage .exercise-stats { margin-top: 18px }
 @media (max-width: 760px) {
-  .endurance-board { --side: 16px; --stage-head: 212px }
+  .endurance-board { --stage-head: 212px }
 }
 @media (max-width: 600px) {
   .endurance-board { --stage-head: 216px }

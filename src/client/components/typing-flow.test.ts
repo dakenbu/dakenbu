@@ -550,6 +550,7 @@ function chooseSetting(dialog: HTMLDialogElement, label: string) {
 }
 
 it("条件変更で耐久の回が切り替わったら、前のヤジの声と表示を引き継がない", () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
@@ -560,7 +561,9 @@ it("条件変更で耐久の回が切り替わったら、前のヤジの声と�
   const cue = () => host.querySelector(".exercise-status [role=status]")?.textContent;
   expect(cue()).toBeTruthy();
   expect(play).toHaveBeenCalledOnce();
-  // CSS hides these controls during play. Exercise the state change without relying on CSS.
+  expect(host.querySelector(".endurance-options")).toBeNull();
+  press("Escape");
+  click(".endurance-result button:not(.btn-keycap)");
   click(".endurance-times button:last-child");
   expect(pause).toHaveBeenCalledOnce();
   click(".exercise-start");

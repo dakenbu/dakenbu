@@ -1,5 +1,5 @@
 import { Timer } from "lucide-react";
-import { type MouseEvent, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TypingExercise } from "../components/TypingExercise";
 import { LiveAccuracy, TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { useUsage, type AdvanceUsage } from "../lib/usage";
@@ -13,15 +13,16 @@ import { useEnduranceCheers } from "./EnduranceCheers";
 import "./endurance.css";
 
 type Cheers = ReturnType<typeof useEnduranceCheers>;
-const CheerContext = createContext<{
+const EnduranceContext = createContext<{
   cheers: Cheers;
   schedule: ReturnType<Cheers["createSchedule"]>;
+  readyOptions: ReactNode;
 } | null>(null);
 
 export function EnduranceBoard(props: GameBoardProps) {
   const { phase, completed, timeLeftMs, startedAtMs, durationSec, accuracy } = props;
   const seconds = Math.ceil(timeLeftMs / 1000);
-  const context = useContext(CheerContext);
+  const context = useContext(EnduranceContext);
   const cheers = context?.cheers;
   const schedule = context?.schedule;
   const onDismiss = useCallback(() => {
@@ -38,6 +39,7 @@ export function EnduranceBoard(props: GameBoardProps) {
       board={props}
       title={<p className="stage-title">{props.packTitle}　{durationSec / 60}分</p>}
       settings={cheers && { ...cheers.settings, onDismiss }}
+      readyOptions={context?.readyOptions}
       number={`Q.${String(completed + 1).padStart(2, "0")}`}
       nextLabel="次"
       abortLabel="終了"
@@ -62,22 +64,24 @@ export function EnduranceBoard(props: GameBoardProps) {
   );
 }
 
-function EnduranceRun({ conditions, cheers, onResult, usage }: {
+function EnduranceRun({ conditions, cheers, onResult, usage, children }: {
   usage: AdvanceUsage;
   cheers: Cheers;
   conditions: Conditions;
   onResult: (report: EnduranceReport) => void;
+  children: ReactNode;
 }) {
   const { minutes, pack } = conditions;
   const selected = packs.find(item => item.id === pack)!;
-  // Choose Q1 once, even if the countdown is cancelled and restarted.
-  const [words] = useState(() => shuffle(selected.words));
-  const [log] = useState(() => enduranceLog(minutes));
-
-  const [schedule] = useState(() => cheers.createSchedule(minutes * 60));
+  const { createSchedule } = cheers;
+  // Refresh the run, not the focused option or its live region. Cancelling
+  // the countdown with unchanged conditions still preserves the first word.
+  const { words, log, schedule } = useMemo(() => ({
+    words: shuffle(selected.words), log: enduranceLog(minutes), schedule: createSchedule(minutes * 60),
+  }), [selected, minutes, createSchedule]);
 
   return (
-    <CheerContext value={{ cheers, schedule }}>
+    <EnduranceContext value={{ cheers, schedule, readyOptions: children }}>
       <TypingGame
         packTitle={selected.title} board={EnduranceBoard} words={words} durationSec={minutes * 60}
         onKeyJudged={(...args) => {
@@ -98,7 +102,7 @@ function EnduranceRun({ conditions, cheers, onResult, usage }: {
           onResult(finishEndurance(conditions, log, elapsed));
         }}
       />
-    </CheerContext>
+    </EnduranceContext>
   );
 }
 
@@ -177,41 +181,42 @@ export default function EndurancePractice() {
   return (
     <>
       <div ref={board} className="endurance-board stage-size">
-        <div className="endurance-options">
-          {quickRetry ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <strong>{conditions.minutes}分 · {pack.title}</strong>
-              <button type="button" className="cursor-pointer font-bold text-pine underline" onClick={() => retry(true)}>
-                条件を変える
-              </button>
-            </div>
-          ) : (
-            <>
-              <fieldset>
-                <legend>練習時間</legend>
-                <div className="endurance-times">
-                  {durations.map(minutes => (
-                    <button type="button" key={minutes} aria-pressed={minutes === conditions.minutes}
-                      ref={minutes === conditions.minutes ? selectedTime : null}
-                      onClick={e => choose(e, { minutes })}>{minutes}分</button>
-                  ))}
-                </div>
-              </fieldset>
-              <fieldset>
-                <legend>問題集</legend>
-                <div className="endurance-packs">
-                  {packs.map(item => (
-                    <button type="button" key={item.id} aria-pressed={item.id === conditions.pack}
-                      onClick={e => choose(e, { pack: item.id })}>{item.title}</button>
-                  ))}
-                </div>
-              </fieldset>
-            </>
-          )}
-          <p hidden={storageError} className="mt-3 text-balance text-sm text-ink-muted">全{pack.words.length}問をランダムに出題します。一巡するまで同じお題は出ません。</p>
-          <p role="status" className="text-sm text-balance text-shu not-empty:mt-3">{storageError && "条件を保存できませんでした。このまま練習できます。"}</p>
-        </div>
-        <EnduranceRun key={conditions.minutes + conditions.pack} conditions={conditions} cheers={cheers} onResult={setReport} usage={usage} />
+        <EnduranceRun conditions={conditions} cheers={cheers} onResult={setReport} usage={usage}>
+          <div className="endurance-options">
+            {quickRetry ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <strong>{conditions.minutes}分 · {pack.title}</strong>
+                <button type="button" className="cursor-pointer font-bold text-pine underline" onClick={() => retry(true)}>
+                  条件を変える
+                </button>
+              </div>
+            ) : (
+              <>
+                <fieldset>
+                  <legend>練習時間</legend>
+                  <div className="endurance-times">
+                    {durations.map(minutes => (
+                      <button type="button" key={minutes} aria-pressed={minutes === conditions.minutes}
+                        ref={minutes === conditions.minutes ? selectedTime : null}
+                        onClick={e => choose(e, { minutes })}>{minutes}分</button>
+                    ))}
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>問題集</legend>
+                  <div className="endurance-packs">
+                    {packs.map(item => (
+                      <button type="button" key={item.id} aria-pressed={item.id === conditions.pack}
+                        onClick={e => choose(e, { pack: item.id })}>{item.title}</button>
+                    ))}
+                  </div>
+                </fieldset>
+              </>
+            )}
+            <p hidden={storageError} className="mt-3 text-balance text-sm text-ink-muted">全{pack.words.length}問をランダムに出題します。一巡するまで同じお題は出ません。</p>
+            <p role="status" className="text-sm text-balance text-shu not-empty:mt-3">{storageError && "条件を保存できませんでした。このまま練習できます。"}</p>
+          </div>
+        </EnduranceRun>
       </div>
       <RecordSettings onReset={() => {
         cheers.reset(true);
