@@ -169,6 +169,7 @@ describe("Slack link previews", () => {
       expect(html).toContain(`"${key}:image" content="${origin}/og-${image}.png"`);
       const description = html.match(new RegExp(`"${key}:description"\\s+content="([^"]+)"`))?.[1];
       expect(description).toBeTruthy();
+      if (image === "about") expect(description).toContain("打鍵部での練習方法");
       expect(baseHtml).not.toContain(description!);
     }
     const png = readFileSync(`public/og-${image}.png`);
