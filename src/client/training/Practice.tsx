@@ -108,19 +108,33 @@ export function Practice({
   };
   return (
     <section className="drill-sheet drill-practice" data-japanese={!!term || undefined} data-dan={stage.dan}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="drill-title font-bold max-sm:flex-1">
-          {exam ? title : `${stageLabel(stage)}　${title}`}
-        </h2>
-        {exam && examNotice && <div className="order-last w-full text-xs sm:order-none sm:w-auto">{examNotice}</div>}
-        <span className="text-sm font-mono max-sm:shrink-0">{byQuestion
-          ? `${index + 1} / ${run.groups.length} ${stage.dan ? "問" : "語"}` : `${run.correct} / ${run.target.length} 打`}</span>
+      <div className="drill-heading">
+        <h2 className="drill-title font-bold">{exam ? title : `${stageLabel(stage)}　${title}`}</h2>
+        <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} guideLocked={!!exam?.dan} cheer={cheer}
+          layout={layout} cheerStyle={cheerStyle} voice={voice} player={player} storageError={storageError}
+          onGuide={show => {
+            setGuide(show);
+            if (show) setRun(prev => ({ ...prev, guided: true }));
+            setNotice(null);
+            onGuide(show);
+          }}
+          onCheer={change => {
+            setCue(undefined);
+            if ("cheer" in change || ("cheerStyle" in change && change.cheerStyle !== cheerStyle)) cheers.resetRun();
+            onCheer(change);
+          }}
+          onLayout={mode => { onLayout(mode); setNotice(null); }} />
       </div>
+      {exam && examNotice && <div className="mt-1 text-xs">{examNotice}</div>}
       <progress className="mt-3 block h-1.5 w-full accent-pine" aria-label={byQuestion ? "お題の進み具合" : "正しく打った文字数"}
         max={byQuestion ? run.groups.length : run.target.length} value={byQuestion ? index + at / word.length : run.correct} />
       <div className="drill-prompt my-5 text-center">
-        <p className="text-xs text-ink-muted">
-          {exam?.dan && "ガイドなし　・　"}{exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}　・　<span className="relative">ミス {run.misses} 回
+        <p className="flex flex-wrap items-baseline justify-center gap-x-3 text-xs text-ink-muted">
+          <span className="font-mono">{byQuestion
+            ? `${index + 1} / ${run.groups.length} ${stage.dan ? "問" : "語"}` : `${run.correct} / ${run.target.length} 打`}</span>
+          {exam?.dan && <span>ガイドなし</span>}
+          <span>{exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}</span>
+          <span className="relative">ミス {run.misses} 回
             {notice?.outside && <kbd className="drill-missed-key" aria-hidden="true">{notice.outside}</kbd>}
           </span>
         </p>
@@ -175,20 +189,6 @@ export function Practice({
         }}>再開</button>}
       </div>
       <div className="drill-controls mt-4 border-t border-rule pt-4">
-        <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} guideLocked={!!exam?.dan} cheer={cheer}
-          layout={layout} cheerStyle={cheerStyle} voice={voice} player={player} storageError={storageError}
-          onGuide={show => {
-            setGuide(show);
-            if (show) setRun(prev => ({ ...prev, guided: true }));
-            setNotice(null);
-            onGuide(show);
-          }}
-          onCheer={change => {
-            setCue(undefined);
-            if ("cheer" in change || ("cheerStyle" in change && change.cheerStyle !== cheerStyle)) cheers.resetRun();
-            onCheer(change);
-          }}
-          onLayout={mode => { onLayout(mode); setNotice(null); }} />
         {allowRestart && <button {...toggleProps} onClick={() => {
           soundEngine.cancelPending();
           player.stop();

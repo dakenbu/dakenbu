@@ -1,5 +1,26 @@
 import assert from "node:assert/strict";
 
+// Focus mode can move the entire board. Keep the buttons anchored to its
+// top right as the exit action appears and the question number changes.
+export async function practiceToolsPosition(board) {
+  const { sound, settings, gap, top, right, soundRight } = await board.evaluate(el => {
+    const frame = el.getBoundingClientRect();
+    const audio = el.querySelector(".practice-tools button[aria-pressed]");
+    const gear = el.querySelector('.practice-tools button[aria-haspopup="dialog"]');
+    const a = audio.getBoundingClientRect(), g = gear.getBoundingClientRect();
+    return {
+      sound: audio.innerText, settings: gear.innerText, gap: g.left - a.right,
+      top: Math.round(g.top - frame.top), right: Math.round(frame.right - g.right),
+      soundRight: Math.round(frame.right - a.right),
+    };
+  });
+  assert.match(sound, /打鍵音/);
+  assert.equal(settings, "練習設定");
+  assert.ok(gap >= 4 && right >= 0 && right <= 34 && top >= -2 && top <= 34,
+    `${board} 打鍵音との間隔 ${gap}px、右 ${right}px、上 ${top}px`);
+  return { top, right, soundRight };
+}
+
 // Finish any navbar shrink/expand triggered by navigating to the start
 // button. The measurements during the countdown itself never wait for it.
 export async function waitingGeometry(board) {

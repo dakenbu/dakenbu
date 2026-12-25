@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
+import { practiceToolsPosition } from "./typing-stage.mjs";
 import { compileTrainingCourse } from "../src/shared/training-course.ts";
 import definition from "../data/training.json" with { type: "json" };
 
@@ -329,6 +330,44 @@ async function openTraining(cheer, firstLine = false) {
   }, { cheer, firstLine });
   await page.goto("http://localhost/training");
   return page;
+}
+
+for (const [width, height] of [[320, 568], [1280, 720]]) {
+  test(`基礎練習の開始前後で打鍵音と設定が枠の右上にあり、応援オフでも説明が見える（幅${width}px）`, async t => {
+    const page = await practiceBrowser({ width, height });
+    t.after(() => page.close());
+    await page.goto("http://localhost/training");
+    const sheet = page.locator(".drill-sheet");
+    const settings = sheet.getByRole("button", { name: "練習設定" });
+    const sound = sheet.getByRole("button", { name: /打鍵音/ });
+    await settings.waitFor();
+    const before = await practiceToolsPosition(sheet);
+    await settings.click();
+    const cheer = page.getByRole("switch", { name: "応援" });
+    assert.equal(await cheer.getAttribute("aria-checked"), "false");
+    const note = await cheer.evaluate(button => {
+      const help = document.getElementById(button.getAttribute("aria-describedby"));
+      const footer = button.closest("dialog").querySelector("footer");
+      return { text: help.innerText, visible: help.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top };
+    });
+    assert.match(note.text, /文字.*応援.*「ヤジあり」/);
+    assert.ok(note.visible);
+    await page.keyboard.press("Escape");
+    await sound.click();
+    assert.deepEqual(await practiceToolsPosition(sheet), before);
+    await page.getByRole("button", { name: "仮入部を始める" }).click();
+    const field = page.locator(".drill-spelling input:focus");
+    await field.waitFor();
+    assert.deepEqual(await practiceToolsPosition(sheet), before);
+    await page.keyboard.type("f");
+    await sound.click();
+    assert.ok(await field.isVisible());
+    await settings.click();
+    await page.getByRole("button", { name: "完了" }).click();
+    await field.waitFor();
+    await page.keyboard.type("j");
+    assert.equal(await sheet.locator("progress").getAttribute("value"), "2");
+  });
 }
 
 test("ヤジありの長い台詞が出ても次のお題とキーボードの位置が変わらない", async t => {

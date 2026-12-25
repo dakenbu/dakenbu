@@ -91,7 +91,6 @@ interface Props {
   "aria-pressed": boolean;
   onClick: () => void;
   onMouseDown?: MouseEventHandler<HTMLButtonElement>;
-  settingsOnly?: boolean;
   timing?: boolean;
   storageError?: boolean;
   children?: ReactNode;
@@ -102,7 +101,7 @@ interface Props {
 
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
-  "aria-pressed": enabled, onClick, onMouseDown, settingsOnly, timing, storageError, children, stopVoice, onDismiss, resumeInput,
+  "aria-pressed": enabled, onClick, onMouseDown, timing, storageError, children, stopVoice, onDismiss, resumeInput,
 }: Props) {
   const { keyboard, miss } = useSoundSettings();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -127,20 +126,18 @@ export const PracticeSettings = memo(function PracticeSettings({
 
   return <>
     <div className="practice-tools">
-      {!settingsOnly && (
-        <button type="button" aria-pressed={enabled} data-keep-typing-focus={resumeInput ? "" : undefined}
-          onMouseDown={onMouseDown} onClick={onClick}>
-          {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
-          <span>打鍵音 {enabled ? "ON" : "OFF"}</span>
-        </button>
-      )}
+      <button type="button" aria-pressed={enabled} data-keep-typing-focus={resumeInput ? "" : undefined}
+        onMouseDown={onMouseDown} onClick={onClick}>
+        {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
+        <span>打鍵音<span className="max-[481px]:sr-only"> {enabled ? "ON" : "OFF"}</span></span>
+      </button>
       <button type="button" aria-label="練習設定" aria-haspopup="dialog" onMouseDown={onMouseDown}
         onClick={() => {
           stopVoice?.();
           soundEngine.cancelPending();
           dialog.current?.showModal();
         }}>
-        <Settings size={16} aria-hidden />{settingsOnly ? "練習設定" : "設定"}
+        <Settings size={16} aria-hidden />練習設定
       </button>
     </div>
     <dialog ref={dialog} className="practice-settings" aria-labelledby={title}

@@ -60,7 +60,7 @@ describe("基礎練習のお題と入力欄", () => {
 
   it("応援とガイドを使わないときも打鍵音の種類を選べる", () => {
     const html = practice("intro", false);
-    expect(html).toContain("打鍵音 ON");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("打鍵音 ON");
     expect(html).toContain('aria-label="練習設定"');
     const settings = html.slice(html.indexOf("<dialog"), html.indexOf("</dialog>"));
     expect(settings).toContain('aria-label="打鍵音の種類"');
