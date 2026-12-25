@@ -10,10 +10,11 @@ import { RoomIntro } from "./home/Intro";
 import groupPracticeImage from "./home/group-practice.webp";
 import windowImage from "./home/window.webp";
 
+const HOME_SUBHEADING = "text-base font-bold text-ink md:text-lg lg:text-xl";
 const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
 const PRACTICE_TITLE =
-  "text-lg font-bold leading-snug text-ink transition-colors group-hover:text-pine";
+  "block text-base font-bold leading-snug text-ink transition-colors group-hover:text-pine lg:text-lg";
 const PRACTICE_LINK_ICON = "transition-transform motion-safe:group-hover:translate-x-0.5";
 
 const SAMPLE_BOARD = [
@@ -25,9 +26,7 @@ const SAMPLE_BOARD = [
 function PracticeHeading({ id, title, conditions }: { id: string; title: string; conditions: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id={id} className="border-l-4 border-pine pl-3 text-base font-bold text-pine">
-        {title}
-      </h2>
+      <h3 id={id} className={HOME_SUBHEADING}>{title}</h3>
       <span id={`${id}-conditions`} className="border border-pine/30 bg-pine-tint px-2.5 py-0.5 text-xs font-bold text-pine">
         {conditions}
       </span>
@@ -52,7 +51,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
   const content = (
     <>
       <div>
-        <h3 className={PRACTICE_TITLE}>{title}</h3>
+        <strong className={PRACTICE_TITLE}>{title}</strong>
         <p id={`${id}-intro`} className="mt-2 text-sm leading-6 text-ink-muted">{intro}</p>
       </div>
       <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">{preview}</div>
@@ -117,49 +116,52 @@ export function HomePage(props: DemoProps) {
       {!focused && (
         <>
           <RoomIntro user={user} />
-          <section className="pt-8" aria-labelledby="training">
-            <PracticeHeading id="training" title="打鍵部へ入部：ひとりで練習する" conditions="登録不要" />
-            <PracticeEntry
-              id="training"
-              title="はじめてのタイピング"
-              intro={<>
-                ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
-                Let's 打鍵！
-                <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
-              </>}
-              preview={<TrainingPreview />}
-              action="基礎練習を始める"
-              to="/training"
-            />
-            <PracticeEntry
-              id="practice"
-              title="自主練"
-              intro={<>目的に合わせて練習メニューを選択。<br />練習後に自分の打鍵を振り返ろう！</>}
-              preview={<PassagePreview />}
-              action="自主練メニューを見る"
-              to="/practice"
-            />
-          </section>
-          <section className="pt-8" aria-labelledby="live">
-            <PracticeHeading id="live" title="仮入部：みんなで練習する" conditions="全員登録不要" />
-            <PracticeEntry
-              id="live"
-              title="一時ルームで全体練習"
-              intro={<>
-                2〜{LIVE_CAPACITY}人で同じお題を<span className="inline-block">{GAME_DURATION_SEC}秒間打ちます。</span><br />
-                部屋番号と合言葉か、<span className="inline-block">招待リンクで参加。</span>
-                <span className="mt-1 block text-xs sm:hidden">パソコンとキーボードが必要です。</span>
-              </>}
-              preview={<LivePreview />}
-              action="全体練習を開く"
-              to="/live"
-            />
+          <section className="pt-8" aria-labelledby="join-heading">
+            <h2 id="join-heading" className="home-heading">打鍵部へ入部</h2>
+            <section className="mt-5" aria-labelledby="training">
+              <PracticeHeading id="training" title="一人で練習する" conditions="登録不要" />
+              <PracticeEntry
+                id="training"
+                title="はじめてのタイピング"
+                intro={<>
+                  ホームポジションから始める<span className="inline-block">タッチタイピング。</span><br />
+                  Let's 打鍵！
+                  <span className="mt-1 block text-xs sm:hidden">パソコンか外付けキーボードが必要です。</span>
+                </>}
+                preview={<TrainingPreview />}
+                action="基礎練習を始める"
+                to="/training"
+              />
+              <PracticeEntry
+                id="practice"
+                title="自主練"
+                intro={<>目的に合わせて練習メニューを選択。<br />練習後に自分の打鍵を振り返ろう！</>}
+                preview={<PassagePreview />}
+                action="自主練メニューを見る"
+                to="/practice"
+              />
+            </section>
+            <section className="mt-8" aria-labelledby="live">
+              <PracticeHeading id="live" title="みんなで練習する" conditions="全員登録不要" />
+              <PracticeEntry
+                id="live"
+                title="一時ルームで全体練習"
+                intro={<>
+                  2〜{LIVE_CAPACITY}人で同じお題を<span className="inline-block">{GAME_DURATION_SEC}秒間打ちます。</span><br />
+                  部屋番号と合言葉か、<span className="inline-block">招待リンクで参加。</span>
+                  <span className="mt-1 block text-xs sm:hidden">パソコンとキーボードが必要です。</span>
+                </>}
+                preview={<LivePreview />}
+                action="全体練習を開く"
+                to="/live"
+              />
+            </section>
           </section>
           <section className="mt-12 border-t border-rule pt-8" aria-labelledby="room-features">
             <h2 id="room-features" className="home-heading">ルームでできること</h2>
             <div className="mt-5 space-y-10">
               <div>
-                <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
+                <h3 className={HOME_SUBHEADING}>
                   記録の更新を Slack・Discord・Teams・Google Chat に自動通知
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
@@ -192,7 +194,7 @@ export function HomePage(props: DemoProps) {
               </div>
 
               <div id="ranking-example" className="scroll-mt-24">
-                <h3 className="text-lg font-bold text-[#202622] sm:text-xl">
+                <h3 className={HOME_SUBHEADING}>
                   毎週リセットの番付表と、専門用語のカスタム出題
                 </h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#58605A] sm:text-base">
@@ -234,7 +236,7 @@ export function HomePage(props: DemoProps) {
                 </div>
               </div>
               <div>
-                <h3 className="text-lg font-bold text-ink sm:text-xl">いつものルームで全体練習</h3>
+                <h3 className={HOME_SUBHEADING}>いつものルームで全体練習</h3>
                 <p className="mt-2.5 text-sm leading-relaxed text-ink-muted sm:text-base">
                   管理者が「全体練習」から参加者を募集できます。募集前に成績の保存を選ぶと、後からみんなの結果を見返せます。
                 </p>
