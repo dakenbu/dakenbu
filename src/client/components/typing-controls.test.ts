@@ -13,7 +13,7 @@ describe("タイピング中の入力とフォーカス", () => {
       const html = renderToStaticMarkup(createElement(TypingGame, {
         board, packTitle: "打鍵", words: [], onComplete: vi.fn(),
       }));
-      expect(html).toContain("打鍵音 ON");
+      expect(html.replace(/<[^>]+>/g, "")).toContain("打鍵音 ON");
       expect(html).toContain('aria-label="練習設定" aria-haspopup="dialog"');
       expect(html).toContain('<dialog');
       const dialog = html.slice(html.indexOf("<dialog"), html.indexOf("</dialog>"));

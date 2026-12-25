@@ -43,7 +43,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const field = () => host.querySelector("input")!;
+const field = () => host.querySelector<HTMLInputElement>('input[type="text"]')!;
 const click = (selector: string) => act(() => host.querySelector<HTMLButtonElement>(selector)!.click());
 
 function press(key: string, target: EventTarget = document.activeElement!, options?: KeyboardEventInit) {

@@ -4,9 +4,11 @@
   gap: 6px;
   white-space: nowrap;
 }
-.practice-tools { gap: 16px; color: var(--color-ink-muted); font-size: 13px; font-weight: 600 }
-.practice-tools button { justify-content: center; min-width: 36px; min-height: 36px }
-.drill .practice-tools { gap: 8px; font-size: 12px }
+.practice-tools { flex: none; gap: 16px; color: var(--color-ink-muted); font-size: 13px; font-weight: 600 }
+.practice-tools button { justify-content: center; min-width: 40px; min-height: 40px }
+@media (width > 480px) {
+  .practice-tools [aria-pressed] > span { min-width: 5.75em; text-align: left }
+}
 .practice-tools button:hover { color: var(--color-pine) }
 .practice-tools button, .practice-settings button { cursor: pointer; touch-action: manipulation }
 .practice-tools button:focus-visible, .practice-settings button:focus-visible {
@@ -113,9 +115,11 @@
   color: var(--color-pine);
 }
 .voice-preview:hover { text-decoration: underline }
+@media (pointer: coarse) {
+  .practice-tools button { min-width: 44px; min-height: 44px; margin-block: -2px }
+}
 @media (max-width: 480px) {
   .practice-tools { gap: 8px; font-size: 12px }
-  .practice-tools button[aria-pressed] span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
   .practice-settings { --gutter: 16px }
   .settings-choices { gap: 6px }
   .drill-voices .settings-choices button { min-height: 44px; padding-block: 1px }

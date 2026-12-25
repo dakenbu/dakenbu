@@ -147,8 +147,9 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
   );
 }
 
-function CourseList({ progress, start, store, startButton, inRoom }: Navigation & {
+function CourseList({ progress, start, store, startButton, inRoom, settings }: Navigation & {
   store: (change: ProgressChange) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
+  settings: React.ReactNode;
 }) {
   const [pickedByKey, setPickedByKey] = useState<Progress["layout"]>();
   useEffect(() => {
@@ -177,10 +178,13 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
   // A shuffled sentence test has no first prompt until the learner starts it.
   const examples = exam?.dan ? "fj" : item.practice?.add || item.practice?.words[0].guide || item.keys;
   return <>
-    <section className="drill-sheet grid items-center gap-7 md:grid-cols-[4fr_5fr]">
-      <div>
+    <section className="drill-sheet grid items-center gap-x-7 md:grid-cols-[4fr_5fr]">
+      <div className="drill-heading col-span-full">
         <p className="text-sm font-bold text-pine">{resume ? `前回の続き　／　${label(stage)}`
           : `${label(stage)}　／　最初の${item.practice!.words.map(w => w.guide).join("").length}文字`}</p>
+        {settings}
+      </div>
+      <div>
         <h2 className="mt-2 text-xl font-bold">{item.title}</h2>
         <p className="my-4 text-sm leading-7">
           {exam ? `${examSize(exam)}の力だめしです。${exam.dan ? "ガイドなしで" : ""}正確率 ${exam.threshold}% 以上で合格。速度は合否に関係ありません。`
@@ -206,7 +210,7 @@ function CourseList({ progress, start, store, startButton, inRoom }: Navigation 
           )}
         </div>
       </div>
-      <div>
+      <div className="max-md:mt-7">
         <KeyboardDiagram active={examples} layout={progress.layout} />
         <p className="mt-4 text-center text-xs text-ink-muted">左手の人差し指は F　／　右手の人差し指は J</p>
       </div>
@@ -340,12 +344,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
         <h1 className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
-        {!active && <div className="ml-auto flex flex-wrap items-center gap-4">
-          <Rank exams={progress.exams} />
-          {!session && <TrainingSettings settingsOnly storageError={!!warning} guide={progress.guide} layout={progress.layout}
-            cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
-            onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />}
-        </div>}
+        {!active && <Rank exams={progress.exams} />}
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
@@ -388,7 +387,10 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             setSession({ ...session, run, done: true, opened, cheer });
             window.scrollTo(0, 0);
           }} />
-        : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room} />}
+        : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room}
+            settings={<TrainingSettings storageError={!!warning} guide={progress.guide} layout={progress.layout}
+              cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
+              onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />} />}
       <UsageNotice page="practice" />
       {!active && <>
         <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">

@@ -776,7 +776,7 @@ it.each(["jis", "us"] as const)("四段の中断後の一覧で %s の角括弧�
   await mount();
   await click("角括弧で要素を取り出す");
   await click("中断して一覧へ");
-  expect(host.querySelector(".drill-sheet h2")?.textContent).toBe("角括弧で要素を取り出す");
+  expect(host.querySelector(".drill-sheet h2:not(dialog h2)")?.textContent).toBe("角括弧で要素を取り出す");
   expect(host.querySelector(".drill-keys[data-extended] .row-1")?.children).toHaveLength(12);
 });
 

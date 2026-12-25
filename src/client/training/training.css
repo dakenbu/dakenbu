@@ -27,14 +27,17 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 .drill-link {
   @apply text-pine font-bold underline underline-offset-4 hover:text-pine-dark;
 }
+.drill-heading {
+  @apply flex items-start justify-between gap-2;
+}
+.drill-heading > :first-child {
+  @apply flex min-h-10 items-center text-balance max-sm:text-sm;
+}
 .drill-controls {
   @apply flex flex-wrap items-center gap-2 text-xs;
 }
-.drill-controls > button, .drill .practice-tools button {
+.drill-controls > button {
   @apply border border-rule-strong rounded-sm px-3 py-2 font-medium hover:bg-paper-sub;
-}
-.drill .practice-tools [aria-pressed=true] {
-  @apply border-pine bg-pine-tint text-pine;
 }
 .drill-layout {
   @apply relative inline-grid items-center gap-2 rounded-sm py-1.5 font-bold text-ink-muted select-none;
@@ -189,7 +192,7 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 
 @media (max-height: 1100px) {
   .drill:has(.drill-practice) { padding-block: 1rem; }
-  .drill-practice { padding-block: 1rem; }
+  .drill-sheet:has(.drill-heading) { padding-block: 1rem; }
   .drill-prompt { margin-block: .5rem; }
   .drill-practice .drill-controls { margin-top: .5rem; padding-top: .5rem; }
   .drill-practice #drill-hint { margin-top: .5rem; }
@@ -206,7 +209,7 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 }
 /* Leave room for a two-line finger hint and the lesson tip, even with cheers on. */
 @media (max-height: 639px) {
-  .drill .drill-practice { padding-top: .5rem; }
+  .drill .drill-sheet:has(.drill-heading) { padding-top: .5rem; }
   .drill-practice progress { margin-top: .5rem; }
   .drill-practice .drill-prompt { margin-block: .25rem; }
   .drill-practice .drill-prompt > * + *,
