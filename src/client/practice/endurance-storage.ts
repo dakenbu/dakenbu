@@ -2,7 +2,7 @@ import academic from "../../../data/endurance/academic.json";
 import daily from "../../../data/endurance/daily.json";
 import itAI from "../../../data/endurance/it-ai.json";
 import { PRESET_PACKS } from "../../shared/presets";
-import { readCheerStyle } from "../../shared/training-cheers";
+import { cheerKey, load, store } from "./endurance-local";
 import type { ReadingPrompt } from "../../shared/reading-variants";
 import {
   corrections, gapBinMs, minuteMs, pauseMs, timingContexts,
@@ -30,39 +30,8 @@ export interface Conditions {
 }
 
 const enduranceKey = "dakenbu_endurance_v1";
-const cheerKey = "dakenbu_endurance_cheers_v1";
 const keyHistory = "dakenbu_weakness_v1";
-
-function load(key: string) {
-  try {
-    return JSON.parse(window.localStorage.getItem(key) ?? "null");
-  } catch {
-    return null;
-  }
-}
-
-function store(key: string, data: unknown) {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(data));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function readEnduranceCheers(voices: readonly { id: string }[]) {
-  const data = load(cheerKey);
-  return {
-    cheer: data?.cheer === true,
-    cheerStyle: readCheerStyle(data?.cheerStyle),
-    time: data?.time === true,
-    voiceId: voices.find(voice => voice.id === data?.voiceId)?.id ?? null,
-  };
-}
-
-export function saveEnduranceCheers(settings: ReturnType<typeof readEnduranceCheers>) {
-  return store(cheerKey, settings);
-}
+export { readEnduranceCheers, saveEnduranceCheers } from "./endurance-local";
 
 export function clearRecord(which: "endurance" | "keys") {
   try {
