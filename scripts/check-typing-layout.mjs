@@ -769,6 +769,27 @@ async function checkAbortVisible(board, path) {
   }), abort + "ボタンが隠れています");
 }
 
+test("公開番付の期間を矢印で選び、Tabでその集計へ進める", async t => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const { start } = await openBoard(page, "/open/quantum");
+  const weekly = page.getByRole("tab", { name: "今週" });
+  const all = page.getByRole("tab", { name: "歴代ベスト" });
+  await weekly.focus();
+  for (const [key, tab] of [["ArrowRight", all], ["ArrowRight", weekly], ["ArrowLeft", all], ["Home", weekly], ["End", all]]) {
+    await page.keyboard.press(key);
+    assert.ok(await tab.evaluate(el => el === document.activeElement && el.tabIndex === 0 && el.ariaSelected === "true"));
+    assert.equal(await page.locator('[role="tab"][tabindex="0"]').count(), 1);
+  }
+  await page.keyboard.press("Tab");
+  const panel = page.getByRole("tabpanel", { name: "歴代ベスト" });
+  assert.ok(await panel.evaluate(el => el === document.activeElement));
+  assert.equal(await panel.getAttribute("id"), await all.getAttribute("aria-controls"));
+  await page.keyboard.press("Space");
+  assert.ok(await start.isVisible());
+});
+
 for (const [width, height] of [[320, 568], [393, 852], [1280, 660]]) {
   test(`公開コースの記録票は読む操作で閉じず、再挑戦ボタンで戻れる（${width}px）`, async t => {
     const touch = width < 600;
