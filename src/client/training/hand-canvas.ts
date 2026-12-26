@@ -20,7 +20,7 @@ export function createSheetLoader(urls: readonly string[]) {
 
 type Position = ReturnType<typeof tilePosition>;
 
-export function handPainter(canvas: HTMLCanvasElement, right: boolean, load: ReturnType<typeof createSheetLoader>) {
+export function handPainter(canvas: HTMLCanvasElement, right: boolean, load: ReturnType<typeof createSheetLoader>, fallback = true) {
   const ctx = canvas.getContext("2d");
   let wanted: number | null = null;
 
@@ -38,7 +38,7 @@ export function handPainter(canvas: HTMLCanvasElement, right: boolean, load: Ret
   }
 
   // For a cold start on another row, show the resting hand if it arrives first.
-  if (!canvas.width) void load(0).then(image => {
+  if (fallback && !canvas.width) void load(0).then(image => {
     if (image && wanted !== null && !canvas.width) paint(image, tilePosition(0));
   });
 
@@ -49,7 +49,7 @@ export function handPainter(canvas: HTMLCanvasElement, right: boolean, load: Ret
       const image = await load(pos.sheet);
       if (wanted !== frame) return;
       if (image) paint(image, pos);
-      else if (pos.sheet) {
+      else if (fallback && pos.sheet) {
         const rest = await load(0);
         if (rest && wanted === frame) paint(rest, tilePosition(0));
       }

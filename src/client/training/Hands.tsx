@@ -19,13 +19,16 @@ interface Props {
   keys: string;
 }
 
-function Hand({ active, paused, correct, right, layout, wideShift, load }: Props & {
+type Position = Pick<ReturnType<typeof physicalKey>, "key" | "right" | "shift">;
+
+function Hand({ position: key, paused, correct, right, wideShift, load, exact }: Pick<Props, "paused" | "correct"> & {
+  position: Position;
+  exact?: boolean;
   right: boolean;
   wideShift: boolean;
   load: ReturnType<typeof createSheetLoader>;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = physicalKey(active, layout);
   const tile = handFrame(key.key);
   const holding = key.right !== right && key.shift;
   const rightShift = wideShift ? "ShiftRightJis" : "ShiftRight";
@@ -34,7 +37,7 @@ function Hand({ active, paused, correct, right, layout, wideShift, load }: Props
 
   useLayoutEffect(() => {
     if (!ref.current) return;
-    const painter = handPainter(ref.current, right, load);
+    const painter = handPainter(ref.current, right, load, !exact);
     const prev = last.current;
     last.current = { tile, side: key.right, correct };
     const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -42,7 +45,7 @@ function Hand({ active, paused, correct, right, layout, wideShift, load }: Props
       void painter.show(target);
       return painter.cancel;
     }
-    const frames = prev.correct === correct ? [target]
+    const frames = exact || prev.correct === correct ? [target]
       : keyMotion(prev.side === right ? prev.tile : 0, target, prev.tile);
     const timers: number[] = [];
     const play = (sequence: number[], ms: number, delay = 0) => {
@@ -65,14 +68,15 @@ function Hand({ active, paused, correct, right, layout, wideShift, load }: Props
       timers.forEach(id => window.clearTimeout(id));
       painter.cancel();
     };
-  }, [correct, paused, right, target, holding, tile, key.right, load]);
+  }, [correct, paused, right, target, holding, tile, key.right, load, exact]);
 
-  return <canvas ref={ref} width={0} height={0} className="drill-hand" data-side={right ? "right" : "left"}
+  return <canvas key={exact ? target : undefined} ref={ref} width={0} height={0} className="drill-hand" data-side={right ? "right" : "left"}
     data-held={holding || undefined} />;
 }
 
 export function Hands(props: Props) {
   const { keys, layout } = props;
+  const position = physicalKey(props.active, layout);
   const wideShift = useMemo(() => diagramKeys(keys, layout).wideShift, [keys, layout]);
   const [load] = useState(() => createSheetLoader(images));
   useEffect(() => {
@@ -80,8 +84,18 @@ export function Hands(props: Props) {
   }, [keys, layout, load]);
   return (
     <span className="drill-hands" aria-hidden="true">
-      <Hand {...props} load={load} wideShift={wideShift} right={false} />
-      <Hand {...props} load={load} wideShift={wideShift} right />
+      <Hand {...props} position={position} load={load} wideShift={wideShift} right={false} />
+      <Hand {...props} position={position} load={load} wideShift={wideShift} right />
     </span>
   );
+}
+
+// In kana mode two strokes can belong to one character. Show only the
+// pending stroke, even while a new reach sheet is still decoding.
+export function PositionHands({ yen, ...props }: Pick<Props, "paused" | "correct"> & { position: Position; yen: string }) {
+  const [load] = useState(() => createSheetLoader([...images, yen]));
+  return <span className="drill-hands" aria-hidden="true">
+    <Hand {...props} exact load={load} wideShift right={false} />
+    <Hand {...props} exact load={load} wideShift right />
+  </span>;
 }

@@ -38,6 +38,7 @@ const sheets = [
   { start: 125, cols: 10, rows: 6, width: 76.8, height: 64, top: -12.8 },
   { start: 185, cols: 3, rows: 5, width: 76.8, height: 51.2, top: 0 },
   { start: 200, cols: 6, rows: 5, width: 76.8, height: 51.2, top: 0 },
+  { start: 230, cols: 1, rows: 5, width: 76.8, height: 64, top: -12.8 },
 ];
 
 export function tilePosition(tile: number) {
@@ -48,7 +49,7 @@ export function tilePosition(tile: number) {
   const y = Math.floor(frame / cols);
   return {
     sheet, cols, rows, x, y, width, height, top,
-    backgroundPosition: `${100 * x / (cols - 1)}% ${100 * y / (rows - 1)}%`,
+    backgroundPosition: `${100 * x / Math.max(1, cols - 1)}% ${100 * y / (rows - 1)}%`,
     backgroundSize: `${100 * cols}% ${100 * rows}%`,
   };
 }
@@ -56,7 +57,7 @@ export function tilePosition(tile: number) {
 export function handBox({ sheet, width, height, top }: ReturnType<typeof tilePosition>, right: boolean) {
   return {
     width: `${width}cqw`, height: `${height}cqw`, top: `${top}cqw`,
-    left: `${(right ? 64 : 0) + (76.8 - width) / 2 + (sheet === 3 ? (right ? -2.6 : 2.6) : 0)}cqw`,
+    left: `${(right ? 64 : 0) + (76.8 - width) / 2 + (sheet === 3 || sheet === 6 ? (right ? -2.6 : 2.6) : 0)}cqw`,
   };
 }
 

@@ -7,6 +7,7 @@ export function keyPose(key) {
   if (key === " ") return { finger: 4, dx: 0, row: 2 };
   const shift = key in shiftX;
   const rows = keyRows.map((base, i) => [...base, ...symbolRows[i]]);
+  rows[0].push("IntlYen");
   const row = shift ? 3 : rows.findIndex((keys) => keys.includes(key));
   const { home, right } = physicalKey(key.length > 1 ? (key === "ShiftLeft" ? "a" : ";") : key, "us");
   const x = shift ? shiftX[key] : rowStarts[row] + rows[row].indexOf(key) * 9.4 + 4.2;

@@ -18,6 +18,20 @@ afterEach(() => {
 });
 
 describe("打鍵中の手の描画", () => {
+  it("かな入力で長音の画像が届かない間は別の姿勢を描かず、届いたら右端の1列を使う", async () => {
+    const { canvas, ctx } = canvasFixture();
+    const yen = { naturalWidth: 384, naturalHeight: 1600 } as HTMLImageElement;
+    const load = vi.fn(async (sheet: number): Promise<HTMLImageElement | null> => sheet === 6 ? yen : home);
+    load.mockResolvedValueOnce(null);
+    const hand = handPainter(canvas, true, load, false);
+    await hand.show(handFrame("IntlYen"));
+    expect(ctx.drawImage).not.toHaveBeenCalled();
+    await hand.show(handFrame("IntlYen") + 2);
+    expect(load.mock.calls).toEqual([[6], [6]]);
+    expect(ctx.drawImage).toHaveBeenCalledWith(yen, 0, 640, 384, 320, 0, 0, 384, 320);
+    expect(canvas.style.top).toBe("-12.8cqw");
+  });
+
   it("左右と先読みで処理中の画像を共有し、連打でも同じ画像を再取得・再展開しない", async () => {
     const decode = vi.fn(async () => {});
     const init = vi.fn();

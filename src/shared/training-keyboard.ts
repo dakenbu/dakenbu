@@ -59,9 +59,22 @@ export function pressedKey(code: string, value: string, layout: Layout) {
 export function physicalKey(value: string, layout: Layout) {
   const key = layouts[layout].values.get(value.toLowerCase());
   if (!key || value.length !== 1) throw new Error(`運指ガイドに未登録の文字です ${JSON.stringify(value)}`);
+  return position(key, keyLegend(key, layout).toLowerCase() !== value);
+}
+
+// Project physical codes, independent of the character printed by the OS.
+// Keep JIS-only positions out of the Roman alphabet's accepted key values.
+export function physicalPosition(code: string, layout: Layout = "jis") {
+  let key = layouts[layout].byCode.get(code);
+  if (layout === "jis" && code === "Equal") key = "=";
+  if (layout === "jis" && code === "IntlYen") key = code;
+  if (!key) throw new Error(layout + " の運指ガイドにない位置です " + code);
+  return position(key, false);
+}
+
+function position(key: string, shift: boolean) {
   const column = key.length > 1 ? 7 : columns.findIndex(keys => keys.includes(key));
   const right = column >= 4;
-  const shift = keyLegend(key, layout).toLowerCase() !== value;
   const code = keyCode(key);
   return { key, right, shift, code, home: homes[column], finger: (right ? "右手の" : "左手の") + names[column] };
 }
@@ -88,4 +101,4 @@ export function diagramKeys(keys: string, layout: Layout) {
 export const rowStarts = [-4.7, 0, 2.2, 6.6];
 export const shiftX = { ShiftLeft: -2, ShiftRight: 109, ShiftRightJis: 116.5 };
 export const reachKeys = [keyRows[1], keyRows[3], keyRows[0], [" ", "ShiftLeft", "ShiftRight"],
-  [...symbolRows.flat(), "ShiftRightJis"]] as const;
+  [...symbolRows.flat(), "ShiftRightJis"], ["IntlYen"]] as const;
