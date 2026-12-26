@@ -277,9 +277,9 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
           <Invite path={`/r/${slug}/live`} />
         </div>}
         {hostLobby && status === "online" && !hidden && !hostEntry && !hostRematch &&
-          <button type="button" className="btn-keycap-light px-3 py-2 text-xs font-bold sm:text-sm"
+          <button type="button" className="btn-scissor-light text-xs sm:text-sm"
             disabled={busy || !!pending || round.count >= LIVE_CAPACITY}
-            onClick={() => setPlayAlong(true)}>自分も打つ</button>}
+            onClick={() => setPlayAlong(true)}><span className="px-3 py-2">自分も打つ</span></button>}
       </div>
       {view?.owner && view.temporary && round && <HostInvitation slug={slug} code={view.temporary.code}
         linkFirst={session.linkFirst} reserve={round.kind === "game" || status !== "online" || !!hidden} />}
