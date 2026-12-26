@@ -94,6 +94,11 @@ describe("基礎練習の誤打ガイド", () => {
     });
   });
 
+  it("続けて同じ指を使うときはホームキーを経由させない", () => {
+    expect(keyHint("m", "jis", "u")).not.toContain("戻す");
+    expect(keyHint("m", "jis", "a")).toContain("J に戻す");
+  });
+
   it("JIS の「ろ」のキーはヒント、誤打の説明、図の外の表示でも識別できる", () => {
     const event = stroke("_", "IntlRo", true);
     expect(keyHint("_", "jis")).toContain("「ろ」のキー");
@@ -112,5 +117,15 @@ describe("基礎練習の誤打ガイド", () => {
     expect(render("fj")).not.toContain("data-extended");
     expect(render("_*").includes('data-wide="true"')).toBe(layout === "jis");
     expect(render("_*").includes('data-extended="true"')).toBe(layout === "jis");
+  });
+
+  it.each(["jis", "us"] as const)("%s で一覧は使う両方の Shift、打鍵中は今の文字に必要な側だけを示す", layout => {
+    const render = (active: string) => renderToStaticMarkup(createElement(KeyboardDiagram, { active, layout, keys: "PCPCP" }));
+    expect(render("PCPCP")).toContain("shift left held");
+    expect(render("PCPCP")).toContain("shift right held");
+    expect(render("P")).toContain("shift left held");
+    expect(render("P")).not.toContain("shift right held");
+    expect(render("C")).toContain("shift right held");
+    expect(render("C")).not.toContain("shift left held");
   });
 });

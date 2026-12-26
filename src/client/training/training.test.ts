@@ -313,7 +313,8 @@ describe("private progress", () => {
     expect(open()).toEqual(expect.arrayContaining(["kana", "semicolon"]));
     expect(nextStep(p, "formulas")).toBe("shortPhrases");
     expect(finish(p, "test1", "solo").exams.test1).toEqual(["guided", "solo"]);
-    expect(nextStep(p, "mixedReport")).toBe("dan5");
+    expect(nextStep(p, "mixedReport")).toBe("mixedAccuracy");
+    expect(nextStep(p, "mixedAccuracy")).toBe("dan5");
     p = finish(p, "dan5", "solo");
     expect(nextStep(p, "dan5")).toBeUndefined();
     expect(p.resume).toBe("mixedNotes");

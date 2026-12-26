@@ -44,7 +44,21 @@ describe("publication of a practice revision", () => {
     copy[0].lessons[0].title += "！";
     checkTrainingRevisions(copy, ledger);
     expect(copy[0].lessons[0].revision).toBe(1);
-    expect(stages.flatMap(s => s.lessons).filter(l => l.revision !== 1)).toHaveLength(14);
+    expect(stages.filter(s => !s.dan).flatMap(s => s.lessons).filter(l => l.revision !== 1)).toHaveLength(14);
+    expect(stages.filter(s => s.dan).flatMap(s => s.lessons).filter(l => l.revision === 2)).toHaveLength(22);
+  });
+
+  it("notices when a pair drill becomes plain text even if all keystrokes are identical", () => {
+    const input = structuredClone(definition);
+    const original = lesson(stages, "englishWords");
+    const definitionOnly = lesson(input, original.id);
+    delete definitionOnly.pairs;
+    const rows = original.words.map(w => `${original.id},${w.target},\n`).join("");
+    const manual = compileTrainingCourse(input, csv.replace(/^englishWords,.*\n/gm, "") + rows);
+    expect(lesson(manual, original.id).words.map(w => w.guide)).toEqual(original.words.map(w => w.guide));
+    expect(trainingSnapshot(manual).lessons.englishWords.input).not.toBe(current.lessons.englishWords.input);
+    expect(() => checkTrainingRevisions(manual, ledger)).toThrow(/台帳/);
+    expect(() => propose(manual)).toThrow(/englishWords/);
   });
 
   it("requires a reason for a caption correction and still detects reading changes", () => {
@@ -65,13 +79,13 @@ describe("publication of a practice revision", () => {
     const copy = change("shortSeminar,明日のゼミ", "shortSeminar,あしたのゼミ");
     expect(() => propose(copy, { corrections: ["shortSeminar"] })).toThrow(/shortSeminar/);
     lesson(copy, "shortSeminar").revision++;
-    expect(propose(copy).lessons).toEqual({ shortSeminar: 2 });
+    expect(propose(copy).lessons).toEqual({ shortSeminar: 3 });
     expect(trainingVersion(copy)).not.toBe(trainingVersion(stages));
   });
 
   it("compares alternate readings per Japanese part without treating literal keys as kana", () => {
-    const input = text => trainingSnapshot(change("mixedReport,図の横軸は時間t,ずのよこじくはじかんt",
-      `mixedReport,${text},あしたのずA`)).lessons.mixedReport.input;
+    const input = text => trainingSnapshot(change("mixedReport,図の横軸は時刻t,ずのよこじくはじこくt",
+      `mixedReport,${text}と式,あしたのずAとしき`)).lessons.mixedReport.input;
     expect(input("明日の図A")).not.toEqual(input("あしたの図A"));
     expect(input("明日の図A")).toEqual(input("明日のずA"));
   });
@@ -192,6 +206,31 @@ describe("publication of a practice revision", () => {
       mutate(copy);
       expect(() => propose(copy)).toThrow(/移行/);
     }
+  });
+
+  it("only inserts first editions with an older resume target in the same dan", () => {
+    const insert = (options = {}, stage = s => s.dan === 2) => {
+      const input = structuredClone(definition);
+      input.find(stage).lessons.splice(1, 0, {
+        id: "moreWords", title: "追加の例", resumeFallback: "englishWords", pairs: ["lo"], ...options,
+      });
+      return compileTrainingCourse(input, csv + "moreWords,logic,\nmoreWords,cloud,\n");
+    };
+    const added = insert();
+    const entry = propose(added);
+    expect(entry.lessons).toEqual({ moreWords: 1 });
+    const book = updateLedger(published, entry);
+    checkTrainingRevisions(added, book);
+    checkPublication(published, book.releases, e => e.digest === entry.digest ? trainingSnapshot(added) : current);
+    expect(() => propose(insert({ revision: 2 }))).toThrow(/第1版/);
+    expect(() => propose(insert({ resumeFallback: undefined }))).toThrow(/移行/);
+    for (const resumeFallback of ["unknown", "shortPhrases", "englishLines", "englishTerms"])
+      expect(() => insert({ resumeFallback })).toThrow(/再開先/);
+    expect(() => insert({ add: "#" })).toThrow(/再開先/);
+    expect(() => insert({ pairs: undefined, resumeFallback: "semicolon" }, s => s.grade === 1)).toThrow(/再開先/);
+    const removed = structuredClone(stages);
+    removed.find(s => s.dan === 1).lessons.splice(1, 1);
+    expect(() => propose(removed)).toThrow(/移行/);
   });
 
   it("only allows a same-input bump with a recorded change of movement", () => {

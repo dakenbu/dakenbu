@@ -20,11 +20,15 @@ export function nextLesson(p: Progress, { id, review }: Selection) {
 
 export function updateLabel(items: Lesson[]) {
   const selected = [...new Set(items.map(id => lessons[id].stage))];
-  const grades = selected.map(s => s.grade);
-  const contiguous = grades.length > 1 && grades.every((g, i) => g && g === grades[0]! - i);
-  const names = selected.map(stageLabel);
-  const range = contiguous ? names[0] + "〜" + names.at(-1) : names.join("・");
-  return `${range}の${items.length}課題を更新しました`;
+  const ranges: string[] = [];
+  for (let i = 0; i < selected.length; i++) {
+    const first = selected[i];
+    while (i + 1 < selected.length &&
+      ((selected[i].grade && selected[i + 1].grade === selected[i].grade! - 1) ||
+       (selected[i].dan && selected[i + 1].dan === selected[i].dan! + 1))) i++;
+    ranges.push(first === selected[i] ? stageLabel(first) : stageLabel(first) + "〜" + stageLabel(selected[i]));
+  }
+  return `${ranges.join("・")}の${items.length}課題を更新しました`;
 }
 
 // Validate the button the user actually saw. Never substitute a different lesson.

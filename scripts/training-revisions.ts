@@ -22,15 +22,22 @@ export function trainingVersion(course: TrainingCourse) {
 }
 
 export function trainingSnapshot(course: TrainingCourse) {
-  const structure = hash(course.map(({ grade, dan, branch, lessons, exam }) =>
-    [grade, dan, branch, lessons.map(l => [l.id, l.add]), exam]));
+  // Compare existing IDs in order. Only extra drills with a verified fallback
+  // can be inserted without changing the prerequisites or the exam.
+  const structureFor = (known?: Record<string, unknown>) => hash(course.map(({ grade, dan, branch, lessons, exam }) =>
+    [grade, dan, branch, lessons.filter(l => !known || !l.resumeFallback || Object.hasOwn(known, l.id))
+      .map(l => l.resumeFallback ? [l.id, l.add, l.resumeFallback] : [l.id, l.add]), exam]));
+  const structure = structureFor();
   const lessons = Object.fromEntries(course.flatMap(stage => stage.lessons.map(({ id, revision, japanese, words, tip }) => {
     // Display text can change the accepted readings, even for the same CSV reading.
-    const input = hash([japanese, words.map(w => [w.reading, w.guide, w.transition, promptReadings(w)])]);
+    // Keep pre-drill snapshots unchanged, but distinguish a drill from the
+    // same characters typed without the movement cue and marked example.
+    const input = hash([japanese, words.map(w =>
+      [w.reading, w.guide, w.transition, promptReadings(w), ...(w.drill ? [w.drill] : [])])]);
     const caption = hash(words.map(w => w.target));
     return [id, { revision, input, caption, tip }] as const;
   })));
-  return { structure, lessons, digest: hash([structure, lessons]) };
+  return { structure, structureFor, lessons, digest: hash([structure, lessons]) };
 }
 type Snapshot = ReturnType<typeof trainingSnapshot>;
 
@@ -83,13 +90,18 @@ export function proposeRelease(history: Release[], next: Snapshot, edit: Omit<Re
   load: (entry: Release) => Snapshot): Release {
   const previous = load(history.at(-1)!);
   checkLedger(previous, history);
-  if (previous.structure !== next.structure)
+  if (previous.structure !== next.structureFor(previous.lessons))
     throw new Error("課題ID、導入キー、級・段の順序、力だめしの変更には別の移行手順が必要です");
   const lessons: Record<string, number> = {};
   const movements = new Set(edit.movementOnly);
   const corrections = new Set(edit.corrections);
   for (const [id, lesson] of Object.entries(next.lessons)) {
     const before = previous.lessons[id];
+    if (!before) {
+      if (lesson.revision !== 1) throw new Error(`${id} は第1版から始めてください`);
+      lessons[id] = 1;
+      continue;
+    }
     if (isDeepStrictEqual(before, lesson)) continue;
     const { revision, input, caption } = lesson;
     const max = Math.max(1, ...history.map(entry => entry.lessons[id] ?? 1));

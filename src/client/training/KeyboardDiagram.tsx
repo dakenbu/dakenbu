@@ -6,12 +6,13 @@ function keyName(key: string, layout: Layout) {
   return key === "IntlRo" ? "「ろ」のキー" : keyLegend(key, layout);
 }
 
-export function keyHint(value: string, layout: Layout) {
+export function keyHint(value: string, layout: Layout, next?: string) {
   const { key, shift, right, finger, home } = physicalKey(value, layout);
   if (key === " ") return "空白　親指で Space を押す";
   const name = keyName(key, layout);
   if (shift) return `${right ? "左" : "右"}の小指で Shift を押しながら、${finger}で ${name}`;
-  const back = home === key ? "" : `　打ったら ${home.toUpperCase()} に戻す`;
+  const back = home === key || (next && physicalKey(next, layout).finger === finger)
+    ? "" : `　打ったら ${home.toUpperCase()} に戻す`;
   return `${name}　${finger}${back}`;
 }
 
@@ -67,10 +68,9 @@ export function KeyboardDiagram({ active, layout, keys = active, missed, childre
   const selected = [...active].map(value => physicalKey(value, layout));
   const caps = new Set(selected.map(item => item.key));
   const highlight = (key: string) => caps.has(key) ? "lit" : key === missed ? "missed" : "";
-  const modifier = selected.find(item => item.shift);
   const { rows, numbers, shift: showShift, wideShift, extended } = diagramKeys(keys, layout);
   const pad = (side: "left" | "right") => (
-    <kbd className={`shift ${side} ${modifier && modifier.right === (side === "left") ? "held" : ""}`}>
+    <kbd className={`shift ${side} ${selected.some(k => k.shift && k.right === (side === "left")) ? "held" : ""}`}>
       Shift
     </kbd>
   );

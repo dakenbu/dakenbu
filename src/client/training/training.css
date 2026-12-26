@@ -252,8 +252,22 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
   @apply absolute bottom-[-4px] left-5 size-[7px] rotate-45 border-b border-r border-pine bg-pine-tint;
 }
 .drill-practice[data-dan] .drill-spelling {
+  /* Keep the keyboard in place when a five-key drill gives way to a sentence. */
+  display: grid;
+  align-items: center;
+  min-height: calc(2.375rem * 1.4 + 16px);
   font-variant-ligatures: none;
   line-height: 1.4;
+}
+@media (max-width: 767px) {
+  .drill-practice[data-dan] .drill-next:has(.drill-cheer) { min-height: 2.75rem; }
+}
+@media (max-width: 479px) {
+  /* A sentence can occupy three lines beside the cheer. */
+  .drill-practice[data-dan] .drill-next:has(.drill-cheer) { min-height: 3.375rem; }
+  .drill-practice[data-dan] .drill-next:has(.drill-cheer) p { line-height: 1.125rem; }
+  /* Mixed Japanese and monospace baselines can add height to each line. */
+  .drill-practice[data-dan] .drill-next:has(.drill-cheer) p span { vertical-align: top; }
 }
 .drill-practice[data-dan] .drill-spelling > div {
   text-wrap: balance;

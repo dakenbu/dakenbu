@@ -106,7 +106,7 @@ function legacyHistory(p: Progress) {
   };
 }
 
-type Stored = Progress & { legacyHistory?: ReturnType<typeof legacyHistory>; v2Linked?: boolean };
+type Stored = Progress & { resumeLesson?: Lesson; legacyHistory?: ReturnType<typeof legacyHistory>; v2Linked?: boolean };
 
 // A v1 tab may have cleared and then re-created its key while v2 was closed.
 function legacyCleared(saved: Stored | undefined, old: Stored | undefined) {
@@ -330,7 +330,8 @@ function parseProgress(p: Stored | undefined, memberId?: string): Progress {
     const count = p.lastMisses?.[id];
     if (count !== undefined && Number.isSafeInteger(count) && count >= 0) progress.lastMisses[id] = count;
   }
-  progress.resume = p.resume;
+  progress.resume = p.resume && p.resumeLesson && lessons[p.resumeLesson]?.practice?.resumeFallback === p.resume
+    ? p.resumeLesson : p.resume;
   progress.layout = p.layout === "us" ? "us" : "jis";
   if (memberId && typeof p.notifyTarget === "string") progress.notifyTarget = p.notifyTarget;
   if (memberId && typeof p.danNotifyTarget === "string") progress.danNotifyTarget = p.danNotifyTarget;
@@ -475,7 +476,10 @@ export function saveProgress(p: Progress | null, memberId?: string, gradeChoice 
     const legacy = decodeRecord(storage.getItem(oldKey));
     const history = legacy && legacyHistory(legacy);
     try {
-      storage.setItem(key, JSON.stringify({ ...p, generation, historyId, legacyHistory: history }));
+      // Older pages reject the entire record if they don't recognise resume.
+      const fallback = p.resume && lessons[p.resume]?.practice?.resumeFallback;
+      const resume = fallback ? { resume: fallback, resumeLesson: p.resume } : undefined;
+      storage.setItem(key, JSON.stringify({ ...p, ...resume, generation, historyId, legacyHistory: history }));
       if (memberId) startingIds.delete(memberId);
     } catch {
       // Full progress may not fit. Preserve the fact that v1 exists so

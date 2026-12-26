@@ -731,6 +731,68 @@ for (const [width, height] of [[320, 568], [320, 800], [1280, 800]]) {
   });
 }
 
+test("初段から五段の44課題を打ち、反復直後の下線・次のお題・追加課題の再開先を確かめる", async t => {
+  const items = course.filter(s => s.dan).flatMap(s => s.lessons);
+  async function complete(layout, width, height, guide) {
+    const page = await practiceBrowser({ width, height });
+    t.after(() => page.close());
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(({ layout, guide, resume }) => {
+      if (localStorage.getItem("dakenbu_training_v2")) return;
+      const p = JSON.stringify({ layout, guide, cheer: guide && layout === "jis", resume,
+        completed: ["intro"], exams: { dan4: ["solo"] } });
+      localStorage.setItem("dakenbu_training_v1", p);
+      localStorage.setItem("dakenbu_training_v2", p);
+      localStorage.setItem("dakenbu_sound_enabled", "false");
+    }, { layout, guide, resume: items[0].id });
+    await page.goto("http://localhost/training");
+    const resume = page.getByRole("button", { name: /続きから練習する/ });
+    await resume.click();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [i, lesson] of items.entries()) {
+      await page.locator(".drill-spelling input:focus").waitFor();
+      assert.ok((await page.locator(".drill-title").innerText()).endsWith(lesson.title));
+      let positions;
+      for (const [j, word] of lesson.words.entries()) {
+        const actual = await page.locator(".drill-spelling > div").evaluate(line => ({
+          word: line.textContent,
+          next: document.querySelector(".drill-next p > span").textContent,
+          marked: line.querySelector(".underline")?.textContent,
+          focus: document.activeElement === document.querySelector(".drill-spelling input"),
+          positions: [line.parentElement.getBoundingClientRect().top,
+            document.querySelector(".drill-keys")?.getBoundingClientRect().top ?? null],
+          fits: line.scrollWidth <= line.clientWidth && document.documentElement.scrollWidth <= innerWidth &&
+            !scrollY && document.querySelector(".drill-practice [role=status]:not(.drill-cheer)").getBoundingClientRect().bottom <= innerHeight,
+        }));
+        const show = text => text.replaceAll(" ", "␣");
+        const pair = lesson.words[j - 1]?.drill;
+        // The cursor itself marks character one when a pair starts the word.
+        const from = guide && pair ? [...word.guide].findIndex((k, n) =>
+          k + word.guide[n + 1] === pair || k + word.guide[n + 1] === pair[1] + pair[0]) : -1;
+        const marked = from < 0 ? undefined : show(word.guide.slice(Math.max(1, from), from + 2));
+        positions ??= actual.positions;
+        assert.equal(positions[1] !== null, guide);
+        assert.deepEqual(actual, { word: show(word.guide), next: show(lesson.words[j + 1]?.target ?? "これで最後"),
+          marked, positions, focus: true, fits: true }, `${lesson.id} ${word.guide} ${layout} guide=${guide}`);
+        await page.keyboard.type(word.guide);
+      }
+      await page.locator("#training-result").waitFor();
+      assert.equal(await page.getByText("100.00%", { exact: true }).count(), 1);
+      if (i === 0) {
+        await page.waitForFunction(id => JSON.parse(localStorage.getItem("dakenbu_training_v2")).resumeLesson === id, items[1].id);
+        await page.reload();
+        await resume.click();
+      } else if (i + 1 < items.length) await page.keyboard.press("Space");
+    }
+    await page.waitForFunction(ids => {
+      const p = JSON.parse(localStorage.getItem("dakenbu_training_v2"));
+      return p.resume === "dan5" && ids.every(id => p.completed.includes(id) && p.lastMisses[id] === 0);
+    }, items.map(l => l.id));
+  }
+  await Promise.all([complete("jis", 320, 568, true), complete("us", 1280, 800, true),
+    complete("jis", 1280, 800, false), complete("us", 320, 568, false)]);
+});
+
 test("一覧や復習結果に移る前の長押しを引き継がず、Space と Enter を押し直すと進む", async t => {
   for (const key of ["Space", "Enter"]) {
     for (const finish of [false, true]) {

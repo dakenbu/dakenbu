@@ -15,6 +15,7 @@ const definition = z.array(z.strictObject({
   branch: z.boolean().default(false),
   lessons: z.array(z.strictObject({
     id, title, revision: z.number().int().positive().default(1), add: z.string().default(""), japanese: z.boolean().default(false),
+    pairs: z.array(z.string().regex(/^[ -~]{2}$/)).min(1).optional(), resumeFallback: id.optional(),
     tip: title.optional(), done: title.optional(), startLabel: title.optional(),
   })).min(1),
   exam: z.strictObject({
@@ -31,6 +32,7 @@ export interface PromptPart {
 export interface Prompt extends PromptPart {
   parts?: PromptPart[];
   transition?: string;
+  drill?: string;
 }
 export type Exam = ExamRule & { keys: string } & (
   | { length: number; words?: never }
@@ -79,6 +81,38 @@ function markTransitions(id: string, add: string, words: Prompt[]) {
       else throw fail(`${drill} と ${term} の指の動きがつながりません`);
     }
   }
+}
+
+// Dan lessons practise two physical keys twice before each of two examples.
+// Generate the literal drill after validating the examples' Japanese readings.
+function fingerDrills(id: string, pairs: string[], words: Prompt[]) {
+  const fail = (message: string) => new Error(`training.csv: ${id} の${message}`);
+  if (words.length !== pairs.length * 2 || new Set(words.map(w => w.target)).size !== words.length)
+    throw fail("各組に異なる例題を2問ずつ用意してください");
+  const prompts = pairs.flatMap((pair, i) => {
+    const [a, b] = pair;
+    for (const layout of ["jis", "us"] as const) {
+      if (physicalKey(a, layout).key === physicalKey(b, layout).key)
+        throw fail(`「${pair}」は ${layout} で別のキーを使ってください`);
+    }
+    const guide = pair + pair + a;
+    return words.slice(i * 2, i * 2 + 2).flatMap(word => {
+      if (!word.guide.includes(pair) && !word.guide.includes(b + a))
+        throw fail(`「${word.target}」に「${pair}」の移動がありません`);
+      return [{ target: guide, reading: "", guide, drill: pair }, word];
+    });
+  });
+  // Count physical positions across prompt boundaries. Shift can change
+  // the character (u/U, or a symbol on one layout) without moving the finger.
+  const text = prompts.map(w => w.guide).join("");
+  for (const layout of ["jis", "us"] as const) {
+    const keys = [...text].map(value => physicalKey(value, layout).code);
+    for (let i = 0; i + 6 < keys.length; i++) {
+      if (keys[i] !== keys[i + 1] && keys.slice(i, i + 7).every((key, j) => key === keys[i + j % 2]))
+        throw fail(`「${text.slice(i, i + 7)}」は ${layout} で3往復になります`);
+    }
+  }
+  return prompts;
 }
 
 // Practice and exams both select alternate readings from the displayed
@@ -142,15 +176,20 @@ export function compileTrainingCourse(input: unknown, csv: string) {
         throw new Error("training.json: 1級の後に初段から順に力だめしを指定してください");
     }
     let keys = mainKeys;
-    const lessons = stage.lessons.map(lesson => {
+    const lessons = stage.lessons.map((lesson, i) => {
       register(lesson.id);
+      if (lesson.pairs && !stage.dan) throw new Error(`training.json: ${lesson.id} の pairs は段位用です`);
+      if (lesson.resumeFallback && (!stage.dan || lesson.add || !stage.lessons.slice(0, i).some(
+        earlier => earlier.id === lesson.resumeFallback && !earlier.resumeFallback)))
+        throw new Error(`training.json: ${lesson.id} の旧画面での再開先を確認してください`);
       for (const key of lesson.add) {
         if (keys.includes(key)) throw new Error(`training.json: ${lesson.id} で ${key} を重複して導入しています`);
         physicalKey(key, "jis");
         physicalKey(key, "us");
         keys += key;
       }
-      const words = takeWords(lesson.id, keys, lesson.japanese);
+      const examples = takeWords(lesson.id, keys, lesson.japanese);
+      const words = lesson.pairs ? fingerDrills(lesson.id, lesson.pairs, examples) : examples;
       // The learner types across word boundaries, including in review lessons.
       const movementPractice = [4, 3, 2].includes(stage.grade ?? 0) && lesson.revision >= 2;
       if (movementPractice && /([a-z])([a-z])\1\2\1\2\1/.test(words.map(w => w.guide).join("")))
