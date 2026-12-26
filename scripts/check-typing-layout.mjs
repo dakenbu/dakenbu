@@ -795,6 +795,28 @@ for (const [width, height] of [[320, 568], [393, 852], [1280, 660]]) {
   });
 }
 
+test("長文の全文欄はTabで選び、矢印とSpaceで読んでからスタートできる", async t => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.goto(origin + "/practice/long-text");
+  await page.locator('main a[href^="/practice/long-text/"]').first().click();
+  const text = page.getByRole("region", { name: "全文", exact: true });
+  await text.waitFor();
+  await page.locator('main a[href="/practice/long-text"]').first().focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await text.evaluate(el => el === document.activeElement));
+  for (const key of ["ArrowDown", "Space"]) {
+    const top = await text.evaluate(el => el.scrollTop);
+    await page.keyboard.press(key);
+    await page.waitForFunction(y => document.activeElement.scrollTop > y, top);
+    assert.ok(await page.locator(".exercise-start").isVisible());
+  }
+  await page.locator(".exercise-start").press("Space");
+  await page.locator(".prompt-cursor").waitFor();
+});
+
 test("開始の案内が見えない延長戦ではSpaceでページを読み、表示後はSpaceで開始できる", async t => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 540 } });
   t.after(() => page.close());

@@ -141,6 +141,21 @@ it("names the passage, focuses the result and retries from the first segment", (
   expect(document.activeElement).toBe(field());
 });
 
+it("keeps native reading keys in the passage even when the start hint is visible", () => {
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文", words, onComplete: vi.fn(),
+  })));
+  const text = host.querySelector<HTMLElement>('[role="region"][aria-label="全文"]')!;
+  vi.spyOn(host.querySelector(".exercise-start kbd")!, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 180, 52, 24));
+  expect(text.tabIndex).toBe(0);
+  text.focus();
+  for (const key of [" ", "Enter", "ArrowDown"]) expect(press(key).defaultPrevented).toBe(false);
+  expect(host.querySelector(".exercise-start")).not.toBeNull();
+  text.blur();
+  expect(press(" ").defaultPrevented).toBe(true);
+  expect(host.querySelector(".prompt-cursor")).not.toBeNull();
+});
+
 it.each([" ", "Enter"])("only takes the page shortcut %j when the board's hint is fully visible", key => {
   act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "公開", words, onComplete: vi.fn() })));
   host.prepend(document.createElement("header"));
