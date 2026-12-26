@@ -166,7 +166,7 @@ export function beginMemberJoin(slug: string, previous?: ActiveAdmission) {
     if (!admitted) end.abort();
   }
   function confirm(id: string, member: StoredMember): Admission | undefined {
-    if (events.signal.aborted || expiry.expired(id)) return;
+    if (typeof id !== "string" || !id.trim() || events.signal.aborted || expiry.expired(id)) return;
     events.abort();
     let now = readMemberRecord(slug);
     if (now.raw === undefined) now = readMemberRecord(slug);

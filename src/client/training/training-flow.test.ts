@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
@@ -53,6 +53,34 @@ function room(previous = "test1"): TrainingRoom {
 }
 
 const mount = (room?: TrainingRoom) => act(async () => { root.render(createElement(TrainingPage, { room })); });
+
+it("Strict Mode でも表示時に一度だけ入力方式を読み、失敗したら書き戻さない", async () => {
+  const key = "dakenbu_training_method_v1";
+  localStorage.setItem(key, "kana");
+  const read = Storage.prototype.getItem;
+  const accesses: Storage[] = [];
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name: string) {
+    if (name === key) {
+      accesses.push(this);
+      if (this === localStorage && accesses.length === 2) throw new Error("初回の読み出しだけ失敗");
+    }
+    return read.call(this, name);
+  });
+  const show = () => act(async () => { root.render(createElement(StrictMode, null, createElement(TrainingPage))); });
+  await show();
+  await show();
+  expect(accesses).toEqual([sessionStorage, localStorage]);
+  expect(host.querySelector("#training-method-notice")?.textContent).toContain("選び直す");
+  expect(read.call(sessionStorage, key)).toBeNull();
+  expect(read.call(localStorage, key)).toBe("kana");
+  const selected = host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+  expect(selected.textContent).toBe("英字・ローマ字");
+  await act(async () => selected.click());
+  expect(read.call(sessionStorage, key)).toBe("roman");
+  expect(read.call(localStorage, key)).toBe("roman");
+  expect(host.querySelector("#training-method-notice")?.textContent).toBe("");
+});
+
 const click = (text: string) => act(async () => {
   const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === text);
   expect(button?.disabled, text).toBe(false);
@@ -179,6 +207,29 @@ it.each([0, 1])("途中でヤジありにしても、切り替え前のミスが
   const result = lines.find(l => l.text === host.querySelector("#training-result + p")?.textContent);
   expect(result).toBeDefined();
   expect(result?.kind === "bow").toBe(misses === 0);
+});
+
+it.each(["英字・ローマ字", "かな入力（JIS）"])("英字の開始を確定したら古い一覧の「%s」はもう押せない", async label => {
+  await mount();
+  let respond!: () => void;
+  const pending = new Promise<Response>(resolve => { respond = () => resolve(Response.error()); });
+  vi.stubGlobal("fetch", () => pending);
+  const mode = Array.from(host.querySelectorAll<HTMLButtonElement>('[aria-label="入力方式"] button'))
+    .find(button => button.textContent === label)!;
+  const start = host.querySelector<HTMLButtonElement>('button[aria-describedby="drill-personal-info"]')!;
+  await act(async () => { start.click(); });
+  expect(mode.isConnected).toBe(true);
+  let atStart: boolean[] | undefined;
+  // The scroll marks the first observable effect after accepting the
+  // response. A deferred React commit would leave the old list clickable.
+  vi.mocked(window.scrollTo).mockImplementationOnce(() => {
+    atStart = [mode.isConnected, !!host.querySelector(".drill-spelling input")];
+    if (mode.isConnected) mode.click();
+  });
+  await act(async () => { respond(); });
+  expect(atStart).toEqual([false, true]);
+  expect(host.querySelector(".drill-spelling input")).not.toBeNull();
+  expect(localStorage.getItem("dakenbu_training_method_v1")).toBeNull();
 });
 
 it("やり直すための版確認中に続きを打つと、遅れて返った応答で入力が消えない", async () => {

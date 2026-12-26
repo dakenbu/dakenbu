@@ -1,6 +1,10 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { asyncPage } from "../lib/async-page";
+import { useButtonActivation } from "./button-activation";
+import type { KanaHeader } from "./kana/Course";
 import type { KanaSlot } from "./kana/history";
+import { openMethod, selectMethod, type MethodChoice } from "./input-method";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
@@ -314,44 +318,66 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
   </>;
 }
 
-const kanaPage = asyncPage("かな入力の基礎練習", () => import("./kana/Course"), props => props.modes);
+const kanaPage = asyncPage("かな入力の基礎練習", () => import("./kana/Course"), {
+  getGuard: props => props.slot.checkMember,
+  retryTarget: () => document.querySelector<HTMLButtonElement>('#training-methods button[aria-pressed="true"]'),
+});
+
+const methods = [["roman", "英字・ローマ字"], ["kana", "かな入力（JIS）"]] as const;
+
+function currentMember(room?: TrainingRoom) {
+  return !room || (!!room.member.id?.trim() && !room.admissionSignal?.aborted && (room.kanaSlot?.checkMember?.() ?? true));
+}
 
 export default function TrainingPage({ room, personal }: { room?: TrainingRoom; personal?: KanaSlot }) {
   return <TrainingVisit key={JSON.stringify([room?.slug, room?.member.id])} room={room} slot={room ? room.kanaSlot : personal} />;
 }
 
 function TrainingVisit({ room, slot }: { room?: TrainingRoom; slot?: KanaSlot }) {
-  const [kana, setKana] = useState(false);
+  // Static markup has no tab. In a browser defer both lists until the
+  // confirmed visit has read its own choice, before the first paint.
+  const [choice, setChoice] = useState<MethodChoice | undefined>(
+    typeof document === "undefined" ? { method: "roman" } : undefined,
+  );
+  const opened = useRef(false);
   const [local] = useState<KanaSlot>({});
-  const switching = useRef(false);
+  // Pin the tab once per confirmed visit, including in Strict Mode. Never
+  // mount the Roman list or focus its start button on the way to kana.
+  useLayoutEffect(() => {
+    if (opened.current || !currentMember(room)) return;
+    opened.current = true;
+    setChoice(openMethod(room ? room.member : "personal"));
+  }, [room]);
   useLayoutEffect(() => () => local.current?.leave(), [local]);
-  const modes = <div className="mb-4 flex flex-wrap gap-1 text-sm font-bold" role="group" aria-label="入力方式">
-    {["英字・ローマ字", "かな入力（JIS）"].map((label, i) => <button type="button" key={label}
-      className="border-b-2 border-rule px-3 py-2 text-ink-muted hover:bg-pine-tint aria-pressed:border-pine aria-pressed:text-pine"
-      ref={button => {
-        if (button && switching.current && kana === !!i) {
-          switching.current = false;
-          if (!document.activeElement || document.activeElement === document.body) button.focus({ preventScroll: true });
-        }
-      }}
-      aria-pressed={kana === !!i} onClick={() => {
-        if (kana === !!i) return;
-        switching.current = true;
-        setKana(!!i);
-      }}>{label}</button>)}
+  if (!choice) return null;
+  const kana = choice.method === "kana";
+  const description = choice.notice ? "training-method-notice" : undefined;
+  const modes = <div className="mb-4 text-sm">
+    <div id="training-methods" className="flex flex-wrap gap-1 font-bold" role="group" aria-label="入力方式">
+      {methods.map(([method, label]) => <button type="button" key={method}
+        className="border-b-2 border-rule px-3 py-2 text-ink-muted hover:bg-pine-tint aria-pressed:border-pine aria-pressed:text-pine"
+        aria-describedby={choice.method === method ? description : undefined}
+        aria-pressed={choice.method === method} onClick={event => {
+          if (!currentMember(room)) return;
+          if (choice.method !== method) event.currentTarget.focus({ preventScroll: true });
+          setChoice(selectMethod(room ? room.member : "personal", method));
+        }}>{label}</button>)}
+    </div>
+    <p id="training-method-notice" role="status" aria-atomic="true" className="text-shu not-empty:mt-2">{choice.notice}</p>
   </div>;
-  const from = window.history.state?.trainingFrom;
+  const from = globalThis.window?.history.state?.trainingFrom;
   const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
   // Keep the Roman course's writer and any unsaved progress alive. Only
   // the visible course renders its controls and handles start requests.
-  return <RomanTraining room={room} modes={modes} returnTo={returnTo}
-    kana={kana && <kanaPage.Page slot={slot ?? local} member={room?.member} modes={modes} returnTo={returnTo} />} />;
+  return <TrainingCourses room={room} modes={modes} returnTo={returnTo} kana={kana} slot={slot ?? local} />;
 }
 
-function RomanTraining({ room, modes, returnTo, kana }: {
-  room?: TrainingRoom; modes: ReactNode; returnTo: string | null; kana: ReactNode;
+function TrainingCourses({ room, modes, returnTo, kana, slot }: {
+  room?: TrainingRoom; modes: ReactNode; returnTo: string | null; kana: boolean; slot: KanaSlot;
 }) {
-  const { reload, check } = useCourseVersion(true, !kana);
+  const title = useRef<HTMLHeadingElement>(null);
+  const [kanaHeader, setKanaHeader] = useState<KanaHeader>();
+  const { reload, check, outdated } = useCourseVersion(true, !kana);
   const starting = useRef<symbol | null>(null);
   const [writer] = useState(createProgressWriter);
   const [progress, setProgress] = useState(() => readProgress(room?.member));
@@ -367,6 +393,18 @@ function RomanTraining({ room, modes, returnTo, kana }: {
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const visible = !kana;
+  const cancelPending = () => {
+    starting.current = null;
+    if (kana) kanaHeader?.cancel();
+  };
+  const cancelStart = (event: React.SyntheticEvent) => {
+    if (event.target instanceof Element && event.target.closest("button")) cancelPending();
+  };
+  const modeKeys = useButtonActivation(cancelPending);
+  useLayoutEffect(() => {
+    // Move on entry, never when the download finishes under the pointer.
+    if (kana) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [kana]);
   useLayoutEffect(() => () => { starting.current = null; }, [visible]);
   useEffect(() => {
     if (!visible) return;
@@ -419,7 +457,7 @@ function RomanTraining({ room, modes, returnTo, kana }: {
   }
 
   async function start(id: Lesson, guide?: boolean, entry?: Entry) {
-    if (!visible || starting.current || reload) return;
+    if (!visible || starting.current || reload || !currentMember(room)) return;
     // Unlock audio during the gesture, before awaiting the version check.
     void soundEngine.prepare();
     const ticket = Symbol();
@@ -427,7 +465,7 @@ function RomanTraining({ room, modes, returnTo, kana }: {
     const ready = await check();
     if (ticket !== starting.current) return;
     starting.current = null;
-    if (!ready) return;
+    if (!ready || outdated() || !currentMember(room)) return;
     const cleared = writer.checkForClear();
     const { progress: live, warning } = latest.current;
     const canRead = !pending.current && !warning;
@@ -439,12 +477,16 @@ function RomanTraining({ room, modes, returnTo, kana }: {
       exit();
       return;
     }
-    // A room retry can start without a guide. Only the settings switch changes the preference.
-    if (choice.review) setProgress(current);
-    else store({ resume: id });
     player.stop();
     cheers.resetRun();
-    setSession({ id, review: choice.review, run: begin(id, guide ?? current.guide), done: false });
+    // Retire the list in the same turn as the accepted start. A delayed
+    // commit would leave its mode buttons active behind the new session.
+    flushSync(() => {
+      if (choice.review) setProgress(current);
+      else store({ resume: id });
+      // A room retry without a guide does not change the preference.
+      setSession({ id, review: choice.review, run: begin(id, guide ?? current.guide), done: false });
+    });
     window.scrollTo(0, 0);
   }
   function exit() {
@@ -471,7 +513,7 @@ function RomanTraining({ room, modes, returnTo, kana }: {
   async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
-    if (!window.confirm(message)) return;
+    if (!window.confirm(message + " 入力方式の選択は残ります。")) return;
     const before = writer.history.clears;
     if (await writer.update(room?.member, null)) resetHistory();
     else if (writer.history.clears !== before) {
@@ -479,16 +521,32 @@ function RomanTraining({ room, modes, returnTo, kana }: {
     } else setWarning("保存済みの記録を消去できませんでした。");
   }
 
-  if (kana) return kana;
-  if (reload && !session) return <div className="drill px-4 py-6">{modes}<ReloadCourse /></div>;
+  // Keep the actual buttons above the lazy page. Replacing them even with
+  // focused copies loses a Space or pointer press spanning a download.
+  const frame = "drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9";
+  const inSession = kana ? kanaHeader?.inSession : !!session;
+  const heading = <header className="flex flex-wrap items-center justify-between gap-x-2">
+    <h1 ref={title} tabIndex={kana ? -1 : undefined} className="mb-5 border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
+    {/* On narrow screens the arriving kana rank must not move the buttons. */}
+    <div className={kana ? "order-last mb-4 empty:hidden sm:order-none sm:mb-5" : "mb-5 empty:hidden"}>
+      {kana ? kanaHeader?.rank : !active && <Rank exams={progress.exams} />}
+    </div>
+    {!inSession && <div className="w-full" {...modeKeys}
+      onPointerDownCapture={cancelStart} onFocusCapture={cancelStart} onClick={cancelStart}>
+      {modes}
+    </div>}
+  </header>;
+  // A short error page must not clamp the scroll position and move a
+  // pressed button before pointerup. Keep room until the list is ready.
+  if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
+    {heading}
+    <kanaPage.Page slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
+  </div>;
+  if (reload && !session) return <div className={frame}>{heading}<ReloadCourse /></div>;
 
   return (
-    <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
-        {!active && <Rank exams={progress.exams} />}
-      </header>
-      {!session && modes}
+    <div className={frame}>
+      {heading}
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">

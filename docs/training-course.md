@@ -1,6 +1,6 @@
 # 基礎練習の級・段位とお題を編集する
 
-一覧で「英字・ローマ字」と「かな入力（JIS）」を選びます。[かな入力の改訂手順](#かな入力の教材を改訂する)は独立しています。以下の CSV、ルームへの合格保存と通知は英字・ローマ字で使います。
+一覧で「英字・ローマ字」と「かな入力（JIS）」を選びます。[選んだ入力方式](training-input-method-proposal.md)は、同じタブで再読み込みしても変わりません。個人練習では次回のためにブラウザーにも保存します。ルームでは入室した参加者ごとに、タブだけに保存します。[かな入力の改訂手順](#かな入力の教材を改訂する)は独立しています。以下の CSV、ルームへの合格保存と通知は英字・ローマ字で使います。
 
 [`data/training.json`](../data/training.json) で練習の順序と合格条件を決め、[`data/training.csv`](../data/training.csv) で各練習のお題を指定します。
 通常練習を追加・改訂するときは、[改訂手順](#通常練習を改訂する手順)に沿って[公開台帳](../data/training-revisions.json)を更新し、[出題と進捗を確認](#確認する)します。
@@ -278,7 +278,7 @@ npm run test:kana-training
 
 ビルド時にIDの重複、お題の不足、未習の文字、級の左右の出題数、段位の順序、読み欄の英数字・記号・空白の一致を検査します。公開コースの標準のローマ字表記に必要なキーも、2級の後の日本語練習までにそろうか確認します。[画面の試験](../scripts/check-training-layout.mjs)にはビルド直後のファイルと Chrome を使います。
 
-かな入力では[練習画面と打鍵](../scripts/check-kana-training.mjs)、[進捗の保存と参加者の切り替え](../scripts/check-kana-progress.mjs)も Chrome で確認します。Playwright 用のブラウザーを導入した環境では、`KANA_TEST_BROWSER=webkit npm run test:kana-training` と `KANA_TEST_BROWSER=firefox npm run test:kana-training` でも同じ操作を確認できます。自動試験では物理キーボードや実際の IME の動作は確認できません。
+[入力方式の復元と切り替え](../scripts/check-training-method.mjs)のほか、かな入力では[練習画面と打鍵](../scripts/check-kana-training.mjs)、[進捗の保存と参加者の切り替え](../scripts/check-kana-progress.mjs)も Chrome で確認します。Playwright 用のブラウザーを導入した環境では、`KANA_TEST_BROWSER=webkit npm run test:kana-training` と `KANA_TEST_BROWSER=firefox npm run test:kana-training` でも同じ操作を確認できます。自動試験では物理キーボードや実際の IME の動作は確認できません。
 
 `npm run dev` で起動し、別のブラウザプロファイルで `/training` を開いて変更箇所を打ちます。
 

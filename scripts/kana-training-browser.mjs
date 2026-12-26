@@ -17,6 +17,7 @@ const version = kanaVersion(course);
 const currentVersions = { version: trainingVersion(roman), kanaVersion: version };
 const tasks = course.flatMap(stage => stage.exam ? [...stage.lessons, stage.exam] : stage.lessons);
 const storage = "dakenbu_training_jis_kana_v1";
+const methodKey = "dakenbu_training_method_v1";
 const assets = ".cloudflare/output/v1/workers/default/assets";
 const engine = process.env.KANA_TEST_BROWSER ?? "chrome";
 assert.ok(["chrome", "webkit", "firefox"].includes(engine), "KANA_TEST_BROWSER には chrome、webkit、firefox を指定します");
@@ -45,6 +46,17 @@ const switchKana = async page => {
   await page.locator(".kana-intro").waitFor();
 };
 
+// Observe the restored choice before any click can mask a reset.
+async function checkList(page, method = "kana") {
+  const kana = method === "kana";
+  assert.equal(await button(page, "かな入力（JIS）").getAttribute("aria-pressed"), String(kana));
+  assert.equal(await button(page, "英字・ローマ字").getAttribute("aria-pressed"), String(!kana));
+  const romanGrade = '.drill-grade[id^="stage-"]';
+  await page.locator(kana ? ".kana-intro" : romanGrade).first().waitFor();
+  assert.equal(await page.locator(kana ? romanGrade : ".kana-course").count(), 0);
+  assert.equal(await page.locator(".kana-practice, .kana-score, .drill-spelling, #training-result").count(), 0);
+}
+
 async function checkStamps(page, stage, types, locked = false) {
   const group = page.locator("#kana-stage-" + stage);
   assert.equal(await group.getAttribute("data-locked"), locked ? "true" : null);
@@ -57,12 +69,16 @@ async function checkStamps(page, stage, types, locked = false) {
   assert.deepEqual((await stamps.allInnerTexts()).sort(), expected.sort());
 }
 
-async function visit(t, { initial, width = 1152, height = 900, init, context, room } = {}) {
+async function visit(t, { initial, width = 1152, height = 900, init, opener, context = opener?.context(), room } = {}) {
   if (!context) {
     context = await browser.newContext({ viewport: { width, height }, locale: "ja-JP", serviceWorkers: "block" });
     t.after(() => context.close());
   }
-  const page = await context.newPage();
+  // A tab with an opener inherits a copy of sessionStorage. Keep the
+  // first navigation local and intercepted just like a fresh tab.
+  const popup = opener?.waitForEvent("popup");
+  if (opener) await opener.evaluate(() => { window.open("about:blank"); });
+  const page = await (popup ?? context.newPage());
   page.setDefaultTimeout(15000);
   const errors = [], requests = [];
   page.on("pageerror", e => errors.push(e.message));
@@ -165,22 +181,43 @@ async function releaseVersion(page, route) {
   await received(page, route);
 }
 
-async function checkTraffic(page, startIndex) {
+async function checkTraffic(page, startIndex, { opening = false, roomJoin } = {}) {
   await painted(page);
   const urls = page.requestsSeen.slice(startIndex);
   const endpoint = "http://localhost/api/training/version";
+  const startup = new Set();
+  const joins = [];
+  if (opening) {
+    startup.add("http://localhost/api/auth/me");
+    startup.add("http://localhost/favicon.svg");
+    startup.add(await page.locator("#webfonts").evaluate(el => el.href));
+    startup.add("http://localhost" + (roomJoin ? "/r/lab/training" : "/training"));
+    if (roomJoin) startup.add("http://localhost/api/r/lab");
+  }
   assert.ok(urls.some(([, , , url]) => url === endpoint));
   for (const [method, path, body, url] of urls) {
+    if (roomJoin && url === "http://localhost/api/r/lab/join") {
+      assert.equal(method, "POST");
+      joins.push(JSON.parse(body));
+      continue;
+    }
     assert.equal(method, "GET", url);
     assert.equal(body, null);
-    if (url !== endpoint) {
+    if (url !== endpoint && !startup.has(url)) {
       assert.ok(path.startsWith("/assets/") || ["/apple-touch-icon.png", "/favicon.png"].includes(path), url);
       assert.equal(url, "http://localhost" + path);
     }
   }
+  assert.deepEqual(joins, roomJoin ? [roomJoin] : []);
   const checks = await page.evaluate(() => window.versionRequests);
-  const actual = page.requestsSeen.filter(([, , , url]) => url === endpoint);
+  // The fetch wrapper starts over on reload. Compare it with the actual
+  // requests for this document, including those before startIndex.
+  const documentStart = page.requestsSeen.findLastIndex(([, , , , req]) => req.isNavigationRequest());
+  assert.ok(documentStart >= 0);
+  const actual = page.requestsSeen.slice(documentStart).filter(([, , , url]) => url === endpoint);
   assert.equal(checks.length, actual.length);
+  // These visits have a single foreground list, no lesson or focus change.
+  if (opening) assert.equal(actual.length, 1);
   // The application supplies no headers. Check both the caller and the
   // actual network request, including any requests outside the fetch wrapper.
   const automatic = new Set(["accept", "accept-encoding", "accept-language", "cache-control", "connection", "host",
@@ -271,6 +308,7 @@ async function finish(page, count, from = 0, stage = 0) {
 }
 
 export {
+  methodKey, checkList,
   course, version, currentVersions, checkStamps, tasks, storage, browser, progress, button, board, task, saved, savedPass, active, correct, switchKana,
   visit, start, backFromTab, send, shot, gatePath, nextVersion, leave, exitSummary, reading, nextQuestion,
   checkNext, checkExam, finish, painted, received, releaseVersion, checkTraffic, interception,

@@ -1,10 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import course, { kanaVersion } from "virtual:kana-training";
 import type { Exam } from "../../../shared/kana-training";
 import { hasOpenDialog, observeDialogs } from "../../lib/kana-input";
 import { Link } from "../../lib/router";
 import { soundEngine } from "../../lib/sound";
+import { useButtonActivation } from "../button-activation";
 import { courseVersion } from "../version";
 import { KanaHistory, type KanaSlot } from "./history";
 import { entryChanged, frontier, optional, selectable, storageKey, updates, type Change, type Entry, type Progress } from "./progress";
@@ -16,11 +17,13 @@ import { type RequestStart, type SaveSettings } from "./Controls";
 import "./kana.css";
 
 const useVersion = courseVersion("kanaVersion", kanaVersion);
+export type KanaHeader = { inSession: boolean; rank: ReactNode; cancel: () => void };
 interface Props {
   slot: KanaSlot;
   member?: { id: string; nickname: string; sessionOnly?: boolean };
   returnTo?: string | null;
-  modes: ReactNode;
+  heading: RefObject<HTMLHeadingElement | null>;
+  setHeader: (header: KanaHeader | undefined) => void;
 }
 
 export default function Course({ slot, member, ...props }: Props) {
@@ -39,7 +42,15 @@ export default function Course({ slot, member, ...props }: Props) {
 type VisitProps = Props & { history: KanaHistory; view: KanaHistory["snapshot"] };
 function Connected(props: Omit<VisitProps, "view">) {
   const view = useSyncExternalStore(props.history.subscribe, props.history.getSnapshot);
-  return <Visit key={view.unknown ? "temporary" : view.progress.generation} {...props} view={view} />;
+  const generation = view.unknown ? "temporary" : view.progress.generation;
+  const previous = useRef(generation);
+  useLayoutEffect(() => {
+    // A reset used to mount a fresh list at the top. Keep that behavior
+    // without scrolling a second time when the module first arrives.
+    if (previous.current !== generation) window.scrollTo({ top: 0, behavior: "instant" });
+    previous.current = generation;
+  }, [generation]);
+  return <Visit key={generation} {...props} view={view} />;
 }
 
 type Session = { run: KanaRun; finished?: boolean; cheer?: string; previous?: number; serial: number };
@@ -98,42 +109,61 @@ function useStartRequest(history: KanaHistory, onError: (error: string) => void,
   return { pending, cancel };
 }
 
-function Visit({ slot, member, returnTo, modes, history, view }: VisitProps) {
+function Visit({ slot, member, returnTo, heading, setHeader, history, view }: VisitProps) {
   const { progress, stopped, unknown, identity } = view;
   const [session, setSession] = useState<Session>();
   const [preview, setPreview] = useState<Plan>();
   const [error, report] = useState<{ text: string }>();
   // Repeated failures (including a repeated preview) must reveal the same message again.
   const setError = useCallback((text: string) => report(text ? { text } : undefined), []);
-  const heading = useRef<HTMLHeadingElement>(null);
   const returning = useRef(false);
-  const repeating = useRef<HTMLButtonElement | null>(null);
   const failure = useRef<HTMLParagraphElement>(null);
   const update = useRef<HTMLParagraphElement>(null);
   const eraseFailure = useRef<HTMLParagraphElement>(null);
   const clearing = view.erasure === "pending";
   const { reload, check, outdated } = useVersion(!session && !preview);
   const { pending, cancel } = useStartRequest(history, setError, reload);
+  const activation = useButtonActivation(button => {
+    if (pending.current && pending.current.button !== button) cancel();
+  });
   const valid = () => history.isCurrent(identity);
   const store = (op: Change) => { if (valid()) void history.change(op); };
   const save: SaveSettings = patch => store({ type: "settings", patch });
   const serial = useRef(0);
 
+  // Publish only what the shared heading needs, before the list or practice paints.
+  const inSession = !!session;
+  const rankProgress = !session && !preview ? progress : undefined;
   useLayoutEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
+    setHeader({ inSession, rank: rankProgress && <Rank progress={rankProgress} />, cancel });
+    return () => setHeader(undefined);
+  }, [setHeader, inSession, rankProgress, cancel]);
+
+  useLayoutEffect(() => {
+    if (session || returning.current) window.scrollTo({ top: 0, behavior: "instant" });
     if (!session) {
       soundEngine.preload();
       if (returning.current) heading.current?.focus({ preventScroll: true });
       returning.current = false;
     }
-  }, [session]);
+  }, [session, heading]);
   useLayoutEffect(() => {
     // Leave keyboard focus where it is. The list can be many screens long.
     const notice = failure.current ?? eraseFailure.current ?? update.current;
-    if (!notice || document.activeElement?.matches(".kana-board")) return;
-    const box = notice.getBoundingClientRect();
-    if (box.top < 72 || box.bottom > window.innerHeight)
-      notice.scrollIntoView({ block: "center", behavior: "instant" });
+    if (!notice) return;
+    // Measure after the parent has positioned the list and shown the rank.
+    // Scrolling a button out from under a held pointer would lose the click.
+    let current = true;
+    queueMicrotask(() => {
+      if (!current || !notice.isConnected || document.activeElement?.matches(".kana-board")) return;
+      const box = notice.getBoundingClientRect();
+      if (box.top >= 72 && box.bottom <= window.innerHeight) return;
+      const methods = document.getElementById("training-methods");
+      if (methods?.querySelector("button:active")) return;
+      const keepButtons = box.top >= 72 && methods?.contains(document.activeElement);
+      notice.scrollIntoView({ block: keepButtons ? "nearest" : "center", behavior: "instant" });
+    });
+    return () => { current = false; };
   }, [error, reload, view.erasure, session]);
 
   function exit() {
@@ -222,33 +252,16 @@ function Visit({ slot, member, returnTo, modes, history, view }: VisitProps) {
     cancel();
     history.refresh();
     if (unknown || clearing || !valid() || !window.confirm((member ? (slot.currentNickname?.() ?? member.nickname) + " さんの" : "個人の") +
-      "かな入力の履歴と設定をこのブラウザーから消しますか？")) return;
+      "かな入力の履歴と設定をこのブラウザーから消しますか？ 入力方式の選択は残ります。")) return;
     setError("");
     void history.clear(identity);
   }
 
-  return <div className="drill kana-course mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9"
-    onKeyDownCapture={e => {
-      // Keep the browser's key events intact. Holding Enter can generate a
-      // second activation after the dialog has returned focus to its opener.
-      repeating.current = null;
-      if (e.key !== "Enter" || !e.repeat || !e.isTrusted || e.defaultPrevented ||
-          !(e.target instanceof HTMLButtonElement)) return;
-      const key = e.nativeEvent;
-      if (key.isComposing || key.keyCode === 229 || key.altKey || key.ctrlKey || key.metaKey ||
-          key.getModifierState("AltGraph")) return;
-      repeating.current = e.target;
-    }}
-    onKeyUpCapture={() => { repeating.current = null; }}
-    onClickCapture={e => {
-      if (e.isTrusted && e.detail === 0 && e.target === repeating.current) e.stopPropagation();
-      repeating.current = null;
-    }}>
-    <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
-      <h1 ref={heading} tabIndex={-1} className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
-      {!session && !preview && <Rank progress={progress} />}
-    </header>
-    {!session && modes}
+  return <div {...activation}>
+    {reload && <p ref={update} role="alert" className="mb-3 text-sm">
+      かな入力のお題が更新されました。次の練習を始める前に
+      <button type="button" className="drill-link" onClick={() => location.reload()}>ページを再読み込み</button>してください。
+    </p>}
     <p id="kana-storage" className={session ? "sr-only" : "mb-4 text-sm leading-6 text-ink-muted"}>
       {member ? <><strong className="text-pine">{member.nickname} さん　</strong>
         かな入力の記録はこのブラウザーにだけ残ります。ルームへの保存や通知はありません。</>
@@ -260,10 +273,6 @@ function Visit({ slot, member, returnTo, modes, history, view }: VisitProps) {
     {stopped && <p role="alert" className="mb-3 text-sm text-shu">
       この画面では新しい記録を保存できません。練習は続けられます。
       {unknown && "前の記録を開けません。読み直しても開けないときは、この画面だけでの練習になります。"}
-    </p>}
-    {reload && <p ref={update} role="alert" className="mb-3 text-sm">
-      かな入力のお題が更新されました。次の練習を始める前に
-      <button type="button" className="drill-link" onClick={() => location.reload()}>ページを再読み込み</button>してください。
     </p>}
     {error && <p ref={failure} role="alert" className="mb-3 text-sm text-shu">{error.text}</p>}
     {!session && clearing && <p role="status" className="mb-3 text-sm">履歴を消しています。</p>}

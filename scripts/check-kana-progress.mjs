@@ -5,7 +5,7 @@ import { applyChange } from "../src/client/training/kana/progress.ts";
 import {
   course, version, currentVersions, checkStamps, storage, browser, progress, button, board, task, saved, savedPass, active, correct, switchKana, visit,
   start, send, shot, gatePath, nextVersion, leave, exitSummary, reading, finish, painted, received,
-  checkExam, releaseVersion, checkTraffic, interception,
+  checkExam, releaseVersion, checkTraffic, interception, methodKey, checkList,
 } from "./kana-training-browser.mjs";
 
 test("開始待ちで別の課題、別の方式、別の操作に移れば古い応答で始まらない", async t => {
@@ -22,11 +22,17 @@ test("開始待ちで別の課題、別の方式、別の操作に移れば古�
   assert.equal(await reading(page), "とり");
   assert.equal(await correct(page), 1);
   await leave(page);
+  // Test the order of the response and the two switches independently
+  // of scrolling time. A separate test checks the 1999/2000 ms boundary.
+  const now = new Date("2026-01-02T00:00:00.000Z");
+  await page.clock.install({ time: now });
   const stale = await nextVersion(page);
+  await page.clock.pauseAt(new Date(now.getTime() + 60000));
   await task(page, "jk-g5-middle").click();
   const previous = await stale.intercepted;
   await button(page, "英字・ローマ字").click();
   await switchKana(page);
+  await page.clock.resume();
   await releaseVersion(page, previous);
   assert.equal(await board(page).count(), 0);
   await button(page, "キーの位置を確かめる").click();
@@ -222,12 +228,13 @@ function processJoin(route, path) {
 
 const lastJoin = page => JSON.parse(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).at(-1)[2]);
 
-async function enter(page, name) {
+async function enter(page, name, { restored = false } = {}) {
   await page.locator('input[name="nickname"]').fill(name);
   // Use the submit button's native keyboard action for repeated setup.
   // Dedicated entry and request-order tests also exercise pointer clicks.
   await page.locator('button[value="training"]').press("Enter");
-  await switchKana(page);
+  if (restored) await checkList(page);
+  else await switchKana(page);
   await page.locator("#kana-storage").getByText(new RegExp(name)).waitFor();
 }
 
@@ -288,6 +295,341 @@ test("ルームで参加者が確定する前は個人用も含めてかなの�
   await finish(page, 3);
   assert.deepEqual(await page.evaluate(() => [...new Set(window.reads)]), [storage + ":lab-A"]);
   assert.equal(await page.evaluate(k => localStorage.getItem(k), storage), "personal");
+});
+
+test("入力方式は入室確定後にタブの参加者IDで復元し、改名と問題集への往復で引き継ぐ", async t => {
+  const gate = interception();
+  const page = await visit(t, { room: (route, path) => path.endsWith("/join") ? gate.resolve(route) : roomFixture(route, path),
+    init: () => {
+      const key = "dakenbu_training_method_v1";
+      localStorage.setItem(key, "kana");
+      sessionStorage.setItem(key, "kana");
+      window.methods = [];
+      for (const op of ["getItem", "setItem", "removeItem"]) {
+        const original = Storage.prototype[op];
+        Storage.prototype[op] = function (name, ...args) {
+          if (name.startsWith(key)) window.methods.push([this === sessionStorage, op, name, ...args]);
+          return original.call(this, name, ...args);
+        };
+      }
+    },
+  });
+  const access = () => page.evaluate(() => window.methods);
+  const memberKey = methodKey + ":lab-A";
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  const pending = await gate.promise;
+  assert.deepEqual(await access(), []);
+  await roomFixture(pending, "/api/r/lab/join");
+  await checkList(page, "roman");
+  assert.deepEqual(await access(), [[true, "getItem", memberKey]]);
+  await switchKana(page);
+  await start(page, "jk-trial");
+  await finish(page, 3);
+  await exitSummary(page);
+  await page.waitForFunction(k => !!JSON.parse(localStorage.getItem(k))?.completed["jk-trial"], storage + ":lab-A");
+  assert.deepEqual(await access(), [[true, "getItem", memberKey], [true, "setItem", memberKey, "kana"]]);
+  await page.route("**/api/r/**", req => roomFixture(req, new URL(req.request().url()).pathname));
+  const beforeRestore = page.requestsSeen.length;
+  await page.reload();
+  await checkList(page);
+  await checkTraffic(page, beforeRestore, {
+    opening: true, roomJoin: { nickname: "A", anonymousToken: "test-only-lab-A", expectedNickname: "A" },
+  });
+  assert.ok(await task(page, "jk-g5-middle").isEnabled());
+  await page.getByRole("link", { name: "ルームの問題集に戻る" }).click();
+  await page.getByRole("link", { name: /基礎練習へ/ }).click();
+  await checkList(page);
+  await renameForm(page);
+  await page.locator('input[name="nickname"]').fill("改名後");
+  await page.locator('button[value="training"]').click();
+  await checkList(page);
+  await page.locator("#kana-storage").getByText(/改名後 さん/).waitFor();
+  assert.deepEqual(await access(), Array.from({ length: 3 }, () => [true, "getItem", memberKey]));
+  const fresh = await visit(t, { context: page.context(), room: roomFixture });
+  await checkList(fresh, "roman");
+  const copy = await visit(t, { opener: page, room: roomFixture });
+  await checkList(copy);
+  await replaceMember(copy, true);
+  await copy.locator('input[name="nickname"]').fill("B");
+  await copy.locator('button[value="training"]').click();
+  await checkList(copy, "roman");
+  await switchKana(copy);
+  await copy.goto("http://localhost/r/other/training");
+  await copy.locator('input[name="nickname"]').fill("B");
+  await copy.locator('button[value="training"]').click();
+  await checkList(copy, "roman");
+  await button(copy, "英字・ローマ字").click();
+  const records = await copy.evaluate(key => [sessionStorage, localStorage].map(store =>
+    Object.fromEntries(Object.keys(store).filter(k => k.startsWith(key)).map(k => [k, store.getItem(k)]))), methodKey);
+  assert.deepEqual(records, [{
+    [methodKey]: "kana", [memberKey]: "kana", [methodKey + ":lab-B"]: "kana", [methodKey + ":other-B"]: "roman",
+  }, { [methodKey]: "kana" }]);
+});
+
+test("入力方式の変更と教材取得の完了前に参加者が交代したら、旧画面から選択を書き戻さない", async t => {
+  const page = await visit(t, { room: roomFixture });
+  const held = interception();
+  await page.route("**/Course-*.js", held.resolve, { times: 1 });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  await button(page, "かな入力（JIS）").click();
+  const request = await held.promise;
+  const old = methodKey + ":lab-A";
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), old), "kana");
+  // Deliberately omit the storage notification. The operator can click
+  // before the browser delivers the event from another tab.
+  await button(page, "英字・ローマ字").evaluate(el => {
+    localStorage.removeItem("dakenbu_member_lab");
+    el.click();
+  });
+  await page.locator('input[name="nickname"]').fill("B");
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  await button(page, "英字・ローマ字").focus();
+  await request.fallback();
+  await received(page, request);
+  await checkList(page, "roman");
+  assert.ok(await button(page, "英字・ローマ字").evaluate(el => document.activeElement === el));
+  assert.deepEqual(await page.evaluate(keys => keys.map(k => sessionStorage.getItem(k)), [old, methodKey + ":lab-B"]), ["kana", null]);
+  assert.equal(await saved(page, storage + ":lab-A"), null);
+  assert.equal(await saved(page, storage + ":lab-B"), null);
+});
+
+for (const phase of ["開始直前", "版の確認中"]) test("英字の" + phase + "に参加者が替わったら、通知が届く前でも開始しない", async t => {
+  const page = await visit(t, { room: roomFixture });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  await button(page, "英字・ローマ字").click();
+  if (phase === "開始直前") {
+    await painted(page);
+    const before = page.requestsSeen.length;
+    await button(page, "仮入部を始める").evaluate(el => {
+      localStorage.removeItem("dakenbu_member_lab");
+      el.click();
+    });
+    await painted(page);
+    assert.ok(!page.requestsSeen.slice(before).some(([, path]) => path === "/api/training/version"));
+  } else {
+    const gate = await nextVersion(page);
+    await button(page, "仮入部を始める").click();
+    const pending = await gate.intercepted;
+    await page.evaluate(() => localStorage.removeItem("dakenbu_member_lab"));
+    await releaseVersion(page, pending);
+  }
+  await page.getByText(/参加者を確認するため/).waitFor();
+  assert.equal(await page.locator(".drill-spelling input").count(), 0);
+  assert.equal(await saved(page, "dakenbu_training_v2:lab-A"), null);
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), methodKey + ":lab-A"), "roman");
+  await enter(page, "B");
+  await checkList(page);
+});
+
+test("ルームの方式が初回だけ読めないときは記録を残し、押し直すと案内を消す", async t => {
+  const page = await visit(t, { room: roomFixture, init: () => {
+    const key = "dakenbu_training_method_v1:lab-A";
+    sessionStorage.setItem(key, "kana");
+    const read = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (name) {
+      if (this === sessionStorage && name === key) {
+        Storage.prototype.getItem = read;
+        throw new Error("初回だけ読み出し不可");
+      }
+      return read.call(this, name);
+    };
+  } });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').press("Enter");
+  await checkList(page, "roman");
+  const notice = page.locator("#training-method-notice");
+  assert.match(await notice.textContent(), /選び直す/);
+  const choice = () => page.evaluate(k => [sessionStorage.getItem(k), localStorage.getItem(k)], methodKey + ":lab-A");
+  assert.deepEqual(await choice(), ["kana", null]);
+  await button(page, "英字・ローマ字").press("Space");
+  await checkList(page, "roman");
+  assert.equal(await notice.textContent(), "");
+  assert.deepEqual(await choice(), ["roman", null]);
+});
+
+test("ルームでは同じ方式の再保存が失敗しても画面は保ち、消せた古い選択を読み戻さない", async t => {
+  const page = await visit(t, { room: roomFixture });
+  await enter(page, "A");
+  const memberKey = methodKey + ":lab-A";
+  await page.evaluate(k => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === k) throw new Error("一時保存不可");
+      return write.call(this, key, value);
+    };
+  }, memberKey);
+  await button(page, "かな入力（JIS）").click();
+  await checkList(page);
+  assert.match(await page.locator("#training-method-notice").textContent(), /選び直す/);
+  assert.deepEqual(await page.evaluate(k => [sessionStorage.getItem(k), localStorage.getItem(k)], memberKey), [null, null]);
+  await page.reload();
+  await checkList(page, "roman");
+});
+
+test("ルームでかな・英字の履歴を消しても入力方式は残り、再読み込みでその一覧を開く", async t => {
+  const page = await visit(t, { room: roomFixture });
+  await enter(page, "A");
+  await start(page, "jk-trial");
+  await finish(page, 3);
+  await exitSummary(page);
+  const kanaKey = storage + ":lab-A";
+  await page.waitForFunction(k => !!JSON.parse(localStorage.getItem(k))?.completed["jk-trial"], kanaKey);
+  for (const method of ["kana", "roman"]) {
+    if (method === "roman") {
+      await button(page, "英字・ローマ字").click();
+      await button(page, "仮入部を始める").click();
+      await page.locator(".drill-spelling input:focus").waitFor();
+      await button(page, "中断して一覧へ").click();
+      await button(page, "続きから練習する").waitFor();
+    }
+    const message = page.waitForEvent("dialog").then(async dialog => {
+      await dialog.accept();
+      return dialog.message();
+    });
+    await button(page, method === "kana" ? "かな入力の履歴と設定を消す" : "このブラウザの練習履歴を消す").click();
+    assert.match(await message, /入力方式の選択は残ります。/);
+    if (method === "kana") await page.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.generation === 1, kanaKey);
+    else await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_training_v2:lab-A"))?.state === "cleared");
+    assert.equal(await page.evaluate(k => sessionStorage.getItem(k), methodKey + ":lab-A"), method);
+    await page.reload();
+    await checkList(page, method);
+    assert.ok(await button(page, "仮入部を始める").isVisible());
+  }
+});
+
+for (const phase of ["成功", "失敗", "再試行"]) test("かな教材の取得" + phase + "時に交代通知を待たず、前の人の表示要求を取り消す", async t => {
+  const page = await visit(t, { room: roomFixture });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  const held = interception();
+  let calls = 0;
+  await page.route("**/Course-*.js", route => ++calls === 1 ? held.resolve(route) : route.abort());
+  await button(page, "かな入力（JIS）").click();
+  const request = await held.promise;
+  const failure = page.getByText("かな入力の基礎練習を読み込めませんでした。");
+  const entry = page.getByText(/参加者を確認するため/);
+  if (phase !== "再試行") await page.evaluate(() => localStorage.removeItem("dakenbu_member_lab"));
+  if (phase === "成功") {
+    await request.fallback();
+    await received(page, request);
+  } else await request.abort();
+  if (phase === "再試行") {
+    await failure.waitFor();
+    const before = calls;
+    await button(page, "もう一度試す").evaluate(el => {
+      localStorage.removeItem("dakenbu_member_lab");
+      el.click();
+    });
+    await painted(page);
+    assert.equal(calls, before);
+  }
+  await entry.or(failure).first().waitFor();
+  assert.ok(await entry.isVisible());
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.getByRole("group", { name: "入力方式" }).count(), 0);
+  await page.locator('input[name="nickname"]').fill("B");
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  assert.deepEqual(await page.evaluate(key => [sessionStorage.getItem(key + ":lab-A"),
+    sessionStorage.getItem(key + ":lab-B")], methodKey), ["kana", null]);
+});
+
+test("入室の応答で参加者IDが空なら入力方式を読み書きせず、入室画面でやり直せる", async t => {
+  let valid = false;
+  const page = await visit(t, {
+    room: (route, path) => {
+      if (!path.endsWith("/join") || valid) return roomFixture(route, path);
+      const reply = processJoin(route, path);
+      reply.member.id = "";
+      return route.fulfill({ json: reply });
+    },
+    init: () => {
+      window.access = [];
+      for (const op of ["getItem", "setItem", "removeItem"]) {
+        const original = Storage.prototype[op];
+        Storage.prototype[op] = function (name, ...args) {
+          if (name.startsWith("dakenbu_training_method_v1")) window.access.push([op, name]);
+          return original.call(this, name, ...args);
+        };
+      }
+    },
+  });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  await page.getByText(/参加者を確認するため/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.access), []);
+  assert.equal(await button(page, "英字・ローマ字").count(), 0);
+  valid = true;
+  await enter(page, "B");
+  assert.deepEqual(await page.evaluate(() => window.access), [["getItem", methodKey + ":lab-B"], ["setItem", methodKey + ":lab-B"]]);
+});
+
+test("入力方式の復元は英字の通知先・未送信の合格・かなの合格を混ぜない", async t => {
+  const reports = [];
+  const page = await visit(t, {
+    room: (route, path) => {
+      if (path.endsWith("/join")) {
+        const reply = processJoin(route, path);
+        reply.member.training.notification = { provider: "slack", target: "test-team" };
+        return route.fulfill({ json: reply });
+      }
+      if (path.endsWith("/training/passes")) {
+        reports.push(route.request().postDataJSON());
+        return reports.length === 1 ? route.abort() : route.fulfill({ json: { status: "sent" } });
+      }
+      return roomFixture(route, path);
+    },
+    init: () => {
+      const key = "dakenbu_training_v1:lab-A";
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+        guide: true, completed: ["intro"], resume: "middle", exams: {},
+      }));
+    },
+  });
+  await page.locator('input[name="nickname"]').fill("A");
+  await page.locator('button[value="training"]').click();
+  const notify = page.getByRole("checkbox", { name: /各級の初合格/ });
+  await notify.check();
+  await button(page, "5級の力だめし").click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+  const retry = button(page, "もう一度保存する");
+  await retry.waitFor();
+  const expected = {
+    examId: "test5", guided: true, correctKeys: 40, missKeys: 0, notifyTarget: "test-team", anonymousToken: "test-only-lab-A",
+  };
+  assert.deepEqual(reports, [expected]);
+  await button(page, "練習一覧へ").click();
+  await switchKana(page);
+  const queued = () => page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:lab-A:test5"));
+  const before = await queued();
+  assert.equal(JSON.parse(before).correctKeys, 40);
+  await page.reload();
+  await checkList(page);
+  assert.equal(await queued(), before);
+  await start(page, "jk-trial");
+  await finish(page, 3);
+  await exitSummary(page);
+  await start(page, "jk-g5-exam");
+  await finish(page, 8);
+  const kana = await savedPass(page, "jk-g5-exam", 1, storage + ":lab-A");
+  await page.reload();
+  await checkList(page);
+  assert.equal(await queued(), before);
+  assert.equal(reports.length, 1);
+  await button(page, "英字・ローマ字").click();
+  assert.ok(await notify.isChecked());
+  await retry.click();
+  await page.getByText(/合格をルームに記録し、連携先に通知しました/).waitFor();
+  assert.deepEqual(reports, [expected, expected]);
+  assert.equal(await queued(), null);
+  assert.deepEqual(await saved(page, storage + ":lab-A"), kana);
 });
 
 test("同じ世代の古い未完了通知は、新しい練習済みの行や試験の開始を取り消さない", async t => {
@@ -471,7 +813,7 @@ for (const reload of [false, true]) test("読めない場合の一時記録を�
   assert.deepEqual(await saved(page, a), original);
   if (reload) {
     await page.reload();
-    await switchKana(page);
+    await checkList(page);
     assert.equal(await page.getByText(/新しい記録を保存できません|前の記録を開けません/).count(), 0);
     assert.equal(lastJoin(page).anonymousToken, "test-only-lab-A");
     assert.deepEqual(await saved(page, a), original);
@@ -566,7 +908,7 @@ for (const reset of [false, true]) test("5級を保存できなければ4級だ�
     assert.equal(await page.evaluate(() => window.rejected), 2);
   }
   await page.reload();
-  await switchKana(page);
+  await checkList(page);
   assert.deepEqual(await saved(page), stopped);
   assert.deepEqual(stopped.exams, {});
   await checkStamps(page, 1, []);
@@ -1232,7 +1574,7 @@ for (const target of ["A2", "A"]) test("2タブとも保存できず、後の改
   assert.equal(roomNames.get(page.context()).get("lab-A"), target);
   assert.equal(await peer.evaluate(() => window.readDiskName()), target === "A" ? "A" : "A3");
   await peer.reload();
-  await switchKana(peer);
+  await checkList(peer);
   await checkMember(peer, target);
   await checkEraseName(peer, target);
   await page.evaluate(() => { window.failRead = false; dispatchEvent(new Event("focus")); });
@@ -1268,7 +1610,7 @@ test("変更前の往復通知は今回の改名を取り消さない。" + timi
   const wanted = reload ? "Z" : "A1";
   if (reload) {
     await peer.reload();
-    await switchKana(peer);
+    await checkList(peer);
   }
   await page.bringToFront();
   const held = interception();
@@ -1375,7 +1717,7 @@ test("B、A、B の順に改名し、最初の B の入室応答を後で受け�
   await switchKana(peer);
   await page.waitForFunction(() => window.lastMemberNotice === "B", null, { timeout: 5000 });
   await peer.reload();
-  await switchKana(peer);
+  await checkList(peer);
   await checkMember(peer, "A", 2);
   await page.evaluate(() => { window.failWrite = false; });
   await roomFixture(last, "/api/r/lab/join");
@@ -1432,7 +1774,7 @@ test("改名の要求が届く前に別タブでも改名した場合は、同�
     assert.equal((await saved(page, "dakenbu_member_lab")).nickname, "A");
     await checkEraseName(page, "A");
     await page.reload();
-    await switchKana(page);
+    await checkList(page);
     assert.equal(lastJoin(page).nickname, "A");
     assert.ok(await task(page, "jk-g5-middle").isEnabled());
   }
@@ -1494,7 +1836,7 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
       }
       if (early) await roomFixture(early, "/api/r/lab/join");
       else await fast.reload();
-      await switchKana(fast);
+      await checkList(fast);
       assert.equal(lastJoin(fast).expectedNickname, "A");
       await fast.locator("#kana-storage").getByText(/A1 さん/).waitFor();
     }
@@ -1510,7 +1852,13 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
         };
       }
     }, noSession);
-    await enter(fast, "A2");
+    // A rename must restore the choice without writing it again, even
+    // when this tab can still read sessionStorage but can no longer save.
+    await enter(fast, "A2", { restored: true });
+    if (noSession) {
+      assert.equal(await fast.evaluate(k => sessionStorage.getItem(k), methodKey + ":lab-A"), "kana");
+      assert.equal(await fast.locator("#training-method-notice").textContent(), "");
+    }
     assert.equal(lastJoin(fast).expectedNickname, processed ? "A1" : "A");
     const latest = returned ? "A" : "A2";
     if (returned) {
@@ -1553,7 +1901,7 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
       }
       if (reload) {
         await roomFixture(reload, "/api/r/lab/join");
-        await switchKana(fast);
+        await checkList(fast);
       } else {
         await fast.evaluate(() => { window.failWrite = window.failRead = false; dispatchEvent(new Event("focus")); });
       }
@@ -1585,12 +1933,12 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
     }
     if (mode === "reloadAfterRename" || mode === "reloadAfterReturn" || unsaved) {
       await fast.reload();
-      await switchKana(fast);
+      await checkList(fast);
       await checkMember(fast, latest);
       assert.equal(await fast.evaluate(key => sessionStorage.getItem(key), marker), null);
       if (returned) {
         await fast.reload();
-        await switchKana(fast);
+        await checkList(fast);
         await checkMember(fast, latest);
       }
     }
@@ -1599,7 +1947,7 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
     assert.equal(request.request().postDataJSON().expectedNickname, "A");
     assert.equal(roomNames.get(slow.context()).get("lab-A"), latest);
     await slow.bringToFront();
-    if (restore) await switchKana(slow);
+    if (restore) await checkList(slow);
     else {
       const warning = slow.getByText("名前が先に変更されました。現在の名前は「" + latest + "」です。", { exact: false });
       await warning.or(button(slow, "かな入力（JIS）")).waitFor();
@@ -1615,7 +1963,7 @@ test("別タブで改名が済んだ後に届く古い応答で、名前・参�
     }
     await checkEraseName(slow, latest);
     await slow.reload();
-    await switchKana(slow);
+    await checkList(slow);
     assert.equal(lastJoin(slow).nickname, latest);
     assert.equal(lastJoin(slow).anonymousToken, "test-only-lab-A");
     assert.ok(await task(slow, "jk-g5-middle").isEnabled());
@@ -1693,7 +2041,7 @@ test("保存停止で開いた3級は交代して戻ると消える。Bは保存
     await page.evaluate(() => { window.blockA = false; });
     assert.deepEqual(await saved(page, a), original);
     await page.reload();
-    await switchKana(page);
+    await checkList(page);
     assert.equal(await page.getByText(/新しい記録を保存できません/).count(), 0);
     assert.ok(await task(page, "jk-g4-exam").isEnabled());
     assert.ok(await task(page, "jk-g3-exam").isDisabled());
@@ -1948,7 +2296,7 @@ test("別参加者を経て同じIDで戻った後に届く開始・保存・消
     if (mode === "finish") {
       await exitSummary(page);
       await page.reload();
-      await switchKana(page);
+      await checkList(page);
       await start(page, "jk-g2-exam");
       checkExam(4, await finish(page, 8));
       await exitSummary(page);
@@ -2019,7 +2367,7 @@ test("入室情報が一度だけ読めない場合や保存失敗から復帰�
     await warning.waitFor({ state: "detached" });
     await checkMember(page, "A");
     await page.reload();
-    await switchKana(page);
+    await checkList(page);
     assert.equal(lastJoin(page).anonymousToken, "test-only-lab-A");
     assert.ok(await task(page, "jk-g5-middle").isEnabled());
   }
@@ -2132,7 +2480,7 @@ test("従来の仮入部は開始要求を取り消し、保存エラー中の�
 });
 
 test("英字の合格保存の遅い401は同じ入室だけを失効させ、遅い成功で再入室後の再送を消さない", async t => {
-  for (const destination of ["kana", "noChannel", "postFails", "noMarker", "play", "back", "B", "A", "success", "backSuccess"]) {
+  for (const destination of ["kana", "loading", "noChannel", "postFails", "noMarker", "play", "back", "B", "A", "success", "backSuccess"]) {
     const context = await browser.newContext({ locale: "ja-JP", serviceWorkers: "block" });
     t.after(() => context.close());
     if (["noChannel", "postFails", "noMarker"].includes(destination)) {
@@ -2165,12 +2513,30 @@ test("英字の合格保存の遅い401は同じ入室だけを失効させ、�
     await page.getByRole("heading", { name: "5級に合格しました" }).waitFor();
     const delayed = await held.promise;
     await button(page, "練習一覧へ").click();
+    if (destination === "loading") {
+      const chunk = interception();
+      await page.route("**/Course-*.js", chunk.resolve, { times: 1 });
+      await button(page, "かな入力（JIS）").click();
+      const request = await chunk.promise;
+      await delayed.fulfill({ status: 401, json: { error: "確認してください" } });
+      await page.locator('input[name="nickname"]').fill("B");
+      await page.locator('button[value="training"]').click();
+      await checkList(page, "roman");
+      await button(page, "英字・ローマ字").focus();
+      await request.fallback();
+      await received(page, request);
+      await checkList(page, "roman");
+      assert.ok(await button(page, "英字・ローマ字").evaluate(el => document.activeElement === el));
+      assert.deepEqual(await page.evaluate(key => [sessionStorage.getItem(key + ":lab-A"),
+        sessionStorage.getItem(key + ":lab-B")], methodKey), ["kana", null]);
+      continue;
+    }
     await switchKana(page);
     const replace = ["B", "A", "success"].includes(destination);
     if (replace) {
       const who = destination === "B" ? "B" : "A";
       await replaceMember(page, false);
-      await enter(page, who);
+      await enter(page, who, { restored: who === "A" });
       assert.equal(lastJoin(page).anonymousToken, who === "A" ? "test-only-lab-A" : undefined);
       assert.equal((await saved(page, "dakenbu_member_lab")).anonymousToken, "test-only-lab-" + who);
     }
@@ -2180,7 +2546,7 @@ test("英字の合格保存の遅い401は同じ入室だけを失効させ、�
       await back.waitFor();
       if (destination !== "play") {
         await back.click();
-        await switchKana(page);
+        await checkList(page);
       }
     }
     if (destination === "success" || destination === "backSuccess") {
@@ -2279,7 +2645,7 @@ test("英字の合格保存の遅い401は同じ入室だけを失効させ、�
         };
         window.restoreMarker = () => { Storage.prototype.getItem = read; };
       });
-      await enter(page, "A");
+      await enter(page, "A", { restored: true });
       await start(page, "jk-trial");
       if (marker) await page.evaluate(() => {
         window.restoreMarker();
@@ -2395,6 +2761,7 @@ test("同名で入室し直して別の参加者IDが割り当てられたら、
     localStorage.setItem("dakenbu_member_lab", JSON.stringify({ nickname: "A", anonymousToken: "test-only-old-A" }));
   }, [old, original]);
   await page.reload();
+  await checkList(page, "roman");
   await switchKana(page);
   assert.equal((await saved(page, "dakenbu_member_lab")).anonymousToken, "test-only-lab-A-2");
   assert.ok(await task(page, "jk-g5-exam").isDisabled());

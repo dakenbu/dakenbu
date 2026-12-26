@@ -5,7 +5,7 @@ import { strokes } from "../src/shared/kana-training.ts";
 import {
   course, tasks, storage, progress, checkStamps, button, board, task, saved, savedPass, active, correct, switchKana, visit, start,
   backFromTab, send, shot, nextVersion, leave, exitSummary, reading, nextQuestion, checkNext, checkExam, finish, painted,
-  releaseVersion, checkTraffic,
+  releaseVersion, checkTraffic, checkList,
 } from "./kana-training-browser.mjs";
 
 test("個人の仮入部。英字の設定、予告、Shift + 2、Tab、結果と切り替え", async t => {
@@ -62,8 +62,7 @@ test("個人の仮入部。英字の設定、予告、Shift + 2、Tab、結果�
   await page.keyboard.press("Escape");
   await page.locator(".kana-intro").waitFor();
   await page.reload();
-  assert.equal(await button(page, "英字・ローマ字").getAttribute("aria-pressed"), "true");
-  await switchKana(page);
+  await checkList(page);
   assert.ok(await task(page, "jk-g5-middle").isEnabled());
   await button(page, "続きから練習する").click();
   await active(page);
@@ -575,7 +574,7 @@ test("ガイドなしの級。閉じる前の変更を使わず、途中で提�
   await exitSummary(page);
   assert.equal(await page.locator('[data-entry="resume"]').getAttribute("data-task"), "jk-g4-hg");
   await page.reload();
-  await switchKana(page);
+  await checkList(page);
   await checkStamps(page, 1, ["なし", "あり"]);
   assert.ok(await task(page, "jk-g4-hg").isEnabled());
   const after = await saved(page);
