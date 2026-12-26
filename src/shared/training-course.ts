@@ -14,7 +14,7 @@ const definition = z.array(z.strictObject({
   dan: z.number().int().min(1).max(danNames.length).optional(),
   branch: z.boolean().default(false),
   lessons: z.array(z.strictObject({
-    id, title, add: z.string().default(""), japanese: z.boolean().default(false),
+    id, title, revision: z.number().int().positive().default(1), add: z.string().default(""), japanese: z.boolean().default(false),
     tip: title.optional(), done: title.optional(), startLabel: title.optional(),
   })).min(1),
   exam: z.strictObject({
@@ -30,6 +30,7 @@ export interface PromptPart {
 }
 export interface Prompt extends PromptPart {
   parts?: PromptPart[];
+  transition?: string;
 }
 export type Exam = ExamRule & { keys: string } & (
   | { length: number; words?: never }
@@ -56,12 +57,17 @@ function makePrompt(target: string, reading: string, line: number): Prompt {
   return { target, reading, guide: parts.map(p => p.guide).join(""), parts };
 }
 
+// Practice and exams both select alternate readings from the displayed
+// text. Split mixed prompts first, just as the typing screen does.
+export function promptReadings(word: Prompt) {
+  return (word.parts ?? [word]).flatMap(({ target, reading }) => reading
+    ? readingParts({ display: target, reading }).map(part => part.readings) : [[target]]);
+}
+
 function examCounts(words: Prompt[]) {
   // Each prompt ends independently (a final ん cannot borrow the next
   // prompt's first consonant). Shuffling does not affect the possible sums.
-  const parts = words.flatMap(word => word.parts ?? [word]);
-  return keystrokeRanges(parts.flatMap(({ target, reading }) => reading
-    ? readingParts({ display: target, reading }).map(part => part.readings) : [[target]]));
+  return keystrokeRanges(words.flatMap(promptReadings));
 }
 
 export function compileTrainingCourse(input: unknown, csv: string) {

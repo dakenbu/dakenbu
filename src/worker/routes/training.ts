@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
-import exams from "virtual:training-exams";
+import exams, { trainingVersion } from "virtual:training-exams";
 import { includeRank, passesExam, rankName } from "../../shared/training-rank";
 import type { RoomTraining, TrainingReceipt } from "../../shared/types";
 import * as schema from "../db/schema";
@@ -50,6 +50,11 @@ const submission = z.strictObject({
 });
 
 export const trainingRoutes = new Hono<{ Bindings: AppBindings }>();
+
+trainingRoutes.get("/training/version", c => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ version: trainingVersion });
+});
 
 trainingRoutes.post("/r/:slug/training/passes", async c => {
   const limit = await checkSharedRateLimit(c.env.DB, {
