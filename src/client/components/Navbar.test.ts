@@ -38,6 +38,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("distinguishes normal room registration from creating a temporary room", async () => {
+  const registration = () => container.querySelector('nav a[href="/login?mode=register"]')!;
+  await show(null);
+  expect(registration().textContent).toBe("ルームを作る");
+  await act(async () => root.render(createElement(Navbar, { user: null, onLogout, temporaryRoom: true })));
+  expect(registration().textContent).toBe("通常ルームを作る");
+});
+
 it("resets the home trial and clears the room fragment only on same-tab navigation", async () => {
   history.replaceState({}, "", "/#room-guide");
   const reset = vi.fn();

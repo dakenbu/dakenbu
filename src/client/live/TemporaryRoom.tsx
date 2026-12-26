@@ -256,7 +256,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         {pending && <button className="mt-4 block min-h-11 font-bold text-pine underline" onClick={() => go("recover")}>作成結果を確認する</button>}
         <div className="mt-5 space-y-3">
           {([["check", "参加する", "部屋番号と合言葉 → 名前", UsersRound],
-            ["pack", "作る", "問題集 → 招待方法", Plus]] as const).map(([next, label, hint, Icon]) =>
+            ["pack", "一時ルームを作る", "問題集 → 招待方法", Plus]] as const).map(([next, label, hint, Icon]) =>
             <button type="button" key={next} aria-label={label} aria-describedby={"live-" + next}
               className={`live-choice ${next === "check" ? "btn-keycap" : "btn-keycap-light"}`}
               disabled={unsupported || (next === "pack" && !!pending)} onClick={() => go(next)}>

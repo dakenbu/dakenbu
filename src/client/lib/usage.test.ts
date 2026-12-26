@@ -127,7 +127,7 @@ it("waits for a successful creation after a timeout and counts one view through 
     signal?.addEventListener("abort", () => reject(new Error("timeout")));
   })).mockResolvedValueOnce({ id: "a".repeat(22), host: crypto.randomUUID(), guest: "b".repeat(32), expiresAt: Date.now() + 3_720_000, now: Date.now() });
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="一時ルームを作る"]')!.click());
   await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "招待方法へ")!.click());
   await act(async () => host.querySelector<HTMLInputElement>('[value="link"]')!.click());
   const button = host.querySelector<HTMLButtonElement>("button[aria-describedby=temporary-policy]")!;

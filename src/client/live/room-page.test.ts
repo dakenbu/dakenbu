@@ -1704,7 +1704,7 @@ it("does not report a creation after the 12-second client deadline when the serv
     let resolve!: (value: object) => void;
     const create = vi.spyOn(api, "temporary").mockImplementation(() => new Promise(r => { resolve = r; }));
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="一時ルームを作る"]')!.click());
     await click("招待方法へ");
     await act(async () => host.querySelector<HTMLInputElement>('[value="link"]')!.click());
     await click("一時ルームを作る");
@@ -1780,7 +1780,7 @@ it("does not create an unusable temporary room when WebSocket is unavailable", a
   expect(host.textContent).not.toContain("10分");
   expect(host.textContent).toMatch(/WebSocket.*トップページから一人で練習/);
   expect(button("一時ルームを作る")).toBeUndefined();
-  for (const label of ["参加する", "作る"]) {
+  for (const label of ["参加する", "一時ルームを作る"]) {
     const choice = host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
     expect(choice.disabled).toBe(true);
     await act(async () => choice.click());
@@ -2035,7 +2035,7 @@ it.each([true, false])("only resumes an actual application after the final start
       expect(TemporaryAccess.hasAdmission(id)).toBe(false);
       await click("全体練習に戻る");
       expect(host.querySelector('[aria-label="参加する"]')).not.toBeNull();
-      expect(host.querySelector('[aria-label="作る"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="一時ルームを作る"]')).not.toBeNull();
     }
   } finally { history.replaceState(null, "", prior); }
 });
@@ -2202,7 +2202,7 @@ it("refreshes host and creation options after returning from the page cache", as
     rememberCreation("5".repeat(32));
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
     expect(button("作成結果を確認する")).toBeDefined();
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="作る"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="一時ルームを作る"]')?.disabled).toBe(true);
     const newer = "n".repeat(22);
     const older = "u".repeat(22);
     new TemporaryAccess(newer, "first", { expiresAt: Date.now() + 90000, now: Date.now() });
@@ -2210,7 +2210,7 @@ it("refreshes host and creation options after returning from the page cache", as
     sessionStorage.removeItem("dakenbu_live_receipt");
     await act(async () => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
     expect(button("作成結果を確認する")).toBeUndefined();
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="作る"]')?.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="一時ルームを作る"]')?.disabled).toBe(false);
     await click("進行中のルームに戻る");
     expect(location.pathname).toBe("/live/" + newer);
   } finally { history.replaceState(null, "", prior); }
@@ -2255,7 +2255,7 @@ it.each([false, true])("only checks the initial creation when the page cache res
     const create = vi.spyOn(api, "temporary").mockImplementationOnce(() => new Promise(() => {}))
       .mockResolvedValueOnce(ended ? { ended: true } : { absent: true });
     await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="作る"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="一時ルームを作る"]')!.click());
     expect(document.activeElement?.textContent).toBe("問題集を選ぶ");
     await click("招待方法へ");
     expect(document.activeElement?.textContent).toBe("参加者に何を伝えますか？");

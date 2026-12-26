@@ -85,7 +85,7 @@ try {
   await host.getByRole("link", { name: /^(?:一時ルームを作る|全員登録不要の一時ルームへ|全体練習を開く(?:（全員登録不要）)?)$/ }).click();
   await button(host, "参加する").waitFor();
   await capture(host, "temporary-start");
-  await button(host, "作る").click();
+  await button(host, "一時ルームを作る").click();
   await button(host, "招待方法へ").click();
   const canReveal = numbered && !!await host.getByText(/募集中は主催者だけが合言葉を見返せます/).count();
   if (numbered) {

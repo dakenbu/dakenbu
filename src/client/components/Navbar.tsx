@@ -7,10 +7,11 @@ import { Wordmark } from "./Wordmark";
 interface NavbarProps {
   user: AuthUser | null;
   onLogout: () => void;
+  temporaryRoom?: boolean;
   home?: { focused: boolean; reset: () => void };
 }
 
-export function Navbar({ user, onLogout, home }: NavbarProps) {
+export function Navbar({ user, onLogout, home, temporaryRoom }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const [logout, setLogout] = useState<"idle" | "pending" | "failed">("idle");
   const pending = useRef<AbortController | null>(null);
@@ -120,7 +121,7 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
                 to="/login?mode=register"
                 className="btn-keycap min-h-[44px] px-[14px] py-[6px] text-xs font-bold max-[24rem]:px-[6px]"
               >
-                ルームを作る
+                {temporaryRoom ? "通常ルームを作る" : "ルームを作る"}
               </Link>
             </>
           )}

@@ -243,7 +243,7 @@ function Site({ route }: { route: PageRoute | null }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={user} onLogout={signedOutHere}
+      <Navbar user={user} onLogout={signedOutHere} temporaryRoom={page === "/live" || page === "invite"}
         home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />
       <main className="flex-1">{renderPage()}</main>
       <Footer />
