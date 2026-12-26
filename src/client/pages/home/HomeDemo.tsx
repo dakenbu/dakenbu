@@ -171,7 +171,7 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
           startMode="firstKey"
           abortRef={abort}
           renderFirstKeyPreview={preview => lastResult ? (
-            <section aria-label="腕試しの記録票" className="py-6 [&>div]:scroll-mt-24 [&_dt]:text-ink-muted">
+            <section aria-label="腕試しの記録票" className="py-6 [&>div]:scroll-mt-24">
               <ScoreResult
                 packTitle={selected.title}
                 heading={

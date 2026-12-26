@@ -120,7 +120,7 @@ export function ScoreResult({
 
       <ScoreStats result={result}>
         <div>
-          <dt className="text-[11px] text-[#7E857F]">完走 ／ 最大連続</dt>
+          <dt>完走 ／ 最大連続</dt>
           <dd className="mt-0.5 font-mono text-lg font-bold text-[#202622]">
             {result.completedWords}
             <span className="text-xs font-normal text-[#58605A]">問</span>
