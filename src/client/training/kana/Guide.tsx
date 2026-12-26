@@ -3,29 +3,19 @@ import { kanaKeys, kanaLayout, type GuideKey, type Stroke } from "../../../share
 import { sameKey, type KanaWord } from "../../../shared/kana-training";
 import { physicalPosition } from "../../../shared/training-keyboard";
 import { attachKanaInput, hasOpenDialog, observeDialogs, trackKanaComposition } from "../../lib/kana-input";
+import { positionName } from "../../lib/kana-keys";
 import { PositionHands } from "../Hands";
 import yen from "../hands-yen.webp";
 import type { FirstMiss } from "./run";
 
 const rows = [kanaLayout.slice(0, 13), kanaLayout.slice(13, 25), kanaLayout.slice(25, 37), kanaLayout.slice(37, 48)];
-const caps = new Map(kanaLayout.map(row => [row[0], row]));
 const printed = "0123456789.mgacdfipsv";
 const names: Record<string, string> = { "゛": "濁点", "゜": "半濁点", "ー": "長音", " ": "空白" };
-const landmarks: Record<string, string> = {
-  BracketLeft: "P の右隣", BracketRight: "P の2つ右", Backslash: "Enter の左隣",
-  IntlRo: "右 Shift の左隣", IntlYen: "数字段の右端",
-};
 
 export const blanks = (text: string) => text.replaceAll(" ", "␣");
 export function spoken({ display, reading }: KanaWord) {
   const text = display === reading ? reading : display + "　" + reading;
   return text.replaceAll(" ", " 空白 ");
-}
-function positionName(code: string) {
-  const [, base, , ascii] = caps.get(code)!;
-  if (code === "Space") return "Space";
-  const key = landmarks[code] ?? ascii.toUpperCase();
-  return base + "（" + key + "）";
 }
 
 function instruction(key: GuideKey) {

@@ -20,9 +20,11 @@ interface ScoreResultProps {
   onRetry?: () => void;
 }
 
-export function RetryButton({ onRetry, shortcutRef }: { onRetry: () => void; shortcutRef?: Ref<HTMLElement> }) {
+export function RetryButton({ onRetry, shortcutRef, ref }: {
+  onRetry: () => void; shortcutRef?: Ref<HTMLElement>; ref?: Ref<HTMLButtonElement>;
+}) {
   return (
-    <button type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
+    <button ref={ref} type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
       <span>もう一度打つ</span>
       {shortcutRef && <kbd ref={shortcutRef} className="keycap-badge-on-pine">Space</kbd>}
     </button>

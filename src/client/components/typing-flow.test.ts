@@ -191,8 +191,8 @@ it("uses a visible trial shortcut, preserves the preview and cancels without a s
   const onPlayingChange = vi.fn();
   act(() => root.render(createElement(TypingGame, {
     startMode: "firstKey", packTitle: "デモ", words, abortRef, onComplete, onPlayingChange,
-    renderFirstKeyPreview: ({ word, romaji, shortcutRef }) =>
-      createElement("kbd", { ref: shortcutRef, "aria-label": word.display }, romaji),
+    renderFirstKeyPreview: ({ word, guide, shortcutRef }) =>
+      createElement("kbd", { ref: shortcutRef, "aria-label": word.display }, guide),
   })));
   const hint = host.querySelector("kbd")!;
   expect(hint.getAttribute("aria-label")).toBe("一つ");

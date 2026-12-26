@@ -3,9 +3,15 @@ import {
   useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
 } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
-import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
+import type { Stroke } from "../../shared/kana-layout";
+import type { KeyInputResult } from "../../shared/typing-engine";
 import type { WordItem, WordPlayLog } from "../../shared/types";
-import { createWordEngine, type WordEngine } from "../../shared/word-typing";
+import { hasOpenDialog } from "../lib/kana-input";
+import { strokeId } from "../lib/kana-keys";
+import { useButtonActivation } from "../training/button-activation";
+import { prepareKanaWords, roundWord, type RoundGuide, type RoundWord } from "../lib/round-word";
+import { kanaBoardProps, KanaHint, useKanaBoard, type KanaBoard } from "./KanaBoard";
+import { kanaRequirements, type PersonalMethod } from "./PracticeMethod";
 import { formatAccuracy, practiceMetrics } from "../lib/practice";
 import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
@@ -29,6 +35,9 @@ export interface TypingRunSummary {
 export type TypingSource = "direct" | "repeat" | "composition";
 
 export interface TypingBoardProps {
+  personal?: PersonalMethod;
+  kanaBoard?: KanaBoard;
+  unavailable?: string;
   phase: "ready" | "starting" | "countdown" | "waiting" | "playing";
   startedAtMs?: number;
   startSignal?: ReactNode;
@@ -150,13 +159,16 @@ export function soundButtonProps(phase: TypingBoardProps["phase"], soundOn: bool
 
 export interface FirstKeyPreview {
   word: WordItem;
-  romaji: string;
+  guide: string;
+  reading: string;
+  unavailable?: string;
   sound: ReturnType<typeof soundButtonProps>;
   onStart: () => void;
   shortcutRef: Ref<HTMLElement>;
 }
 
 type TypingGameProps = {
+  personal?: PersonalMethod;
   packTitle: ReactNode;
   words: WordItem[];
   onStartSession?: () => Promise<void>;
@@ -191,6 +203,7 @@ type TypingGameProps = {
 );
 
 export function TypingGame({
+  personal,
   packTitle,
   mode = "timed",
   startMode = "countdown",
@@ -217,12 +230,13 @@ export function TypingGame({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [currentWord, setCurrentWord] = useState<WordItem | null>(null);
   const [nextWord, setNextWord] = useState<WordItem | null>(null);
-  const [displayState, setDisplayState] = useState<TypingDisplayState | null>(null);
+  const [displayState, setDisplayState] = useState<RoundGuide | null>(null);
   const [correctKeys, setCorrectKeys] = useState(0);
   const [missKeys, setMissKeys] = useState(0);
   const [missFlash, setMissFlash] = useState(false);
   const [imeWarning, setImeWarning] = useState(false);
 
+  const activation = useButtonActivation();
   const abortDialog = useRef<HTMLDialogElement>(null);
   const shortcutRef = useRef<HTMLElement>(null);
   const phaseRef = useRef(phase);
@@ -232,7 +246,7 @@ export function TypingGame({
   }, []);
 
   const queueRef = useRef<ReturnType<typeof typingQueue> | null>(null);
-  const engineRef = useRef<WordEngine | null>(null);
+  const engineRef = useRef<RoundWord | null>(null);
   const currentWordRef = useRef<WordItem | null>(null);
   const startTimeRef = useRef(0);
   const silentStart = useRef(false);
@@ -251,6 +265,18 @@ export function TypingGame({
   const missTimerRef = useRef<number | null>(null);
   const imeTimerRef = useRef<number | null>(null);
 
+  // Only local games explicitly opt in. Never use a personal preference
+  // when playing a server session, room greeting or synchronized round.
+  if (scheduled || onStartSession || openingWord) personal = undefined;
+  const kana = personal?.method === "kana";
+  const prepared = useMemo(() => kana && words.length ? prepareKanaWords(words) : undefined, [kana, words]);
+  const unavailable = prepared === null ? "このお題はかな入力で打てません。英字・ローマ字に切り替えてください。" : undefined;
+  const active = inFocusMode(phase);
+  const { ref: kanaRef, start: kanaStart, binding, unsupported, hintId } = useKanaBoard(
+    kana && active, (stroke, { eventMs, nowMs }) => judge(stroke, stroke.code, eventMs, "direct", nowMs),
+    () => warnIme(), beforeStart => beforeStart ? cancelStart() : abortGame(), onInputBreak,
+  );
+
   // Scheduled rounds stay in "ready" until the shared start. First-key
   // and ordered exercises show their opening word before play.
   const usesCountdown = mode === "timed" && (!!scheduled || startMode === "countdown");
@@ -259,13 +285,13 @@ export function TypingGame({
     if (mode !== "timed") return false;
     // Compare against the actual deadline for bonus keys. Subtracting a
     // fractional start can round an exact tie down to 29,999.999… ms.
-    if (timeBonus) return now >= startTimeRef.current + totalMs();
+    if (timeBonus || kana) return now >= startTimeRef.current + totalMs();
     return now - startTimeRef.current >= durationSec * 1000;
-  }, [durationSec, mode, timeBonus, totalMs]);
+  }, [durationSec, kana, mode, timeBonus, totalMs]);
   const previewWord = usesCountdown ? null : openingWord ?? words[0] ?? null;
-  const previewRomaji = useMemo(() => previewWord
-    ? createWordEngine(previewWord).getDisplayState().remainingRomaji
-    : "", [previewWord]);
+  const preview = useMemo(() => previewWord && prepared !== null
+    ? roundWord(previewWord, mode === "ordered", prepared).display()
+    : null, [mode, previewWord, prepared]);
 
   // The page switches to its typing layout before the first key or countdown.
   // Only the actual start of play counts as a visit/usage event.
@@ -291,6 +317,7 @@ export function TypingGame({
   });
 
   const overtime = !!timeBonus;
+  // A letter can be held while switching from kana to Roman before Start.
   const localTimed = mode === "timed" && !scheduled;
   useEffect(() => {
     // Overtime already rejects every repeat. A lost keyup must never block
@@ -334,19 +361,20 @@ export function TypingGame({
   }, []);
 
   const loadNextWord = useCallback(() => {
+    if (prepared === null) return false;
     const item = queueRef.current?.next();
     if (!item || item.done) return false;
     const { word, nextWord } = item.value;
     currentWordRef.current = word;
     wordCorrectRef.current = 0;
     wordMissRef.current = 0;
-    const engine = createWordEngine(word, { digits: mode === "ordered" });
+    const engine = roundWord(word, mode === "ordered", prepared);
     engineRef.current = engine;
     setCurrentWord(word);
     setNextWord(nextWord);
-    setDisplayState(engine.getDisplayState());
+    setDisplayState(engine.display());
     return true;
-  }, [mode]);
+  }, [mode, prepared]);
 
   const finishGame = useCallback((background = false) => {
     if (finishedRef.current) return;
@@ -386,7 +414,8 @@ export function TypingGame({
   }, [leaveGame, mode, onComplete, timeBonus, totalMs]);
 
   const startGame = useCallback(async () => {
-    if (words.length === 0 || phaseRef.current !== "ready" || (timeBonus && document.hidden)) return;
+    if (unavailable || words.length === 0 || phaseRef.current !== "ready" || (timeBonus && document.hidden)) return;
+    if (kana && (document.hidden || hasOpenDialog(document))) return;
     void soundEngine.prepare();
     changePhase("starting");
     const stillStarting = () => phaseRef.current === "starting";
@@ -420,15 +449,20 @@ export function TypingGame({
     loadNextWord();
     onFocusModeChange?.(true);
     if (scheduled || mode === "ordered") {
-      beginPlay(scheduled?.startMs ?? performance.now());
+      const startMs = scheduled?.startMs ?? performance.now();
+      if (kana) kanaStart.current = { mode: "untimed", startMs };
+      beginPlay(startMs);
     } else if (startMode === "firstKey") {
+      if (kana) kanaStart.current = { mode: "firstKey", waitingSinceMs: performance.now(), durationMs: totalMs() };
       changePhase("waiting");
     } else {
-      startTimeRef.current = performance.now() + COUNTDOWN_SEC * 1000;
+      const now = performance.now();
+      startTimeRef.current = now + COUNTDOWN_SEC * 1000;
+      if (kana) kanaStart.current = { mode: "scheduled", startMs: startTimeRef.current, durationMs: totalMs(), cancelSinceMs: now };
       setCountdown(COUNTDOWN_SEC);
       changePhase("countdown");
     }
-  }, [beginPlay, changePhase, loadNextWord, mode, onFocusModeChange, onStartSession, openingWord, scheduled, startMode, timeBonus, words]);
+  }, [beginPlay, changePhase, kana, kanaStart, loadNextWord, mode, onFocusModeChange, onStartSession, openingWord, scheduled, startMode, timeBonus, totalMs, unavailable, words]);
 
   // Use the same deadline for the displayed number, the first key and Escape.
   // The browser can dispatch input before the final timeout gets a turn.
@@ -508,15 +542,20 @@ export function TypingGame({
     };
   }, [durationSec, scheduled, startGame]);
 
+  // Use the Escape event's clock for a countdown cancellation, even if the
+  // start timer has already run. Never discard a later, scored attempt.
+  const cancelStart = useCallback(() => {
+    if (finishedRef.current || correctRef.current || missRef.current) return;
+    if (timeBonus) soundEngine.cancelPending();
+    leaveGame();
+    setElapsedMs(0);
+  }, [leaveGame, timeBonus]);
+
   const resetGame = useCallback(() => {
     if (timeBonus && (document.hidden || document.querySelector("dialog[open]"))) return;
     const now = performance.now();
     checkCountdown(now);
-    if (phaseRef.current === "waiting" || phaseRef.current === "countdown") {
-      if (timeBonus) soundEngine.cancelPending();
-      leaveGame();
-      return;
-    }
+    if (phaseRef.current === "waiting" || phaseRef.current === "countdown") return cancelStart();
     if (finishedRef.current || phaseRef.current !== "playing") return;
     const elapsed = now - startTimeRef.current;
     if (timedOut(now)) {
@@ -527,7 +566,7 @@ export function TypingGame({
     leaveGame();
     setElapsedMs(0);
     onAbort?.(elapsed);
-  }, [checkCountdown, finishGame, leaveGame, onAbort, timeBonus, timedOut]);
+  }, [cancelStart, checkCountdown, finishGame, leaveGame, onAbort, timeBonus, timedOut]);
 
   const abortGame = useCallback(() => {
     if (mode === "ordered" && completedWordsRef.current > 0) {
@@ -537,6 +576,13 @@ export function TypingGame({
     resetGame();
   }, [mode, resetGame]);
   useImperativeHandle(abortRef, () => abortGame, [abortGame]);
+
+  function continueGame() {
+    if (!abortDialog.current?.open) return;
+    abortDialog.current.close();
+    // A later native close event must not take focus back from a control.
+    if (phaseRef.current === "playing") kanaRef.current?.focus({ preventScroll: true });
+  }
 
   useEffect(() => {
     if (phase === "playing" && !(overtime && (silentStart.current || document.hidden))) {
@@ -597,13 +643,14 @@ export function TypingGame({
     if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
   }, []);
 
-  const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
-    const now = performance.now();
+  const judge = useCallback((input: string | Stroke, code: string, eventMs: number, source: TypingSource, now: number) => {
+    if (kana !== (typeof input !== "string")) return;
+    const key = typeof input === "string" ? input : strokeId(input);
     const direct = source === "direct";
     if (timeBonus && (source === "repeat" || document.hidden || document.querySelector("dialog[open]"))) return;
     checkCountdown(now);
     if (phaseRef.current === "waiting") {
-      if (!direct || document.hidden || !/^[!-~]$/.test(key)) return;
+      if (!direct || document.hidden || (!kana && !/^[!-~]$/.test(key))) return;
       beginPlay(now);
     }
     if (phaseRef.current !== "playing" || finishedRef.current) return;
@@ -615,16 +662,19 @@ export function TypingGame({
       finishGame();
       return;
     }
-    if (timeBonus && !/^[ -~]$/.test(key)) return;
+    if (timeBonus && !kana && !/^[ -~]$/.test(key)) return;
     const eng = engineRef.current;
     if (!eng) return;
 
-    const res = eng.inputKey(key);
+    const res = eng.input(input);
+    if (!res) return;
     // Repeats and composition still have a start boundary, but no reliable
     // inter-key interval for practice statistics.
     onKeyJudged?.(key, res, elapsed, direct && !document.hidden ? eventMs : null);
-    const awarded = timeBonus?.record(res.accepted, elapsed);
-    if (awarded) {
+    const before = timeBonus?.seconds ?? 0;
+    if (timeBonus?.record(res.accepted, elapsed)) {
+      // Update the input deadline synchronously, even for queued keys.
+      binding.current?.extendBy((timeBonus.seconds - before) * 1000);
       setElapsedMs(elapsed);
       soundEngine.playBonus();
     } else {
@@ -649,7 +699,7 @@ export function TypingGame({
         maxComboRef.current = comboRef.current;
       }
       setCorrectKeys(correctRef.current);
-      setDisplayState(eng.getDisplayState());
+      setDisplayState(eng.display());
 
       if (res.wordCompleted) {
         completedWordsRef.current += 1;
@@ -674,7 +724,7 @@ export function TypingGame({
       missRef.current += 1;
       wordMissRef.current += 1;
       comboRef.current = 0;
-      const missed = res.expectedKey || key.toLowerCase();
+      const missed = res.expectedKey === " " && kana ? "Space" : res.expectedKey || key.toLowerCase();
       missKeyCountsRef.current[missed] = (missKeyCountsRef.current[missed] ?? 0) + 1;
 
       setMissKeys(missRef.current);
@@ -682,10 +732,15 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [beginPlay, checkCountdown, finishGame, loadNextWord, onKeyJudged, scheduled, timeBonus, timedOut, usesCountdown]);
+  }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, scheduled, timeBonus, timedOut, usesCountdown]);
+
+  const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
+    judge(key, code, eventMs, source, performance.now());
+  }, [judge]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (kana && (phaseRef.current !== "ready" || unavailable || hasOpenDialog(document))) return;
       if (phaseRef.current === "starting" || (scheduled && (phaseRef.current !== "playing" || e.repeat))) {
         return preventCountdownScroll(e);
       }
@@ -714,7 +769,7 @@ export function TypingGame({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [abortGame, mode, scheduled, startGame, typeKey, warnIme]);
+  }, [abortGame, kana, mode, scheduled, startGame, typeKey, unavailable, warnIme]);
 
   const durationMs = totalMs();
   const timeLeftMs = Math.max(0, durationMs - elapsedMs);
@@ -724,8 +779,9 @@ export function TypingGame({
   const liveAcc = correctKeys + missKeys > 0 ? formatAccuracy(metrics.accuracy) : null;
   const progressPct = Math.max(0, Math.min(100, (timeLeftMs / durationMs) * 100));
 
-  const active = inFocusMode(phase);
   const showCurrent = phase === "playing" || phase === "waiting";
+  const guide = showCurrent ? displayState : preview;
+  const kanaBoard = kana && active ? { ref: kanaRef, nextKey: guide?.nextKey, unsupported, hintId } : undefined;
   const word = showCurrent ? currentWord : previewWord;
   const startSignal = phase === "countdown" ? <Countdown seconds={countdown} /> : null;
 
@@ -733,14 +789,17 @@ export function TypingGame({
     const board = (
       <Board
         phase={phase}
+        personal={personal}
+        kanaBoard={kanaBoard}
+        unavailable={unavailable}
         packTitle={packTitle}
         startSignal={startSignal}
         mode={mode}
         word={word}
         nextWord={phase === "playing" ? nextWord : null}
-        reading={showCurrent ? displayState?.reading ?? "" : previewWord?.reading ?? ""}
-        typed={showCurrent ? displayState?.typedRomaji ?? "" : ""}
-        remaining={showCurrent ? displayState?.remainingRomaji ?? "" : previewRomaji}
+        reading={!showCurrent && !kana ? previewWord?.reading ?? "" : guide?.reading ?? ""}
+        typed={guide?.typed ?? ""}
+        remaining={guide?.remaining ?? ""}
         words={words}
         timeLeftMs={timeLeftMs}
         startedAtMs={startTimeRef.current}
@@ -765,11 +824,15 @@ export function TypingGame({
     return (
       <>
         {board}
-        <dialog ref={abortDialog} className="practice-settings" aria-label="練習を中断しますか？">
+        <dialog ref={abortDialog} className="practice-settings" aria-label="練習を中断しますか？"
+          onKeyDown={event => {
+            if (event.key === "Escape" && event.repeat) event.preventDefault();
+          }}
+          onCancel={event => { event.preventDefault(); continueGame(); }}>
           <header><h2>練習を中断しますか？</h2></header>
           <p className="p-5">中断すると、ここまでの入力が消えて最初に戻ります。</p>
           <footer>
-            <button type="button" className="btn-keycap-light" onClick={() => abortDialog.current?.close()}>続ける</button>
+            <button type="button" className="btn-keycap-light" onClick={continueGame}>続ける</button>
             <button type="button" className="btn-keycap" onClick={() => {
               abortDialog.current?.close();
               resetGame();
@@ -782,29 +845,32 @@ export function TypingGame({
 
   const sound = soundButtonProps(phase, soundOn, toggleSound);
   if (phase === "ready" && !usesCountdown && previewWord && renderFirstKeyPreview) {
-    return renderFirstKeyPreview({ word: previewWord, romaji: previewRomaji, sound, onStart: startGame, shortcutRef });
+    return renderFirstKeyPreview({
+      word: previewWord, reading: kana ? preview?.reading ?? "" : previewWord.reading, guide: preview?.remaining ?? "",
+      unavailable, sound, onStart: startGame, shortcutRef,
+    });
   }
 
   // Keep both tools at the right edge when the exit button appears.
   const toolbar = (
-    <div className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-x-1 text-xs text-ink-muted">
+    <div {...(personal && activation)} className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-x-1 text-xs text-ink-muted">
       <span className="font-mono">{durationSec}s</span>
-      <div className="ml-auto flex items-center gap-3 sm:gap-5">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 sm:gap-x-5">
         {active && <button type="button" onClick={abortGame}
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 hover:text-ink sm:px-1">
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap hover:text-ink sm:px-1">
           <kbd className="keycap-badge">Esc</kbd>
           <span>終了</span>
         </button>}
-        <PracticeSettings {...sound} timing={phase === "playing"} />
+        <PracticeSettings {...sound} timing={phase === "playing"} resumeInput={kanaBoard?.ref} />
       </div>
     </div>
   );
 
   const startControls = !active && !scheduled && (
-    <div className="flex flex-col items-center gap-4">
+    <div className="flex flex-col items-center gap-4" {...(personal && activation)}>
       <button
         type="button"
-        disabled={phase === "starting" || words.length === 0}
+        disabled={phase === "starting" || words.length === 0 || !!unavailable}
         onClick={() => void startGame()}
         className="btn-keycap px-7 py-3 text-sm font-bold"
       >
@@ -814,7 +880,8 @@ export function TypingGame({
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">
         <span>制限時間 {durationSec}秒 · 全{words.length + (openingWord ? 1 : 0)}問</span>
       </div>
-      <p className="text-[11px] font-medium text-ink-muted">半角英数（直接入力）で打ってください</p>
+      {unavailable ? <p role="alert" className="text-sm text-shu">{unavailable}</p> :
+        <p className="text-[11px] font-medium text-ink-muted">{kana ? kanaRequirements : "半角英数（直接入力）で打ってください"}</p>}
       <p className="text-[11px] font-medium text-ink-muted sm:hidden">
         ※ タイピング練習はPC（物理キーボード）からお試しください
       </p>
@@ -827,8 +894,8 @@ export function TypingGame({
         {previewWord ? (
           <div>
             <div className="text-3xl font-bold text-ink sm:text-4xl">{previewWord.display}</div>
-            <div className="mt-2 text-sm text-ink-muted">{previewWord.reading}</div>
-            <div className="mt-4 font-mono text-xl tracking-wider text-ink-muted sm:text-2xl">{previewRomaji}</div>
+            <div className="mt-2 text-sm text-ink-muted">{preview?.reading ?? previewWord.reading}</div>
+            <div className="mt-4 font-mono text-xl tracking-wider text-ink-muted sm:text-2xl">{preview?.remaining}</div>
           </div>
         ) : <div className="py-8 text-sm text-ink-muted">お題を読み込み中…</div>}
         <div className="mt-9">{startControls}</div>
@@ -836,8 +903,8 @@ export function TypingGame({
     );
   }
 
-  const nextChar = displayState?.remainingRomaji[0] ?? "";
-  const restChars = displayState?.remainingRomaji.slice(1) ?? "";
+  const nextChar = displayState?.remaining[0] ?? "";
+  const restChars = displayState?.remaining.slice(1) ?? "";
 
   return (
     <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "demo-stage mx-auto max-w-3xl py-6 [overflow-wrap:anywhere] sm:py-10"}>
@@ -867,8 +934,8 @@ export function TypingGame({
             <LiveAccuracy value={liveAcc} />
           </div>
 
-          {imeWarning && (
-            <div className="mt-5 border border-[#B83B2A]/40 bg-[#FBECE9] px-4 py-2 text-center text-xs font-bold text-[#B83B2A]">
+          {!kana && imeWarning && (
+            <div role="status" className="mt-5 border border-[#B83B2A]/40 bg-[#FBECE9] px-4 py-2 text-center text-xs font-bold text-[#B83B2A]">
               日本語入力（IME）がオンになっています。半角英数に切り替えてください。
             </div>
           )}
@@ -883,15 +950,15 @@ export function TypingGame({
           {startControls}
         </div>
       ) : startSignal ? (
-        <div className="stage-cue">{startSignal}</div>
-      ) : <div className={`text-center ${usesCountdown ? "pb-7" : "demo-prompt py-8 sm:py-16"} ${missFlash ? "animate-shake" : ""}`}>
+        <div {...kanaBoardProps(kanaBoard)} className="stage-cue">{startSignal}</div>
+      ) : <div {...kanaBoardProps(kanaBoard)} className={`text-center ${usesCountdown ? "pb-7" : "demo-prompt py-8 sm:py-16"} ${missFlash ? "animate-shake" : ""}`}>
         <div className={`${usesCountdown ? "stage-cue room-word " : ""}text-3xl font-bold text-ink sm:text-5xl`}>
           {currentWord?.display}
         </div>
         <div className={`text-base text-ink-muted ${usesCountdown ? "" : "mt-3"}`}>{displayState?.reading}</div>
 
         <div className={`${usesCountdown ? "mt-4" : "mt-8"} overflow-x-auto pb-1 font-mono text-2xl font-medium tracking-wider sm:text-3xl`}>
-          <span className="text-[#176448]">{displayState?.typedRomaji}</span>
+          <span className="text-[#176448]">{kana ? displayState?.typed.replaceAll(" ", "␣") : displayState?.typed}</span>
           {nextChar && (
             <span
               className={`border-b-2 pb-0.5 font-bold ${
@@ -905,12 +972,13 @@ export function TypingGame({
           )}
           <span className="text-[#6E756F]">{restChars.replace(/ /g, "␣")}</span>
         </div>
+        {kanaBoard && <KanaHint board={kanaBoard} imeWarning={imeWarning} />}
       </div>}
 
       {phase === "waiting" ? (
         <div className="demo-hint border-t border-rule pt-4 text-center">
           <p role="status" className="font-bold text-pine">最初の1打で計測開始</p>
-          <p className="mt-1 text-sm text-ink-muted">パソコンか外付けキーボードで、半角英数を入力してください。</p>
+          <p className="mt-1 text-sm text-ink-muted">{kana ? kanaRequirements : "パソコンか外付けキーボードで、半角英数を入力してください。"}</p>
         </div>
       ) : phase === "playing" && nextWord && (
         <div className="border-t border-[#D6D3C7] pt-4 text-center text-sm text-ink-muted">

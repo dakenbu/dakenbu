@@ -29,11 +29,12 @@ function matchesPrefix(value: string, prefix: string) {
 }
 
 export function useTypingInput({
-  phase, word, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
+  phase, word, kanaBoard, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
 }: TypingBoardProps, overtime: boolean) {
   const allowFullWidthDigits = mode === "ordered";
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const kanaRef = kanaBoard?.ref;
   const prefix = useRef("");
   // A single IME preedit may contain early text and auto-repeats between
   // valid letters. Keep their positions so a commit cannot replay them.
@@ -108,7 +109,7 @@ export function useTypingInput({
   // that commit: a cancelled tap or the sound toggle can keep the field
   // focused and the very same composition in progress.
   useLayoutEffect(() => {
-    if (!overtime || !active) return;
+    if (!overtime || !active || field.current?.disabled) return;
     const leave = (e: MouseEvent) => {
       // The sound toggle keeps the field focused even if a drag ends
       // without a click, or a phone commits the letter during the tap.
@@ -195,7 +196,7 @@ export function useTypingInput({
 
   // A page-level Space/Enter shortcut bypasses the start button's tap handler.
   useLayoutEffect(() => {
-    if (overtime && phase === "countdown") field.current?.focus({ preventScroll: true });
+    if (overtime && phase === "countdown" && !field.current?.disabled) field.current?.focus({ preventScroll: true });
   }, [phase, overtime]);
 
   useLayoutEffect(() => {
@@ -210,6 +211,7 @@ export function useTypingInput({
       return;
     }
     const viewport = window.visualViewport;
+    const kana = kanaRef?.current;
     const position = () => {
       // A software keyboard can shrink only the visual viewport, leaving
       // CSS height queries and the layout viewport unchanged.
@@ -228,7 +230,11 @@ export function useTypingInput({
         if (!short) setStatusBelow(false);
         return;
       }
-      const rect = field.current?.getBoundingClientRect();
+      // Kana focuses the board after mount. Include its key hint in the
+      // visible area without focusing or measuring the disabled text field.
+      if (kana && document.activeElement !== kana) return;
+      const line = kana ? kana.querySelector<HTMLElement>(".kana-hint") : field.current;
+      const rect = line?.getBoundingClientRect();
       if (!rect) return;
       // Safari can already include the keyboard's viewport offset in
       // scrollY and the client rects. Subtract it only once, or every
@@ -246,7 +252,7 @@ export function useTypingInput({
           return;
         }
       }
-      if (document.activeElement !== field.current) {
+      if (!kana && document.activeElement !== field.current) {
         // A physical keyboard can start before the short layout takes effect.
         if (mode === "timed" && compact && phase === "countdown" && exercise.current) {
           const box = exercise.current.getBoundingClientRect();
@@ -284,14 +290,21 @@ export function useTypingInput({
         }
       }
       if (rect.top < top || rect.bottom > top + height - 8) {
-        field.current?.scrollIntoView({ block: "center", behavior: "instant" });
+        if (kana) {
+          const delta = rect.top < top ? rect.top - top - 8 : rect.bottom - (top + height - 8);
+          window.scrollTo({ top: window.scrollY + delta, behavior: "instant" });
+        } else field.current?.scrollIntoView({ block: "center", behavior: "instant" });
       }
     };
     position();
     const target = viewport ?? window;
     target.addEventListener("resize", position);
-    return () => target.removeEventListener("resize", position);
-  }, [phase, word?.id, compact, statusBelow, mode, overtime]);
+    kana?.addEventListener("focus", position);
+    return () => {
+      target.removeEventListener("resize", position);
+      kana?.removeEventListener("focus", position);
+    };
+  }, [phase, word?.id, compact, statusBelow, mode, overtime, kanaRef]);
 
   // Include events delivered late, even after the board has updated.
   const beforeStart = (eventMs: number) => eventMs < startedAtMs ||

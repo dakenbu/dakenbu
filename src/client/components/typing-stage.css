@@ -7,6 +7,20 @@
   min-height: calc(var(--stage-head) + var(--stage-cue) + var(--stage-tail));
   overflow-wrap: anywhere;
 }
+/* Escape works only on the board. Leave the exit button available. */
+.demo-stage:has([data-kana-board]:not(:focus)) .demo-head kbd { visibility: hidden }
+[data-kana-board] { cursor: text }
+[data-kana-board]:focus-visible { outline: 2px solid var(--color-pine); outline-offset: 3px }
+[data-kana-board] .kana-hint {
+  margin-top: 10px;
+  min-height: 1.6em;
+  font-size: .875rem;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--color-pine);
+}
+[data-kana-board]:focus .kana-return,
+[data-kana-board]:not(:focus) .kana-return ~ span { display: none }
 .stage-head { display: flow-root; min-height: var(--stage-head) }
 /* Reserve the width of 100.0 % so the timer stays put on the first key. */
 .live-accuracy b { display: inline-block; min-width: 5ch; letter-spacing: 0; text-align: right }

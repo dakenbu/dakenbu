@@ -98,7 +98,7 @@ interface Props {
   stopVoice?: () => void;
   onOpen?: (opener: HTMLButtonElement) => void;
   onDismiss?: () => void;
-  resumeInput?: RefObject<HTMLInputElement | null>;
+  resumeInput?: RefObject<HTMLElement | null>;
 }
 
 // A running timer updates the board every 50 ms, even when the dialog is open.

@@ -2,7 +2,7 @@ import { isKanaCode, type Stroke } from "../../shared/kana-layout";
 
 export type KanaStart =
   | { mode: "firstKey"; waitingSinceMs: number; durationMs: number }
-  | { mode: "scheduled"; startMs: number; durationMs: number }
+  | { mode: "scheduled"; startMs: number; durationMs: number; cancelSinceMs?: number }
   | { mode: "untimed"; startMs: number };
 
 interface KanaInputOptions {
@@ -12,7 +12,7 @@ interface KanaInputOptions {
   onIme(): void;
   onImeEnd?(): void;
   onUnsupported?(): void;
-  onEscape?(): void;
+  onEscape?(beforeStart: boolean): void;
 }
 
 const attached = new WeakSet<HTMLElement>();
@@ -169,13 +169,14 @@ export function attachKanaInput(board: HTMLElement, { start, composing, onStroke
     if (!(event instanceof view.KeyboardEvent) || event.target !== board || event.defaultPrevented || !focused() || nowMs >= deadline ||
       event.ctrlKey || event.altKey || event.metaKey || event.getModifierState("AltGraph")) return;
     const eventMs = event.timeStamp;
-    const timely = !event.repeat && Number.isFinite(eventMs) && Number.isFinite(nowMs) &&
-      eventMs >= earliest && eventMs <= nowMs && eventMs < deadline;
+    const current = !event.repeat && Number.isFinite(eventMs) && Number.isFinite(nowMs) &&
+      eventMs >= 0 && eventMs <= nowMs && eventMs < deadline;
+    const timely = current && eventMs >= earliest;
     if (isComposing() || event.isComposing || event.keyCode === 229 || event.key === "Process") {
       if (!isComposing() && timely) onIme();
       return;
     }
-    const escape = event.code === "Escape" && event.key === "Escape" && onEscape;
+    const escape = event.code === "Escape" && event.key === "Escape" && !event.shiftKey && onEscape;
     if (event.key === "Dead") {
       if (timely) onUnsupported?.();
       return;
@@ -184,12 +185,15 @@ export function attachKanaInput(board: HTMLElement, { start, composing, onStroke
     // Block browser search/scroll on this board even during countdown and
     // on auto-repeat, without turning those events into typing attempts.
     if (supported && event.cancelable) event.preventDefault();
-    if (!timely) return;
-    if (escape) {
+    // A local countdown can be cancelled before the first scoring instant.
+    const cancel = start.mode === "scheduled" && current && eventMs >= (start.cancelSinceMs ?? start.startMs);
+    if (escape && (timely || cancel)) {
       if (event.cancelable) event.preventDefault();
-      escape();
+      // An Escape from the countdown may be delivered after the start timer.
+      escape(!timely);
       return;
     }
+    if (!timely) return;
     if (!supported) {
       // The optional key check can explain an unsupported printable key.
       // It never starts the clock, consumes the event or produces a stroke.

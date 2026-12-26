@@ -301,6 +301,9 @@ function storageFaults() {
     Storage.prototype[action] = function (name, ...args) {
       const store = this === sessionStorage ? "tab" : "shared";
       if (name === key && window.faults.includes(store + "." + action)) throw new Error("保存先を使えません");
+      if (name === "dakenbu_personal_method_revision_v1" && window.faults.includes("marker." + action)) {
+        throw new Error("控えも使えません");
+      }
       return original.call(this, name, ...args);
     };
   }
@@ -341,22 +344,29 @@ test("両方に保存できない間も、練習と中断、結果からの復�
   assert.ok(await task(page, "jk-g5-middle").isEnabled());
 });
 
-for (const remove of [false, true]) test("タブだけに書き込めないとき、古い値の削除が" +
-    (remove ? "成功すれば個人の既定に戻る" : "失敗すれば前の選択が残る"), async t => {
-  const page = await visit(t, { init: storageFaults });
-  await checkList(page, "roman");
-  await page.evaluate(remove => {
-    window.faults = remove ? ["tab.setItem"] : ["tab.setItem", "tab.removeItem"];
-    sessionStorage.setItem("unrelated", "leave");
-  }, remove);
-  await switchKana(page);
-  await notice(page, warning);
-  assert.deepEqual(await values(page), [remove ? null : "roman", "kana"]);
-  assert.equal(await page.evaluate(() => sessionStorage.getItem("unrelated")), "leave");
-  await page.reload();
-  await checkList(page, remove ? "kana" : "roman");
-  await notice(page, "");
-});
+for (const [remove, backup] of [[false, false], [false, true], [true, true]]) {
+  test(`タブに方式を書けない場合の復元（古い値の削除 ${remove}、控え ${backup}）`, async t => {
+    const page = await visit(t, { init: storageFaults });
+    await checkList(page, "roman");
+    await page.evaluate(({ remove, backup }) => {
+      window.faults = remove ? ["tab.setItem"] : ["tab.setItem", "tab.removeItem"];
+      if (!backup) window.faults.push("marker.setItem");
+      sessionStorage.setItem("unrelated", "leave");
+    }, { remove, backup });
+    await switchKana(page);
+    await notice(page, backup ? warning : warning + "。履歴から戻ると、前の入力方式が表示されることがあります");
+    assert.deepEqual(await values(page), [remove ? null : "roman", "kana"]);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("unrelated")), "leave");
+    await page.reload();
+    await checkList(page, backup ? "kana" : "roman");
+    if (backup && !remove) {
+      await notice(page, "入力方式の保存内容が一致しません。使う方式を選び直してください。");
+      await kana(page).click();
+      assert.deepEqual(await values(page), ["kana", "kana"]);
+    }
+    await notice(page, "");
+  });
+}
 
 test("個人の既定が一時的に読めない間は初期表示を保存しない。次の再読み込みで元の選択を戻す", async t => {
   const page = await visit(t, { init: () => {

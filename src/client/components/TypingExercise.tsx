@@ -1,5 +1,7 @@
 import { Keyboard, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, type TouchEvent, useId } from "react";
+import { kanaBoardProps, KanaHint } from "./KanaBoard";
+import { kanaRequirements, PracticeMethod } from "./PracticeMethod";
 import { PracticeSettings } from "./PracticeSettings";
 import { inFocusMode, keepTypingFocus, soundButtonProps, StartHint, type TypingBoardProps } from "./TypingGame";
 import { TypingInput } from "./TypingInput";
@@ -31,14 +33,17 @@ export function TypingExercise({ board, overtime = false, number, status, announ
 }) {
   const {
     phase, word, nextWord, reading, typed, remaining, missFlash, imeWarning, soundOn, onToggleSound, onAbort,
+    personal, kanaBoard, unavailable,
   } = board;
   const { exercise, field, inputProps, focused, compact, statusBelow, begin, focus } = useTypingInput(board, overtime);
   const showCursor = phase === "playing" || phase === "waiting";
+  const kana = personal?.method === "kana";
   const rest = showCursor ? remaining.slice(1) : remaining;
   const active = inFocusMode(phase);
   const timed = board.mode !== "ordered";
   const stage = timed && !(active && compact);
   const readingId = useId();
+  const methods = !active && personal && <PracticeMethod choice={personal} />;
 
   return (
     <section ref={exercise} className={stage ? "exercise typing-stage" : "exercise"} aria-label="タイピング"
@@ -50,7 +55,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
             {active && <button type="button" className="exercise-abort" onMouseDown={overtime ? keepTypingFocus : undefined} onClick={onAbort}>
               <X size={16} aria-hidden />{abortLabel}
             </button>}
-            {overtime && active && (
+            {overtime && active && !kana && (
               <button type="button" className="keyboard-toggle" aria-label="キーボードを開く" onMouseDown={keepTypingFocus} onClick={() => {
                 // Dismissing a phone keyboard can leave the invisible input focused.
                 field.current?.blur();
@@ -60,35 +65,38 @@ export function TypingExercise({ board, overtime = false, number, status, announ
               </button>
             )}
             <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={phase === "playing"}
-              resumeInput={overtime && active ? field : undefined} {...settings} />
+              resumeInput={kanaBoard?.ref ?? (overtime && active ? field : undefined)} {...settings} />
           </div>
+          {timed && methods}
         </div>
+        {!timed && methods}
         {!active && readyOptions}
         {active && !statusBelow && status}
       </div>
-      <div className="prompt">
+      <div className="prompt" {...kanaBoardProps(kanaBoard)}>
         {word && <div className={stage ? "prompt-japanese stage-cue" : "prompt-japanese"} data-long={word.display.length >= 10}>{word.display}</div>}
         {word && <div className="prompt-reading" id={readingId}>
-          {imeWarning ? <>
+          {!kana && imeWarning ? <>
             <span className="invisible" aria-hidden>{reading}</span>
             <span role="status" className="text-shu">半角英字に切り替えてください</span>
           </> : reading}
         </div>}
         {/* Keep the same focused input from the start tap through the reveal. */}
         <div className={word ? "typing-line prompt-roman" : stage ? "prompt-start stage-cue" : "prompt-start"} data-miss={missFlash}>
-          {word ? <div className="prompt-guide" aria-hidden="true">
-            <span className="prompt-done">{typed}</span>
+          {word ? <div className="prompt-guide" aria-hidden={!kana}>
+            <span className="prompt-done">{kana ? typed.replaceAll(" ", "␣") : typed}</span>
             {showCursor && <span className="prompt-cursor">{remaining[0] === " " ? "␣" : remaining[0]}</span>}
-            <span>{overtime ? rest.replaceAll(" ", "␣") : rest}</span>
+            <span>{overtime || kana ? rest.replaceAll(" ", "␣") : rest}</span>
           </div> : board.startSignal ?? (board.words.length ? title : "お題を読み込み中…")}
-          <TypingInput {...inputProps} aria-describedby={word ? readingId : undefined} />
+          <TypingInput {...inputProps} hidden={kana} disabled={kana} aria-describedby={word && !kana ? readingId : undefined} />
           {promptFeedback}
         </div>
+        {kanaBoard && <KanaHint board={kanaBoard} imeWarning={imeWarning} />}
       </div>
       {active ? (
         <div className="exercise-bottom">
           {statusBelow && status}
-          {!overtime && !focused && (
+          {!kana && !overtime && !focused && (
             <button className="reopen-keyboard" type="button" onClick={focus}>
               <Keyboard size={16} aria-hidden />タップしてキーボードを開く
             </button>
@@ -97,11 +105,12 @@ export function TypingExercise({ board, overtime = false, number, status, announ
         </div>
       ) : (
         <div className="exercise-ready">
-          {timed && !word && !!board.words.length && <StartHint />}
+          {unavailable ? <p role="alert" className="mb-3 text-sm text-shu">{unavailable}</p>
+            : timed && !word && !!board.words.length && <StartHint />}
           <button
             type="button"
-            disabled={!board.words.length || phase !== "ready"}
-            onClick={begin}
+            disabled={!!unavailable || !board.words.length || phase !== "ready"}
+            onClick={kana ? board.onStart : begin}
             className="btn-keycap exercise-start"
           >
             <kbd ref={board.shortcutRef} className="keycap-badge-on-pine">Space</kbd>
@@ -109,8 +118,10 @@ export function TypingExercise({ board, overtime = false, number, status, announ
           </button>
           <p className="keyboard-tip">
             <Keyboard size={16} aria-hidden />
-            <span className="desktop-tip">半角英字で入力　·　Esc で{abortLabel}</span>
-            <span className="phone-tip">端末の英字キーボードで入力</span>
+            {kana ? <span>{kanaRequirements}　練習盤で Esc を押すと{abortLabel}できます。</span> : <>
+              <span className="desktop-tip">半角英字で入力　·　Esc で{abortLabel}</span>
+              <span className="phone-tip">端末の英字キーボードで入力</span>
+            </>}
           </p>
         </div>
       )}

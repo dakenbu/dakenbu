@@ -17,6 +17,21 @@
   box-shadow: 0 3px 0 #e9e6dc;
 }
 .exercise-controls { justify-content: space-between; min-height: 40px; column-gap: 4px }
+.exercise-controls:has(.practice-method) { flex-wrap: wrap; align-items: start }
+.exercise:has([data-kana-board]) .exercise-controls { flex-wrap: wrap }
+.exercise:has([data-kana-board]) .exercise-buttons { margin-left: auto; gap: clamp(8px, 3vw, 22px) }
+.exercise:has([data-kana-board]) :is(.exercise-abort, .exercise-number) { white-space: nowrap }
+/* Keep both sets of controls mounted in place while resizing. On small
+   screens the toolbar stays at the top right, above the method buttons. */
+@media (width < 36rem) {
+  .exercise-controls .practice-method { flex-basis: 100% }
+}
+@media (width >= 36rem) {
+  .exercise-controls:has(.practice-method) { reading-flow: flex-visual }
+  .exercise-controls:has(.practice-method) .exercise-number { display: none }
+  .exercise-controls:has(.practice-method) .exercise-buttons { margin-left: auto }
+  .exercise-controls .practice-method { order: -1 }
+}
 .exercise-number { color: var(--pine); font: 700 17px var(--mono); letter-spacing: .055em; overflow-wrap: anywhere }
 .exercise-number span { margin-right: 3px }
 .exercise-buttons { gap: 22px; color: var(--mute); font-size: 13px }
@@ -155,6 +170,10 @@
     --guide-space: 104px;
     scroll-margin-bottom: var(--guide-space);
   }
+}
+/* Reserve the line for the next JIS position before revealing the word. */
+@media (min-height: 349px) {
+  .exercise.typing-stage[data-playing=true] [data-kana-board] .start-countdown { scroll-margin-bottom: 112px }
 }
 /* If the full upper margin no longer fits, keep the board and cue in
    place. Bring the controls closer to the cue and scroll only the gap. */
