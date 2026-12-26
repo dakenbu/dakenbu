@@ -3,7 +3,7 @@ import { siteOrigin } from "../lib/site";
 
 export default function RankingApiPage() {
   return (
-    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl px-5 py-12 text-sm leading-7 text-ink sm:px-6">
+    <article ref={restoreArticlePosition} className="mx-auto max-w-3xl wrap-anywhere px-5 py-12 text-sm leading-7 text-ink sm:px-6">
       <Link to="/" className="text-xs text-pine underline">打鍵部トップへ</Link>
       <h1 className="mt-4 border-b-2 border-ink pb-4 text-2xl font-bold">番付APIの使い方</h1>
       <p className="mt-5">ルームの週間・歴代番付を、サーバーやコマンドラインから無料で取得できます。
@@ -19,7 +19,8 @@ export default function RankingApiPage() {
       <p className="mt-3">キーを環境変数 <code>DAKENBU_RANKING_KEY</code> に保存し、
         例の <code>sample</code> を招待URLの <code>/r/</code> に続く文字列に置き換えてください。
         取得先URLは管理画面にも表示されます。</p>
-      <pre className="mt-3 overflow-x-auto border border-rule bg-paper-white p-4 font-mono text-xs leading-6"><code>{`curl -H "Authorization: Bearer $DAKENBU_RANKING_KEY" \\
+      <pre role="region" aria-label="番付を取得するコマンド例" tabIndex={0}
+        className="mt-3 overflow-x-auto border border-rule bg-paper-white p-4 font-mono text-xs leading-6 focus-visible:outline-2 focus-visible:outline-pine"><code>{`curl -H "Authorization: Bearer $DAKENBU_RANKING_KEY" \\
   "${siteOrigin()}/api/v1/rooms/sample/ranking?scope=weekly"`}</code></pre>
       <p className="mt-3 font-bold">キーはURL、公開するコード、ブラウザで動くスクリプトに含めないでください。</p>
       <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-3 border-y border-rule py-4">
@@ -30,7 +31,8 @@ export default function RankingApiPage() {
           問題集を選んでプレイ画面から番付を開き、URLの <code>packId</code> を確認してください。</dd>
       </dl>
       <h2 className="mt-8 border-l-4 border-pine pl-3 text-lg font-bold">3. JSONの読み方</h2>
-      <pre className="mt-3 overflow-x-auto border border-rule bg-paper-white p-4 font-mono text-xs leading-6"><code>{`{
+      <pre role="region" aria-label="番付の応答例" tabIndex={0}
+        className="mt-3 overflow-x-auto border border-rule bg-paper-white p-4 font-mono text-xs leading-6 focus-visible:outline-2 focus-visible:outline-pine"><code>{`{
   "scope": "weekly",
   "packId": "pack-1",
   "week": "2026-W51",
