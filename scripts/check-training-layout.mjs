@@ -333,6 +333,19 @@ test("ルーム設定ガイドの目次と基礎練習の級選択は、ヘッ�
   const levels = page.getByRole("navigation", { name: "練習を選ぶ" });
   await follow(levels.getByRole("button").nth(3), "#" + await page.locator(".drill-grade").nth(3).getAttribute("id"));
   assert.equal(page.url(), "http://localhost/training");
+  assert.equal(await page.locator(".drill-grade").nth(3).locator("h3:focus").count(), 1);
+  for (const index of [0, -1]) {
+    await levels.getByRole("button").nth(index).press("Enter");
+    const grade = page.locator(".drill-grade").nth(index);
+    assert.equal(await grade.locator("h3:focus").count(), 1);
+    await page.keyboard.press("Tab");
+    if (index === 0) assert.ok(await grade.locator(".drill-item").first().evaluate(el => el.contains(document.activeElement)));
+    else assert.ok(await grade.evaluate(el => {
+      // The usage notice is optional. Tab skips the locked lessons to the next link.
+      const nextLink = [...document.links].find(link => el.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING);
+      return document.activeElement === nextLink;
+    }));
+  }
 });
 
 for (const path of ["/terms", "/guide/room#%70acks"]) {
