@@ -104,6 +104,9 @@ describe("home practice navigation", () => {
     expect(join.querySelector("h2#join-heading")?.textContent).toBe("打鍵部へ入部");
     const solo = join.querySelector('section[aria-labelledby="training"]')!;
     const group = join.querySelector('section[aria-labelledby="live"]')!;
+    const room = page.querySelector("#room-guide")!;
+    expect(room.compareDocumentPosition(solo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(page.querySelectorAll('a[href="/training"], a[href="/practice"]')).toHaveLength(2);
     expect(solo.nextElementSibling).toBe(group);
     expect(solo.querySelector("h3#training")?.textContent).toBe("一人で練習する");
     expect(group.querySelector("h3#live")?.textContent).toBe("みんなで練習する");
