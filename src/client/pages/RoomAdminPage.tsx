@@ -536,9 +536,9 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 <button
                   type="button"
                   onClick={() => setShowAiModal(true)}
-                  className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
+                  className="btn-scissor-light text-xs"
                 >
-                  CSV / AI出力から一括取込
+                  <span className="px-3.5 py-1.5">CSV / AI出力から一括取込</span>
                 </button>
               </div>
 
@@ -590,8 +590,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               </div>
 
               <div className="mt-5">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#202622]">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-pretty text-[#202622]">
                     収録ワード（現在 {usedRows.length} 問 / {ROOM_PACK_LIMITS.min}〜{ROOM_PACK_LIMITS.max}問）
                   </span>
                   <button
@@ -599,9 +599,9 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     onClick={() =>
                       setWordDrafts((prev) => [...prev, { display: "", reading: "", hint: "" }])
                     }
-                    className="btn-keycap-light px-2.5 py-1 text-xs font-bold"
+                    className="btn-scissor-light shrink-0 text-xs"
                   >
-                    ＋ 行を追加
+                    <span className="px-2.5 py-1">＋ 行を追加</span>
                   </button>
                 </div>
 
@@ -668,14 +668,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   )}
                 </div>
               )}
-              <div className="mt-6 flex justify-end gap-2 border-t border-[#D6D3C7] pt-4">
+              <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-[#D6D3C7] pt-4">
                 <button
                   type="button"
                   disabled={savingPack}
                   onClick={() => setEditingPack(null)}
-                  className="btn-keycap-light px-4 py-2 text-xs font-bold"
+                  className="btn-scissor-light text-xs"
                 >
-                  キャンセル
+                  <span className="px-4 py-2">キャンセル</span>
                 </button>
                 <button
                   type="submit"

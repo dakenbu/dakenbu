@@ -719,6 +719,33 @@ test("ルーム設定の小さなキーは表面だけが1px沈み、保存キ�
   }
 });
 
+test("タッチ操作では小さなキーの上下にも押せる範囲を確保する", async t => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 }, isMobile: true, hasTouch: true });
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } }));
+  await signInHost(page);
+  await page.goto(origin + "/dashboard/rooms/room?tab=packs");
+  const copy = page.getByRole("button", { name: "招待URLをコピー" });
+  const initial = await copy.boundingBox();
+  await copy.tap();
+  const copied = page.getByRole("button", { name: "URLをコピー済み" });
+  assert.equal((await copied.boundingBox()).y, initial.y);
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole("button", { name: /カスタム問題集を作る/ }).tap();
+  for (const name of [/URLをコピー/, "CSV / AI出力から一括取込", "＋ 行を追加"]) {
+    const key = page.getByRole("button", { name });
+    await key.scrollIntoViewIfNeeded();
+    assert.ok(await key.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const x = rect.x + rect.width / 2;
+      return rect.height >= 44 && el.firstElementChild.offsetHeight <= 30 &&
+        [rect.top + 1, rect.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y)));
+    }), String(name));
+  }
+});
+
 test("全体練習でガイドと共有するアイコン用のJSを追加取得しない", async t => {
   const page = await browser.newPage();
   t.after(() => page.close());

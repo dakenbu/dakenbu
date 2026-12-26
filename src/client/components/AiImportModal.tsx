@@ -66,14 +66,14 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#202622]/55 p-4">
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden border border-[#B8B4A4] bg-[#F7F6F0]">
-        <div className="flex items-center justify-between border-b border-[#D6D3C7] px-6 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-[#D6D3C7] px-6 py-4">
           <h3 className="text-base font-bold text-[#202622]">
             CSV / AI出力から単語リストを一括取込
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="text-sm text-[#58605A] hover:text-[#202622] cursor-pointer"
+            className="shrink-0 text-sm text-[#58605A] hover:text-[#202622] cursor-pointer"
           >
             閉じる
           </button>
@@ -89,9 +89,9 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
               <button
                 type="button"
                 onClick={() => void handleCopyPrompt()}
-                className="btn-keycap px-3 py-1.5 text-xs font-bold"
+                className="btn-scissor text-xs"
               >
-                {copied ? "コピーしました" : "プロンプトをコピー"}
+                <span className="px-3 py-1.5">{copied ? "コピーしました" : "プロンプトをコピー"}</span>
               </button>
             </div>
 
@@ -121,7 +121,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
 
           {/* Step 2 */}
           <div>
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-[#202622]">
                 手順 2. ファイルを選択、または貼り付け
               </label>
@@ -207,13 +207,13 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-[#D6D3C7] px-6 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#D6D3C7] px-6 py-4">
           <button
             type="button"
             onClick={onClose}
-            className="btn-keycap-light px-4 py-2 text-xs font-bold"
+            className="btn-scissor-light text-xs"
           >
-            キャンセル
+            <span className="px-4 py-2">キャンセル</span>
           </button>
           <button
             type="button"
