@@ -48,7 +48,7 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
   return (
     <section id={`stage-${items[0].id}`} className="drill-grade scroll-mt-24" data-locked={locked || undefined}>
       <div className="flex flex-wrap items-center gap-3">
-        <h3 className="text-lg font-bold">
+        <h3 tabIndex={-1} className="text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pine">
           {(grade || dan) && <span className="mr-3 text-pine">{label(stage)}</span>}{stage.title}
         </h3>
         {items.every(item => progress.completed.includes(item.id)) && <span className="text-xs text-pine">練習済み</span>}
@@ -226,7 +226,11 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
     <nav aria-label="練習を選ぶ" className="divide-y divide-rule border-y border-ink">
       {[basics, dans].filter(group => group.length).map(group => <div key={group[0].lessons[0].id} className="flex flex-wrap gap-x-2 gap-y-1 py-2">
         {group.map(s => <button key={s.lessons[0].id} className="inline-flex items-center gap-1 px-2 py-1 text-sm font-bold text-pine hover:underline"
-          onClick={() => scrollWithinPage(document.getElementById(`stage-${s.lessons[0].id}`))}>
+          onClick={() => {
+            const section = document.getElementById(`stage-${s.lessons[0].id}`);
+            section?.querySelector("h3")?.focus({ preventScroll: true });
+            scrollWithinPage(section);
+          }}>
           {lockedBy(progress, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
           {label(s)}
         </button>)}
