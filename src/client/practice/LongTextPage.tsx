@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { kanaLabel, romanReady, usePersonalMethod } from "../components/PracticeMethod";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { useUsage } from "../lib/usage";
 import { CopyResult } from "../components/CopyResult";
@@ -43,23 +44,27 @@ function PassageReferences({ references }: Pick<Passage, "references">) {
 }
 
 export function PassageRun({ passage }: { passage: Passage }) {
-  const [result, setResult] = useState<TypingRunSummary | null>(null);
-  const usage = useUsage(!previewOnly && published.some(item => item.id === passage.id) ? "passage" : null, passage.id, !result);
+  const [result, setResult] = useState<(TypingRunSummary & { kana: boolean }) | null>(null);
+  const personal = usePersonalMethod();
+  const kana = personal?.method === "kana";
+  const usage = useUsage(!previewOnly && published.some(item => item.id === passage.id) ? "passage" : null, passage.id, romanReady(personal) && !result);
   const words = useMemo(() => passageWords(passage), [passage]);
   useEffect(() => { document.title = passage.title + " | 打鍵部"; }, [passage.title]);
+  if (!personal) return null;
   return (
     <>
       {result
-        ? <PassageResult passage={passage} result={result} onRetry={() => setResult(null)} />
-        : <TypingGame mode="ordered" board={PassageBoard} packTitle={passage.title} words={words}
-            onPlayingChange={playing => { if (playing) usage("start", passage.id); }}
-            onComplete={summary => { usage("finish", passage.id); setResult(summary); }} />}
+        ? <PassageResult kana={result.kana} passage={passage} result={result} onRetry={() => setResult(null)} />
+        : <TypingGame personal={personal} mode="ordered" board={PassageBoard} packTitle={passage.title} words={words}
+            onPlayingChange={playing => { if (playing && !kana) usage("start", passage.id); }}
+            onComplete={summary => { if (!kana) usage("finish", passage.id); setResult({ ...summary, kana }); }} />}
       <PassageReferences references={passage.references} />
     </>
   );
 }
 
-export function PassageResult({ passage, result, onRetry }: {
+export function PassageResult({ passage, result, onRetry, kana }: {
+  kana?: boolean;
   passage: Pick<Passage, "id" | "title" | "level">;
   result: Pick<TypingRunSummary, "correctKeys" | "missKeys" | "durationMs">;
   onRetry: () => void;
@@ -71,7 +76,7 @@ export function PassageResult({ passage, result, onRetry }: {
   const origin = siteOrigin();
   const shareText = [
     `打鍵部の長文打ちで「${passage.title}」（${passage.level}）を最後まで打ちました！`,
-    `${duration}｜${score} pt｜正確率 ${metrics.accuracy}%`,
+    `${kana ? kanaLabel + "｜" : ""}${duration}｜${score} pt｜正確率 ${metrics.accuracy}%`,
     "#打鍵部",
     ...(origin && !previewOnly ? [`${origin}${longTextPath}/${passage.id}`] : []),
   ].join("\n");
@@ -83,6 +88,7 @@ export function PassageResult({ passage, result, onRetry }: {
   return (
     <section role="status" className="border-t-[3px] border-pine bg-paper-white p-6">
       <h2 ref={heading} tabIndex={-1} className="scroll-mt-24 text-lg font-bold">最後まで打ちました</h2>
+      {kana && <p className="mt-1 text-sm font-bold text-pine">{kanaLabel}</p>}
       <div className="mt-5 text-xs text-ink-muted">スコア</div>
       <div className="mt-1 font-mono text-4xl font-bold">
         {score} <span className="text-base font-medium text-ink-muted">pt</span>

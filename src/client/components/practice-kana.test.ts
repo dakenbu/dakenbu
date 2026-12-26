@@ -2,7 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { EnduranceBoard } from "../practice/EndurancePractice";
+import { published } from "../practice/catalog";
+import PracticePage from "../practice/PracticePage";
+import { PracticeChoice, usePersonalMethod } from "./PracticeMethod";
+import EndurancePractice, { EnduranceBoard } from "../practice/EndurancePractice";
+import { PassageRun } from "../practice/LongTextPage";
+import { PassageBoard } from "../practice/PassageBoard";
 import { createOvertime } from "../practice/overtime";
 import { TypingGame, type GameBoardProps } from "./TypingGame";
 
@@ -88,6 +93,54 @@ it("初打待ちの Space と反復は開始せず、余分な Shift で計時�
   expect(stroke("Escape", { key: "Escape" })).toBe(true);
   expect(board()).toBeNull();
   expect(onComplete).toHaveBeenCalledTimes(1);
+});
+
+it("長文の先頭に漢数字があっても開始前後のローマ字ガイドは同じ", () => {
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", board: PassageBoard, packTitle: "長文",
+    words: [{ id: "1", display: "二回", reading: "にかい" }], onComplete: vi.fn(),
+  })));
+  const guide = () => host.querySelector(".prompt-guide")?.textContent;
+  expect(guide()).toBe("nikai");
+  start();
+  expect(guide()).toBe("nikai");
+  stroke("Digit2", { key: "2", target: host.querySelector(".prompt input")! });
+  expect(guide()).toBe("2kai");
+});
+
+it("長文は予告どおり始まり、別読み、物理 Shift、半濁点、英数と空白を1打ずつ数える", () => {
+  const onComplete = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    mode: "ordered", personal, board: PassageBoard, packTitle: "長文",
+    words: [dependency, { id: "3", display: "ぱっ API", reading: "ぱっ API" }], onComplete,
+  })));
+  expect(host.querySelector(".prompt-guide")?.textContent).toBe("いそ゛ん");
+  start();
+  expect(board().querySelector(".prompt-guide")?.textContent).toBe("いそ゛ん");
+  expect(host.querySelector(".next-prompt")?.textContent).toContain("ぱっ API");
+  stroke("KeyE");
+  stroke("KeyC");
+  expect(board().querySelector(".prompt-done")?.textContent).toBe("いそ");
+  stroke("KeyY");
+  expect(board().querySelector(".prompt-japanese")?.textContent).toBe("ぱっ API");
+  stroke("KeyF");
+  stroke("BracketLeft");
+  expect(board().textContent).toContain("半濁点");
+  stroke("BracketRight");
+  expect(board().textContent).toContain("Shift ＋ つ（Z）");
+  stroke("KeyZ", { shiftKey: true });
+  expect(host.querySelector(".prompt-cursor")?.textContent).toBe("␣");
+  const button = host.querySelector("button")!;
+  act(() => button.focus());
+  expect(stroke("Space", { target: button, key: " " })).toBe(false);
+  expect(stroke("Space", { key: " " })).toBe(false);
+  act(() => board().focus());
+  expect(stroke("Space", { key: " " })).toBe(true);
+  for (const code of ["KeyA", "KeyP", "KeyI"]) stroke(code);
+  expect(onComplete.mock.calls[0][0]).toMatchObject({
+    correctKeys: 10, missKeys: 1, completedWords: 2, missKeyCounts: { "゜": 1 },
+    wordLogs: [{ wordId: "2", correctKeys: 3, completed: true }, { wordId: "3", correctKeys: 7, completed: true }],
+  });
 });
 
 it("カウント中は同じ盤と無効な入力欄を保ち、IME中のEscで中止せず開始前の長押しを無視する", () => {
@@ -188,6 +241,40 @@ it("サーバーで開始する練習では個人のかな選択を渡されて�
   expect(host.querySelector("input")?.disabled).toBe(false);
 });
 
+it("利用集計が有効でも、英字から切り替えた長文と復元した耐久練習のかな打鍵を送らない", async () => {
+  const id = "09578368-8b1a-4119-b1a5-794b1f0d80f7";
+  const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({ id }, { status: 201 }));
+  const events = () => send.mock.calls.filter(([path]) => path === "/api/usage")
+    .map(([, init]) => JSON.parse(String(init.body)).event);
+  vi.stubEnv("ANONYMOUS_USAGE", "1");
+  vi.stubGlobal("fetch", send);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const passage = { ...published[0], segments: [school] };
+  const select = (method: number) => act(() => host.querySelectorAll<HTMLButtonElement>(".practice-method button")[method].click());
+
+  await act(async () => root.render(createElement(PassageRun, { passage })));
+  expect(events()).toEqual(["view"]);
+  select(1);
+  start();
+  for (const code of ["KeyT", "BracketLeft", "KeyZ", "KeyB", "Digit4"]) stroke(code, { shiftKey: code === "KeyZ" });
+  expect(host.textContent).toContain("最後まで打ちました");
+  await act(async () => root.render(createElement(EndurancePractice)));
+  start();
+  advance(3000);
+  stroke("KeyT");
+  advance(300_000);
+  expect(board()).toBeNull();
+  await act(async () => root.render(createElement(PassageRun, { passage })));
+  expect(events()).toEqual(["view"]);
+
+  select(0);
+  start();
+  for (const key of "gakkou") stroke("Key" + key.toUpperCase(), { key, target: document.body });
+  await act(async () => {});
+  expect(host.textContent).toContain("最後まで打ちました");
+  expect(events()).toEqual(["view", "view", "start", "finish"]);
+});
+
 it("かなの待機中に押し始めたキーを英字に切り替えても、離すまで耐久の採点に入れない", () => {
   const onKeyJudged = vi.fn();
   const props = { packTitle: "耐久", words: [school], board: EnduranceBoard, onComplete: vi.fn(), onKeyJudged };
@@ -259,4 +346,26 @@ it("標準の盤でもカウントから同じ入力先にかなの打鍵が届�
   expect(document.activeElement).toBe(waiting);
   stroke("KeyT");
   expect(onKeyJudged).toHaveBeenCalledExactlyOnceWith("KeyT", expect.objectContaining({ accepted: true }), 0, 3000);
+});
+
+it.each(["kana", "roman"])("履歴で結果に戻り、一覧を出したら復元後の方式（%s）だけで表示を集計する", async method => {
+  const key = "dakenbu_training_method_v1";
+  sessionStorage.setItem(key, method === "kana" ? "roman" : "kana");
+  vi.stubEnv("ANONYMOUS_USAGE", "1");
+  const send = vi.fn(async (_path: string, _init: RequestInit) => Response.json({}, { status: 201 }));
+  vi.stubGlobal("fetch", send);
+  // A result page has the personal preference, but no visible selector.
+  function Screen({ list }: { list: boolean }) {
+    const choice = usePersonalMethod();
+    return choice && createElement(PracticeChoice, { value: choice },
+      list ? createElement(PracticePage, { route: { title: "長文打ち", page: "list" } }) : null);
+  }
+  await act(async () => root.render(createElement(Screen, { list: false })));
+  sessionStorage.setItem(key, method);
+  act(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  await act(async () => root.render(createElement(Screen, { list: true })));
+  const events = send.mock.calls.filter(([path]) => path === "/api/usage").map(([, init]) => JSON.parse(String(init.body)));
+  expect(events).toEqual(method === "kana" ? [] : [{ event: "view", page: "library" }]);
+  expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent)
+    .toBe(method === "kana" ? "かな入力（JIS）" : "英字・ローマ字");
 });

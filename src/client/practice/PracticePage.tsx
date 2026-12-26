@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { PracticeChoice, PracticeMethod, romanReady, usePersonalMethod, type PersonalMethod } from "../components/PracticeMethod";
 import { asyncPage } from "../lib/async-page";
 import { Link } from "../lib/router";
 import { useUsage } from "../lib/usage";
@@ -11,12 +12,12 @@ export const practicePages = {
   [overtimePath]: asyncPage("延長戦", () => import("./OvertimePractice")),
 };
 
-function PassageList() {
+function PassageList({ choice }: { choice: PersonalMethod }) {
   // Prepare the reader while the visitor chooses a title, never on the home page.
   useEffect(() => {
     if (passageList.length) practicePages[longTextPath].hint();
   }, []);
-  useUsage(passageList.length && !previewOnly ? "library" : null);
+  useUsage(passageList.length && !previewOnly ? "library" : null, "", romanReady(choice));
   if (!passageList.length) return <p>ただいま原稿を準備しています。</p>;
   const subjects = [...new Set(passageList.map(item => item.subject))];
   return (
@@ -43,7 +44,14 @@ function PassageList() {
 }
 
 export default function PracticePage({ route }: { route: PracticeRoute }) {
-  if (route.page === "list") return <PracticeLayout route={route}><PassageList /></PracticeLayout>;
+  const choice = usePersonalMethod();
+  if (!choice) return null;
+  return <PracticeChoice value={choice}><PracticeContent route={route} choice={choice} /></PracticeChoice>;
+}
+
+function PracticeContent({ route, choice }: { route: PracticeRoute; choice: PersonalMethod }) {
+  const methods = <div className="mb-5"><PracticeMethod choice={choice} /></div>;
+  if (route.page === "list") return <PracticeLayout route={route}>{methods}<PassageList choice={choice} /></PracticeLayout>;
   if (route.page === "passage") {
     const { Page } = practicePages[longTextPath];
     return <Page route={route} />;
@@ -54,6 +62,7 @@ export default function PracticePage({ route }: { route: PracticeRoute }) {
   }
   return (
     <PracticeLayout route={route}>
+      {methods}
       {practiceMenus.map(menu => (
         <Link key={menu.path} to={menu.path} {...(menu.available && practicePages[menu.path].intent)} className={row}>
           <h2 className="text-lg font-bold text-pine">{menu.title}{!menu.available && "（準備中）"}</h2>
