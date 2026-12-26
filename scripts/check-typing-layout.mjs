@@ -689,6 +689,36 @@ async function signInHost(page) {
   await page.context().addCookies([{ name: "dakenbu_session", value: session, url: origin, httpOnly: true }]);
 }
 
+test("ルーム設定の小さなキーは表面だけが1px沈み、保存キーの厚みはそのまま", async t => {
+  const page = await browser.newPage({ reducedMotion: "no-preference" });
+  t.after(() => page.close());
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await signInHost(page);
+  await page.goto(origin + "/dashboard/rooms/room?tab=settings");
+  const copy = page.getByRole("button", { name: "招待URLをコピー" });
+  const live = page.getByRole("link", { name: "全体練習", exact: true });
+  const save = page.getByRole("button", { name: "基本設定を保存" });
+  assert.match(await save.evaluate(el => getComputedStyle(el).backgroundImage), /gradient/);
+
+  for (const [key, travel] of [[copy, 1], [live, 1], [copy, 0]]) {
+    if (!travel) await page.emulateMedia({ reducedMotion: "reduce" });
+    await key.hover();
+    const hitArea = await key.boundingBox();
+    const face = key.locator(":scope > span");
+    const resting = await face.boundingBox();
+    assert.equal(await face.evaluate(el => getComputedStyle(el).backgroundImage), "none");
+    await page.mouse.down();
+    try {
+      await face.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+      assert.equal((await face.boundingBox()).y - resting.y, travel);
+      assert.deepEqual(await key.boundingBox(), hitArea);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+  }
+});
+
 test("全体練習でガイドと共有するアイコン用のJSを追加取得しない", async t => {
   const page = await browser.newPage();
   t.after(() => page.close());
