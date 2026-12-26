@@ -561,7 +561,7 @@ test("文字を2倍にしてもロゴやメニューの語を分割せず、ペ�
   await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
   for (const [path, selector] of [
     ["/", "#room-guide"], ["/login?mode=register", "#auth-name"], ["/live", "#live-pack"],
-    ["/docs/api", "pre"],
+    ["/open/quantum", ".exercise-start"], ["/docs/api", "pre"],
   ]) {
     await page.goto(origin + path);
     await page.locator(selector).first().waitFor();
