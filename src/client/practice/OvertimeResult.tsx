@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
+import { kanaLabel, RetryMethod, type PersonalMethod } from "../components/PracticeMethod";
+import type { InputMethod } from "../training/input-method";
 import { CopyResult } from "../components/CopyResult";
 import { Link } from "../lib/router";
 import { siteOrigin } from "../lib/site";
@@ -6,7 +8,7 @@ import { elapsedLabel, initialSeconds, timeLabel, type OvertimeReport } from "./
 import type { saveOvertimeBest } from "./overtime-storage";
 import { overtimePath } from "./routes";
 
-export type Result = OvertimeReport & { saved?: Awaited<ReturnType<typeof saveOvertimeBest>> };
+export type Result = OvertimeReport & { method?: InputMethod; saved?: Awaited<ReturnType<typeof saveOvertimeBest>> };
 
 // Returning to the very top expands Navbar from h-13 to h-20. Leave room
 // for that change before deciding whether the whole introduction fits.
@@ -17,7 +19,8 @@ export function showOvertimeSection(start: Element, through: Element) {
   target.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
-export function OvertimeResult({ report, packTitle, onRetry }: {
+export function OvertimeResult({ personal, report, packTitle, onRetry }: {
+  personal: PersonalMethod;
   report: Result;
   packTitle: string;
   onRetry: (edit: boolean) => void;
@@ -36,8 +39,10 @@ export function OvertimeResult({ report, packTitle, onRetry }: {
   const scored = complete && correctKeys > 0;
   const headline = extraSeconds ? total : `${total}で正しく${correctKeys}打`;
   const origin = siteOrigin();
+  const method = report.method === "kana" ? "　" + kanaLabel : "";
+  const hint = report.method === "kana" && !correctKeys ? "IMEをオフにして、最初のお題からもう一度" : report.hint;
   const shareText = [
-    `打鍵部の延長戦「${packTitle}」`,
+    `打鍵部の延長戦「${packTitle}」${method}`,
     extraSeconds ? `${total}（延長${extraSeconds}秒）｜正打${correctKeys}打` : headline,
     `正確率 ${accuracy}%`,
     "#打鍵部",
@@ -46,7 +51,7 @@ export function OvertimeResult({ report, packTitle, onRetry }: {
 
   return (
     <section className="overtime-result">
-      <p className="text-sm font-bold text-pine">{packTitle}</p>
+      <p className="text-sm font-bold text-pine">{packTitle}{method}</p>
       <h2 tabIndex={-1} ref={heading} data-scored={scored}>
         {scored ? headline : complete ? "時間切れ" : "途中終了"}
       </h2>
@@ -69,7 +74,8 @@ export function OvertimeResult({ report, packTitle, onRetry }: {
         {correctKeys > 0 && <div><dt>正確率</dt><dd>{accuracy}%</dd></div>}
         {scored && <div><dt>スコア</dt><dd>{report.score.toLocaleString("ja-JP")} pt</dd></div>}
       </dl>
-      {report.hint && <p className="mt-4 font-bold text-pine">{report.hint}</p>}
+      {hint && <p className="mt-4 font-bold text-pine">{hint}</p>}
+      <RetryMethod choice={personal} previous={report.method ?? "roman"} />
       <div className="overtime-actions">
         <button type="button" className="btn-keycap px-6 py-3" onClick={() => onRetry(false)}>もう一度</button>
         <button type="button" className="cursor-pointer" onClick={() => onRetry(true)}>問題集を変える</button>

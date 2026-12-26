@@ -40,7 +40,7 @@
 .overtime-storage { margin-top: 15px; line-height: 1.8; font-size: 13px; color: var(--color-ink-muted) }
 .overtime-storage :is(summary, button) { width: fit-content; cursor: pointer; padding: 8px 0 }
 .overtime-storage button { text-decoration: underline; text-underline-offset: 3px }
-.overtime-storage button:disabled { cursor: wait }
+.overtime-storage button[aria-disabled=true] { cursor: wait }
 .overtime-clear { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; scroll-margin-block: 92px 8px }
 .overtime-clear [role=status] { min-width: min(100%, 16em); min-height: 1.8em; font-weight: 700 }
 
@@ -72,7 +72,14 @@
 .overtime-board .exercise.typing-stage[data-playing=true] .stage-head::before {
   content: "";
   flex: 1 0 0;
-  max-height: calc(var(--stage-head) - var(--overtime-head));
+  max-height: calc(var(--stage-head) - var(--overtime-head) - var(--method-row, 0px));
+}
+/* Reserve the narrow selector row below the controls, not above them. */
+@media (width < 36rem) {
+  .overtime-board { --method-row: 40px }
+}
+@media (width < 36rem) and (pointer: coarse) {
+  .overtime-board { --method-row: 44px }
 }
 .overtime-board .exercise[data-playing=false] { --stage-head: 40px }
 .overtime-board .exercise[data-playing=false] .exercise-ready { margin-top: 18px }
@@ -236,6 +243,7 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   /* At large text sizes let the exit and keyboard buttons share the row
      with the question number. Only the pair of settings wraps together. */
   .overtime-board .exercise-controls { flex-wrap: wrap; justify-content: end; gap: 4px 8px }
+  .overtime-board .exercise-controls:has(.practice-method) { row-gap: 0 }
   .overtime-board .exercise-buttons { display: contents }
   /* Reserve Q.01 before it appears, including when the buttons wrap. */
   .overtime-board .exercise-number { margin-right: auto; font-size: 14px; min-width: 4.2ch; min-height: 1lh }

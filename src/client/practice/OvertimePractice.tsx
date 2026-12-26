@@ -1,11 +1,15 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
+import { usePersonalMethod, type PersonalMethod } from "../components/PracticeMethod";
 import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { soundEngine } from "../lib/sound";
 import { shuffle } from "../lib/typing-queue";
 import { createOvertime, initialSeconds, timeLabel, type OvertimeReport } from "./overtime";
-import { clearOvertime, overtimeKey, overtimePacks, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
+import { bestId, clearOvertime, kanaOvertimeKey, overtimeKey, overtimePacks, overtimeWrites, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
+import { eraseNotice, type Erasure } from "./record-erasure";
+import { useRecordErasure, type EraseSlot } from "./useRecordErasure";
+import { useSaveWarnings, type SaveWarnings } from "./useSaveWarnings";
 import { OvertimeResult, showOvertimeSection, type Result } from "./OvertimeResult";
 import "./overtime.css";
 
@@ -72,7 +76,8 @@ function OvertimeBoard(board: GameBoardProps) {
   );
 }
 
-function OvertimeRun({ pack, onActive, onResult }: {
+function OvertimeRun({ pack, onActive, onResult, personal }: {
+  personal: PersonalMethod;
   pack: typeof overtimePacks[number];
   onActive: (active: boolean) => void;
   onResult: (report: OvertimeReport) => void;
@@ -82,7 +87,7 @@ function OvertimeRun({ pack, onActive, onResult }: {
   return (
     <ClockContext value={clock}>
       <TypingGame
-        board={OvertimeBoard} packTitle={pack.title} words={words}
+        personal={personal} board={OvertimeBoard} packTitle={pack.title} words={words}
         durationSec={initialSeconds} timeBonus={clock} onFocusModeChange={onActive}
         onComplete={({ durationMs }) => onResult(clock.finish(durationMs, true))}
         onAbort={elapsed => onResult(clock.finish(elapsed, false))}
@@ -91,11 +96,17 @@ function OvertimeRun({ pack, onActive, onResult }: {
   );
 }
 
+const eraseSlot: EraseSlot<"overtime"> = {};
+const missedSaves: SaveWarnings = {};
+
 export default function OvertimePractice() {
+  const personal = usePersonalMethod();
+  const method = personal?.method ?? "roman";
   const [records, setRecords] = useState(readOvertime);
   const [selection, setSelection] = useState(records?.pack ?? overtimePacks[0].id);
   const [choiceError, setChoiceError] = useState(false);
-  const [eraseStatus, setEraseStatus] = useState<"idle" | "pending" | "success" | "error">("idle");
+  const [eraseStatus, setEraseStatus] = useState<"idle" | Erasure | null>("idle");
+  const eraseButton = useRef<HTMLButtonElement>(null);
   const [eraseAtButton, setEraseAtButton] = useState(false);
   const [runPack, setRunPack] = useState<string | null>(null);
   const [report, setReport] = useState<(Result & { packId: string }) | null>(null);
@@ -106,6 +117,8 @@ export default function OvertimePractice() {
   // Selection and storage can change while a run is counting down, playing or
   // showing its result. Keep its words, title and record together.
   const active = runPack !== null;
+  const warnings = useSaveWarnings(missedSaves, !active && !report);
+  const attempt = useRef(0);
   const packId = report?.packId ?? runPack ?? selection;
   const pack = overtimePacks.find(item => item.id === packId)!;
 
@@ -141,7 +154,7 @@ export default function OvertimePractice() {
 
   useEffect(() => {
     const refresh = (event: StorageEvent) => {
-      if (event.key === null || event.key === overtimeKey) setRecords(readOvertime());
+      if (event.key === null || event.key === overtimeKey || event.key === kanaOvertimeKey) setRecords(readOvertime());
     };
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) setRecords(readOvertime());
@@ -154,8 +167,28 @@ export default function OvertimePractice() {
     };
   }, []);
 
+  const { busy, begin } = useRecordErasure(eraseSlot, overtimeWrites, (which, refresh) => {
+    const version = choiceVersion.current;
+    return cleared => {
+      const latest = readOvertime();
+      setRecords(latest);
+      // Choose the location once, without announcing the result twice.
+      if (which) {
+        setEraseAtButton(!!eraseButton.current?.closest("details")?.open);
+        warnings.track(which, eraseNotice(which, cleared));
+        setEraseStatus(cleared);
+      }
+      const readable = latest && latest.unavailable !== "roman";
+      if ((cleared?.shared || (refresh && readable && version === 0)) && version === choiceVersion.current) {
+        choiceVersion.current++;
+        setSelection(latest?.pack ?? overtimePacks[0].id);
+        setChoiceError(false);
+      }
+    };
+  });
+
   function dismissEraseNotice() {
-    if (eraseStatus !== "pending") setEraseStatus("idle");
+    if (!busy) setEraseStatus("idle");
   }
 
   function choose(event: MouseEvent<HTMLButtonElement>, id: string) {
@@ -165,37 +198,38 @@ export default function OvertimePractice() {
     setSelection(id);
     setChoiceError(false);
     void selectOvertimePack(id).then(saved => {
-      if (version === choiceVersion.current) setChoiceError(!saved);
-      setRecords(readOvertime());
+      if (version === choiceVersion.current) {
+        warnings.track("choice", saved ? undefined : "前に選んだ問題集を保存できませんでした。");
+        if (warnings.mounted.current) setChoiceError(!saved);
+      }
+      if (warnings.mounted.current) setRecords(readOvertime());
     });
   }
 
-  async function erase(event: MouseEvent<HTMLButtonElement>) {
-    if (!window.confirm("このブラウザの延長戦の記録を消しますか？ 全問題集の最長記録と前回の選択を消します。")) return;
+  function erase(event: MouseEvent<HTMLButtonElement>) {
+    if (busy) return;
+    if (!window.confirm("このブラウザの延長戦の記録を消しますか？ 英字・ローマ字とかな入力の全問題集の最長記録と、前回選んだ問題集の情報を消します。入力方式の選択は残ります。")) return;
     const button = event.currentTarget;
     button.parentElement?.scrollIntoView({ block: "nearest", behavior: "instant" });
-    const atButton = () => button.isConnected && !!button.closest("details")?.open;
-    const version = choiceVersion.current;
-    setEraseAtButton(atButton());
-    setEraseStatus("pending");
-    const cleared = await clearOvertime();
-    setRecords(readOvertime());
-    // Choose the location once. Toggling the disclosure must never move
-    // an old message into a different live region and announce it again.
-    setEraseAtButton(atButton());
-    setEraseStatus(cleared ? "success" : "error");
-    if (cleared && version === choiceVersion.current) {
-      choiceVersion.current++;
-      setSelection(overtimePacks[0].id);
-      setChoiceError(false);
-    }
+    setEraseAtButton(true);
+    begin("overtime", async () => {
+      const removed = await clearOvertime();
+      // Clear any earlier warning now. Re-entry may follow a newer failure.
+      if (removed?.shared) warnings.track("choice");
+      return removed;
+    });
   }
 
   function finish(summary: OvertimeReport) {
-    const result = { ...summary, packId: pack.id };
+    const result = { ...summary, packId: pack.id, method };
     setReport(result);
     if (!result.eligible) return;
-    void saveOvertimeBest(pack.id, result.durationMs / 1000).then(saved => {
+    const round = attempt.current;
+    void saveOvertimeBest(pack.id, result.durationMs / 1000, method).then(saved => {
+      if (!saved && (!warnings.mounted.current || round !== attempt.current)) {
+        warnings.notify("result", "前の練習の最長記録を保存できませんでした。");
+      }
+      if (!warnings.mounted.current) return;
       // The player may already have started (or even finished) another round.
       setReport(current => current === result ? { ...result, saved } : current);
       setRecords(readOvertime());
@@ -203,6 +237,7 @@ export default function OvertimePractice() {
   }
 
   function retry(edit: boolean) {
+    attempt.current++;
     // Mount the fresh board and focus its field inside the original tap.
     flushSync(() => {
       if (!edit) setRunPack(pack.id);
@@ -234,8 +269,11 @@ export default function OvertimePractice() {
       if (options && controls) {
         board.current?.style.setProperty("--overtime-ready-head", `${options.offsetHeight + controls.offsetHeight}px`);
       }
-      dismissEraseNotice();
-      setChoiceError(false);
+      // A direct retry has no visible selector to acknowledge the notice.
+      if (options) {
+        dismissEraseNotice();
+        setChoiceError(false);
+      }
       // Starting unmounts the disclosure. While waiting on a lock,
       // show progress beside the pack selector if the player returns.
       setEraseAtButton(false);
@@ -244,21 +282,24 @@ export default function OvertimePractice() {
     setRunPack(next ? pack.id : null);
   }
 
+  if (!personal) return null;
   const selecting = !active && !report;
-  const eraseMessage = {
-    idle: "", pending: "消去しています…", success: "延長戦の記録を消しました。", error: "延長戦の記録を消せませんでした。",
-  }[eraseStatus];
+  const readable = records && records.unavailable !== method;
+  // The original entry also holds the pack selection shared by both methods.
+  const missingPack = !records || records.unavailable === "roman";
+  const eraseMessage = busy ? "消去しています…" : eraseStatus === "idle" ? ""
+    : eraseNotice("overtime", eraseStatus);
   return (
     <div className="overtime-board" ref={board}>
       <div className={selecting ? "overtime-options" : "sr-only"}>
         {selecting && <>
           <p><strong>持ち時間は30秒。まずは正しく15打。</strong>ミスなしで＋2秒、1回で＋1秒、2回以上は延長なし。</p>
           <p>延長5回ごとに目標が5打増え、30打で固定。</p>
-          <fieldset aria-describedby={records ? undefined : "overtime-record"}>
+          <fieldset aria-describedby={readable && !missingPack ? undefined : "overtime-record"}>
             <legend>問題集</legend>
             <div>
               {overtimePacks.map(item => {
-                const record = records?.best[item.id];
+                const record = records?.best[bestId(item.id, method)];
                 return <button type="button" key={item.id} aria-pressed={item.id === pack.id}
                   aria-label={item.title} aria-describedby={record ? item.id + "-best" : undefined}
                   onClick={e => choose(e, item.id)}>
@@ -268,28 +309,32 @@ export default function OvertimePractice() {
               })}
             </div>
           </fieldset>
-          <p className="overtime-record" id="overtime-record">{records
-            ? "15打以上正しく打ち、時間切れまで続けると、このブラウザに最長記録が残り、結果を共有できます。"
-            : "記録を読み込めませんでした。このまま練習できます。15打以上正しく打ち、時間切れまで続けると、結果を共有できます。"}</p>
+          <p className="overtime-record" id="overtime-record">
+            {missingPack && readable && "前回の問題集の選択を読み込めませんでした。"}
+            {readable
+              ? "15打以上正しく打ち、時間切れまで続けると、このブラウザに最長記録が残り、結果を共有できます。"
+              : "記録を読み込めませんでした。このまま練習できます。15打以上正しく打ち、時間切れまで続けると、結果を共有できます。"}
+          </p>
         </>}
         {/* Keep the empty live region mounted through results and retries.
             Announce a delayed storage result only on return to selection. */}
         <p role="status" aria-atomic="true">{selecting && <>
+          {warnings.message}
           {!eraseAtButton && eraseMessage}
           {choiceError && "問題集の選択を保存できませんでした。"}
           {!pack.words.length && "お題がありません。別の問題集を選んでください。"}
         </>}</p>
       </div>
       {report
-        ? <OvertimeResult report={report} packTitle={pack.title} onRetry={retry} />
-        : <OvertimeRun key={`${pack.id}:${generation}`} pack={pack} onActive={onActive} onResult={finish} />}
+        ? <OvertimeResult personal={personal} report={report} packTitle={pack.title} onRetry={retry} />
+        : <OvertimeRun personal={personal} key={`${pack.id}:${generation}`} pack={pack} onActive={onActive} onResult={finish} />}
       {selecting && <details className="overtime-storage" onToggle={e => {
         if (!e.currentTarget.open && eraseAtButton) dismissEraseNotice();
       }}>
         <summary>このブラウザに保存する記録</summary>
-        <p>最後に選んだ問題集と、問題集ごとの最長記録を保存します。同じブラウザを使う人と記録を共有します。</p>
+        <p>最後に選んだ問題集と、問題集・入力方式ごとの最長記録を保存します。同じブラウザを使う人と記録を共有します。</p>
         <div className="overtime-clear">
-          <button type="button" onClick={erase} disabled={eraseStatus === "pending"}>延長戦の記録を消す</button>
+          <button ref={eraseButton} type="button" onClick={erase} aria-disabled={busy}>延長戦の記録を消す</button>
           <p role="status">{eraseAtButton && eraseMessage}</p>
         </div>
       </details>}

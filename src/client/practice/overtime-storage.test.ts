@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { clearOvertime, overtimeKey, overtimePacks, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
+import { clearOvertime, kanaOvertimeKey, overtimeKey, overtimePacks, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
 
 const [daily, paper, itAI] = overtimePacks.map(p => p.id);
 afterEach(() => {
@@ -41,7 +41,7 @@ it("ロックなしでも選択・同点・自己ベスト未満で最長記録�
   expect(await saveOvertimeBest(daily, 44)).toEqual({ best: 44, gain: 0 });
   expect(await saveOvertimeBest(daily, 38)).toEqual({ best: 44, gain: 0 });
   expect(JSON.parse(localStorage.getItem(overtimeKey)!)).toEqual({ pack: paper, best: { [daily]: 44, [paper]: 32 } });
-  expect(await clearOvertime()).toBe(true);
+  expect(await clearOvertime()).toEqual({ shared: true, kana: true });
   expect(localStorage.getItem(overtimeKey)).toBeNull();
   expect(localStorage.getItem("dakenbu_weakness_v1")).toBe("untouched");
 });
@@ -57,7 +57,7 @@ it("選択・更新・消去は同じロックの内側で最新値を読み直�
   expect(await pending).toEqual({ best: 52, gain: 0 });
   expect(await selectOvertimePack(paper)).toBe(true);
   expect(readOvertime()).toEqual({ pack: paper, best: { [daily]: 52 } });
-  expect(await clearOvertime()).toBe(true);
+  expect(await clearOvertime()).toEqual({ shared: true, kana: true });
   expect(request.mock.calls.map(([key]) => key)).toEqual([overtimeKey, overtimeKey, overtimeKey]);
 });
 
@@ -73,7 +73,39 @@ it("読めない記録を上書きせず、読み書き・消去・ロックの�
   write.mockImplementation(blocked);
   expect(await saveOvertimeBest(daily, 44)).toBeNull();
   vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
-  expect(await clearOvertime()).toBeNull();
+  expect(await clearOvertime()).toEqual({ shared: false, kana: false });
   vi.stubGlobal("navigator", { locks: { request: blocked } });
+  expect(await clearOvertime()).toBeNull();
   expect(await selectOvertimePack(daily)).toBeNull();
+});
+
+it("かな入力の最長記録を英字・ローマ字から分け、問題集の変更や消去が両方に反映される", async () => {
+  localStorage.setItem(overtimeKey, JSON.stringify({
+    pack: daily, best: { [daily]: 49, "kana:unknown": 90, ["kana:" + paper]: -2 },
+  }));
+  expect(await saveOvertimeBest(daily, 32, "kana")).toEqual({ best: 32, gain: 0 });
+  await selectOvertimePack(paper);
+  expect(await saveOvertimeBest(daily, 35, "kana")).toEqual({ best: 35, gain: 3 });
+  expect(await saveOvertimeBest(daily, 36)).toEqual({ best: 49, gain: 0 });
+  expect(readOvertime()).toEqual({ pack: paper, best: { [daily]: 49, ["kana:" + daily]: 35 } });
+  expect(await clearOvertime()).toEqual({ shared: true, kana: true });
+  expect(readOvertime()).toEqual({ pack: daily, best: {} });
+});
+
+it("公開前から開いたタブが旧形式の記録を書き戻しても、かなの最長記録が残る", async () => {
+  await saveOvertimeBest(daily, 47, "kana");
+  localStorage.setItem(overtimeKey, JSON.stringify({ pack: paper, best: { [daily]: 42 } }));
+  expect(await saveOvertimeBest(daily, 35, "kana")).toEqual({ best: 47, gain: 0 });
+  expect(readOvertime()).toEqual({ pack: paper, best: { [daily]: 42, ["kana:" + daily]: 47 } });
+});
+
+it.each([overtimeKey, kanaOvertimeKey])("延長戦で %s だけ消せないときはもう一方を消す", async blocked => {
+  const remove = localStorage.removeItem.bind(localStorage);
+  for (const key of [overtimeKey, kanaOvertimeKey]) localStorage.setItem(key, "saved");
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(key => {
+    if (key === blocked) throw new Error("blocked");
+    remove(key);
+  });
+  expect(await clearOvertime()).toEqual({ shared: blocked !== overtimeKey, kana: blocked !== kanaOvertimeKey });
+  expect(Object.keys(localStorage)).toEqual([blocked]);
 });

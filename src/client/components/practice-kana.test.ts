@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EnduranceBoard } from "../practice/EndurancePractice";
+import { createOvertime } from "../practice/overtime";
 import { TypingGame, type GameBoardProps } from "./TypingGame";
 
 const personal = { method: "kana", select: vi.fn() } as const;
@@ -122,6 +123,43 @@ it("カウント中は同じ盤と無効な入力欄を保ち、IME中のEscで�
   stroke("Escape", { key: "Escape" });
   expect(onAbort).toHaveBeenCalledExactlyOnceWith(0);
   expect(onComplete).not.toHaveBeenCalled();
+});
+
+it.each([0, 1, 2])("延長戦でミス%d回の15正打を締切直前に打ち、増えた時間だけ次問を打てる", misses => {
+  const onComplete = vi.fn();
+  const timeBonus = createOvertime();
+  act(() => root.render(createElement(TypingGame, {
+    personal, packTitle: "延長戦", words: [school], board: EnduranceBoard,
+    timeBonus, durationSec: 30, onComplete,
+  })));
+  start();
+  // Start the 50 ms render timer one millisecond late. A key can arrive
+  // exactly on the deadline before the timer gets a turn.
+  advance(3001);
+  advance(29998);
+  for (let i = 0; i < misses; i++) stroke("KeyZ");
+  for (let i = 0; i < 3; i++) {
+    stroke("KeyT");
+    stroke("BracketLeft");
+    stroke("KeyZ", { shiftKey: true });
+    stroke("KeyB");
+    stroke("Digit4");
+  }
+  const bonus = 2 - misses;
+  expect(timeBonus.seconds).toBe(bonus);
+  advance(1);
+  if (bonus) {
+    expect(onComplete).not.toHaveBeenCalled();
+    advance(bonus * 1000 - 1);
+    stroke("KeyT");
+    advance(1);
+  }
+  stroke("BracketLeft");
+  advance(1);
+  expect(onComplete).toHaveBeenCalledTimes(1);
+  expect(onComplete.mock.calls[0][0]).toMatchObject({
+    durationMs: (30 + bonus) * 1000, correctKeys: bonus ? 16 : 15, missKeys: misses, completedWords: 3,
+  });
 });
 
 it("非対応の読みが後ろにあっても開始前に説明し、ローマ字に自動で切り替えない", () => {
