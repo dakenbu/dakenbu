@@ -114,7 +114,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
               className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
                 pack.id === selectedPackId
                   ? "border-[#176448] font-bold text-[#202622]"
-                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                  : "border-transparent font-medium text-ink-muted hover:text-[#202622]"
               }`}
             >
               {titles.get(pack.id) ?? pack.title}
@@ -122,25 +122,27 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
           ))}
         </div>
 
-        <div className="flex gap-4 pb-2 text-xs">
+        <div role="group" aria-label="集計期間の切り替え" className="flex gap-4 text-xs [&_button]:min-h-11 [&_button]:min-w-11">
           <button
             type="button"
+            aria-pressed={scope === "weekly"}
             onClick={() => setScope("weekly")}
             className={`cursor-pointer ${
               scope === "weekly"
                 ? "font-bold text-[#176448] underline underline-offset-4"
-                : "text-[#7E857F] hover:text-[#202622]"
+                : "text-ink-muted hover:text-[#202622]"
             }`}
           >
             今週
           </button>
           <button
             type="button"
+            aria-pressed={scope === "all"}
             onClick={() => setScope("all")}
             className={`cursor-pointer ${
               scope === "all"
                 ? "font-bold text-[#176448] underline underline-offset-4"
-                : "text-[#7E857F] hover:text-[#202622]"
+                : "text-ink-muted hover:text-[#202622]"
             }`}
           >
             歴代ベスト
@@ -165,7 +167,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
               }}>再読み込み</button>
             </div>
           ) : !ranking ? (
-            <div className="py-12 text-center text-sm text-[#7E857F]">集計中…</div>
+            <div className="py-12 text-center text-sm text-ink-muted">集計中…</div>
           ) : rows.length === 0 ? (
             <div className="border-b border-[#D6D3C7] py-14 text-center text-sm text-[#58605A]">
               まだ記録がありません。最初の記録を残してみましょう。
@@ -188,7 +190,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
                     <tr key={entry.memberId} className={entry.rank === 1 ? "bg-[#E7F0EC]/60" : ""}>
                       <td
                         className={`py-3 pr-3 font-mono font-bold ${
-                          entry.rank === 1 ? "text-[#176448]" : "text-[#7E857F]"
+                          entry.rank === 1 ? "text-[#176448]" : "text-ink-muted"
                         }`}
                       >
                         {String(entry.rank).padStart(2, "0")}
@@ -196,7 +198,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
                       <td className="py-3 pr-3 font-bold text-[#202622]">{entry.nickname}</td>
                       <td className="py-3 pr-3 text-right font-mono font-bold text-[#202622]">
                         {entry.score.toLocaleString()}
-                        <span className="ml-1 text-[11px] font-normal text-[#7E857F]">pt</span>
+                        <span className="ml-1 text-[11px] font-normal text-ink-muted">pt</span>
                       </td>
                       <td className="py-3 pr-3 text-center font-mono text-xs font-bold text-[#176448]">
                         {entry.rankGrade}
@@ -229,7 +231,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
               {weekly.weeklyGrowth.map((g, idx) => (
                 <li key={g.memberId} className="flex items-baseline justify-between py-2.5 text-xs">
                   <span className="font-bold text-[#202622]">
-                    <span className="mr-2 font-mono text-[#7E857F]">
+                    <span className="mr-2 font-mono text-ink-muted">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
                     {g.nickname}
@@ -241,7 +243,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
               ))}
             </ol>
           ) : (
-            <div className="mt-4 border-y border-[#D6D3C7] py-6 text-center text-xs text-[#7E857F]">
+            <div className="mt-4 border-y border-[#D6D3C7] py-6 text-center text-xs text-ink-muted">
               前週以前の記録を更新するとここに表示されます。
             </div>
           )}
