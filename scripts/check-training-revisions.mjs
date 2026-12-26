@@ -43,6 +43,7 @@ function compare(ref) {
 if (!flag || (flag === "--against" && value && !ids.length)) {
   checkTrainingRevisions(course, book);
   if (flag) compare(value);
+  await import("./check-kana-revisions.mjs");
   console.log("基礎練習の課題、教材の版、力だめしが公開台帳と一致しました。");
 } else {
   if (flag === "--caption") ids.unshift(flag);

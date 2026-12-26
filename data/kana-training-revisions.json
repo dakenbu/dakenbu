@@ -1,0 +1,569 @@
+{
+  "rules": "9784206611b4ea0576c61d45ccca764b6cfb802a32475e941d5a703e4b9ca440",
+  "lessons": [
+    {
+      "id": "jk-trial",
+      "stage": 0,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "5834115bd0aaeae79e44aaa5aa68ff6ace9368106886e607f6221a7a2f5060ce",
+          "caption": "8f27ba59f03e9c271b86421707bb06ac02a36c4c2bb54d60111970cf5109aa68",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g5-middle",
+      "stage": 1,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "0d7a4e153a35b6c4bbf9878c7062bf010d04abc1a9237f0d5ef5cf75412569f5",
+          "caption": "1dae889e19b116b8b13ff7cfad9681e74195bae05f8cf641f482b41fdac304f0",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g5-ring",
+      "stage": 1,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "e0c636fdcb7b6f78a0a7839016e2d17012bf785f1d94b5f5b11cf632d63064e7",
+          "caption": "2a5eec0487b7cb745d6bfea05a2bacdff9e72a1a869f53754793681bf021185f",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g5-little",
+      "stage": 1,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "14d588559e6c00ca78bb433376ebfd73d4716c64dcf40db92e189a9f06ed12c4",
+          "caption": "19d6d2ca7fadbe053337a292c0c6dc583b97c64c7286a1ad7046df831f34da66",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g4-hg",
+      "stage": 2,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "d0f73e0ce108614e607fea8f262b7940f7f7f4822e2ab43700459f8d69d42d64",
+          "caption": "51c118438134342873db3fea10e2cf0f76dd29113d1b4f84a299db18622d98a7",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-ey",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "f78dc83e5fe0e36b0536a8599dfa9761c433e0f8bdce0888d54adf45a0e6f283",
+          "caption": "34b4fdceebbefa2f7f80e93ebd401ec0b5d065152514c3e2566fcc4261ac9733",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-tr",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "d81313fa05f3daa66df420def8a099b7162fef22d9b7ccf62acb8cba1499e079",
+          "caption": "7d5c26f8acc8288bb3352b8fbb85d5a6ce80eeaa918aa317642068c1d05c9e2a",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-qb",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "1e75b528c0ea020c496ef7d29f0a675e0e4b4d44c7797658ca3059216eca5aaf",
+          "caption": "ce4a123c3f1b5a111af5540d5a0a3aeb74120e597fb4fddcf64e5dcf8fd98da8",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-operiod",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "2f8054670b1fcd4c4dc7a4208ca67faae490e2b453cb9918aa8770e4d42bbb7e",
+          "caption": "f6394f17bf33698ef19d3fba438f0ea48f31dafbfc4858226e2157956130144b",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-un",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "7fa98d7e70abc92c532bfa247a90dba57ee5d002497449e394991faa5640bc3c",
+          "caption": "7834f8d767adab36a094ebd35ec627ff84cb1caf47b3ceeacde8d80f56aedde6",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-im",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "76d9c6ff955c6390bba97b30a98e6215187e4cd526d6025f63a617dc05903889",
+          "caption": "5dde218bcf46d4070792438bba844229995279be2b1c7017d212cbd822206c09",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-xz",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "e0a0ef844d116eaa47fee10b548db6a361c2c94ca6f54ff4a95dd564b18dbba2",
+          "caption": "b25fe032188902cf4efb2b6cee54a5a940bf259cc017d1989956e06ab8ff3a30",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-vslash",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8d034faab6a60cded33a64dd32c5b3c77edba6fc228f18d5b027a1f04226b3f2",
+          "caption": "38207f03852579babe51fe34b13322bc9313ff867628355549eee8ea262227b5",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-wcomma",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8aea40de79a19e23df8865ca51c3d1be958ea59e39b4854402b92565ee95df3e",
+          "caption": "21180e56120fde5aacef916f36b223bff473bf799cbad1e1c2a8c0b19e7209fe",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g3-cp",
+      "stage": 3,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "066d8512dbf664b99b256d6fe14270053e9bd6cbd8e904fa82d3cb472c734ea0",
+          "caption": "58f14d2872f36b09a87f7f1ccb38fe66e1ae6ec33d0efad8085bf66f62a4a7b4",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-a-ro",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8cc2f754a5dabeba61ec5b43780c78917e8e7d69a0b6f26bd56a1ffc7a400383",
+          "caption": "47c71298e73e3649676f055bbdff9aa660ee678fd085581acbf8dbaf49a3e10a",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-u-he",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "c10cb0979149eda57699c74d594af225211b484ce59c8251e16310daea7cdc56",
+          "caption": "773b445450279d52ef88436f13e42822b8d5bea2471b9814da76a0a1a35e3f81",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-e-ho",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "429c18b218a5f7473857b65f06af68ee15d8e5f93d9b24bd3c5988d41367a601",
+          "caption": "a61f25c16fd374a05772e00a0ef4e0647ba8e66ae18f998e29cd2b8e48c9d5dc",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-o-long",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8bbbbe8b8f96eb954429baf4148e2a297935c1309641e5a79e4b0f263972e8ef",
+          "caption": "acedf12105ded437dde157b859b70bdc0072eb990d7bdb6f2bc147a769f8a041",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-ya-mu",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "059fd2518f7b2ebac498005303d1c72350688598a387cfa8dc31d34de33c5f5e",
+          "caption": "f31d338e6ef303d55d83eb168c1fe48fd1d87329beeca3314c7b2b061e6efc8a",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-yowa",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "2068016739495833c074fcfc741740b011b6b36b6566d84d411188800c61a352",
+          "caption": "0464c98d38faafa62e93a54336a4b737bfe59f6a7ba4932869d06b2880c985a3",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-nu-ke",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "cc59106aa210c949666e4cff00bda6d0dd34bc0fcc51afc3990e0ab5bd876f3e",
+          "caption": "1cfa26e18f903ab1957f8c4c0d2669206e7f75419cd77712c02bbc9d240a58f3",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g2-fu-yu",
+      "stage": 4,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8e69929f70efd2b5c1f3d2a78928c3ea55798dd5dd28367f35f57626267fb766",
+          "caption": "831863a7038fefc894ef56e7f72ed30ff9bd1b80fdf50b02ea4d25acf227c381",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-ga",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "660fc10b0ea274e8b08a37758c7d8663c743860a9756a916091a9cbeaf543b9f",
+          "caption": "8aaec6b3822e19cc3643bfc2b7b6e03751e30b2aed3f70b4bd751baa7239bf69",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-za",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "453004aa8ddddd0a668075054df628e9b0a712037ab4708a7bc415e6efb6be87",
+          "caption": "c7b95a7993dce9c04b75a12e05b03186d98e91046cc5c6b629a62eb5f602ee12",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-da",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "eb2d34d204a5265f0684e010753e23b6b2cf6b1739768c9daa231a64713e1620",
+          "caption": "add86ad88c954113e0720456fe2c3f9f596470077c9ab64aa7e36af120b95e95",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-ba",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "52ecd8e801981f1433b48d79036c351c7026358dc2f1e77c7917c558e16c2d2f",
+          "caption": "b06b9693b62ef917b5a74091a61935b19bb3f154cee142b18b6661cdd8ce5f08",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-pa",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "6885d1341892fc353b31b2670c50944030d94b1057aafe9beef63925e3237bae",
+          "caption": "b48feedf81ca75317921b9e2643b14873521a4989e48c20d8095d3542915badf",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-soku",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "3e9861f8260e4171209b29b363093777bfa0f14d9895709667a7d7cd3b23b21a",
+          "caption": "5cdbb2b73e899fac396d8bc997b418935f9151ca056010a3514398966808486f",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-small-y",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "e6c12dfd126646151c8b087f32c28906ade7a50d9e4a0fc94eca0e798a4357c2",
+          "caption": "338b7fd49324e760486c3a89a54dde6a0dc9fed3333a34230d11f0019cde5fd5",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-small-ai",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "818f2a5bd9c09300faf5d0667910cf1be5cbe2fd70bcd83bc0d4010a0cf72b5d",
+          "caption": "0fc04a4f63318f34f00c0fbba528a65882f1346a0e86d8e915956186da638c36",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-small-eo",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "0c21d7b88f360b4616733c78475764f8ae9a4cab1f7d71183ba342ec1ae8c242",
+          "caption": "86de3170eb05ebf2f7070783bd3617f5997a102e216663bab067f76f0941359a",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-particle",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "77ec2724481126db09673643f82ab710cdc8b19066fd0e7df0484c8e26ef8f0f",
+          "caption": "381982f0074ab7844c2439f63fceeb413f67cfd894a4b13d3c34ffeb0bf51cb9",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-stop",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "4e4c2b155a565744a96882c76f79cbc890b961f24991dd49c8007ff1ffc9c518",
+          "caption": "5a69996813e7d83e14d790c37b17f9c898f42c305a4ab3c9861d3d562c795d37",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-g1-quote",
+      "stage": 5,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "9aecf2c42851d11fc1041ba89b64e48f9edc233c2abc3785931c9c0948ca33e4",
+          "caption": "ee8cc7aecbf97b0f72177e4536f2c2a678c1af5586ba5e72af7bbbdf339febc9",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d1-sound",
+      "stage": 6,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "8c03852fa7281f7a7b6819c24221bdb8b28376a4f07aac305bfb6f0bf4f5af16",
+          "caption": "fe136b9c02a15979d5835f5779c3cdd79282635f694e7b08c9baf6957352ac64",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d1-double",
+      "stage": 6,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "941762e3a25ae3aa0df7dfaad55d25e56784793302f3a654c7082b4f155e8055",
+          "caption": "0d6ef601616b8bf28243fb0475700ccac6393784ee707110dc61b594e9971e16",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d2-shape",
+      "stage": 7,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "b39a25248a08212e441a24d46f93bbc29dc4e014fb5650fba004eae82e40cb30",
+          "caption": "7ee2bbf192969e59d4314b1b3824b685472c1535756936ee4a8a5bc0fb25ce0b",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d2-measure",
+      "stage": 7,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "907928b5e6db99451861449428e5d6ee68e73b4b109a6af76f8cb4a4ad3b8be6",
+          "caption": "cd74e5764ac2ba891970be7d4a535ff6a757c9634c80a6aac5e7ad00e5c2c495",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d2-water",
+      "stage": 7,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "75b5ecdafb4871383ea5b39668d5c7b4af4445c79a3ab037e55a8fc273793cd0",
+          "caption": "176493b7ed310a856d36545ab3f100677adf15e60c3a681fc3647c8838318cbb",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d3-comma",
+      "stage": 8,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "b2887ec516831d422ed12d959565c7a0f96cc8dbd7d4dd7aa815d0cfa587344f",
+          "caption": "e296bcc829ebc910f50dac04ffaf1bf8fb24d71d1cac91b214737cd76d33ae41",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d3-title",
+      "stage": 8,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "9654bb5644493e08d6e3c9c2dc169edf8cfb78eb0bc97611e53aaa7e232e0567",
+          "caption": "e40e1f07fa386aa0ee2aeed771f445f63c769efe7c7d91b7e26b722ce5fe0653",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d4-unit",
+      "stage": 9,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "5e701ce82b2f1d65450ccb8908332b08e0054a12031b31199d63a1c1db041025",
+          "caption": "cdd3cc53ad332c48372fed617f361d0c3b441487e8a34fa2ca30be2d74a25dcd",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d4-point",
+      "stage": 9,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "2204820e7ed255f676bec2fb8d8ae1df2d859b4100a768d45cadbd8c2862debf",
+          "caption": "f607a1383a6e0afe1c5eea33e44b1a09f3f4269c4309ea5b51957420bf074dd9",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d5-api",
+      "stage": 10,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "01504f6089d10ae1dc7eb922618dd1bf92dc6cf0ca8343f07979f89fe889c4d3",
+          "caption": "b5686e19c9d16615a6a67b054936399235ab14f433e94283c07ca3e24c82d6a3",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d5-file",
+      "stage": 10,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "d2e756cd87c741a69995a1040811d33af846c95372ac0c43144cc1d680d34088",
+          "caption": "2d57a5c06cbc1f2b799eba945f8ea524658b916f0ee120caa6c82c006f35295f",
+          "reason": "初版"
+        }
+      ]
+    },
+    {
+      "id": "jk-d5-data",
+      "stage": 10,
+      "editions": [
+        {
+          "revision": 1,
+          "input": "a4662912bf3f7b433dd92ab29192ac03f3f1ae220eddb6ec7377653049fcfcf5",
+          "caption": "44ea8966b7ee24221630d8e53159765799c17012ac83aea8a89d43e1940e9863",
+          "reason": "初版"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-import { isKanaCode, kanaKeys, type GuideKey, type Stroke } from "./kana-layout";
-import { kanaReadingParts, type ReadingPrompt } from "./reading-variants";
-import { normalizeReading } from "./typing-engine";
+import { isKanaCode, kanaKeys, type GuideKey, type Stroke } from "./kana-layout.ts";
+import { kanaReadingParts, type ReadingPrompt } from "./reading-variants.ts";
+import { normalizeReading } from "./typing-engine.ts";
 import type { WordPlayLog } from "./types";
 
 export type { GuideKey, Stroke } from "./kana-layout";

@@ -7,6 +7,8 @@ import { parseChallengeCsv } from "../src/shared/challenge-csv.ts";
 import { rankName } from "../src/shared/training-rank.ts";
 import { compileCheers } from "../src/shared/training-cheers.ts";
 import { checkTrainingRevisions, trainingVersion } from "./training-revisions.ts";
+import { compileKanaTraining } from "./kana-training.ts";
+import { checkKanaRevisions, kanaVersion } from "./kana-training-revisions.ts";
 import { compileTrainingCourse, checkPublicReadings } from "../src/shared/training-course.ts";
 
 // Compile once per build target, keeping CSV parsing out of the game and score API.
@@ -15,10 +17,11 @@ export function challengeWords(): Plugin {
   const cheers = "virtual:training-cheers";
   const clips = "virtual:cheer-clips";
   const training = "virtual:training-course";
+  const kana = "virtual:kana-training";
   const exams = "virtual:training-exams";
   const index = "virtual:practice-index";
   const summaries = "virtual:passage-summaries";
-  const modules = new Set([name, training, exams, cheers, clips, index, summaries]);
+  const modules = new Set([name, training, kana, exams, cheers, clips, index, summaries]);
   return {
     name: "challenge-words",
     resolveId(id) {
@@ -58,6 +61,14 @@ export function challengeWords(): Plugin {
       if (id === "\0" + cheers) {
         return "export default " + JSON.stringify(compileCheers(read("data/training-cheers.csv")));
       }
+      let kanaExport = "";
+      if (id === "\0" + kana || id === "\0" + exams) {
+        const stages = compileKanaTraining(JSON.parse(read("data/kana-training.json")));
+        if (this.environment.config.command === "build")
+          checkKanaRevisions(stages, JSON.parse(read("data/kana-training-revisions.json")));
+        kanaExport = `export const kanaVersion = ${JSON.stringify(kanaVersion(stages))};\n`;
+        if (id === "\0" + kana) return kanaExport + "export default " + JSON.stringify(stages);
+      }
       const course = id !== "\0" + name
         ? compileTrainingCourse(JSON.parse(read("data/training.json")), read("data/training.csv"))
         : null;
@@ -79,7 +90,7 @@ export function challengeWords(): Plugin {
           const { id, grade, dan, threshold, counts, branch } = exam;
           return [{ id, grade, dan, threshold, counts, branch }];
         });
-        return versionExport + "export default " + JSON.stringify(rules);
+        return versionExport + kanaExport + "export default " + JSON.stringify(rules);
       }
       const banks = mapChallenges((key, course) => {
         const path = `data/challenges/${key}.csv`;

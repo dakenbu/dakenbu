@@ -3,7 +3,7 @@
 export type Stroke = Readonly<{ code: string; shift: boolean }>;
 export type GuideKey = Stroke & { readonly label: string };
 
-const layout: [string, string, string, string, string][] = [
+export const kanaLayout: readonly (readonly [string, string, string, string, string])[] = [
   // code, kana, shifted kana, ASCII, shifted ASCII
   ["Digit1", "ぬ", "", "1", "!"],
   ["Digit2", "ふ", "", "2", '"'],
@@ -56,9 +56,9 @@ const layout: [string, string, string, string, string][] = [
   ["Space", "", "", " ", ""],
 ];
 
-const codes = new Set(layout.map(([code]) => code));
+const codes = new Set(kanaLayout.map(([code]) => code));
 const keys = new Map<string, readonly GuideKey[]>();
-for (const [code, ...labels] of layout) {
+for (const [code, ...labels] of kanaLayout) {
   for (const [index, label] of labels.entries()) {
     if (!label) continue;
     const key = Object.freeze({ code, shift: index % 2 === 1, label });
