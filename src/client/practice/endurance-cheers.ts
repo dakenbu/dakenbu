@@ -106,7 +106,8 @@ export function createEnduranceCheers(duration: number, random = Math.random, pi
     if (!reaction && (!ordinary || !ready)) return;
     markCheer(elapsedMs);
     if (reaction) {
-      recovering = false;
+      // A heckle is still a miss. Only a comeback has already praised the recovery.
+      if (reaction.kind === "comeback") recovering = false;
       return reaction;
     }
     if (recovery) return pick("recovery") ?? pick("good");

@@ -100,6 +100,28 @@ it("ヤジありなら開始直後でも3連続ミスで反応し、立て直す
   expect(run.finish(0, 0, heckle)).toBeUndefined();
 });
 
+it.each([4, 7, 10] as const)("ヤジ後にふつうに切り替えても、%d秒後の5連続目で回復をほめる", cheerGapSec => {
+  const run = createEnduranceCheers(180);
+  const normal = { ...cheer, cheerGapSec };
+  const teasing = { ...normal, cheerStyle: "heckle" as const };
+  run.strike(false, 500, teasing);
+  run.strike(false, 750, teasing);
+  expect(run.strike(false, 1000, teasing)?.kind).toBe("heckle");
+  run.tick(178, normal);
+  for (const ms of [3000, 3500, 4000, 4500]) expect(run.strike(true, ms, normal)).toBeUndefined();
+  expect(run.strike(true, 1000 + cheerGapSec * 1000, normal)?.kind).toBe("recovery");
+});
+
+it("ヤジへの立て直しをすでにほめたら、同じミスからの回復を二度ほめない", () => {
+  const run = createEnduranceCheers(180);
+  const options = { ...heckle, cheerGapSec: 4 as const };
+  for (const ms of [500, 750, 1000]) run.strike(false, ms, options);
+  for (const ms of [3000, 3500]) run.strike(true, ms, options);
+  expect(run.strike(true, 4000, options)?.kind).toBe("comeback");
+  run.strike(true, 5000, options);
+  expect(run.strike(true, 8000, options)?.kind).toMatch(/^(good|great)$/);
+});
+
 it("ヤジよりも時間案内と完走を優先する", () => {
   const run = createEnduranceCheers(180, () => 0);
   const misses = (ms: number) => Array.from({ length: 3 }, () => run.strike(false, ms, heckle)).filter(Boolean);
