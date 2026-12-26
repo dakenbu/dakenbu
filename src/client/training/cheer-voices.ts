@@ -144,5 +144,14 @@ export function createCheerPlayer() {
       || (hit && current?.kind === "heckle" && !current.started)) stop();
   }
 
-  return { play, stop, reset, onStrike };
+  return {
+    play, stop, reset, onStrike,
+    get playingTimedCue() {
+      if (current?.kind !== "time") return false;
+      // A keystroke may beat either the waiting or playing event to the handler.
+      const { clip } = current;
+      return !clip.paused && !clip.ended && !clip.seeking && clip.playbackRate !== 0
+        && clip.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+    },
+  };
 }

@@ -337,6 +337,32 @@ test("使い方で耐久の応援ペースを選び、練習中に連続正解�
   assert.equal(await page.evaluate(() => window.requested.length), 3);
 });
 
+test("時間案内の音声が一時停止していても、3秒後から応援の声を再生する", async t => {
+  const { page, button, toggle, setElapsed } = await openWithClock(t);
+  await button("練習設定").click();
+  await toggle("応援").click();
+  await button("頻繁").click();
+  await toggle("残り時間のお知らせ").click();
+  await button("女性A").click();
+  await button("完了").click();
+  const cursor = await startWithCountdownClock(page);
+  await setElapsed(150);
+  await page.waitForFunction(() => window.played[0]?.includes("time-30-"));
+  await page.evaluate(() => {
+    if (window.lastVoice.ended) throw new Error("案内が再生中に一時停止できませんでした");
+    window.lastVoice.pause();
+  });
+  await setElapsed(152);
+  for (let i = 0; i < 4; i++) await page.keyboard.press(await cursor.textContent());
+  await setElapsed(153);
+  await page.keyboard.press(await cursor.textContent());
+  assert.equal(await page.evaluate(() => window.requested.length), 2);
+  await page.waitForFunction(() => window.played.length === 2);
+  await setElapsed(157);
+  await page.keyboard.press(await cursor.textContent());
+  await page.waitForFunction(() => window.played.length === 3);
+});
+
 test("設定を閉じた瞬間までに過ぎた時報だけを飛ばす", async t => {
   const { page, button, toggle, setElapsed } = await openWithClock(t);
   await button("練習設定").click();

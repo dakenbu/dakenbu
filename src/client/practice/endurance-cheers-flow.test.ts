@@ -20,6 +20,8 @@ beforeEach(() => {
     id, name: id, clips: new Map(lines.map(line => [line.id, id + "/" + line.id + ".mp3"])),
   })));
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async function (this: HTMLMediaElement) {
+    vi.spyOn(this, "paused", "get").mockReturnValue(false);
+    vi.spyOn(this, "readyState", "get").mockReturnValue(HTMLMediaElement.HAVE_ENOUGH_DATA);
     played.push({ clip: this, src: this.getAttribute("src")! });
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause);
@@ -114,6 +116,77 @@ it("ペースの変更でヤジや立て直しの判定はリセットしない"
   press(true, 4099, 3);
   expect(played).toHaveLength(1);
   press(true, 4100);
+  expect(played[1].src).toMatch(/^A\/comeback-/);
+});
+
+it.each([false, true])("案内の3秒後に応援を表示し、まだ案内を読んでいれば文字だけにする（再生中 %s）", async speaking => {
+  click("ふつう");
+  click("頻繁");
+  act(() => cheers.tick(run, 30));
+  await act(async () => {});
+  const announcement = played[0].clip;
+  expect(cheers.cue?.text).toBe("あと30秒です！");
+  if (!speaking) announcement.dispatchEvent(new Event("ended"));
+  press(true, 152_999, 6);
+  expect(cheers.cue?.text).toBe("あと30秒です！");
+  press(true, 153_000);
+  expect(cheers.cue?.praise).toBe(true);
+  expect(pause).not.toHaveBeenCalled();
+  expect(played).toHaveLength(speaking ? 1 : 2);
+  if (speaking) {
+    press(false, 153_100);
+    expect(cheers.cue).toBeUndefined();
+    expect(pause).not.toHaveBeenCalled();
+    announcement.dispatchEvent(new Event("ended"));
+    expect(played).toHaveLength(1);
+    press(true, 157_000, 5);
+    expect(played).toHaveLength(2);
+  }
+});
+
+it.each(["paused", "ended", "seeking", "playbackRate=0"] as const)("案内が%sなら、終了イベントを待たずに次の応援を読む", async state => {
+  click("ふつう");
+  act(() => cheers.tick(run, 30));
+  await act(async () => {});
+  if (state === "playbackRate=0") vi.spyOn(played[0].clip, "playbackRate", "get").mockReturnValue(0);
+  else vi.spyOn(played[0].clip, state, "get").mockReturnValue(true);
+  press(true, 153_000, 5);
+  expect(played).toHaveLength(2);
+  expect(played[1].src).toMatch(/^A\/(good|great)-/);
+});
+
+it.each([
+  { resumed: false, notified: false }, { resumed: false, notified: true },
+  { resumed: true, notified: false }, { resumed: true, notified: true },
+])("音声イベントの前後とも、案内の再開時だけ声を譲る（再開 $resumed、通知済み $notified）", async ({ resumed, notified }) => {
+  click("ふつう");
+  act(() => cheers.tick(run, 30));
+  await act(async () => {});
+  const announcement = played[0].clip;
+  const ready = vi.spyOn(announcement, "readyState", "get");
+  ready.mockReturnValue(HTMLMediaElement.HAVE_CURRENT_DATA);
+  if (notified || resumed) announcement.dispatchEvent(new Event("waiting"));
+  if (resumed) {
+    ready.mockReturnValue(HTMLMediaElement.HAVE_FUTURE_DATA);
+    if (notified) announcement.dispatchEvent(new Event("playing"));
+  }
+  press(true, 153_000, 5);
+  expect(cheers.cue?.praise).toBe(true);
+  expect(played).toHaveLength(resumed ? 1 : 2);
+  expect(pause).toHaveBeenCalledTimes(resumed ? 0 : 1);
+});
+
+it("案内を読み終える前にヤジが出ても、案内を止めず、ヤジの声を後から流さない", async () => {
+  act(() => cheers.tick(run, 30));
+  await act(async () => {});
+  press(false, 152_999, 2);
+  press(false, 153_000);
+  expect(lines.some(line => line.kind === "heckle" && line.text === cheers.cue?.text)).toBe(true);
+  expect(pause).not.toHaveBeenCalled();
+  expect(played).toHaveLength(1);
+  played[0].clip.dispatchEvent(new Event("ended"));
+  expect(played).toHaveLength(1);
+  press(true, 156_000, 3);
   expect(played[1].src).toMatch(/^A\/comeback-/);
 });
 

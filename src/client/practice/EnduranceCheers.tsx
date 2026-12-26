@@ -69,6 +69,8 @@ export function useEnduranceCheers() {
     // A scheduled encouragement isn't praise for the previous key.
     const kind = timed ? "time" : playbackKind(line);
     setCue({ text: line.text, until: left - 3, praise: kind === "praise" });
+    // A late announcement can outlast its text. Don't cut it off or queue stale praise.
+    if (!timed && options.time && player.playingTimedCue) return;
     player.play(voice?.clips.get(line.id), { kind });
   }
 
