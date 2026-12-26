@@ -458,19 +458,20 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Link to={`/r/${slug}/live`} className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold">
-              全体練習を開く <PageLinkIcon />
+            <Link to={`/r/${slug}/live`} className="btn-scissor-light text-xs">
+              <span className="px-3.5 py-1.5">全体練習を開く <PageLinkIcon /></span>
             </Link>
-            <Link to={trainingPath} {...trainingPage.intent} className="btn-keycap px-3.5 py-1.5 text-xs font-bold">
-              基礎練習へ{(member.training.bestDan || member.training.bestGrade) &&
-                `　腕前 ${rankName({ grade: member.training.bestGrade ?? undefined, dan: member.training.bestDan })}`} <PageLinkIcon />
+            <Link to={trainingPath} {...trainingPage.intent} className="btn-scissor text-xs">
+              <span className="px-3.5 py-1.5">
+                基礎練習へ{(member.training.bestDan || member.training.bestGrade) &&
+                  `　腕前 ${rankName({ grade: member.training.bestGrade ?? undefined, dan: member.training.bestDan })}`} <PageLinkIcon />
+              </span>
             </Link>
             <Link
               to={packLinks(`/r/${slug}`, selectedPackId).ranking}
-              className="btn-keycap-light px-3.5 py-1.5 text-xs font-bold"
+              className="btn-scissor-light text-xs"
             >
-              今週の番付を見る
-              <PageLinkIcon />
+              <span className="px-3.5 py-1.5">今週の番付を見る <PageLinkIcon /></span>
             </Link>
           </div>
         </div>

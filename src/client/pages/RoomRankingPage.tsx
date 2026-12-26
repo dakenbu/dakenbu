@@ -93,11 +93,11 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
         </div>
 
         <div className="flex flex-wrap gap-3">
-          <Link to={packLinks(`/r/${slug}/training`, selectedPackId).play} {...trainingPage.intent} className="btn-keycap-light px-4 py-2 text-xs font-bold">
-            基礎練習へ
+          <Link to={packLinks(`/r/${slug}/training`, selectedPackId).play} {...trainingPage.intent} className="btn-scissor-light text-xs">
+            <span className="px-4 py-2">基礎練習へ</span>
           </Link>
-          <Link to={packLinks(`/r/${slug}`, selectedPackId).play} className="btn-keycap px-4 py-2 text-xs font-bold">
-            記録に挑戦する
+          <Link to={packLinks(`/r/${slug}`, selectedPackId).play} className="btn-scissor text-xs">
+            <span className="px-4 py-2">記録に挑戦する</span>
           </Link>
         </div>
       </div>
