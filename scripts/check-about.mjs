@@ -109,6 +109,15 @@ for (const width of [1280, 320]) {
     await page.waitForFunction(() => document.activeElement?.id === "contact");
     // Go from a collapsed header to an expanded one before traversing history.
     if (hasOfficialContact) await page.waitForFunction(() => document.querySelector("header").offsetHeight <= 54);
+    if (hasOfficialContact && width === 320) {
+      assert.ok(await page.locator("footer nav a").evaluateAll(links =>
+        links.length > 0 && links.every(link => link.getBoundingClientRect().height >= 44)));
+      // Let the browser save the bottom position before activating the footer link.
+      await footer.focus();
+      await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+      await page.waitForFunction(() =>
+        Math.abs(history.state?.articleTop - document.querySelector("article").getBoundingClientRect().top) < 1);
+    }
     await footer.press("Enter");
     await expectHeading();
     if (hasOfficialContact) await page.waitForFunction(() => document.querySelector("header").offsetHeight >= 80);
@@ -130,6 +139,8 @@ for (const width of [1280, 320]) {
       await page.waitForFunction(() => history.state?.articleTop < 0);
       await page.goBack();
       await page.waitForFunction(() => document.activeElement?.id === "contact");
+      if (width === 320) await page.waitForFunction(() =>
+        document.querySelector("#contact button").getBoundingClientRect().top >= document.querySelector("header").getBoundingClientRect().bottom);
       await page.goForward();
       await page.waitForURL(official + "/about");
       await expectFirstVisibleControl(page);
