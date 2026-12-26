@@ -34,17 +34,6 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 
 ## Design & UX Guardrails
 - For changes to the UI or share cards, follow the [design guide](docs/ui-design.md).
-- **Palette (strict)**: Warm kinari `#F7F6F0`, sumi `#202622`, deep pine `#176448`. Keep the Japanese club bulletin / editorial feel.
-- **Forbidden styles**: No dark slate/indigo defaults, no gradient text or glowing buttons, no sparkle badges (`✦`), no rainbow icon-card grids, no negative `letter-spacing` on Japanese headings.
-- **Typography**: `Zen Kaku Gothic New` (`0` to `0.02em` letter-spacing) for Japanese copy; `JetBrains Mono` for romaji, timers, and leaderboard numbers.
-- **Navbar alignment**: Float the `だけんぶ` ruby above `打鍵部` (`position: absolute`) so the emblem, title, and nav buttons share the exact vertical center. Keep scroll shrink hysteresis (`y > 60` shrink, `y <= 12` expand) to prevent height oscillation.
-- **Typing flow invariants**:
-  - Keep `<TypingGame>` in a fixed JSX tree position when entering/exiting focus mode (do not conditionally unmount/remount it on `isPlaying`).
-  - For countdown starts (solo rooms, public courses, endurance, and both kinds of group practice), keep Q1, its reading, romaji, and the next word out of the DOM until timing starts. Keep the same mobile input mounted through the countdown.
-  - Reserve space for the playing board while waiting. Keep the title, countdown and first prompt centered at the same position. Allow wrapping and adapt to the on-screen keyboard.
-  - Keep the demo and ordered practice previews identical to Q1. Always keep the "次" preview identical to the actual next word (including across shuffle wraparound).
-  - Never hijack `Enter` or `Space` when focus is on links, buttons, inputs, or switches.
-  - Keep copy concrete and natural Japanese (avoid generic SaaS buzzwords and avoid surfacing internal crypto specs on public LP copy).
 
 ## Slack and X link previews
 
