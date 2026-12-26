@@ -24,7 +24,7 @@ export function RetryButton({ onRetry, shortcutRef }: { onRetry: () => void; sho
   return (
     <button type="button" onClick={onRetry} className="btn-keycap px-5 py-2.5 text-sm font-bold">
       <span>もう一度打つ</span>
-      <kbd ref={shortcutRef} className="keycap-badge-on-pine">Space</kbd>
+      {shortcutRef && <kbd ref={shortcutRef} className="keycap-badge-on-pine">Space</kbd>}
     </button>
   );
 }
@@ -44,29 +44,18 @@ export function ScoreResult({
   onRetry,
 }: ScoreResultProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const weekLabel = scoreWeekLabel(result);
-  const alignStart = Boolean(practiceAction);
 
   useEffect(() => {
-    // A list of six notes can be taller than a phone's entire screen.
-    containerRef.current?.scrollIntoView?.({ behavior: "smooth", block: alignStart ? "start" : "center" });
-  }, [alignStart]);
-
-  useEffect(() => {
-    if (!onRetry) return;
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("a, button, input, textarea, select, [role='button'], [role='switch']")) {
-        return;
-      }
-      if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-        e.preventDefault();
-        onRetry();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onRetry]);
+    // Only the home demo supplies its own focused heading and visible shortcut.
+    // Keep Space available for reading notes before registering a score.
+    titleRef.current?.focus({ preventScroll: true });
+    containerRef.current?.scrollIntoView?.({
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "start",
+    });
+  }, []);
 
   const topMissed = Object.entries(missKeyCounts)
     .sort((a, b) => b[1] - a[1])
@@ -75,13 +64,17 @@ export function ScoreResult({
   return (
     <div
       ref={containerRef}
-      className="mx-auto max-w-2xl border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8"
+      className="mx-auto max-w-2xl scroll-mt-24 border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-3">
-        <span className="text-xs font-bold tracking-[0.06em] text-[#58605A]">
-          記録票　{packTitle}
-        </span>
-        {heading}
+        {heading ? <>
+          <span className="text-xs font-bold tracking-[0.06em] text-ink-muted">記録票　{packTitle}</span>
+          {heading}
+        </> : (
+          <h2 ref={titleRef} tabIndex={-1} className="text-sm font-bold text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pine">
+            記録票　{packTitle}
+          </h2>
+        )}
         {!isDemo && (
           <span className="font-mono text-xs text-[#58605A]">
             {weekLabel} {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位

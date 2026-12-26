@@ -22,7 +22,10 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
   const refresh = vi.spyOn(api, "getOpenRanking").mockImplementationOnce(() => new Promise(resolve => { initial = resolve; }))
     .mockResolvedValue({ ...ranking, weekKey: "2026-W52" });
   vi.spyOn(api, "startOpenSession").mockResolvedValue({ sessionId: "session", startedAt: 0 });
-  const submit = vi.spyOn(api, "submitOpenScore").mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue({
+  let disconnect!: () => void;
+  const submit = vi.spyOn(api, "submitOpenScore").mockImplementationOnce(() => new Promise((_, reject) => {
+    disconnect = () => reject(new TypeError("offline"));
+  })).mockResolvedValue({
     playerId: "player", nickname: "部員", playerToken: "saved-token", ranking: { ...ranking, weeklyTotalPlayers: 1, allTimeTotalPlayers: 1 },
     result: {
       id: "score", weekKey: ranking.weekKey, serverWeekKey: mode === "late-retry" ? "2026-W52" : ranking.weekKey,
@@ -34,7 +37,7 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
   try {
     localStorage.setItem("dakenbu_open_nickname", "部員");
     await act(async () => root.render(createElement(ChallengePage, { topic: "physics" })));
-    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: " " })); });
+    await act(async () => host.querySelector<HTMLButtonElement>(".exercise-start")!.click());
     act(() => { vi.advanceTimersByTime(3000); });
     const word = new JapaneseTypingEngine(CHALLENGE_WORDS.physics[0].reading);
     await act(async () => {
@@ -42,12 +45,27 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
       vi.advanceTimersByTime(60_000);
     });
     const send = () => act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    const title = host.querySelector(".challenge-result h2")!;
+    expect(document.activeElement).toBe(title);
+    expect(title.textContent).toContain("記録票");
+    expect(host.querySelector(".challenge-result button kbd")).toBeNull();
+    const readCard = () => {
+      for (const key of [" ", "Enter"]) {
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        act(() => { title.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(false);
+        expect(host.querySelector(".challenge-result h2")).toBe(title);
+      }
+    };
+    readCard();
+    expect(submit).not.toHaveBeenCalled();
     await send();
+    expect(host.textContent).toContain("登録中");
+    readCard();
+    await act(async () => disconnect());
     expect(host.querySelector<HTMLInputElement>("#open-nickname-input")?.disabled).toBe(true);
     expect(host.textContent).toContain("同じ内容で再送");
-    act(() => {
-      for (const key of [" ", "Enter"]) window.dispatchEvent(new KeyboardEvent("keydown", { key }));
-    });
+    readCard();
     expect(host.textContent).toContain("再送せずに記録票を閉じる");
     expect(submit).toHaveBeenCalledOnce();
     expect(submit.mock.calls[0][1].submissionId).toMatch(/^[0-9a-f]{32}$/);
@@ -56,6 +74,7 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
     expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
     expect(localStorage.getItem("dakenbu_open_player_token")).toBe("saved-token");
     expect(host.textContent).toContain("公開番付に登録しました");
+    readCard();
     expect(host.querySelector(".open-register-done")?.textContent).toContain((monday ? "記録した週" : "今週") + " 1位 / 1人");
     await act(async () => initial(ranking));
     const board = host.querySelector(".open-ranking-meta")?.textContent;
