@@ -15,7 +15,7 @@ export default function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-[#7E857F]">最終更新日　2026年12月24日</p>
+        <p className="mt-1 font-mono text-xs text-ink-muted">最終更新日　2026年12月24日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">

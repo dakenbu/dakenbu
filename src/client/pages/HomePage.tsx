@@ -187,10 +187,10 @@ export function HomePage(props: DemoProps) {
                 <div className="mt-3 border border-[#D6D3C7] bg-[#FCFBF7] p-5 text-sm leading-relaxed">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-[#202622]">打鍵部</span>
-                    <span className="border border-[#D6D3C7] px-1.5 py-0.5 font-mono text-[11px] text-[#7E857F]">
+                    <span className="border border-[#D6D3C7] px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
                       APP
                     </span>
-                    <span className="font-mono text-xs text-[#7E857F]">16:42</span>
+                    <span className="font-mono text-xs text-ink-muted">16:42</span>
                   </div>
                   <div className="mt-2.5 border-l-[3px] border-[#176448] pl-3.5">
                     <div className="font-bold text-[#202622]">王座交代【論文・レポート】</div>
@@ -215,7 +215,7 @@ export function HomePage(props: DemoProps) {
                 </p>
 
                 <div className="mt-5 border border-[#D6D3C7] bg-[#FCFBF7] px-3 py-3 sm:px-5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-2 text-xs text-[#7E857F]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#D6D3C7] pb-2 text-xs text-ink-muted">
                     <span>藤本研の今週の番付（例）</span>
                     <span className="font-mono">論文・レポート</span>
                   </div>
@@ -228,7 +228,7 @@ export function HomePage(props: DemoProps) {
                         <div className="flex items-baseline gap-1.5 sm:gap-3">
                           <span
                             className={`font-mono font-bold ${
-                              row.rank === "01" ? "text-[#176448]" : "text-[#7E857F]"
+                              row.rank === "01" ? "text-[#176448]" : "text-ink-muted"
                             }`}
                           >
                             {row.rank}
@@ -239,7 +239,7 @@ export function HomePage(props: DemoProps) {
                           <span className="text-xs text-[#58605A]">{row.score} pt</span>
                           <span className="font-bold text-[#202622]">
                             {row.kps}{" "}
-                            <span className="text-xs font-normal text-[#7E857F]">打/秒</span>
+                            <span className="text-xs font-normal text-ink-muted">打/秒</span>
                           </span>
                         </div>
                       </li>

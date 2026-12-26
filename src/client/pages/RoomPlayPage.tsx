@@ -178,7 +178,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
   if (!room || restoring) {
     return (
-      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-[#7E857F]">
+      <div className="mx-auto max-w-4xl px-5 py-14 text-center text-sm text-ink-muted">
         読み込み中…
       </div>
     );
@@ -441,7 +441,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
                   type="button"
                   disabled={submittingScore || !!pending}
                   onClick={changeName}
-                  className="ml-1 text-[11px] text-[#7E857F] underline hover:text-[#202622] cursor-pointer"
+                  className="ml-1 text-[11px] text-ink-muted underline hover:text-[#202622] cursor-pointer"
                 >
                   名前変更
                 </button>
@@ -502,7 +502,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
               className={`-mb-px border-b-2 pb-2.5 transition cursor-pointer ${
                 active
                   ? "border-[#176448] font-bold text-[#202622]"
-                  : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                  : "border-transparent font-medium text-ink-muted hover:text-[#202622]"
               }`}
             >
               {titleFor(pack)}
@@ -544,7 +544,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
             />
           </div>
         ) : loadingWords ? (
-          <div className="py-16 text-center text-sm text-[#7E857F]">お題を読み込み中…</div>
+          <div className="py-16 text-center text-sm text-ink-muted">お題を読み込み中…</div>
         ) : loadedPack && loadedPack.words.length > 0 ? (
           <RoomGame
             key={`${selectedPackId}-${runKey}`}
