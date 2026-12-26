@@ -533,6 +533,25 @@ test("トップでSpaceの案内を隠すタッチ端末では、外付けキー
   await page.getByText("最初の1打で計測開始").waitFor();
 });
 
+test("動きを減らす設定では入力位置の下線とミスの枠を静止表示する", async t => {
+  const { page, trial } = await openHome(t, { clock: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await trial.click();
+  await page.locator(".animate-caret").waitFor();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 1000)));
+  const animation = selector => page.locator(selector).evaluate(el => getComputedStyle(el).animationName);
+  assert.equal(await animation(".animate-caret"), "none");
+  assert.equal(await page.locator(".animate-caret").evaluate(el => getComputedStyle(el).borderBottomWidth), "2px");
+  await page.keyboard.press("x");
+  assert.equal(await animation(".animate-shake"), "none");
+  assert.equal(await page.locator(".animate-shake .border-b-2").evaluate(el => getComputedStyle(el).outlineWidth), "2px");
+  await page.clock.fastForward(200);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.equal(await animation(".animate-caret"), "caret-pulse");
+  await page.keyboard.press("x");
+  assert.equal(await animation(".animate-shake"), "shake-x");
+});
+
 test("トップの設定をマウスで操作しホイールで読み進めても、Spaceは画面外の操作を起動しない", async t => {
   const { page, trial } = await openHome(t);
   await page.getByRole("button", { name: "お題を選ぶ", exact: true }).click();

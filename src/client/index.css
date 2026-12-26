@@ -272,10 +272,11 @@
   }
 }
 
-.animate-shake {
-  animation: shake-x 0.18s ease-in-out;
-}
-
-.animate-caret {
-  animation: caret-pulse 1.1s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .animate-shake {
+    animation: shake-x 0.18s ease-in-out;
+  }
+  .animate-caret {
+    animation: caret-pulse 1.1s ease-in-out infinite;
+  }
 }
