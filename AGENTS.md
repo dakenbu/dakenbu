@@ -53,6 +53,14 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - Use only public information. Omit query strings, credentials, room names, participant details and results. Keep temporary invite IDs out of all HTML, use `/live` for their card URL and preserve `no-store`, `no-referrer` and `noindex`.
 - Add representative URLs for new dynamic routes and assert the expected title and image in `src/worker/lib/ogp.test.ts`. Run `npm run typecheck` and `npm test -- src/worker/lib/ogp.test.ts`. Inspect new or regenerated images and include them with the change.
 
+## Basic training
+
+- For 「基礎練習」, follow the [lesson rules](docs/training-course.md#基礎練習の教材ルール) and [revision and progress rules](docs/training-revisions.md). Identify the finger, two keys and direction before choosing examples.
+- For new keys in 4級〜2級 and regular 初段〜五段 lessons, follow two round trips with an example, then repeat the drill with a different example. Each example must use the same two keys consecutively in either direction. Only 4級〜2級 may use the documented exception at a prompt boundary.
+- For 段位, use two pairs per lesson with at least one same-finger movement on each of JIS and US. Keep lesson length stable and add lessons for more practice. Keep 力だめし separate.
+- Preserve published lesson IDs, passes and completion marks. Follow the [revision procedure](docs/training-course.md#通常練習を改訂する手順) for content, reading, order or fingering changes. Keep the latest two revisions per lesson in the ledger and just the last completed attempt per learner and lesson in browser progress.
+- Run the [curriculum and browser checks](docs/training-course.md#確認する) for lesson changes. Verify the actual transitions and examples as well as totals. When a three-way audit is requested, have each reviewer assess the same material independently and recheck the final revision after fixes.
+
 ## Long-text typing manuscripts
 
 - For 「長文打ち」 topics, additions and revisions, follow [the manuscript workflow](data/practice/README.md). Start with the reader, the question each passage answers and sources for the key claims.

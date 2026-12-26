@@ -238,9 +238,9 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 ## 基礎練習の教材を追加する
 
-[`data/training.json`](data/training.json) に級・段位の順序、練習内容、力だめしの合格条件を、[`data/training.csv`](data/training.csv) にお題を書きます。
-練習一覧、実績の解除条件、次の練習へのリンクはこの2ファイルから組み立てます。
-詳しくは[基礎練習の教材と合格条件](docs/training-course.md)をご覧ください。
+[基礎練習の教材ルール](docs/training-course.md#基礎練習の教材ルール)に沿って、どの指をどのキーからどのキーへ動かすかを決めます。4級〜2級で新しいキーを習う課題と段位の通常練習では、2往復するたびに、同じ動きを使う例題を出します。
+
+[`data/training.json`](data/training.json) に級・段位の順序、練習内容、力だめしの合格条件を、[`data/training.csv`](data/training.csv) にお題を書きます。通常練習の追加・改訂は[公開台帳](data/training-revisions.json)にも記録します。[版の決め方と更新手順](docs/training-course.md#通常練習を改訂する手順)と[確認項目](docs/training-course.md#確認する)を参照してください。
 
 ### 応援の声を追加する
 
