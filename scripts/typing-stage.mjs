@@ -27,7 +27,7 @@ export async function waitingGeometry(board) {
   await board.evaluate(async () => {
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    await Promise.allSettled(document.getAnimations().filter(a => a.transitionProperty === "height").map(a => a.finished));
+    await Promise.allSettled(document.getAnimations().filter(a => ["height", "min-height"].includes(a.transitionProperty)).map(a => a.finished));
   });
   return stageGeometry(board);
 }

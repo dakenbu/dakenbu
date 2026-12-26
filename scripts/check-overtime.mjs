@@ -204,7 +204,12 @@ for (const [width, height, tallOptions, font = 16] of [
     if (font > 16) {
       const nav = await page.locator("header nav").boundingBox();
       const logo = await page.locator("header > div > a").boundingBox();
-      assert.ok(nav.x >= logo.x + logo.width + 6, "打鍵部のロゴとナビが密着しています");
+      assert.ok(nav.x >= logo.x + logo.width + 6 || nav.y >= logo.y + logo.height, "打鍵部のロゴとナビが重なっています");
+      assert.ok(await page.locator("header nav a").evaluateAll(links => links.every(link => {
+        const range = document.createRange();
+        range.selectNodeContents(link);
+        return range.getClientRects().length === 1;
+      })), "ナビのリンクが途中で折り返されています");
       for (const selector of ["header nav a", ":is(.exercise-buttons, .practice-tools) > button"]) {
         assert.ok(await page.locator(selector).evaluateAll(buttons => buttons.length > 0 && buttons.every(el => {
           const { left, right, top, bottom } = el.getBoundingClientRect();

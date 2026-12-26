@@ -552,6 +552,40 @@ test("動きを減らす設定では入力位置の下線とミスの枠を静�
   assert.equal(await animation(".animate-shake"), "shake-x");
 });
 
+test("文字を2倍にしてもロゴやメニューの語を分割せず、ページからはみ出さない", async t => {
+  const page = await browser.newPage({ locale: "ja-JP", reducedMotion: "reduce" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
+  for (const [path, selector] of [
+    ["/login?mode=register", "#auth-name"], ["/live", "#live-pack"],
+    ["/docs/api", "pre"],
+  ]) {
+    await page.goto(origin + path);
+    await page.locator(selector).first().waitFor();
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 852 });
+      const result = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const range = document.createRange();
+        const labels = document.querySelectorAll('header .font-black, header nav a, [aria-label="新規登録とログインの切り替え"] :is(span,button:last-child)');
+        return {
+          font: getComputedStyle(document.documentElement).fontSize,
+          width: document.documentElement.scrollWidth,
+          ruby: document.querySelector("header .absolute").getBoundingClientRect().top >= 0,
+          broken: [...labels].filter(el => {
+            range.selectNodeContents(el);
+            return range.getClientRects().length !== 1 || el.getBoundingClientRect().right > innerWidth;
+          }).map(el => el.innerText),
+        };
+      });
+      assert.deepEqual(result, { font: "32px", width, ruby: true, broken: [] }, path + " " + width);
+    }
+  }
+});
+
 test("トップの設定をマウスで操作しホイールで読み進めても、Spaceは画面外の操作を起動しない", async t => {
   const { page, trial } = await openHome(t);
   await page.getByRole("button", { name: "お題を選ぶ", exact: true }).click();
