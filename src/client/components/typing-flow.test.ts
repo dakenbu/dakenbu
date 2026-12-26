@@ -52,6 +52,13 @@ function press(key: string, target: EventTarget = document.activeElement!, optio
   return event;
 }
 
+function startWithShortcut(key = " ") {
+  // jsdom has no layout. Give only the current board's shortcut a visible box.
+  const hint = host.querySelector("kbd.keycap-badge-on-pine")!;
+  vi.spyOn(hint, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 180, 52, 24));
+  return press(key);
+}
+
 function type(text: string) {
   for (const key of text) act(() => {
     field().value = key;
@@ -134,6 +141,23 @@ it("names the passage, focuses the result and retries from the first segment", (
   expect(document.activeElement).toBe(field());
 });
 
+it.each([" ", "Enter"])("only takes the page shortcut %j when the board's hint is fully visible", key => {
+  act(() => root.render(createElement(TypingGame, { board: ChallengeBoard, packTitle: "公開", words, onComplete: vi.fn() })));
+  host.prepend(document.createElement("header"));
+  const bar = host.querySelector("header")!;
+  bar.className = "sticky";
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 80));
+  const hint = vi.spyOn(host.querySelector(".exercise-start kbd")!, "getBoundingClientRect");
+  for (const box of [new DOMRect(), new DOMRect(0, 60, 50, 24), new DOMRect(0, innerHeight - 12, 50, 24)]) {
+    hint.mockReturnValue(box);
+    expect(press(key).defaultPrevented).toBe(false);
+    expect(host.querySelector(".start-countdown")).toBeNull();
+  }
+  hint.mockReturnValue(new DOMRect(20, 100, 50, 24));
+  expect(press(key).defaultPrevented).toBe(true);
+  expect(host.querySelector(".start-countdown")).not.toBeNull();
+});
+
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
 function expectAccuracy(value: string) {
@@ -181,7 +205,7 @@ it.each(["h", "x"])("starts the demo clock on the first judged key (%s), includi
     startMode: "firstKey", packTitle: "デモ", words, onComplete, onKeyJudged, onPlayingChange, onFocusModeChange,
   })));
   expect(host.textContent).toContain("一つ");
-  press(" ");
+  startWithShortcut();
   expect(onFocusModeChange).toHaveBeenCalledWith(true);
   expect(host.textContent).toContain("最初の1打で計測開始");
   expect(host.textContent).toContain("一つ");
@@ -234,7 +258,7 @@ it.each(["firstKey", "countdown"] as const)("cancels %s without a start, score o
   expect(onPlayingChange).not.toHaveBeenCalled();
   expect(onComplete).not.toHaveBeenCalled();
   expect(onAbort).not.toHaveBeenCalled();
-  press("Enter");
+  startWithShortcut("Enter");
   advance(3000);
   press("h");
   expect(onPlayingChange.mock.calls).toEqual([[true]]);
@@ -250,7 +274,7 @@ it("reveals the room prompt, reading, romaji and next word together at the start
   expect(board?.querySelector(".start-countdown")).toBeNull();
   expectNoPrompt();
   expect(host.textContent).not.toContain("読み込み中");
-  press(" ");
+  startWithShortcut();
   for (const seconds of [3, 2, 1]) {
     expectNoPrompt();
     expectAccuracy("—");
@@ -272,7 +296,7 @@ it("reveals the room prompt, reading, romaji and next word together at the start
 
 it("distinguishes no input from a first miss and clears accuracy on restart", () => {
   act(() => root.render(createElement(TypingGame, { packTitle: "個人プレイ", words, onComplete: vi.fn() })));
-  press(" ");
+  startWithShortcut();
   advance(3000);
   advance(15_000);
   expectAccuracy("—");
@@ -281,7 +305,7 @@ it("distinguishes no input from a first miss and clears accuracy on restart", ()
   press("h");
   expectAccuracy("50.0%");
   press("Escape");
-  press(" ");
+  startWithShortcut();
   expectAccuracy("—");
   advance(3000);
   expectAccuracy("—");
@@ -371,7 +395,7 @@ it.each(["page", "field", "software"])("judges a %s key at the start instant bef
   act(() => root.render(createElement(TypingGame, {
     board: ChallengeBoard, packTitle: "腕試し", words, onPlayingChange, onKeyJudged, onComplete,
   })));
-  if (source === "page") press(" ");
+  if (source === "page") startWithShortcut();
   else click(".exercise-start");
   const now = vi.spyOn(performance, "now").mockReturnValue(3000);
   for (const at of [2999, 3000]) {
@@ -399,7 +423,7 @@ it.each(["page", "field"])("ignores repeats of a late-delivered early key on the
   act(() => root.render(createElement(TypingGame, {
     board: ChallengeBoard, packTitle: "腕試し", words, onComplete, onKeyJudged,
   })));
-  if (source === "page") press(" ");
+  if (source === "page") startWithShortcut();
   else click(".exercise-start");
   const target = source === "page" ? document.body : field();
   advance(3000);
@@ -441,7 +465,7 @@ it("cancels a hidden countdown and does not revive it on return or after unmount
   const onPlayingChange = vi.fn();
   const onComplete = vi.fn();
   act(() => root.render(createElement(TypingGame, { packTitle: "腕試し", words, onPlayingChange, onComplete })));
-  press(" ");
+  startWithShortcut();
   advance(2500);
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
@@ -450,7 +474,7 @@ it("cancels a hidden countdown and does not revive it on return or after unmount
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   expect(host.textContent).toContain("で開始");
   expectNoPrompt();
-  press(" ");
+  startWithShortcut();
   expect(host.textContent).toContain("開始まで3秒");
   act(() => root.render(null));
   advance(70_000);
@@ -1078,6 +1102,7 @@ it("ends at the deadline even when returning from a throttled background tab", (
 it("leaves Enter and Space on controls, links and editable fields alone", () => {
   act(() => root.render(createElement(TypingGame, { packTitle: "腕試し", words, onComplete: vi.fn() })));
   const controls = host.appendChild(document.createElement("section"));
+  vi.spyOn(host.querySelector("kbd.keycap-badge-on-pine")!, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 180, 52, 24));
   controls.innerHTML = '<a href="#">link</a><button>button</button><input><div role="switch"></div><summary>more</summary><div contenteditable></div>';
   for (const element of controls.children) {
     for (const key of ["Enter", " "]) expect(press(key, element).defaultPrevented).toBe(false);

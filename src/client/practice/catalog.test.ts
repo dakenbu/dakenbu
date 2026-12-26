@@ -130,7 +130,7 @@ describe("自主練", () => {
     function render(completed: number) {
       return renderToStaticMarkup(createElement(PassageBoard, {
         phase: "playing", words, completed, reading: words[completed].reading, word: words[completed], nextWord: words[completed + 1] ?? null,
-        score: 1234, accuracy: "97.8",
+        score: 1234, accuracy: "97.8", shortcutRef: null,
         typed: "h", remaining: "itotsu,", missFlash: true, imeWarning: false, soundOn: false,
         onToggleSound: vi.fn(), onStart: vi.fn(), onAbort: vi.fn(), onType: vi.fn(), onIme: vi.fn(),
       }));
