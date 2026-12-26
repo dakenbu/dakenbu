@@ -83,7 +83,7 @@ try {
   };
 
   const host = await open(origin + "/live", true);
-  await button(host, "作る").click();
+  await button(host, "一時ルームを作る").click();
   await button(host, "招待方法へ").click();
   await host.getByText(/募集中は主催者だけが合言葉を見返せます/).waitFor();
   await creationPhrase(host).fill("　" + value.normalize("NFD") + " ");
@@ -201,7 +201,7 @@ try {
 
   // Some emoji take more space than a full-width Japanese character.
   const wide = await open(origin + "/live", true, emoji);
-  await button(wide, "作る").click();
+  await button(wide, "一時ルームを作る").click();
   await button(wide, "招待方法へ").click();
   await creationPhrase(wide).fill(emoji);
   await button(wide, "一時ルームを作る").click();
@@ -227,7 +227,7 @@ try {
   for (const sample of unusual) {
     assert.equal([...sample].length, 32);
     const page = await open(origin + "/live", true, sample);
-    await button(page, "作る").click();
+    await button(page, "一時ルームを作る").click();
     await button(page, "招待方法へ").click();
     await creationPhrase(page).fill(sample);
     await button(page, "一時ルームを作る").click();

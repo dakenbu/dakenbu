@@ -89,13 +89,14 @@ try {
   await button(broken, "参加する").waitFor();
   await broken.close();
   const host = await visit(undefined, 320);
-  await button(host, "作る").waitFor();
+  await button(host, "一時ルームを作る").waitFor();
+  assert.equal(await host.getByRole("link", { name: "通常ルームを作る", exact: true }).getAttribute("href"), "/login?mode=register");
   await progress(host, 0);
   assert.equal(await host.locator("main input").count(), 0);
   await capture(host, "mobile-choice");
   assert.ok(await host.locator("#live-check").evaluate(el =>
     el.offsetHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1), "参加手順が途中で折り返されています");
-  await button(host, "作る").click();
+  await button(host, "一時ルームを作る").click();
   await progress(host, 1);
   const daily = host.getByRole("radio", { name: "日常", exact: true });
   const academic = host.getByRole("radio", { name: "論文・レポート", exact: true });
@@ -564,7 +565,7 @@ try {
   // Check an undelivered creation from the chooser, where no previous
   // pack selection is available. Do not default to creating a daily room.
   const retryHost = await visit();
-  await button(retryHost, "作る").click();
+  await button(retryHost, "一時ルームを作る").click();
   const selection = retryHost.getByRole("radio", { name: "論文・レポート", exact: true });
   await selection.check();
   await button(retryHost, "招待方法へ").click();
@@ -587,7 +588,7 @@ try {
   await button(retryHost, "戻る").click();
   await selection.waitFor();
   await button(retryHost, "戻る").click();
-  await button(retryHost, "作る").waitFor();
+  await button(retryHost, "一時ルームを作る").waitFor();
   await retryHost.reload();
   await progress(retryHost, 0);
   await button(retryHost, "作成結果を確認する").click();
