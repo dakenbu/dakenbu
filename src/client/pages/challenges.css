@@ -158,19 +158,21 @@
 }
 .open-ranking-tabs {
   display: flex;
-  gap: 18px;
+  gap: 10px;
   font-size: 13px;
 }
 .open-ranking-tabs button {
-  padding-bottom: 4px;
-  color: #7e857f;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 6px;
+  color: var(--mute);
   border-bottom: 2px solid transparent;
   cursor: pointer;
 }
 .open-ranking-tabs button:hover {
   color: var(--ink);
 }
-.open-ranking-tabs button.is-active {
+.open-ranking-tabs button[aria-selected=true] {
   color: var(--pine);
   font-weight: 700;
   border-bottom-color: var(--pine);
