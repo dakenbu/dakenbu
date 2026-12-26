@@ -13,11 +13,11 @@
 .challenge-bar { border-bottom: 1px solid var(--line) }
 .challenge-bar > div, .challenge-brand, .challenge-bar nav, .challenge-caption, .challenge-caption span,
 .topic-index { display: flex; align-items: center }
-.challenge-bar > div { height: 80px; justify-content: space-between }
-.challenge-brand { flex: none; gap: 10px; line-height: 1 }
+.challenge-bar > div { min-height: 80px; flex-wrap: wrap; column-gap: 12px }
+.challenge-brand { flex: none; gap: 10px; line-height: 1; padding-block: 20px }
 .challenge-brand:hover { color: var(--pine) }
-.challenge-bar nav { overflow-x: auto; white-space: nowrap; margin-left: 12px; align-self: stretch; gap: 26px; font-size: 14px; color: var(--mute) }
-.challenge-bar nav a { flex: none; height: 100%; display: flex; align-items: center; border-bottom: 3px solid transparent; padding: 4px 3px 0 }
+.challenge-bar nav { flex-wrap: wrap; white-space: nowrap; margin-left: auto; align-self: stretch; align-items: stretch; gap: 0 26px; font-size: 14px; color: var(--mute) }
+.challenge-bar nav a { flex: none; min-height: 44px; display: flex; align-items: center; border-bottom: 3px solid transparent; padding: 4px 3px 0 }
 .challenge-bar nav a[aria-current] { color: var(--pine); font-weight: 700; border-bottom-color: var(--pine) }
 .challenge-bar nav a:hover { color: var(--pine) }
 .challenge a:focus-visible, .challenge button:focus-visible { outline: 2px solid var(--pine); outline-offset: 4px }
@@ -40,17 +40,15 @@
 .challenge-result li { line-height: 1.8; font-size: 13px }
 @media (min-width: 761px) and (max-height: 790px) {
   .challenge-main { padding: 24px 0 20px }
-  .challenge-bar > div { height: 70px }
+  .challenge-bar > div { min-height: 70px }
   .challenge-heading { margin-bottom: 20px }
 }
 @media (max-width: 760px) {
   .challenge-width { width: min(100% - 36px, 640px) }
-  .challenge-bar > div { height: 68px }
-  .challenge-bar nav { gap: 16px; font-size: 13px }
+  .challenge-bar > div { min-height: 68px }
+  .challenge-bar nav { column-gap: 16px; font-size: 13px }
   .challenge-bar nav a { padding-inline: 0 }
-  .challenge-bar > div:has(nav a:nth-child(3)) { height: auto; flex-wrap: wrap; padding-top: 16px }
-  .challenge-bar nav:has(a:nth-child(3)) { width: 100%; margin: 8px 0 0; flex-wrap: wrap; row-gap: 0 }
-  .challenge-bar nav:has(a:nth-child(3)) a { height: 42px }
+  .challenge-bar nav:has(a:nth-child(3)) { width: 100%; margin: 0 }
   .challenge-main { padding: 29px 0 30px }
   .challenge-heading { margin-bottom: 21px }
   .physics-figure, .challenge[data-topic=physics] .physics-figure { width: 132px }
@@ -72,7 +70,7 @@
 @media (max-width: 385px) {
   .challenge-width { width: calc(100% - 28px) }
   .challenge-brand { gap: 6px }
-  .challenge-bar nav { gap: 12px; font-size: 12px }
+  .challenge-bar nav { column-gap: 12px; font-size: 12px }
   .challenge[data-topic=physics] .physics-figure { width: 105px }
 }
 .challenge .stage-title { word-break: keep-all }
