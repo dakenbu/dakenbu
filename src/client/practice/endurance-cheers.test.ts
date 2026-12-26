@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { createEnduranceCheers } from "./endurance-cheers";
+import { cheerKey, tryReadEnduranceCheers } from "./endurance-local";
 import { clearRecord, readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
 
 const both = { cheer: true, time: true };
@@ -230,14 +231,24 @@ it("初期設定はオフ。キー別の集計を消しても設定は残り、�
     removeItem: (key: string) => storage.delete(key),
   } });
   try {
-    const initial = { cheer: false, cheerStyle: "normal", time: false, voiceId: null };
+    const initial = { cheer: false, cheerStyle: "normal", cheerGapSec: 7, time: false, voiceId: null };
     const voices = [{ id: "sample" }];
     expect(readEnduranceCheers(voices)).toEqual(initial);
+    expect(tryReadEnduranceCheers(voices)).toEqual(initial);
+    for (const broken of ["{", "null", "false", "7", "[]", '"ordinary"']) {
+      storage.set(cheerKey, broken);
+      expect(tryReadEnduranceCheers(voices)).toBeUndefined();
+      expect(readEnduranceCheers(voices)).toEqual(initial);
+    }
     for (const cheerStyle of [undefined, "other", true]) {
       storage.set("dakenbu_endurance_cheers_v1", JSON.stringify({ ...both, cheerStyle }));
       expect(readEnduranceCheers(voices)).toEqual({ ...initial, ...both });
     }
-    const next = { ...time, cheerStyle: "heckle" as const, voiceId: "sample" };
+    for (const cheerGapSec of [undefined, null, 0, -5, 5, 6, 8, 15, 30, "4", true, [4]]) {
+      storage.set("dakenbu_endurance_cheers_v1", JSON.stringify({ ...both, cheerStyle: "heckle", voiceId: "sample", cheerGapSec }));
+      expect(readEnduranceCheers(voices)).toEqual({ ...both, cheerStyle: "heckle", voiceId: "sample", cheerGapSec: 7 });
+    }
+    const next = { ...time, cheerStyle: "heckle" as const, cheerGapSec: 4 as const, voiceId: "sample" };
     expect(saveEnduranceCheers(next)).toBe(true);
     clearRecord("keys");
     expect(readEnduranceCheers(voices)).toEqual(next);

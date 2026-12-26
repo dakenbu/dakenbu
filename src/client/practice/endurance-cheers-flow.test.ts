@@ -24,7 +24,7 @@ beforeEach(() => {
   });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(pause);
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
-  saveEnduranceCheers({ cheer: true, cheerStyle: "heckle", time: true, voiceId: "A" });
+  saveEnduranceCheers({ cheer: true, cheerStyle: "heckle", cheerGapSec: 7, time: true, voiceId: "A" });
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   function Panel() {

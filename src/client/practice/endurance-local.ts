@@ -2,6 +2,9 @@ import { readCheerStyle } from "../../shared/training-cheers";
 
 // Keep preference access independent of the endurance word packs and statistics.
 export const cheerKey = "dakenbu_endurance_cheers_v1";
+export const cheerGapsSec = [4, 7, 10] as const;
+export type CheerGapSec = typeof cheerGapsSec[number];
+export const defaultCheerGapSec: CheerGapSec = 7;
 
 export function load(key: string) {
   try {
@@ -20,14 +23,32 @@ export function store(key: string, data: unknown) {
   }
 }
 
-export function readEnduranceCheers(voices: readonly { id: string }[]) {
-  const data = load(cheerKey);
+type VoiceList = readonly { id: string }[];
+
+// A partial update must not replace unreadable preferences with defaults.
+export function tryReadEnduranceCheers(voices: VoiceList) {
+  let data;
+  try {
+    data = JSON.parse(window.localStorage.getItem(cheerKey) ?? "{}");
+  } catch {
+    return;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
+  return cheerSettings(voices, data);
+}
+
+function cheerSettings(voices: VoiceList, data?: Record<string, unknown>) {
   return {
     cheer: data?.cheer === true,
     cheerStyle: readCheerStyle(data?.cheerStyle),
+    cheerGapSec: cheerGapsSec.find(seconds => seconds === data?.cheerGapSec) ?? defaultCheerGapSec,
     time: data?.time === true,
     voiceId: voices.find(voice => voice.id === data?.voiceId)?.id ?? null,
   };
+}
+
+export function readEnduranceCheers(voices: VoiceList) {
+  return tryReadEnduranceCheers(voices) ?? cheerSettings(voices);
 }
 
 export function saveEnduranceCheers(settings: ReturnType<typeof readEnduranceCheers>) {
