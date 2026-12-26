@@ -138,8 +138,8 @@
 @media (max-width: 385px) {
   .exercise, .exercise.typing-stage { padding-inline: 14px }
 }
-/* Starting with Space leaves the input unfocused. Fit two lines of both
-   the reading and the guide in the space reserved below the countdown. */
+/* Reserve two lines each for the reading and guide, including the 8px
+   clearance needed by the focused input before the first key. */
 @media (max-height: 640px), (max-width: 640px) and (pointer: fine) {
   .exercise.typing-stage .prompt-reading { line-height: 1.35 }
   .exercise.typing-stage .prompt-roman { margin-top: 8px; padding-block: 4px }
@@ -150,13 +150,19 @@
     line-break: anywhere;
   }
 }
+@media (max-width: 590px) and (pointer: fine) {
+  .exercise.typing-stage[data-playing=true] .start-countdown {
+    --guide-space: 104px;
+    scroll-margin-bottom: var(--guide-space);
+  }
+}
 /* If the full upper margin no longer fits, keep the board and cue in
    place. Bring the controls closer to the cue and scroll only the gap. */
 @media (max-height: 348px) and (pointer: fine) {
   .exercise.typing-stage { --stage-cue: 80px }
   .exercise.typing-stage[data-playing=true] .start-countdown {
     font-size: var(--stage-cue);
-    scroll-margin-block: min(calc(var(--stage-head) + 8px), calc(100svh - var(--stage-cue) - 96px)) 96px;
+    scroll-margin-block: min(calc(var(--stage-head) + 8px), calc(100svh - var(--stage-cue) - var(--guide-space, 96px))) var(--guide-space, 96px);
   }
   .exercise.typing-stage[data-playing=true] .stage-head {
     display: flex;

@@ -104,7 +104,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
             onClick={begin}
             className="btn-keycap exercise-start"
           >
-            <kbd className="keycap-badge-on-pine">Space</kbd>
+            <kbd ref={board.shortcutRef} className="keycap-badge-on-pine">Space</kbd>
             {phase === "starting" ? "準備中…" : "スタート"}
           </button>
           <p className="keyboard-tip">

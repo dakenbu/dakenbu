@@ -45,6 +45,7 @@ export interface TypingBoardProps {
   missFlash: boolean;
   imeWarning: boolean;
   soundOn: boolean;
+  shortcutRef: Ref<HTMLElement>;
   onToggleSound: () => void;
   onStart: () => void;
   onAbort: () => void;
@@ -69,8 +70,8 @@ export interface ScheduledStart {
 
 function Countdown({ seconds, autoScroll = true }: { seconds: number; autoScroll?: boolean }) {
   const number = useRef<HTMLDivElement>(null);
-  // Space can start a round from anywhere on the page. Include the space
-  // for the upcoming reading and guide even when the input isn't focused.
+  // Include space for the upcoming reading and guide, even when a keyboard
+  // shortcut starts the round without focusing the input.
   useLayoutEffect(() => {
     if (autoScroll) number.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [autoScroll]);
@@ -127,7 +128,8 @@ function usesNativeKey(e: KeyboardEvent) {
   if (e.defaultPrevented || document.querySelector("dialog[open]")) return true;
   const target = e.target instanceof Element ? e.target : null;
   if (target?.closest("input, textarea, select, dialog, [contenteditable]:not([contenteditable='false'])")) return true;
-  return (e.key === " " || e.key === "Enter") && !!target?.closest("a, button, summary, [role='button'], [role='switch']");
+  return (e.key === " " || e.key === "Enter") &&
+    !!target?.closest("a, button, summary, [role='button'], [role='switch'], [role='tab'], [tabindex='0']");
 }
 
 // The shared signal can arrive a little before the word order. Apply the
@@ -693,10 +695,12 @@ export function TypingGame({
       if (action === "ignore") return;
       // Only claim a page shortcut when its key hint is visible. This also
       // leaves Space available for scrolling on touch devices with keyboards.
-      if (action === "start" && shortcutRef.current) {
-        const { top, bottom, height } = shortcutRef.current.getBoundingClientRect();
-        const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
-        if (!height || top < header || bottom > window.innerHeight) return;
+      if (action === "start") {
+        const hint = shortcutRef.current;
+        if (!hint || hint.closest("button:disabled")) return;
+        const { top, bottom, height, left, right } = hint.getBoundingClientRect();
+        const header = document.querySelector("header.sticky")?.getBoundingClientRect().bottom ?? 0;
+        if (!height || top < Math.max(0, header) || bottom > window.innerHeight || left < 0 || right > window.innerWidth) return;
       }
       if (action === "ime") {
         if (phaseRef.current !== "countdown") warnIme();
@@ -748,6 +752,7 @@ export function TypingGame({
         missFlash={active && missFlash}
         imeWarning={active && imeWarning}
         soundOn={soundOn}
+        shortcutRef={shortcutRef}
         onToggleSound={toggleSound}
         onStart={startGame}
         onAbort={abortGame}
@@ -803,7 +808,7 @@ export function TypingGame({
         onClick={() => void startGame()}
         className="btn-keycap px-7 py-3 text-sm font-bold"
       >
-        <kbd className="keycap-badge-on-pine">Space</kbd>
+        <kbd ref={shortcutRef} className="keycap-badge-on-pine">Space</kbd>
         <span>{phase === "starting" ? "準備中…" : "で開始"}</span>
       </button>
       <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-ink-muted">

@@ -47,6 +47,8 @@ const click = (target: HTMLElement) => act(() => target.click());
 const mount = () => act(() => root.render(createElement(StrictMode, null, createElement(OvertimePractice))));
 const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 const countdown = () => click(get(".exercise-start"));
+const showShortcut = () => vi.spyOn(get("kbd.keycap-badge-on-pine"), "getBoundingClientRect")
+  .mockReturnValue(new DOMRect(20, 180, 52, 24));
 const start = () => {
   countdown();
   advance(3000);
@@ -116,6 +118,8 @@ it("Spaceで1回だけ打鍵音を鳴らし、3、2、1の後に同じ入力欄�
   const cue = vi.spyOn(soundEngine, "playStart");
   mount();
   expect(get(".stage-title").textContent).toBe("日常　30秒");
+  expect(press(" ", document.body).defaultPrevented).toBe(false);
+  showShortcut();
   expect(host.textContent).toContain("3秒のカウントダウン後に出題します");
   expectNoPrompt();
   const field = input();
@@ -179,6 +183,7 @@ it.each(["Escape", "終了", "非表示"])("カウントダウン中の%sで出�
   const tap = vi.spyOn(soundEngine, "playStartKey");
   const cue = vi.spyOn(soundEngine, "playStart");
   mount();
+  showShortcut();
   press("Enter", document.body);
   const cancel = vi.spyOn(soundEngine, "cancelPending");
   advance(2999);
@@ -1448,6 +1453,7 @@ it("29,999ミリ秒の延長後に古いタイマーと終了操作でも同じ�
   act(() => root.render(createElement(TypingGame, {
     timeBonus: clock, durationSec: 30, packTitle: "延長戦", words, onComplete, onAbort,
   })));
+  showShortcut();
   press("Enter", document.body);
   advance(3000);
   for (let i = 0; i < 14; i++) press("a", document.body);

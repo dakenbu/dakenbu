@@ -795,6 +795,21 @@ for (const [width, height] of [[320, 568], [393, 852], [1280, 660]]) {
   });
 }
 
+test("開始の案内が見えない延長戦ではSpaceでページを読み、表示後はSpaceで開始できる", async t => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 540 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const { board, start } = await openBoard(page, "/practice/overtime");
+  assert.ok(await start.locator("kbd").evaluate(el => el.getBoundingClientRect().bottom > innerHeight));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => scrollY > 0);
+  assert.ok(await start.isVisible());
+  await start.evaluate(el => el.scrollIntoView({ behavior: "instant", block: "center" }));
+  await page.keyboard.press("Space");
+  await board.locator(".start-countdown").waitFor();
+});
+
 test("長文打ちの開始後も練習設定と打鍵音を同じ位置に保つ", async t => {
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
   t.after(() => page.close());
@@ -881,16 +896,18 @@ for (const [width, height, key, scroll, path = "/practice/endurance", hasTouch =
   [760, 450, "Space", true, "/practice/endurance", true],
   [640, 400, "Space", true, "/open/quantum"], [800, 360, "Space", true, "/open/often"],
 ]) {
-  test(`${path} ${width}×${height}で${scroll ? "スクロール後に" : ""}${key}から開始してもカウントと第1問のガイドが見える`, async t => {
+  test(`${path} ${width}×${height}で${scroll ? "スクロール後に" : ""}開始ボタンの${key}でカウントと第1問のガイドが見える`, async t => {
     const page = await browser.newPage({ viewport: { width, height }, locale: "ja-JP", hasTouch, isMobile: hasTouch, serviceWorkers: "block" });
     t.after(() => page.close());
-    const { board, room } = await openBoard(page, path);
+    const { board, room, start } = await openBoard(page, path);
     if (scroll) {
       if (height === 720) await page.locator(".endurance-records summary").click();
       await board.locator(".stage-title").click();
       await board.evaluate(el => scrollBy(0, el.getBoundingClientRect().top + 80));
       assert.ok((await waitingGeometry(board)).y <= -79);
     }
+    // Preserve the starting scroll position even if the page shortcut is hidden.
+    await start.evaluate(el => el.focus({ preventScroll: true }));
     await page.keyboard.press(key);
     for (const selector of [".start-countdown", room ? ".tracking-wider" : ".prompt-guide"]) {
       const target = board.locator(selector);
@@ -905,7 +922,7 @@ for (const [width, height, key, scroll, path = "/practice/endurance", hasTouch =
   });
 }
 
-test("幅320pxのページ先頭からSpaceで開始しても折り返したガイドが収まる", async t => {
+test("幅320pxのページ先頭から開始ボタンをSpaceで押しても折り返したガイドが収まる", async t => {
   // Choose a long opening in endurance and a long second prompt in the
   // public course and room, where the first word is fixed.
   await Promise.all([
@@ -918,7 +935,7 @@ test("幅320pxのページ先頭からSpaceで開始しても折り返したガ�
   ].map(async ([height, path, random]) => {
     const page = await browser.newPage({ viewport: { width: 320, height }, locale: "ja-JP", serviceWorkers: "block" });
     t.after(() => page.close());
-    const { board, room } = await openBoard(page, path, random);
+    const { board, room, start } = await openBoard(page, path, random);
     if (room) {
       // Selecting the pack leaves keyboard focus on a button.
       await board.locator(".stage-title").click();
@@ -926,6 +943,7 @@ test("幅320pxのページ先頭からSpaceで開始しても折り返したガ�
       await waitingGeometry(board);
     }
     assert.equal(await page.evaluate(() => scrollY), 0);
+    await start.evaluate(el => el.focus({ preventScroll: true }));
     await page.keyboard.press("Space");
     await board.locator(".start-countdown").waitFor();
     const before = await waitingGeometry(board);
