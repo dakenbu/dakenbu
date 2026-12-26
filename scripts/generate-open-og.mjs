@@ -440,17 +440,35 @@ function renderHtml(card, iconDataUrl) {
 </html>`;
 }
 
-function renderPage([title, description], icon) {
+const pageIllustrations = {
+  practice: { src: "src/client/pages/home/window.webp" },
+  "long-text": { src: "scripts/og-practice/long-text.webp", paper: true },
+  endurance: { src: "scripts/og-practice/endurance.webp" },
+  overtime: { src: "scripts/og-practice/overtime.webp", paper: true },
+};
+
+async function renderPage({ index, page: [title, description] }, icon) {
+  const art = pageIllustrations[index];
+  const illustration = art ? (await readFile(art.src)).toString("base64") : "";
   return `<!doctype html><html lang="ja"><meta charset="utf-8">
   <style>
     body { margin: 0; background: #F7F6F0; color: #202622; font-family: "Zen Kaku Gothic New", "Hiragino Sans", sans-serif; }
     main { margin: 48px 76px; border-top: 10px solid #176448; border-bottom: 2px solid #176448; height: 532px; }
     header { display: flex; align-items: center; gap: 20px; margin: 48px 0 52px; font-size: 44px; font-weight: 700; }
-    img { width: 78px; border-radius: 14px; }
+    header img { width: 78px; border-radius: 14px; }
     h1 { font-size: ${title.length > 15 ? 74 : 94}px; line-height: 1.3; margin: 0; color: #176448; }
     p { margin: 30px 0; font-size: 36px; line-height: 1.6; text-wrap: pretty; }
+    .illustrated { display: grid; grid-template-columns: 684px 1fr; align-items: center; }
+    .illustrated header { margin: 0 0 42px; }
+    .illustrated p { margin: 24px 0 0; font-size: 34px; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+    .illustrated > img { width: 100%; height: 420px; object-fit: contain; }
+    /* Blend the artwork’s paper background into the card without changing transparent illustrations. */
+    .paper { mix-blend-mode: multiply; filter: brightness(1.1) saturate(.9); }
   </style>
-  <main><header><img src="${icon}">打鍵部</header><h1>${title}</h1><p>${description}</p></main></html>`;
+  <main class="${illustration ? "illustrated" : ""}">
+    <section><header><img src="${icon}">打鍵部</header><h1>${title}</h1><p>${description}</p></section>
+    ${illustration ? `<img class="${art.paper ? "paper" : ""}" src="data:image/webp;base64,${illustration}">` : ""}
+  </main></html>`;
 }
 
 const pages = JSON.parse(await readFile("src/worker/lib/page-cards.json", "utf8"));
@@ -522,7 +540,7 @@ try {
     if (process.argv.includes("--pages-only") && !card.page) continue;
     const htmlPath = join(workDir, `${card.index}.html`);
     const outPath = resolve(card.output);
-    const html = card.page ? renderPage(card.page, iconDataUrl) : card.index === "home" ? homeHtml.replace("{{ICON}}", iconDataUrl) : renderHtml(card, iconDataUrl);
+    const html = card.page ? await renderPage(card, iconDataUrl) : card.index === "home" ? homeHtml.replace("{{ICON}}", iconDataUrl) : renderHtml(card, iconDataUrl);
     await writeFile(htmlPath, html, "utf8");
     await execFileAsync(CHROME, [
       "--headless=new",

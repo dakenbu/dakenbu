@@ -207,7 +207,9 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 1. [画面と Worker が共用する URL の定義](src/shared/page-routes.ts)に、固定のパスは `fixedPages`、ルームのサブページは `roomSections` として登録します。新しい形式の URL を扱う場合は、`matchPage` に判定を加え、[テスト](src/worker/lib/ogp.test.ts)の `dynamicPaths` に架空の ID を使った例を追加します。
 2. [ページとカードの対応](src/worker/lib/ogp.ts)を指定し、[カードの文言](src/worker/lib/page-cards.json)に見出しと説明を書きます。[公開コース](#公開コースを追加する)は科目ごとに `og` を指定します。長文打ちは公開原稿のタイトルを使い、画像は共用します。
-3. `page-cards.json` を編集したら、Google Chrome が使える環境で `node scripts/generate-open-og.mjs --pages-only` を実行します。生成した `public/og-*.png`（1280×640）を開いて、改行と文字切れを確認し、該当する画像を変更に含めます。
+3. カードの文言や挿絵を変更したら、Google Chrome が使える環境で `node scripts/generate-open-og.mjs --pages-only` を実行します。生成した `public/og-*.png`（1280×640）を開いて、改行と文字切れを確認し、該当する画像を変更に含めます。
+   - 挿絵を使うカードは、[生成スクリプト](scripts/generate-open-og.mjs)の `pageIllustrations` に画像のパスを登録します。
+   - 既存の画像を差し替えるときは、`page-cards.json` の見出しと説明に続けて版番号を文字列で指定します。初回の差し替えは `"2"` とし、以降は番号を上げます。画像の URL だけに `?v=2` などが付きます。
 4. 末尾に `/` がある場合もない場合も、[Cloudflare の設定](wrangler.jsonc)の `assets.run_worker_first` と [Worker の経路](src/worker/index.ts)が対象の URL を扱うことを確認します。共有先が JavaScript を実行しなくても、最初の HTML にページのタイトルと説明、正規 URL、画像の URL が必要です。旧 URL から転送する場合は転送先もテストします。
 5. [テスト](src/worker/lib/ogp.test.ts)に期待する見出しと画像を追加し、`npm run typecheck` と `npm test -- src/worker/lib/ogp.test.ts` を実行します。通常の `npm test` でも、登録した URL を Slack と X のクローラーの条件で検査します。
 

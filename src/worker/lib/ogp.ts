@@ -48,11 +48,12 @@ const passageTitles = import.meta.glob<string>("../../../data/practice/*.json", 
 });
 
 function pageMeta(path: string, card: Card): OgpMeta {
-  const [label, description] = cards[card];
+  const [label, description, imageVersion] = cards[card];
+  const version = imageVersion ? `?v=${imageVersion}` : "";
   return {
     path, description,
     title: card === "training" ? trainingTitle : label + "｜打鍵部",
-    imagePath: `/og-${card}.png`,
+    imagePath: `/og-${card}.png${version}`,
     imageAlt: label + "｜打鍵部",
   };
 }

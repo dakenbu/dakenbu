@@ -211,11 +211,11 @@ describe("Slack and X link previews", () => {
   // Check the actual copy and illustration separately from route coverage.
   it.each([
     ["/demo", "タイピング体験", "demo"],
-    ["/practice", "自主練", "practice"],
-    ["/practice/endurance", "耐久練習", "endurance"],
-    ["/practice/overtime", "延長戦", "overtime"],
-    ["/practice/long-text", "長文打ち", "long-text"],
-    ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text"],
+    ["/practice", "自主練", "practice", "?v=2"],
+    ["/practice/endurance", "耐久練習", "endurance", "?v=2"],
+    ["/practice/overtime", "延長戦", "overtime", "?v=2"],
+    ["/practice/long-text", "長文打ち", "long-text", "?v=2"],
+    ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
     ["/guide/start", "研究室・チームで打鍵部を始める", "room"],
     ["/guide/room", "ルーム設定ガイド", "settings"],
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
@@ -239,15 +239,18 @@ describe("Slack and X link previews", () => {
     ["/live/", "一時ルームで全体練習", "temporary-live"],
     ["/live/" + invite, "一時ルームで全体練習", "temporary-live"],
     ["/training", "基礎練習", "training"],
-  ])("selects the expected title and image for %s", async (path, title, image) => {
+  ])("selects the expected title and image for %s", async (path, title, image, version = "") => {
     const html = await preview(path, "Slackbot-LinkExpanding 1.0");
     expect(metaContent(html, "og:title")).toBe(title + "｜打鍵部");
-    expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png`);
+    expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
   });
 
   it.each(catalog.passage)("uses the published manuscript title for $id", ({ id, title }) => {
-    expect(pageOgp("/practice/long-text/" + id)?.title).toBe(title + "｜長文打ち｜打鍵部");
+    expect(pageOgp("/practice/long-text/" + id)).toMatchObject({
+      title: title + "｜長文打ち｜打鍵部",
+      imagePath: "/og-long-text.png?v=2",
+    });
   });
 
   it.each(["/r/lab-1/live/extra", "/r/lab-1/unknown", "/r/lab%2F1/live"])(
