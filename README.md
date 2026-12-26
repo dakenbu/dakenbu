@@ -141,6 +141,8 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 
 ## ローカル開発
 
+画面を変更するときは、[ボタンの使い分け、キーボード操作、共有カードのデザイン](docs/ui-design.md)を参照してください。
+
 フロントエンドは React 19、TypeScript 7、Vite 8、Tailwind CSS v4、API は Cloudflare Workers 上の Hono で構築しています。
 データベースには Cloudflare D1（SQLite）と Drizzle ORM を使っています。
 全体練習では、ルームごとの開始時刻や番付を Durable Object で管理し、WebSocket で配信します。
@@ -207,14 +209,37 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 1. [画面と Worker が共用する URL の定義](src/shared/page-routes.ts)に、固定のパスは `fixedPages`、ルームのサブページは `roomSections` として登録します。新しい形式の URL を扱う場合は、`matchPage` に判定を加え、[テスト](src/worker/lib/ogp.test.ts)の `dynamicPaths` に架空の ID を使った例を追加します。
 2. [ページとカードの対応](src/worker/lib/ogp.ts)を指定し、[カードの文言](src/worker/lib/page-cards.json)に見出しと説明を書きます。[公開コース](#公開コースを追加する)は科目ごとに `og` を指定します。長文打ちは公開原稿のタイトルを使い、画像は共用します。
-3. カードの文言や挿絵を変更したら、Google Chrome が使える環境で `node scripts/generate-open-og.mjs --pages-only` を実行します。生成した `public/og-*.png`（1280×640）を開いて、改行と文字切れを確認し、該当する画像を変更に含めます。
-   - 挿絵を使うカードは、[生成スクリプト](scripts/generate-open-og.mjs)の `pageIllustrations` に画像のパスを登録します。
-   - 既存の画像を差し替えるときは、`page-cards.json` の見出しと説明に続けて版番号を文字列で指定します。初回の差し替えは `"2"` とし、以降は番号を上げます。画像の URL だけに `?v=2` などが付きます。
+3. [共有画像の差し替え](#共有画像の差し替え)に沿って画像を生成します。挿絵やテンプレートの変更、生成した PNG、画像 URL の版番号をまとめて反映します。
 4. 末尾に `/` がある場合もない場合も、[Cloudflare の設定](wrangler.jsonc)の `assets.run_worker_first` と [Worker の経路](src/worker/index.ts)が対象の URL を扱うことを確認します。共有先が JavaScript を実行しなくても、最初の HTML にページのタイトルと説明、正規 URL、画像の URL が必要です。旧 URL から転送する場合は転送先もテストします。
-5. [テスト](src/worker/lib/ogp.test.ts)に期待する見出しと画像を追加し、`npm run typecheck` と `npm test -- src/worker/lib/ogp.test.ts` を実行します。通常の `npm test` でも、登録した URL を Slack と X のクローラーの条件で検査します。
+5. [テスト](src/worker/lib/ogp.test.ts)に期待する見出しと版番号を含む画像 URL を指定し、`npm run typecheck` と `npm test -- src/worker/lib/ogp.test.ts` を実行します。通常の `npm test` でも、登録した URL を Slack と X のクローラーの条件で検査します。
 
-カードには公開情報だけを使います。ルーム名、参加者名、成績、合言葉、URL のクエリは含めません。
+カードには公開情報だけを使います。ルーム名、参加者名、成績、合言葉、アクセス時の URL に付いたクエリは含めません。
 一時ルームの招待 ID は HTML にも含めず、カードの正規 URL は `/live` にそろえます。招待ページの `no-store`、`no-referrer`、`noindex` も維持してください。
+
+#### 共有画像の差し替え
+
+ロゴや共通のレイアウトを変えたときは、変更が及ぶすべてのカードを作り直します。
+Google Chrome が使える環境で `node scripts/generate-open-og.mjs` を実行すると、全種類の画像を生成できます。
+一般ページだけを更新する場合は `node scripts/generate-open-og.mjs --pages-only` を使います。トップページと公開コースの画像は生成されません。
+
+| 対象 | 画像の生成元 | 画像 URL の版番号を指定する場所 |
+| --- | --- | --- |
+| トップページ | [og-home.html](scripts/og-home.html) | [index.html](index.html) の `og:image` と `twitter:image` の両方 |
+| 公開コース | [生成スクリプト](scripts/generate-open-og.mjs)の `CARDS` | [コースの定義](src/shared/challenges.ts)の `og.imagePath` |
+| 一般ページ（自主練、ルームなど） | [カードの文言](src/worker/lib/page-cards.json)と生成スクリプトの `pageIllustrations` | `page-cards.json` の見出しと説明に続く3番目の要素（文字列） |
+
+一般ページに挿絵を付けるには、[生成スクリプト](scripts/generate-open-og.mjs)の `pageIllustrations` にカード名と WebP ファイルのパスを登録します。
+紙の背景が残る絵には `paper: true` を指定してカードの地色になじませます。背景が透明な絵には指定しません。
+
+同じファイル名で画像を差し替える場合、初回は画像 URL の末尾を `?v=2` とし、以降は差し替えた画像だけ番号を上げます。
+`page-cards.json` では `"2"` と書くと、Worker が画像 URL に `?v=2` を付けます。ページの正規 URL（`og:url`）は変えません。
+
+生成した `public/og-*.png` は、[共有カードと挿絵の確認項目](docs/ui-design.md#共有カードと挿絵)に沿って原寸（1280×640）と縮小表示で確認します。
+
+**公開後も古い画像が表示される場合**は、次の順で確認します。
+
+1. Slack や X のクローラーが受け取る最初の HTML で、`og:image` と `twitter:image` を調べます。両方に同じ絶対 URL と最新の版番号が必要です。トップページで相対 URL になっていたら、ビルド時の [`APP_URL` の設定](#公開先と公式xを設定する)を確認します。
+2. 版番号を含む URL から PNG を取得し、公開用に生成したファイルと比較します。HTML と PNG がともに最新なら、共有先に古いプレビューが残っている可能性があります。
 
 ## 公開先と公式Xを設定する
 

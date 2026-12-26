@@ -33,6 +33,7 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 > Note: On macOS non-login shells, ensure `/opt/homebrew/bin` is in `PATH` if `node`/`npm` is not found.
 
 ## Design & UX Guardrails
+- For changes to the UI or share cards, follow the [design guide](docs/ui-design.md).
 - **Palette (strict)**: Warm kinari `#F7F6F0`, sumi `#202622`, deep pine `#176448`. Keep the Japanese club bulletin / editorial feel.
 - **Forbidden styles**: No dark slate/indigo defaults, no gradient text or glowing buttons, no sparkle badges (`✦`), no rainbow icon-card grids, no negative `letter-spacing` on Japanese headings.
 - **Typography**: `Zen Kaku Gothic New` (`0` to `0.02em` letter-spacing) for Japanese copy; `JetBrains Mono` for romaji, timers, and leaderboard numbers.
