@@ -769,11 +769,26 @@ for (const [width, height] of [[320, 568], [393, 852], [1280, 660]]) {
     assert.equal(await card.locator("button kbd").count(), 0);
     for (const key of ["Space", "Space", "Shift+Space", "Enter"]) await page.keyboard.press(key);
     const submit = card.locator('button[type="submit"]');
+    assert.ok((await submit.boundingBox()).height >= 44);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     const nickname = card.locator("#open-nickname-input");
     await nickname.fill("部員");
     await nickname.press("Space");
     assert.equal(await nickname.inputValue(), "部員 ");
+    const checkbox = card.locator('input[name="boardOnly"]');
+    if (await checkbox.count()) {
+      const row = card.locator("#open-registration-notice label");
+      const box = await row.boundingBox();
+      assert.ok(box.height >= 44);
+      assert.equal(await checkbox.isChecked(), false);
+      const position = { x: box.width - 5, y: 5 };
+      if (touch) await row.tap({ position });
+      else await row.click({ position });
+      assert.equal(await checkbox.isChecked(), true);
+      assert.ok(await submit.isEnabled());
+      await checkbox.press("Space");
+      assert.equal(await checkbox.isChecked(), false);
+    }
     await card.getByRole("button", { name: "もう一度打つ", exact: true }).press(touch ? "Space" : "Enter");
     await start.waitFor();
     assert.equal(await card.count(), 0);

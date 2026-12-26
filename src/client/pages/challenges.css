@@ -105,8 +105,12 @@
   font-size: 16px;
   color: var(--ink);
 }
+.open-register-input::placeholder {
+  color: var(--mute);
+}
 .open-register-input:focus {
-  outline: none;
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
   border-color: var(--pine);
 }
 .open-register-done {
