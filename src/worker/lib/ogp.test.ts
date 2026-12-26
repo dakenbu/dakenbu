@@ -61,16 +61,16 @@ describe("Open challenge OGP / X share cards", () => {
     const quantumHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.quantum, "https://typing.example.org/");
     expect(quantumHtml).toContain("<title>量子力学タイピング（全200問・公開番付）| 打鍵部</title>");
     expect(quantumHtml).toContain('property="og:url" content="https://typing.example.org/open/quantum"');
-    expect(quantumHtml).toContain('property="og:image" content="https://typing.example.org/og-quantum.png?v=2"');
+    expect(quantumHtml).toContain('property="og:image" content="https://typing.example.org/og-quantum.png?v=3"');
     expect(quantumHtml).toContain('name="twitter:card" content="summary_large_image"');
-    expect(quantumHtml).toContain('name="twitter:image" content="https://typing.example.org/og-quantum.png?v=2"');
+    expect(quantumHtml).toContain('name="twitter:image" content="https://typing.example.org/og-quantum.png?v=3"');
     expect(quantumHtml).toContain('name="twitter:title" content="量子力学タイピング（全200問・公開番付）| 打鍵部"');
 
     const oftenHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.physics, "https://typing.example.org");
     expect(oftenHtml).toContain("<title>物理学者なら打てるタイピング（あるある200問・公開番付）| 打鍵部</title>");
     expect(oftenHtml).toContain('property="og:url" content="https://typing.example.org/open/often"');
-    expect(oftenHtml).toContain('property="og:image" content="https://typing.example.org/og-often.png?v=2"');
-    expect(oftenHtml).toContain('name="twitter:image" content="https://typing.example.org/og-often.png?v=2"');
+    expect(oftenHtml).toContain('property="og:image" content="https://typing.example.org/og-often.png?v=3"');
+    expect(oftenHtml).toContain('name="twitter:image" content="https://typing.example.org/og-often.png?v=3"');
     expect(oftenHtml).toContain("あとは自明である");
   });
 
@@ -137,8 +137,8 @@ describe("Open challenge OGP / X share cards", () => {
     );
     expect(botQ.status).toBe(200);
     const botQHtml = await botQ.text();
-    expect(botQHtml).toContain('property="og:image" content="https://typing.example.org/og-quantum.png?v=2"');
-    expect(botQHtml).toContain('name="twitter:image" content="https://typing.example.org/og-quantum.png?v=2"');
+    expect(botQHtml).toContain('property="og:image" content="https://typing.example.org/og-quantum.png?v=3"');
+    expect(botQHtml).toContain('name="twitter:image" content="https://typing.example.org/og-quantum.png?v=3"');
 
     const botO = await worker.fetch(
       new Request("https://typing.example.org/open/often", {
@@ -149,8 +149,8 @@ describe("Open challenge OGP / X share cards", () => {
     );
     expect(botO.status).toBe(200);
     const botOHtml = await botO.text();
-    expect(botOHtml).toContain('property="og:image" content="https://typing.example.org/og-often.png?v=2"');
-    expect(botOHtml).toContain('name="twitter:image" content="https://typing.example.org/og-often.png?v=2"');
+    expect(botOHtml).toContain('property="og:image" content="https://typing.example.org/og-often.png?v=3"');
+    expect(botOHtml).toContain('name="twitter:image" content="https://typing.example.org/og-often.png?v=3"');
   });
 });
 

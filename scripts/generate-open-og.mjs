@@ -175,10 +175,8 @@ function renderHtml(card, iconDataUrl) {
     letter-spacing: 0.015em;
     color: #202622;
   }
-  .hl {
+  h1 span {
     color: #176448;
-    box-shadow: inset 0 -13px 0 #D8E9E0;
-    padding: 0 3px 2px;
   }
   .subtitle {
     margin-top: 16px;
@@ -239,7 +237,7 @@ function renderHtml(card, iconDataUrl) {
     background: #FCFBF7;
     border: 1.5px solid #CFCBC0;
     border-top: 6px solid #176448;
-    border-radius: 14px;
+    border-radius: 0 0 14px 14px;
     box-shadow: 0 6px 0 #E5E1D5;
     padding: 24px 28px 24px;
     display: flex;
@@ -466,7 +464,7 @@ const CARDS = [
     output: "public/og-quantum.png",
     index: "01",
     titleSize: 56,
-    titleHtml: `<span class="hl">量子力学</span><br>タイピング`,
+    titleHtml: `<span>量子力学</span><br>タイピング`,
     subtitle: "波動関数から量子もつれまで。<br>60秒で何語打てる？",
     pills: ["全200問・解説メモ付", "公開番付あり", "スマホ対応"],
     urlText: "/open/quantum",
@@ -491,7 +489,7 @@ const CARDS = [
     output: "public/og-often.png",
     index: "02",
     titleSize: 52,
-    titleHtml: `<span class="hl">物理学者なら</span><br>打てるタイピング`,
+    titleHtml: `<span>物理学者なら</span><br>打てるタイピング`,
     subtitle: "講義やゼミの“あるある”200連発。<br>60秒で何問打てる？",
     pills: ["物理あるある200問", "公開番付あり", "スマホ対応"],
     urlText: "/open/often",
