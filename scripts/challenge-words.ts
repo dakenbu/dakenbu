@@ -6,6 +6,7 @@ import { mapChallenges } from "../src/shared/challenges.ts";
 import { parseChallengeCsv } from "../src/shared/challenge-csv.ts";
 import { rankName } from "../src/shared/training-rank.ts";
 import { compileCheers } from "../src/shared/training-cheers.ts";
+import { checkTrainingRevisions, trainingVersion } from "./training-revisions.ts";
 import { compileTrainingCourse, checkPublicReadings } from "../src/shared/training-course.ts";
 
 // Compile once per build target, keeping CSV parsing out of the game and score API.
@@ -60,6 +61,8 @@ export function challengeWords(): Plugin {
       const course = id !== "\0" + name
         ? compileTrainingCourse(JSON.parse(read("data/training.json")), read("data/training.csv"))
         : null;
+      if (course && this.environment.config.command === "build")
+        checkTrainingRevisions(course, JSON.parse(read("data/training-revisions.json")));
       if (course && id === "\0" + index) {
         // Emit just the published IDs and labels. Omit all prompt text.
         const passage = manuscripts().map(({ id, title }) => ({ id, title }));
@@ -68,13 +71,15 @@ export function challengeWords(): Plugin {
           [{ id: s.exam.id, title: (rankName(s) || s.label || s.title) + "の力だめし" }] : []);
         return "export default " + JSON.stringify({ lesson, exam, passage });
       }
+      // Only practice IDs and editions determine whether an open page must reload.
+      const versionExport = course ? `export const trainingVersion = ${JSON.stringify(trainingVersion(course))};\n` : "";
       if (course && id === "\0" + exams) {
         const rules = course.flatMap(({ exam }) => {
           if (!exam) return [];
           const { id, grade, dan, threshold, counts, branch } = exam;
           return [{ id, grade, dan, threshold, counts, branch }];
         });
-        return "export default " + JSON.stringify(rules);
+        return versionExport + "export default " + JSON.stringify(rules);
       }
       const banks = mapChallenges((key, course) => {
         const path = `data/challenges/${key}.csv`;
@@ -83,7 +88,7 @@ export function challengeWords(): Plugin {
       if (course) {
         for (const [subject, words] of Object.entries(banks)) checkPublicReadings(course, subject, words);
       }
-      return "export default " + JSON.stringify(course ?? banks);
+      return versionExport + "export default " + JSON.stringify(course ?? banks);
     },
   };
 }
