@@ -9,6 +9,7 @@ import ChallengePage from "./ChallengePage";
 
 it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps the registration and displays the correct week across Monday (%s)", async mode => {
   const monday = mode === "retry" || mode === "late-retry";
+  vi.stubEnv("VITE_X_ACCOUNT", "dakenbu");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -58,8 +59,13 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
       }
     };
     readCard();
+    const boardOnly = host.querySelector<HTMLInputElement>('input[name="boardOnly"]')!;
+    expect(boardOnly.checked).toBe(false);
+    if (mode === "retry") act(() => boardOnly.closest("label")!.click());
     expect(submit).not.toHaveBeenCalled();
     await send();
+    expect(submit.mock.calls[0][1].shareOnX).toBe(mode !== "retry");
+    expect(boardOnly.disabled).toBe(true);
     expect(host.textContent).toContain("登録中");
     readCard();
     await act(async () => disconnect());
@@ -101,6 +107,7 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
     host.remove();
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }

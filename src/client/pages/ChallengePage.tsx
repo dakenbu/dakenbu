@@ -62,7 +62,7 @@ export function RegistrationNotice({ nickname, disabled, boardOnly, onBoardOnlyC
       {account && (
         <>
           <p>週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{account}）にもニックネームと得点を掲載することがあります。</p>
-          <label className="mt-1.5 flex items-center gap-2 font-medium text-[#202622]">
+          <label className="mt-1.5 flex min-h-11 cursor-pointer items-center gap-2 font-medium text-ink has-disabled:cursor-default">
             <input name="boardOnly" type="checkbox" disabled={disabled} checked={boardOnly}
               onChange={e => onBoardOnlyChange(e.target.checked)} className="size-4 shrink-0 accent-[#176448]" />
             このページの番付だけに掲載する
@@ -261,7 +261,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             <label htmlFor="open-nickname-input" className="text-xs font-bold text-[#202622]">
               公開番付に登録する
             </label>
-            <span className="text-[11px] text-[#7E857F]">ログイン不要・任意</span>
+            <span className="text-[0.8125rem] text-ink-muted">ログイン不要・任意</span>
           </div>
           <RegistrationNotice nickname={nickname} disabled={submitting || !!pending} boardOnly={boardOnly} onBoardOnlyChange={setBoardOnly} />
           <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
@@ -279,7 +279,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             <button
               type="submit"
               disabled={submitting}
-              className="btn-keycap shrink-0 px-5 py-2 text-xs font-bold"
+              className="btn-keycap min-h-11 shrink-0 px-5 py-2 text-sm font-bold"
             >
               {submitting ? "登録中…" : pending ? "同じ内容で再送" : "番付に登録"}
             </button>
