@@ -19,6 +19,9 @@ const tasks = course.flatMap(stage => stage.exam ? [...stage.lessons, stage.exam
 const storage = "dakenbu_training_jis_kana_v1";
 const methodKey = "dakenbu_training_method_v1";
 const assets = ".cloudflare/output/v1/workers/default/assets";
+// The browser can request any of the page icons after the list has opened.
+const isStaticAsset = path => path.startsWith("/assets/") ||
+  ["/favicon.svg", "/favicon.png", "/apple-touch-icon.png"].includes(path);
 const engine = process.env.KANA_TEST_BROWSER ?? "chrome";
 assert.ok(["chrome", "webkit", "firefox"].includes(engine), "KANA_TEST_BROWSER には chrome、webkit、firefox を指定します");
 const browser = engine === "chrome" ? await chromium.launch({ channel: "chrome" })
@@ -110,8 +113,7 @@ async function visit(t, { initial, width = 1152, height = 900, init, opener, con
     if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
     if (room && pathname.startsWith("/api/r/")) return room(route, pathname);
     if (route.request().isNavigationRequest()) return route.fulfill({ path: join(assets, "index.html") });
-    if (pathname.startsWith("/assets/") || ["/favicon.png", "/apple-touch-icon.png"].includes(pathname))
-      return route.fulfill({ path: join(assets, pathname) });
+    if (isStaticAsset(pathname)) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
   page.requestsSeen = requests;
@@ -189,7 +191,6 @@ async function checkTraffic(page, startIndex, { opening = false, roomJoin } = {}
   const joins = [];
   if (opening) {
     startup.add("http://localhost/api/auth/me");
-    startup.add("http://localhost/favicon.svg");
     startup.add(await page.locator("#webfonts").evaluate(el => el.href));
     startup.add("http://localhost" + (roomJoin ? "/r/lab/training" : "/training"));
     if (roomJoin) startup.add("http://localhost/api/r/lab");
@@ -204,7 +205,7 @@ async function checkTraffic(page, startIndex, { opening = false, roomJoin } = {}
     assert.equal(method, "GET", url);
     assert.equal(body, null);
     if (url !== endpoint && !startup.has(url)) {
-      assert.ok(path.startsWith("/assets/") || ["/apple-touch-icon.png", "/favicon.png"].includes(path), url);
+      assert.ok(isStaticAsset(path), url);
       assert.equal(url, "http://localhost" + path);
     }
   }

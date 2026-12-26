@@ -238,6 +238,22 @@ async function enter(page, name, { restored = false } = {}) {
   await page.locator("#kana-storage").getByText(new RegExp(name)).waitFor();
 }
 
+test("一覧を開いた後のアイコン取得を許し、クエリ付きの通信は検出する", async t => {
+  const page = await visit(t);
+  await button(page, "かな入力（JIS）").waitFor();
+  const index = page.requestsSeen.length;
+  await switchKana(page);
+  // Force the browser's optional favicon request to arrive after the list.
+  const status = await page.evaluate(async () => (await fetch("/favicon.svg")).status);
+  assert.equal(status, 200);
+  await checkTraffic(page, index);
+
+  await page.evaluate(async () => { await fetch("/favicon.svg?unexpected=1"); });
+  await assert.rejects(checkTraffic(page, index), {
+    code: "ERR_ASSERTION", actual: "http://localhost/favicon.svg?unexpected=1",
+  });
+});
+
 for (const room of [false, true]) test((room ? "ルーム" : "個人") +
   "で誤打・中断・不合格・再受験を含め、方式選択から一覧復帰まで記録を送らない", async t => {
   const page = await visit(t, { room: room ? roomFixture : undefined });
