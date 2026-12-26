@@ -913,7 +913,7 @@ export function TypingGame({
           <p className="mt-1 text-sm text-ink-muted">パソコンか外付けキーボードで、半角英数を入力してください。</p>
         </div>
       ) : phase === "playing" && nextWord && (
-        <div className="border-t border-[#D6D3C7] pt-4 text-center text-sm text-[#7E857F]">
+        <div className="border-t border-[#D6D3C7] pt-4 text-center text-sm text-ink-muted">
           次　<span className="text-[#58605A]">{nextWord.display}</span>
         </div>
       )}
