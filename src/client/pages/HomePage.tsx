@@ -83,7 +83,7 @@ function PassagePreview() {
         <div className="border-b border-rule">
           <span className="bg-pine-tint font-bold text-pine underline underline-offset-4">涼しい風が</span>入ってきた。
         </div>
-        <div className="pt-2 font-mono text-lg tracking-wide text-ink-muted @max-[20rem]:text-base">
+        <div className="wrap-anywhere pt-2 font-mono text-lg tracking-wide text-ink-muted @max-[20rem]:text-base">
           <span className="text-pine">suzushi</span><span className="bg-pine text-white">i</span>kazega
         </div>
       </div>
@@ -102,7 +102,7 @@ function LivePreview() {
         loading="lazy"
         className="home-art h-auto w-full"
       />
-      <div className="mt-1.5 grid grid-cols-3 text-center text-sm tracking-normal text-ink-muted">
+      <div className="mt-1.5 grid grid-cols-3 text-center text-sm wrap-anywhere tracking-normal text-ink-muted">
         {SAMPLE_BOARD.map(({ name }) => <span key={name}>{name}</span>)}
       </div>
     </div>
