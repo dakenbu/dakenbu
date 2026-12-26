@@ -88,62 +88,84 @@
   {
     "dan": 1,
     "title": "日本語の短文を打つ",
-    "note": "短い文を、助詞まで続けて打ちます。半角英数のまま、小文字のローマ字で入力します。",
+    "note": "2つのキーを2往復したら、その動きを日本語の短文で練習します。半角英数のまま、小文字のローマ字で打ちます。",
     "lessons": [
-      { "id": "shortPhrases", "title": "助詞をつないで打つ", "japanese": true, "tip": "「を」は wo、助詞の「は」は ha と打ちます。" },
-      { "id": "shortSounds", "title": "「っ」「ん」「きょ」を含む文", "japanese": true, "tip": "「きっぷ」は kippu、「きょう」は kyou と打てます。" },
-      { "id": "shortLab", "title": "実験の手順を打つ", "japanese": true, "tip": "「データ」の「ー」はハイフンで打ちます。" },
-      { "id": "shortSeminar", "title": "ゼミの連絡を打つ", "japanese": true, "tip": "「明日」は「あした」「あす」のどちらでも打てます。" }
+      { "id": "shortPhrases", "revision": 2, "title": "助詞をつないで打つ", "japanese": true, "pairs": ["um", "wo"] },
+      { "id": "shortPlaces", "resumeFallback": "shortPhrases", "title": "「に」と「で」で場所を示す", "japanese": true, "pairs": ["ni", "ed"] },
+      { "id": "shortSounds", "revision": 2, "title": "「っ」「ん」「きょ」を含む文", "japanese": true, "pairs": ["ki", "un"] },
+      { "id": "shortCampus", "resumeFallback": "shortSounds", "title": "「は」と「へ」を打ち分ける", "japanese": true, "pairs": ["hu", "eh"] },
+      { "id": "shortLab", "revision": 2, "title": "実験の手順を打つ", "japanese": true, "pairs": ["de", "az"] },
+      { "id": "shortResults", "resumeFallback": "shortLab", "title": "図とグラフを説明する", "japanese": true, "pairs": ["uf", "un"] },
+      { "id": "shortSeminar", "revision": 2, "title": "ゼミの連絡を打つ", "japanese": true, "pairs": ["ju", "um"] },
+      { "id": "shortSlides", "resumeFallback": "shortSeminar", "title": "発表の流れを伝える", "japanese": true, "pairs": ["yo", "ki"] }
     ],
     "exam": { "id": "dan1", "threshold": 95 }
   },
   {
     "dan": 2,
     "title": "英単語から英文へ",
-    "note": "文頭の大文字、単語の間の空白、文末の記号まで、見本どおりに打ちます。",
+    "note": "英単語や英文に出てくる2つのキーを往復します。空白は親指で、大文字は反対の手で Shift を押しながら打ちます。",
     "lessons": [
-      { "id": "englishWords", "title": "研究で使う英単語" },
-      { "id": "englishPairs", "title": "単語の間に空白を入れる", "tip": "␣ は親指で Space を1回押します。" },
-      { "id": "englishLines", "title": "大文字で始めてピリオドで結ぶ" },
-      { "id": "englishMail", "title": "依頼や質問を打つ", "tip": "コンマの後にも空白を入れます。" }
+      { "id": "englishWords", "revision": 2, "title": "研究で使う英単語", "pairs": ["de", "lo"] },
+      { "id": "englishTerms", "resumeFallback": "englishWords", "title": "測定と解析の英単語", "pairs": ["rt", "ce"] },
+      { "id": "englishPairs", "revision": 2, "title": "単語の間に空白を入れる", "pairs": ["w ", "gr"] },
+      { "id": "englishData", "resumeFallback": "englishPairs", "title": "データを表す語句", "pairs": ["ce", "s "] },
+      { "id": "englishLines", "revision": 2, "title": "大文字で始めてピリオドで結ぶ", "pairs": ["de", ".o"] },
+      { "id": "englishStarts", "resumeFallback": "englishLines", "title": "文頭で Shift を離す", "pairs": ["De", "Th"] },
+      { "id": "englishMail", "revision": 2, "title": "依頼や質問を打つ", "pairs": ["rt", "?y"] },
+      { "id": "englishReplies", "resumeFallback": "englishMail", "title": "返事のコンマと感嘆符", "pairs": ["y,", "gr"] }
     ],
     "exam": { "id": "dan2", "threshold": 96 }
   },
   {
     "dan": 3,
     "title": "測定値と数式を打つ",
-    "note": "小数点や符号、単位の大文字と小文字に気をつけて、数字と式を正確に打ちます。",
+    "note": "数字から小数点へ、単位から空白へ。2往復したら、測定値や式の中で同じ動きを使います。",
     "lessons": [
-      { "id": "decimals", "title": "符号と小数点を打つ" },
-      { "id": "units", "title": "数値に単位を添える", "tip": "数値と単位の間に空白を1つ入れます。" },
-      { "id": "quantities", "title": "文字に測定値を代入する" },
-      { "id": "equations", "title": "丸括弧を含む式を打つ", "add": "()", "tip": "丸括弧は Shift を押しながら、JIS では 8 と 9、US では 9 と 0 で打ちます。" }
+      { "id": "decimals", "revision": 2, "title": "符号と小数点を打つ", "pairs": ["-0", "9."] },
+      { "id": "decimalSigns", "resumeFallback": "decimals", "title": "プラス記号とパーセントを打つ", "pairs": ["+0", "%4"] },
+      { "id": "units", "revision": 2, "title": "数値に単位を添える", "pairs": ["MH", "m "] },
+      { "id": "unitRates", "resumeFallback": "units", "title": "質量と速度の単位を打つ", "pairs": ["9.", "m/"] },
+      { "id": "quantities", "revision": 2, "title": "文字に測定値を代入する", "pairs": ["-0", "T "] },
+      { "id": "quantityUnits", "resumeFallback": "quantities", "title": "等号の前後に空白を入れる", "pairs": ["= ", ".9"] },
+      { "id": "equations", "revision": 2, "title": "丸括弧を含む式を打つ", "add": "()", "pairs": ["(x", "R4"] },
+      { "id": "equationSigns", "resumeFallback": "equations", "title": "括弧の前後で記号を打つ", "pairs": [") ", "+0"] }
     ],
     "exam": { "id": "dan3", "threshold": 97 }
   },
   {
     "dan": 4,
     "title": "コードと記号を打つ",
-    "note": "Python の短いコードを使って、引用符や括弧を開いて閉じる動き、記号の打ち分けを練習します。",
+    "note": "記号のキーまで指を伸ばして戻します。2往復したら、Python の短いコードで同じ動きを試します。",
     "lessons": [
-      { "id": "codeQuotes", "title": "文字列を引用符で囲む", "add": "\"'", "tip": "二重引用符は JIS では Shift と 2、US では Shift とシングルクォートで打ちます。" },
-      { "id": "codeNames", "title": "変数名と計算式を打つ", "add": "_*", "tip": "アンダースコアは Shift を押しながら、JIS では「ろ」、US ではハイフンを打ちます。" },
-      { "id": "codeTests", "title": "条件式とコロンを打つ", "add": "<>:", "tip": "小なり・大なりは Shift とコンマ・ピリオドで打ちます。" },
-      { "id": "codeLists", "title": "角括弧で要素を取り出す", "add": "[]", "tip": "開きと閉じの角括弧は、どちらも右手の小指で打ちます。" },
-      { "id": "codeDicts", "title": "波括弧で辞書を作る", "add": "{}", "tip": "波括弧は Shift と角括弧のキーで打ちます。" }
+      { "id": "codeQuotes", "revision": 2, "title": "文字列を引用符で囲む", "add": "\"'", "pairs": ["\"x", "'p"] },
+      { "id": "codeStrings", "resumeFallback": "codeQuotes", "title": "関数の中で引用符を閉じる", "pairs": [")\"", "lo"] },
+      { "id": "codeNames", "revision": 2, "title": "変数名と計算式を打つ", "add": "_*", "pairs": ["nu", "x*"] },
+      { "id": "codeFactors", "resumeFallback": "codeNames", "title": "添字と掛け算を打つ", "pairs": ["0_", "t4"] },
+      { "id": "codeTests", "revision": 2, "title": "条件式とコロンを打つ", "add": "<>:", "pairs": [":0", "< "] },
+      { "id": "codeCompare", "resumeFallback": "codeTests", "title": "大小と等しさを判定する", "pairs": [">=", "x2"] },
+      { "id": "codeLists", "revision": 2, "title": "角括弧で要素を取り出す", "add": "[]", "pairs": ["[0", "[-"] },
+      { "id": "codeSlices", "resumeFallback": "codeLists", "title": "添字と範囲を指定する", "pairs": ["0]", "0:"] },
+      { "id": "codeDicts", "revision": 2, "title": "波括弧で辞書を作る", "add": "{}", "pairs": ["{}", "}0"] },
+      { "id": "codeKeys", "resumeFallback": "codeDicts", "title": "辞書のキーで値を読み書きする", "pairs": ["['", "p["] }
     ],
     "exam": { "id": "dan4", "threshold": 97.5 }
   },
   {
     "dan": 5,
     "title": "日本語・英語・記号の総合練習",
-    "note": "研究室で使う一文に、ファイル名や式、コードが入ります。日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。",
+    "note": "2往復したら、日本語に英数字や記号が交じる文を打ちます。ローマ字は小文字で、英数字と記号は見本どおりに打ちます。",
     "lessons": [
-      { "id": "mixedNotes", "title": "予定と略語を書き留める", "japanese": true, "tip": "「PCを」なら、PC は大文字、「を」は小文字の wo で打ちます。" },
-      { "id": "mixedFiles", "title": "文の途中でファイル名を打つ", "japanese": true },
-      { "id": "mixedLab", "title": "実験条件と単位を記録する", "japanese": true },
-      { "id": "mixedCode", "title": "コードの一部を引用する", "japanese": true },
-      { "id": "mixedReport", "title": "図や表を参照して報告する", "japanese": true, "done": "日本語と英数字を交えた報告文を打てました" }
+      { "id": "mixedNotes", "revision": 2, "title": "予定と略語を書き留める", "japanese": true, "pairs": ["a1", "PC"] },
+      { "id": "mixedLinks", "resumeFallback": "mixedNotes", "title": "略語から助詞へ戻る", "japanese": true, "pairs": ["Fw", "uy"] },
+      { "id": "mixedFiles", "revision": 2, "title": "文の途中でファイル名を打つ", "japanese": true, "pairs": ["_0", "lo"] },
+      { "id": "mixedPaths", "resumeFallback": "mixedFiles", "title": "フォルダーと拡張子を打つ", "japanese": true, "pairs": ["p/", ".p"] },
+      { "id": "mixedLab", "revision": 2, "title": "実験条件と単位を記録する", "japanese": true, "pairs": ["K ", "de"] },
+      { "id": "mixedMeasures", "resumeFallback": "mixedLab", "title": "小数の測定値を報告する", "japanese": true, "pairs": ["9.", "un"] },
+      { "id": "mixedCode", "revision": 2, "title": "コードの一部を引用する", "japanese": true, "pairs": ["0]", "\")"] },
+      { "id": "mixedNames", "resumeFallback": "mixedCode", "title": "変数と条件を説明する", "japanese": true, "pairs": ["um", "nh"] },
+      { "id": "mixedReport", "revision": 2, "title": "図や表を参照して報告する", "japanese": true, "pairs": ["2w", "ik"] },
+      { "id": "mixedAccuracy", "resumeFallback": "mixedReport", "title": "誤差や差を数字で伝える", "japanese": true, "pairs": ["a1", "4%"], "done": "日本語と英数字を交えた報告文を打てました" }
     ],
     "exam": { "id": "dan5", "threshold": 98 }
   }

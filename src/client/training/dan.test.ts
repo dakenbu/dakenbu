@@ -3,6 +3,7 @@ import rules from "virtual:training-exams";
 import definition from "../../../data/training.json";
 import csv from "../../../data/training.csv?raw";
 import { compileTrainingCourse, checkPublicReadings } from "../../shared/training-course";
+import { physicalKey } from "../../shared/training-keyboard";
 import { passesExam, rankName } from "../../shared/training-rank";
 import { begin, lessons, position, result, reviewLesson, stages, strike, type Run } from "./lessons";
 import { examSize, stageLabel } from "./plan";
@@ -20,6 +21,92 @@ function type(run: Run, keys: string) {
 }
 
 describe("基礎練習の段位", () => {
+  it.each(["jis", "us"] as const)("%s で同じ指を中心に2往復し、直後の例題で再びその2キーを打つ", layout => {
+    // Standard guide lengths before the split. Keep both lessons near the old length.
+    const lengths: Record<string, number> = {
+      shortPhrases: 65, shortSounds: 70, shortLab: 77, shortSeminar: 95,
+      englishWords: 44, englishPairs: 63, englishLines: 85, englishMail: 99,
+      decimals: 34, units: 35, quantities: 58, equations: 73,
+      codeQuotes: 52, codeNames: 71, codeTests: 47, codeLists: 51, codeDicts: 49,
+      mixedNotes: 78, mixedFiles: 99, mixedLab: 104, mixedCode: 103, mixedReport: 96,
+    };
+    const fingers = new Set<string>();
+    let same = 0, shifts = 0, spaces = 0;
+    expect(dans.map(s => s.lessons.length)).toEqual([8, 8, 8, 10, 10]);
+    expect(dans.flatMap(s => s.lessons.map(l => l.resumeFallback ?? l.id)))
+      .toEqual(Object.keys(lengths).flatMap(id => [id, id]));
+    for (const stage of dans) {
+      const examples = stage.lessons.flatMap(l => l.words).filter(w => !w.drill);
+      const practised = new Set(examples.flatMap(w => [...w.guide]));
+      for (const question of stage.exam!.words!) {
+        expect(examples.some(w => w.target === question.target)).toBe(false);
+        for (const key of question.guide) expect(practised.has(key), stage.title + key).toBe(true);
+      }
+      for (const item of stage.lessons) {
+        const { id, pairs, words, resumeFallback } = item;
+        const run = begin(id, true);
+        expect(item.revision).toBe(resumeFallback ? 1 : 2);
+        expect(Math.abs(run.target.length / lengths[resumeFallback ?? id] - 1), id).toBeLessThanOrEqual(.05);
+        // No extra half-trip across the boundary before or after a drill.
+        const codes = [...run.target].map(value => physicalKey(value, layout).code);
+        for (let k = 5; k < codes.length; k++) {
+          const [a, b, c, d, e, f] = codes.slice(k - 5, k + 1);
+          if (a !== b && a === c && a === e && b === d && b === f)
+            throw new Error(`${layout} ${id} の ${run.target.slice(k - 5, k + 1)} は2往復を超えます`);
+        }
+        expect(words).toHaveLength(8);
+        expect(pairs).toHaveLength(2);
+        const before = same;
+        for (const [i, pair] of pairs!.entries()) {
+          const [a, b] = [...pair].map(k => physicalKey(k, layout));
+          expect(a.key).not.toBe(b.key);
+          if (a.finger === b.finger) { same++; fingers.add(a.finger); }
+          if (a.shift || b.shift) shifts++;
+          if (pair.includes(" ")) spaces++;
+          for (const index of [4 * i, 4 * i + 2]) {
+            const keys = pair + pair + pair[0];
+            expect(words[index]).toMatchObject({ target: keys, guide: keys, drill: pair, reading: "" });
+            const example = words[index + 1].guide;
+            expect(example.includes(pair) || example.includes(pair[1] + pair[0]), id + example).toBe(true);
+          }
+        }
+        expect(same, id).toBeGreaterThan(before);
+        expect(type(run, run.target)).toMatchObject({ correct: run.target.length, misses: 0 });
+      }
+    }
+    expect(fingers.size).toBe(8);
+    expect({ same, shifts, spaces }).toEqual(layout === "jis"
+      ? { same: 61, shifts: 28, spaces: 8 } : { same: 64, shifts: 27, spaces: 8 });
+  });
+
+  it("反復と無関係な例題、3往復の連続、配列によって同じ位置になるキーを検出する", () => {
+    expect(() => compileTrainingCourse(definition, csv.replace("codeLists,x[0],", "codeLists,x[1],"))).toThrow(/移動/);
+    expect(() => compileTrainingCourse(definition, csv.replace("englishTerms,matrix,", "englishTerms,trial,"))).toThrow(/3往復/);
+    expect(() => compileTrainingCourse(definition, csv.replace("codeLists,x[0],\n", ""))).toThrow(/2問/);
+    const copy = structuredClone(definition);
+    Object.assign(copy.find(s => s.dan === 4)!.lessons[0], { pairs: ["+=", "'p"] });
+    expect(() => compileTrainingCourse(copy, csv)).toThrow(/us/);
+  });
+
+  it("初段の「っ」「ん」「きょ」はいずれも例題の読みの中で打つ", () => {
+    const readings = lessons.shortSounds.practice!.words.map(w => w.reading);
+    for (const kana of ["っ", "ん", "きょ"]) expect(readings.some(r => r.includes(kana))).toBe(true);
+  });
+
+  it("例題の末尾と次の略語の大文字を含めて3往復になる組を検出する", () => {
+    const copy = structuredClone(definition);
+    const links = copy.find(s => s.dan === 5)!.lessons.find(l => l.id === "mixedLinks")!;
+    // …hiraku | yuyuy | URL… puts the same finger on U and Y seven times.
+    Object.assign(links, { pairs: ["Fw", "yu"] });
+    expect(() => compileTrainingCourse(copy, csv)).toThrow(/mixedLinks.*3往復/);
+  });
+
+  it("記号の位置が同じ配列だけで3往復になる境目も検出する", () => {
+    // +0+0+ | 0=... uses the same two positions on US, but not on JIS.
+    const modified = csv.replace("decimalSigns,+0.2,", "decimalSigns,0=+0.2,");
+    expect(() => compileTrainingCourse(definition, modified)).toThrow(/decimalSigns.*us.*3往復/);
+  });
+
   it("1級のあとに初段から五段まで続き、通常練習のガイド設定を引き継ぐ", () => {
     expect(dans.map(stageLabel)).toEqual(expected.map(([, name]) => name));
     let progress = fresh();
@@ -99,19 +186,19 @@ describe("基礎練習の段位", () => {
 
   it("日本語を挟んだ英字・空白・記号は見本どおりの打鍵だけを受け付ける", () => {
     const run = begin("mixedLab", true);
-    expect(run.groups[0]).toBe("ondowo300 Knitamotsu");
-    const prefix = type(run, "onndowo300");
+    expect(run.groups.slice(0, 2)).toEqual(["K K K", "ondowo300 Knitamotsu"]);
+    const prefix = type(run, "K K Konndowo300");
     const space = strike(prefix, "K", 10);
     expect(space).toMatchObject({ correct: prefix.correct, misses: 1, reviewKey: " " });
     const lower = type(space, " k");
     expect(lower).toMatchObject({ correct: prefix.correct + 1, misses: 2 });
     const done = type(lower, "Knitamotu");
-    expect(position(done).index).toBe(1);
+    expect(position(done).index).toBe(2);
     expect(done.misses).toBe(2);
     const code = begin("codeQuotes", false);
-    expect(code.groups).toContain('print("Hello")');
-    expect(type(code, '"ok').correct).toBe(1);
-    expect(type(begin("codeLists", false), "x(0)").correct).toBe(1);
+    expect(code.groups).toContain('print("x")');
+    expect(type(code, '"X').correct).toBe(1);
+    expect(type(begin("codeLists", false), "[0[0[x(0)").correct).toBe(6);
   });
 
   it("段位のかなは小文字で打ち、隣り合う英字の大小や従来の日本語練習の判定を変えない", () => {
@@ -126,7 +213,7 @@ describe("基礎練習の段位", () => {
       expect(type(before, key).misses).toBe(0);
     }
     const notes = begin("mixedNotes", true);
-    const prefix = type(notes, notes.groups.slice(0, 2).join(""));
+    const prefix = type(notes, notes.groups.slice(0, notes.groups.indexOf("PCwojisansuru")).join(""));
     expect(type(prefix, "p").misses).toBe(1);
     expect(type(prefix, "PCW")).toMatchObject({ correct: prefix.correct + 2, misses: 1, reviewKey: "w" });
     expect(type(prefix, "PCwojisansuru").misses).toBe(0);
@@ -148,32 +235,21 @@ describe("基礎練習の段位", () => {
     expect(after.caseCorrection).toBeUndefined();
   });
 
-  it("英字の直前の「ん」は nn と n' を許可し、単独の n では英字に進まない", () => {
-    const run = begin("mixedReport", true);
-    const index = run.groups.findIndex(w => w.endsWith("nnt"));
-    expect(index).toBeGreaterThanOrEqual(0);
-    const start = type(run, run.groups.slice(0, index).join("") + run.groups[index].slice(0, -3));
-    const partial = type(start, "nt");
-    expect(partial).toMatchObject({ correct: start.correct + 1, misses: 1 });
-    expect(position(partial).index).toBe(index);
-    for (const ending of ["nnt", "n't"]) {
-      const done = type(start, ending);
-      expect(done).toMatchObject({ correct: start.correct + 3, misses: 0 });
-      expect(position(done)).toMatchObject({ index: index + 1, at: 0 });
-    }
-  });
-
-  it("英字の前の「ん」は、画面で受け付けた綴りの打数でルームにも保存できる", () => {
+  it("英字の直前の「ん」は単独の n で進まず、nn と n' の打数でルームにも保存できる", () => {
     const source = csv.replace(/^dan5,.*\n/gm, "") + "dan5,時間t,じかんt\ndan5,PC,\n";
     const exam = compileTrainingCourse(definition, source).find(stage => stage.dan === 5)!.exam!;
     const groups = exam.words!.map(w => w.guide);
     const run = { ...begin("dan5", false), terms: exam.words, groups, target: groups.join("") };
-    for (const keys of ["jikanntPC", "jikan'tPC", "jikaxntPC"]) {
-      const done = type(run, keys);
+    const partial = type(run, "jikant");
+    expect(partial).toMatchObject({ correct: 5, misses: 1 });
+    expect(position(partial).index).toBe(0);
+    for (const keys of ["jikannt", "jikan't", "jikaxnt"]) {
+      const first = type(run, keys);
+      expect(position(first)).toMatchObject({ index: 1, at: 0 });
+      const done = type(first, "PC");
       expect(done).toMatchObject({ correct: 9, misses: 0 });
       expect(passesExam(exam, done.correct, done.misses, false)).toBe(true);
     }
-    expect(type(run, "jikant")).toMatchObject({ correct: 5, misses: 1 });
     expect(passesExam(exam, 8, 0, false)).toBe(false);
   });
 

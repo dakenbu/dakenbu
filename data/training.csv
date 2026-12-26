@@ -208,84 +208,114 @@ formulas,"2.5 m",
 formulas,"1, 2, 3",
 formulas,"F = ma",
 formulas,"A + B",
+shortPhrases,机に向かう,つくえにむかう
 shortPhrases,本を読む,ほんをよむ
 shortPhrases,窓を開ける,まどをあける
-shortPhrases,机に向かう,つくえにむかう
-shortPhrases,今日は晴れだ,きょうははれだ
-shortPhrases,昼は学食に行く,ひるはがくしょくにいく
+shortPhrases,ノートを閉じる,のーとをとじる
+shortPlaces,道に迷う,みちにまよう
+shortPlaces,机に置く,つくえにおく
+shortPlaces,駅で待つ,えきでまつ
+shortPlaces,家で調べる,いえでしらべる
 shortSounds,切符を買う,きっぷをかう
-shortSounds,電車に乗る,でんしゃにのる
 shortSounds,駅で待っている,えきでまっている
+shortSounds,新聞を読む,しんぶんをよむ
 shortSounds,教室に入る,きょうしつにはいる
-shortSounds,一緒に勉強する,いっしょにべんきょうする
-shortLab,試料を用意する,しりょうをよういする
-shortLab,レーザーを当てる,れーざーをあてる
-shortLab,明るさを測る,あかるさをはかる
+shortCampus,今日は晴れだ,きょうははれだ
+shortCampus,昼は学食だ,ひるはがくしょくだ
+shortCampus,駅へ急ぐ,えきへいそぐ
+shortCampus,ゼミへ行く,ぜみへいく
 shortLab,データをまとめる,でーたをまとめる
-shortLab,グラフに点を打つ,ぐらふにてんをうつ
+shortLab,グラフで比べる,ぐらふでくらべる
+shortLab,レーザーを当てる,れーざーをあてる
+shortLab,数を記録する,かずをきろくする
+shortResults,グラフに点を打つ,ぐらふにてんをうつ
+shortResults,グラフを描く,ぐらふをかく
+shortResults,図に線を引く,ずにせんをひく
+shortResults,表に数字を入れる,ひょうにすうじをいれる
 shortSeminar,明日のゼミの準備,あしたのぜみのじゅんび
-shortSeminar,資料を配ります,しりょうをくばります
-shortSeminar,発表を始めます,はっぴょうをはじめます
+shortSeminar,発表の順を決める,はっぴょうのじゅんをきめる
 shortSeminar,質問はありますか,しつもんはありますか
 shortSeminar,来週も集まろう,らいしゅうもあつまろう
+shortSlides,発表を始めます,はっぴょうをはじめます
+shortSlides,資料を配ります,しりょうをくばります
+shortSlides,結果を比較します,けっかをひかくします
+shortSlides,次の式を見ます,つぎのしきをみます
 dan1,明日は実験です,あしたはじっけんです
 dan1,教室で待ち合わせ,きょうしつでまちあわせ
 dan1,ノートを広げる,のーとをひろげる
 dan1,結果を表にまとめる,けっかをひょうにまとめる
 dan1,写真を送ります,しゃしんをおくります
 dan1,次の発表を聞く,つぎのはっぴょうをきく
-englishWords,lab,
-englishWords,sample,
-englishWords,method,
-englishWords,analysis,
-englishWords,experiment,
-englishWords,measurement,
+englishWords,model,
+englishWords,density,
+englishWords,plot,
+englishWords,control,
+englishTerms,particle,
+englishTerms,matrix,
+englishTerms,cell,
+englishTerms,force,
 englishPairs,"raw data",
-englishPairs,"lab notes",
-englishPairs,"sample size",
-englishPairs,"error bars",
-englishPairs,"open access",
-englishPairs,"research group",
-englishLines,"We took notes.",
-englishLines,"The value is zero.",
-englishLines,"This is a sample.",
-englishLines,"The results agree.",
+englishPairs,"lab work",
+englishPairs,"control groups",
+englishPairs,"growth rate",
+englishData,"open access",
+englishData,"cell size",
+englishData,"mass ratio",
+englishData,"sample size",
 englishLines,"Some tests failed.",
-englishMail,"Can we meet today?",
-englishMail,"Please send the file.",
-englishMail,"Yes, that works.",
+englishLines,"We made a model.",
+englishLines,"The value is zero.",
+englishLines,"We saw a halo.",
+englishStarts,"Describe the setup.",
+englishStarts,"Density varies.",
+englishStarts,"The results agree.",
+englishStarts,"This is a sample.",
 englishMail,"Is the report ready?",
-englishMail,"Thank you for your help!",
+englishMail,"Please start at ten.",
+englishMail,"Can we meet today?",
+englishMail,"Is everyone ready?",
+englishReplies,"Sorry, I have a class.",
+englishReplies,"Okay, see you then.",
+englishReplies,"That sounds great!",
+englishReplies,"Yes, I agree with you!",
 dan2,"We need more data.",
 dan2,"Can you check the plot?",
 dan2,"Please try again.",
 dan2,"The file is ready.",
 dan2,"Yes, I can help.",
 dan2,"See you next week!",
-decimals,0.05,
-decimals,-1.25,
-decimals,+0.008,
-decimals,3.14159,
-decimals,-273.15,
-decimals,99.9%,
-units,"12 mm",
-units,"4.5 kg",
-units,"250 mL",
-units,"16 MHz",
-units,"3.3 V",
-units,"9.8 m/s",
+decimals,-0.5,
+decimals,-0.2,
+decimals,9.8,
+decimals,0.9,
+decimalSigns,+0.2,
+decimalSigns,+0.5,
+decimalSigns,94%,
+decimalSigns,0.4%,
+units,"6 MHz",
+units,"8 MHz",
+units,"2 m",
+units,"3 m",
+unitRates,"9.8 g",
+unitRates,"0.9 g",
+unitRates,m/s,
+unitRates,m/h,
+quantities,"U = -0.5 V",
+quantities,"v = -0.2 m/s",
 quantities,"T = 300 K",
-quantities,"t = 0.5 s",
-quantities,"I = 25 mA",
-quantities,"f = 1.2 kHz",
-quantities,"v = 12 m/s",
-quantities,"P = 0.75 W",
-equations,"(x + y)",
-equations,"(a - b) / 2",
-equations,"R = R1 + R2",
-equations,"f(x) = x + 1",
-equations,"(2 + 4) / 3 = 2",
-equations,"(a + b) / (c - d)",
+quantities,"T = 295 K",
+quantityUnits,"t = 0.5 s",
+quantityUnits,"I = 25 mA",
+quantityUnits,"P = 0.9 W",
+quantityUnits,"f = 9.5 kHz",
+equations,"f(x) = x + 10",
+equations,"(x + y) / 2 = 5",
+equations,"R4 = R1 + R2",
+equations,"R = R4 / 2",
+equationSigns,"x = (a-b) / 2",
+equationSigns,"(6+4) / 5 = 2",
+equationSigns,"(x+0.25) / 2",
+equationSigns,"(y+0.15) / 3",
 dan3,"-0.0625",
 dan3,"3.25 MHz",
 dan3,"T = 293.15 K",
@@ -295,33 +325,46 @@ dan3,"R = V / I",
 dan3,"g(x) = 2x - 3",
 dan3,"(9 + 3) / 4 = 3",
 dan3,"(x - y) / (x + y)",
-codeQuotes,"""OK""",
-codeQuotes,'lab',
-codeQuotes,"print(""Hello"")",
-codeQuotes,"status = 'Ready'",
-codeQuotes,"print(""a, b"")",
-codeNames,run_id,
-codeNames,sample_rate,
-codeNames,"n_steps = 100",
-codeNames,"x_min = -2.5",
-codeNames,"y = 2 * x + 1",
+codeQuotes,"""x""",
+codeQuotes,"print(""x"")",
+codeQuotes,'pi',
+codeQuotes,"tag = 'preRun'",
+codeStrings,"print(""Hello"")",
+codeStrings,"f(""a"")",
+codeStrings,'low',
+codeStrings,"f(""log"")",
+codeNames,"run_id = 12",
+codeNames,"n_runs = 100",
 codeNames,"r2 = x**2 + y**2",
-codeTests,"x < 0",
-codeTests,"y > 1",
-codeTests,"a == b",
-codeTests,"if n != 0:",
-codeTests,"if x >= 10:",
-codeTests,"if a <= b:",
+codeNames,"x**2 + 2 * x",
+codeFactors,"x_0 = -2.50",
+codeFactors,"v_0 = 0.125",
+codeFactors,"t4 = 2 * t + 1",
+codeFactors,"f = 1 / (2 * t4)",
+codeTests,"if x < 0:",
+codeTests,"if y > 0:",
+codeTests,"y < 1",
+codeTests,"a <= b",
+codeCompare,"z >= m",
+codeCompare,"c >= 1",
+codeCompare,"x2 != y",
+codeCompare,"x2 == 0",
 codeLists,x[0],
+codeLists,"first = row[0]",
 codeLists,data[-1],
-codeLists,"t = [1, 2, 3]",
-codeLists,"row = a[2:5]",
-codeLists,"print(data[0])",
-codeDicts,{},
-codeDicts,"{""x"": 1}",
-codeDicts,"d = {'a': 0}",
-codeDicts,"d['a'] += 1",
-codeDicts,"{""x"": 1, ""y"": 2}",
+codeLists,a[-2],
+codeSlices,"f(x[0], y)",
+codeSlices,a[1:10],
+codeSlices,x[0:3],
+codeSlices,s[0:5],
+codeDicts,len({}),
+codeDicts,"d = {}",
+codeDicts,"{""n"": 0}",
+codeDicts,"f({1: 0})",
+codeKeys,d['a'],
+codeKeys,d['b'],
+codeKeys,"p[0] = 2",
+codeKeys,"p[1] += 1",
 dan4,"print(""Ready"")",
 dan4,"step_size = 0.5",
 dan4,"y = x**2 - 1",
@@ -331,30 +374,45 @@ dan4,"item = z[-1]",
 dan4,"p = {'x': 2}",
 dan4,"print(p['x'])",
 mixedNotes,ゼミは10時から,ぜみは10じから
-mixedNotes,会場はB棟です,かいじょうはBとうです
+mixedNotes,集合は18時です,しゅうごうは18じです
 mixedNotes,PCを持参する,PCをじさんする
-mixedNotes,資料はPDFで送る,しりょうはPDFでおくる
-mixedNotes,URLを共有する,URLをきょうゆうする
-mixedFiles,図をplot.pngに保存,ずをplot.pngにほぞん
-mixedFiles,メモはnotes.txtに書く,めもはnotes.txtにかく
+mixedNotes,ノートPCを使う,のーとPCをつかう
+mixedLinks,PDFを送る,PDFをおくる
+mixedLinks,このPDFを開く,このPDFをひらく
+mixedLinks,URLを共有する,URLをきょうゆうする
+mixedLinks,URLを入力する,URLをにゅうりょくする
 mixedFiles,run_01.csvを開く,run_01.csvをひらく
-mixedFiles,data/に移動する,data/にいどうする
-mixedFiles,解析にはfit.pyを使う,かいせきにはfit.pyをつかう
-mixedLab,温度を300 Kに保つ,おんどを300 Kにたもつ
-mixedLab,試料の厚さは0.5 mm,しりょうのあつさは0.5 mm
-mixedLab,電圧を3 Vにする,でんあつを3 Vにする
-mixedLab,条件はx > 0とする,じょうけんはx > 0とする
-mixedLab,t = 0で記録を始める,t = 0できろくをはじめる
+mixedFiles,表をrun_02.csvに保存,ひょうをrun_02.csvにほぞん
+mixedFiles,図をplot.pngに保存,ずをplot.pngにほぞん
+mixedFiles,最後にlog.txtを読む,さいごにlog.txtをよむ
+mixedPaths,tmp/に移動する,tmp/にいどうする
+mixedPaths,図をtmp/に保存,ずをtmp/にほぞん
+mixedPaths,解析にはfit.pyを使う,かいせきにはfit.pyをつかう
+mixedPaths,図をfig.pngに書き出す,ずをfig.pngにかきだす
+mixedLab,"温度を300 Kに保つ","おんどを300 Kにたもつ"
+mixedLab,"試料を20 Kまで冷やす","しりょうを20 Kまでひやす"
+mixedLab,"電圧を3 Vにする","でんあつを3 Vにする"
+mixedLab,"t = 0で記録を始める","t = 0できろくをはじめる"
+mixedMeasures,"重さは0.9 kgだった","おもさは0.9 kgだった"
+mixedMeasures,"速度を9.5 m/sに保つ","そくどを9.5 m/sにたもつ"
+mixedMeasures,"試料の厚さは0.5 mm","しりょうのあつさは0.5 mm"
+mixedMeasures,"試料の幅は1.5 mm","しりょうのはばは1.5 mm"
 mixedCode,x[0]を表示する,x[0]をひょうじする
-mixedCode,len(a)で長さを調べる,len(a)でながさをしらべる
-mixedCode,"print(""OK"")を試す","print(""OK"")をためす"
-mixedCode,変数名はn_maxとする,へんすうめいはn_maxとする
-mixedCode,辞書からd['x']を読む,じしょからd['x']をよむ
-mixedReport,結果をFig. 1に示す,けっかをFig. 1にしめす
-mixedReport,Table 2を参照する,Table 2をさんしょうする
-mixedReport,誤差は2%未満です,ごさは2%みまんです
-mixedReport,図の横軸は時間t,ずのよこじくはじかんt
-mixedReport,AとBの差は1.5 mm,AとBのさは1.5 mm
+mixedCode,配列からa[0]を取り出す,はいれつからa[0]をとりだす
+mixedCode,"print(""Hz"")を試す","print(""Hz"")をためす"
+mixedCode,"len(""abc"")の値を調べる","len(""abc"")のあたいをしらべる"
+mixedNames,変数名はn_maxとする,へんすうめいはn_maxとする
+mixedNames,辞書からd['x']を読む,じしょからd['x']をよむ
+mixedNames,"条件はx > 0とする","じょうけんはx > 0とする"
+mixedNames,"上限はN = 50とする","じょうげんはN = 50とする"
+mixedReport,"Table 2を参照する","Table 2をさんしょうする"
+mixedReport,"Fig. 2を示す","Fig. 2をしめす"
+mixedReport,図の横軸は時刻t,ずのよこじくはじこくt
+mixedReport,"Fig. 1で比較する","Fig. 1でひかくする"
+mixedAccuracy,"AとBの差は1.5 mm","AとBのさは1.5 mm"
+mixedAccuracy,"測定値は12.5 Vです","そくていちは12.5 Vです"
+mixedAccuracy,誤差は4%未満です,ごさは4%みまんです
+mixedAccuracy,成功率は94%です,せいこうりつは94%です
 dan5,明日の会場はA棟,あしたのかいじょうはAとう
 dan5,値をdata_2.csvに保存,あたいをdata_2.csvにほぞん
 dan5,条件はT = 280 K,じょうけんはT = 280 K

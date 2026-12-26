@@ -195,7 +195,7 @@ it("やり直すための版確認中に続きを打つと、遅れて返った�
   expect(request).toHaveBeenCalledWith("/api/training/version", expect.anything());
   await typeKeys(field, "i");
   await act(async () => { respond(); });
-  expect(host.querySelector("progress")?.value).toBe(2 / 10);
+  expect(host.querySelector("progress")?.value).toBe(2 / 5);
   expect(document.activeElement).toBe(field);
 });
 
@@ -796,6 +796,17 @@ it.each(["jis", "us"] as const)("四段の中断後の一覧で %s の角括弧�
   await click("中断して一覧へ");
   expect(host.querySelector(".drill-sheet h2:not(dialog h2)")?.textContent).toBe("角括弧で要素を取り出す");
   expect(host.querySelector(".drill-keys[data-extended] .row-1")?.children).toHaveLength(12);
+  expect([...host.querySelectorAll(".drill-keys .lit")].map(k => k.textContent)).toEqual(["[", "]"]);
+  expect(host.querySelector(".drill-sheet")?.textContent).toContain("[ ↔ 0　／　[ ↔ -");
+});
+
+it.each(["jis", "us"] as const)("%s の再開画面では例題の文字を含めず、往復する2組と使う Shift を示す", async layout => {
+  saveProgress({ ...fresh(), layout, exams: { dan4: ["solo"] }, resume: "mixedNotes" });
+  await mount();
+  const preview = host.querySelector(".drill-sheet")!;
+  expect(preview.textContent).toContain("a ↔ 1　／　P ↔ C");
+  expect(preview.querySelectorAll(".shift.held")).toHaveLength(2);
+  expect([...preview.querySelectorAll("kbd.lit")].map(el => el.textContent).sort()).toEqual(["1", "A", "C", "P"]);
 });
 
 it.each([["jis", "_A", true], ["jis", "A", false], ["us", "_A", false]] as const)(
@@ -1055,6 +1066,74 @@ it("第2版の全14件が対象のときは反復方法と引き継ぐ記録を�
   await mount();
   expect(notice()?.querySelector("h2")?.textContent).toBe("4級〜2級の14課題を更新しました。");
   expect(notice()?.querySelector("p")?.textContent).toBe("2往復したら、続けて単語を打ちます。合格と「前回の続き」はそのままです。");
+});
+
+it("級と段の旧課題だけをまとめて案内し、新しい22課題は未練習のままにする", async () => {
+  const dan = stages.filter(s => s.dan).flatMap(s => s.lessons);
+  const old = dan.filter(l => !l.resumeFallback).map(l => l.id);
+  const completed = [...oldCourse().completed, ...old];
+  saveProgress({ ...oldCourse(), completed, exams: { dan5: ["solo"] } });
+  await mount();
+  expect(notice()?.textContent).toContain("4級〜2級・初段〜五段の36課題を更新しました");
+  expect(notice()?.textContent).toContain("2往復したら、続くお題で同じ動きを試します");
+  expect(updatedRows()).toHaveLength(36);
+  expect(host.querySelector("#stage-shortPhrases")?.querySelectorAll('[aria-label="練習済み"]')).toHaveLength(4);
+  const subset = ["shortSounds", "shortLab"];
+  saveProgress({ ...oldCourse(), completed: subset, exams: { dan5: ["solo"] } });
+  await revisit();
+  expect(notice()?.textContent).toContain("初段の2課題");
+  await pressRow("「っ」「ん」「きょ」を含む文");
+  await finish();
+  expect(readProgress()).toMatchObject({ resume: "kana", completed: subset, exams: { dan5: ["solo"] } });
+  await press("次のお題を復習する");
+  expect(host.querySelector(".drill-title")?.textContent).toContain("実験の手順を打つ");
+});
+
+it.each([false, true])("追加した全22課題で旧画面用の再開先と実際の再開先を残す（ルーム %s）", inRoom => {
+  const member = inRoom ? room().member : undefined;
+  const key = "dakenbu_training_v2" + (member ? ":" + member.id : "");
+  const additions = stages.filter(s => s.dan).flatMap(s => s.lessons).filter(l => l.resumeFallback);
+  expect(additions).toHaveLength(22);
+  for (const { id, resumeFallback } of additions) {
+    const p = { ...fresh(), resume: id, completed: ["intro", resumeFallback!] };
+    p.exams.dan4 = ["solo"];
+    expect(saveProgress(p, member?.id)).toBe(true);
+    const stored = JSON.parse(localStorage.getItem(key)!);
+    expect(stored).toMatchObject({ resume: resumeFallback, resumeLesson: id });
+    expect(readProgress(member).resume).toBe(id);
+    delete stored.resumeLesson;
+    expect(readProgress(member, JSON.stringify(stored))).toMatchObject({
+      resume: resumeFallback, completed: p.completed, exams: { dan4: ["solo"] },
+    });
+  }
+});
+
+it.each([false, true])("追加課題の前後も旧画面に既知の再開先を残し、新画面では追加課題から再開する（ルーム %s）", async inRoom => {
+  const r = inRoom ? room() : undefined;
+  const key = "dakenbu_training_v2" + (r ? ":" + r.member.id : "");
+  saveProgress({ ...fresh(), completed: ["intro"], exams: { test1: ["guided"] }, resume: "shortPhrases" }, r?.member.id);
+  await mount(r);
+  await click("助詞をつないで打つ");
+  await finish();
+  const check = () => {
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      resume: "shortPhrases", resumeLesson: "shortPlaces", exams: { test1: ["guided"] },
+    });
+    expect(readProgress(r?.member).resume).toBe("shortPlaces");
+  };
+  check();
+  await press("「に」と「で」で場所を示す");
+  check();
+  await click("中断して一覧へ");
+  await revisit(r);
+  expect(host.querySelector(".drill-sheet h2:not(dialog h2)")?.textContent).toBe("「に」と「で」で場所を示す");
+  await press("続きから練習する");
+  check();
+  await finish();
+  expect(JSON.parse(localStorage.getItem(key)!)).not.toHaveProperty("resumeLesson");
+  expect(readProgress(r?.member)).toMatchObject({
+    resume: "shortSounds", completed: ["intro", "shortPhrases", "shortPlaces"], exams: { test1: ["guided"] },
+  });
 });
 
 it.each(["閉じた", "完了した"])("第2版を%s後は第3版を案内し、最後まで打った版とミス数だけを残す", async action => {

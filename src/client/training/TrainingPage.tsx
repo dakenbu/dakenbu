@@ -15,7 +15,7 @@ import {
 } from "./progress";
 import { useCourseVersion } from "./version";
 import { choose, nextLesson, updateLabel, updates, type Entry, type Selection } from "./review";
-import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
+import { KeyboardDiagram, displayKeys, keyHint } from "./KeyboardDiagram";
 import { LayoutPicker } from "./LayoutPicker";
 import { createCheers, type Cheer } from "./cheers";
 import { createCheerPlayer, voices } from "./cheer-voices";
@@ -190,7 +190,9 @@ function UpdateNotice({ progress, start, store }: Navigation & { store: (change:
   const shown = updates(progress, true);
   if (!shown.length) return null;
   const first = lessons[shown[0]];
-  const drills = shown.some(id => lessons[id].practice?.pairedDrills) ? "2往復したら、続けて単語を打ちます。" : "";
+  const drills = shown.some(id => lessons[id].practice?.pairs)
+    ? "2往復したら、続くお題で同じ動きを試します。"
+    : shown.some(id => lessons[id].practice?.pairedDrills) ? "2往復したら、続けて単語を打ちます。" : "";
   return <aside aria-label="練習の更新" className="mt-4 border-b border-rule pb-4 text-sm">
     <div className="flex items-start justify-between gap-4">
       <h2 className="text-balance py-1 font-bold text-pine">{updateLabel(shown)}。</h2>
@@ -233,7 +235,8 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
     id === stage.lessons[0].id && (progress.completed.includes(last) ||
       !!(stage.exam && progress.exams[stage.exam.id]?.length));
   // A shuffled sentence test has no first prompt until the learner starts it.
-  const examples = exam?.dan ? "fj" : practice?.add || practice?.words[0].guide || item.keys;
+  const examples = exam?.dan ? "fj" : practice?.add || practice?.pairs?.join("") || practice?.words[0].guide || item.keys;
+  const keyboard = practice?.pairs ? practice.words.map(w => w.guide).join("") : examples;
   return <>
     <section className="drill-sheet @container grid grid-cols-1 items-center gap-x-7 md:grid-cols-[4fr_5fr]">
       <div className="drill-heading col-span-full @max-[14rem]:flex-wrap">
@@ -268,8 +271,15 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
         </div>
       </div>
       <div className="max-md:mt-7">
-        <KeyboardDiagram active={examples} layout={progress.layout} />
-        <p className="mt-4 text-center text-xs text-ink-muted">左手の人差し指は F　／　右手の人差し指は J</p>
+        <KeyboardDiagram active={examples} keys={keyboard} layout={progress.layout} />
+        <p className="mt-4 text-center text-xs text-ink-muted">
+          {practice?.pairs ? <>
+            {practice.add && <>新しいキー　<span className="font-mono font-bold text-pine">{[...practice.add].join("　")}</span><br /></>}
+            2往復するキー　<span className="font-mono font-bold">
+              {practice.pairs.map(pair => displayKeys(pair).split("").join(" ↔ ")).join("　／　")}
+            </span>
+          </> : "左手の人差し指は F　／　右手の人差し指は J"}
+        </p>
       </div>
     </section>
     <UpdateNotice start={start} progress={progress} store={store} />

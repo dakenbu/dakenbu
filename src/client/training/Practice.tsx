@@ -21,6 +21,32 @@ function movementTip(guide: string, previous: string | undefined, layout: Layout
   if (guide.includes(key + home)) return `${guide} の ${key.toUpperCase()} から ${home.toUpperCase()} へ、${finger}を戻します。`;
 }
 
+// Use the spelling being typed, including a learner's alternative romaji.
+function pairIndex(word: string, pair: string) {
+  const forward = word.indexOf(pair), back = word.indexOf(pair[1] + pair[0]);
+  return forward < 0 ? back : back < 0 ? forward : Math.min(forward, back);
+}
+
+function markedKeys(text: string, offset: number) {
+  const keys = displayKeys(text);
+  if (offset < -1 || offset >= text.length) return keys;
+  const start = Math.max(0, offset);
+  return <>{keys.slice(0, start)}<span className="underline decoration-pine underline-offset-4">
+    {keys.slice(start, offset + 2)}</span>{keys.slice(offset + 2)}</>;
+}
+
+function danTip(pair: string, drill: boolean, layout: Layout) {
+  const [a, b] = pair;
+  const finger = (k: string) => k === " " ? "親指" : physicalKey(k, layout).finger;
+  const first = finger(a), second = finger(b);
+  const label = (key: string) => /[A-Za-z0-9 ]/.test(key) ? displayKeys(key) : `「${key}」`;
+  const from = label(a), to = label(b);
+  if (first === second) return drill
+    ? `${first}で ${from} と ${to} を2往復。`
+    : `${first}で ${from} から ${to} へ。`;
+  return `${from} は${first}、${to} は${second}で。`;
+}
+
 interface Props extends Omit<TrainingSettingsProps, "guide"> {
   id: Lesson;
   initial: Run;
@@ -58,8 +84,13 @@ export function Practice({
   const term = run.terms?.[index]?.reading ? run.terms[index] : undefined;
   const byQuestion = !!(stage.dan || term);
   const next = run.terms?.[index + 1]?.target ?? run.groups[index + 1];
+  const drill = practice?.words[index].drill;
+  const movement = drill ?? practice?.words[index - 1]?.drill;
+  const focus = guide && movement && !drill ? pairIndex(word, movement) : -1;
   const pair = guide && practice?.words[index].transition?.toUpperCase();
   const motion = pair ? `${word} の最後の ${pair[0]} から、次の ${pair[1]} へ。`
+    : guide && drill ? danTip(drill, true, layout)
+    : focus >= 0 ? danTip(word.slice(focus, focus + 2), false, layout)
     : guide && practice?.add && movementTip(word, practice.words[index - 1]?.guide, layout);
   const keys = exam?.length ? exam.keys : initial.target;
   const allowRestart = stage.dan || /[+=]/.test(keys);
@@ -127,7 +158,7 @@ export function Practice({
     },
   };
   return (
-    <section className="drill-sheet drill-practice" data-japanese={!!term || undefined} data-dan={stage.dan}>
+    <section className="drill-sheet drill-practice" data-japanese={!!term || practice?.japanese || undefined} data-dan={stage.dan}>
       <div className="drill-heading">
         <h2 className="drill-title font-bold">{exam ? title : `${stageLabel(stage)}　${title}`}</h2>
         <TrainingSettings onMouseDown={toggleProps.onMouseDown} guide={guide} guideLocked={!!exam?.dan} cheer={cheer}
@@ -153,7 +184,8 @@ export function Practice({
           <span className="font-mono">{byQuestion
             ? `${index + 1} / ${run.groups.length} ${stage.dan ? "問" : "語"}` : `${run.correct} / ${run.target.length} 打`}</span>
           {exam?.dan && <span>ガイドなし</span>}
-          <span>{exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}</span>
+          {movement && <span className="font-bold text-pine">{drill ? "2往復" : "例題"}</span>}
+          <span className={movement ? "max-sm:sr-only" : undefined}>{exam ? `正確率 ${exam.threshold}% 以上で合格` : "時間制限なし"}</span>
           <span className="relative">ミス {run.misses} 回
             {notice?.outside && <kbd className="drill-missed-key" aria-hidden="true">{notice.outside}</kbd>}
           </span>
@@ -161,12 +193,15 @@ export function Practice({
         {term && <p className="flex flex-wrap items-baseline justify-center gap-x-3 text-lg font-bold">{term.target}
           {term.target !== term.reading && <span className="drill-reading text-sm font-normal text-ink-muted">{run.activeReading ?? term.reading}</span>}
         </p>}
+        {drill && practice?.japanese && <p className="flex flex-wrap items-baseline justify-center gap-x-3 text-lg font-bold">
+          指の運び<span className="drill-reading text-sm font-normal text-ink-muted">半角英数で打ちます</span>
+        </p>}
         <div className="typing-line drill-spelling mt-3 bg-paper font-mono text-5xl leading-tight sm:text-6xl"
           style={stage.dan ? { fontSize: `clamp(1rem, calc((100cqw - 20px) / ${word.length * 0.64}), 2.375rem)` } : undefined}>
           <div aria-hidden="true" className="pointer-events-none">
-            <span className="text-pine">{displayKeys(word.slice(0, at))}</span>
+            <span className="text-pine">{focus < 0 ? displayKeys(word.slice(0, at)) : markedKeys(word.slice(0, at), focus)}</span>
             <span className={`drill-cursor ${notice && !guide ? "wrong" : ""}`}>{displayKeys(key)}</span>
-            <span className="text-ink-muted">{displayKeys(word.slice(at + 1))}</span>
+            <span className="text-ink-muted">{markedKeys(word.slice(at + 1), focus - at - 1)}</span>
           </div>
           <TypingInput
             ref={field}
@@ -197,7 +232,7 @@ export function Practice({
         </KeyboardDiagram>
       )}
       <p className="mt-4 text-center font-bold text-pine" id="drill-hint">
-        {guide ? keyHint(key, layout) : key === " " ? "␣ は空白です" : exam?.dan ? "時間制限なし" : "ガイドなし"}
+        {guide ? keyHint(key, layout, run.target[run.correct + 1]) : key === " " ? "␣ は空白です" : exam?.dan ? "時間制限なし" : "ガイドなし"}
       </p>
       <p className="sr-only" id="drill-target">お題 {word} の {at + 1} 文字目、{key === " " ? "空白" : key}</p>
       <div className="mx-auto max-w-md text-center">

@@ -14,16 +14,55 @@ vi.mock("./cheer-voices", async importOriginal => ({
   ],
 }));
 
-function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId?: string) {
+function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId?: string, layout: "jis" | "us" = "jis") {
   const initial = [...typed].reduce((run, key, i) => strike(run, key, i), begin(id, guide));
   return renderToStaticMarkup(createElement(Practice, {
     id, initial, cheer, voice: voices.find(item => item.id === voiceId), cheers: createCheers(),
-    player: createCheerPlayer(), onCheer() {}, layout: "jis", checkVersion: async () => true,
+    player: createCheerPlayer(), onCheer() {}, layout, checkVersion: async () => true,
     onLayout() {}, onGuide() {}, onDone() {}, onExit() {},
   }));
 }
 
 describe("基礎練習のお題と入力欄", () => {
+  it("段位では配列に合わせて同じ指での往復と指の受け渡しを区別する", () => {
+    expect(practice("codeQuotes", true)).toContain("左手の薬指で 「&quot;」 と x を2往復。");
+    expect(practice("codeQuotes", true, "", false, undefined, "us"))
+      .toContain("「&quot;」 は右手の小指、x は左手の薬指で。");
+    expect(practice("shortSounds", true)).toContain("右手の中指で k と i を2往復。");
+    const example = practice("shortSounds", true, "kikikkippuwokaukikik");
+    expect(example).toContain("右手の中指で k から i へ。");
+    expect(example).toContain(">ki</span>");
+    expect(practice("shortSounds", false, "kikik")).not.toContain("右手の中指で");
+  });
+
+  it("例題のコンマやピリオドを説明文の句読点と区別する", () => {
+    expect(practice("englishReplies", true)).toContain("y は右手の人差し指、「,」 は右手の中指で。");
+    const first = begin("englishLines", true).groups.slice(0, 4).join("");
+    expect(practice("englishLines", true, first)).toContain("右手の薬指で 「.」 と o を2往復。");
+  });
+
+  it("例題で別のローマ字を使うと消える移動には下線も説明も残さない", () => {
+    const before = practice("shortResults", true, "ufufu");
+    expect(before).toContain("f は左手の人差し指、u は右手の人差し指で。");
+    expect(before).toContain(">fu</span>");
+    const after = practice("shortResults", true, "ufufugurahu");
+    expect(after).toContain("お題 gurahu");
+    expect(after).not.toContain("f は左手の人差し指");
+    expect(after).not.toContain("underline decoration-pine");
+    const alternate = practice("shortSeminar", true, "jujujashitanozeminozyu");
+    expect(alternate).toContain("お題 ashitanozeminozyunbi");
+    expect(alternate).not.toContain("underline decoration-pine");
+  });
+
+  it("「ん」を nn と打ったときは2番目の n から h へ移る箇所を示す", () => {
+    const first = begin("mixedNames", true).groups.slice(0, 5).join("");
+    const html = practice("mixedNames", true, first + "joukennha");
+    expect(html).toContain("お題 joukennhax");
+    expect(html).toContain(">nh</span>");
+    expect(html).toContain("右手の人差し指で n から h へ。");
+    expect(html).toContain("ミス 0 回");
+  });
+
   it("2往復の直後は、その単語の中で人差し指が進む向きを示す", () => {
     expect(practice("ru", true, "frfrf")).toContain("afraid の F から R へ、左手の人差し指を動かします。");
     expect(practice("ru", true, "frfrfafraidfrfrf")).toContain("airfare の R から F へ、左手の人差し指を戻します。");
@@ -112,12 +151,13 @@ describe("基礎練習のお題と入力欄", () => {
   });
 
   it("五段の通常練習ではガイドを出せて、英字と空白の入力方法を案内する", () => {
-    const html = practice("mixedLab", true, "ondowo300");
+    const html = practice("mixedLab", true, "K K Kondowo300");
     expect(html).toContain("drill-keys");
     expect(html).toContain("温度を300 Kに保つ");
     expect(html).toContain('class="drill-cursor ">␣</span>');
-    expect(html).toContain("試料の厚さは0.5␣mm");
-    expect(html).toContain("日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。");
+    expect(html).toContain("K␣K␣K");
+    expect(html).toContain("␣ は親指、K は右手の中指で。");
+    expect(practice("mixedLab", false, "K K K")).toContain("日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。");
     expect(html).toContain('aria-checked="true">キーと指のガイド');
     expect(practice("test1", true)).toContain("drill-keys");
   });
