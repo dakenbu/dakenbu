@@ -154,6 +154,70 @@
   cursor: not-allowed;
 }
 
+/* Compact scissor keys. Only the face moves, keeping the hit area in place. */
+.btn-scissor,
+.btn-scissor-light {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+
+  & > span {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border: 1px solid var(--key-edge);
+    border-radius: inherit;
+    background-color: var(--key-face);
+    box-shadow: inset 0 1px var(--key-highlight), 0 1px var(--key-base), 0 2px 2px #2026221A;
+  }
+  &:disabled { opacity: 0.45; cursor: not-allowed }
+  @media (pointer: coarse) {
+    min-height: 44px;
+  }
+  @media (hover: hover) {
+    &:hover:not(:disabled) > span { background-color: var(--key-hover) }
+  }
+  &:active:not(:disabled) > span {
+    background-color: var(--key-pressed);
+    box-shadow: inset 0 1px 2px #192B2133;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & > span {
+      transition: transform 65ms ease-out, background-color 90ms ease, box-shadow 65ms ease-out;
+    }
+    &:active:not(:disabled) > span {
+      transform: translateY(1px);
+      transition-duration: 38ms;
+    }
+  }
+}
+
+.btn-scissor {
+  color: var(--color-paper);
+  --key-face: var(--color-pine);
+  --key-edge: var(--color-pine-dark);
+  --key-highlight: #B1F2D239;
+  --key-base: #0B3F2C;
+  --key-hover: #1B7152;
+  --key-pressed: #13583E;
+}
+
+.btn-scissor-light {
+  color: var(--color-ink);
+  --key-face: var(--color-paper-white);
+  --key-edge: #B6B3A5;
+  --key-highlight: #FFFFFFEB;
+  --key-base: #A7A596;
+  --key-hover: #F1F0E8;
+  --key-pressed: #E9E8DF;
+}
+
 /* Sculpted PBT Keycap Badge (for Esc, Space, Missed Keys) */
 .keycap-badge {
   display: inline-flex;

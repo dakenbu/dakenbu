@@ -185,13 +185,13 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <p id="room-ranking-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
             番付は入室前でも閲覧できます。
           </p>
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               onClick={() => setShowCreate(false)}
-              className="btn-keycap-light px-4 py-2 text-xs font-bold"
+              className="btn-scissor-light text-xs"
             >
-              キャンセル
+              <span className="px-4 py-2">キャンセル</span>
             </button>
             <button
               type="submit"
@@ -249,17 +249,17 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   <button
                     type="button"
                     onClick={() => void copyInviteUrl(room)}
-                    className="btn-keycap-light px-3 py-1.5 font-bold"
+                    className="btn-scissor-light"
                   >
-                    {copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}
+                    <span className="px-3 py-1.5">{copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}</span>
                   </button>
                   <RoomLinks slug={room.slug} rankingLabel="番付" />
                   <Link
                     {...roomAdminPage.intent}
                     to={`/dashboard/rooms/${room.id}`}
-                    className="btn-keycap px-3.5 py-1.5 font-bold"
+                    className="btn-scissor"
                   >
-                    設定・お題管理
+                    <span className="px-3.5 py-1.5">設定・お題管理</span>
                   </Link>
                 </div>
               </div>
@@ -308,7 +308,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               className="mt-3 w-full border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#B83B2A] focus:outline-none"
             />
             {deleteError && <p role="alert" className="mt-3 text-sm font-bold text-shu">{deleteError}</p>}
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="submit"
                 disabled={deletingAccount}
@@ -324,9 +324,9 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   setDeletePassword("");
                   setDeleteError("");
                 }}
-                className="btn-keycap-light px-3 py-2 text-xs font-bold"
+                className="btn-scissor-light text-xs"
               >
-                キャンセル
+                <span className="px-3 py-2">キャンセル</span>
               </button>
             </div>
           </form>

@@ -457,16 +457,16 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               <button
                 type="button"
                 onClick={() => void copyInviteUrl()}
-                className="btn-keycap-light px-2.5 py-1 text-[11px] font-bold"
+                className="btn-scissor-light text-[11px]"
               >
-                {copiedUrl ? "コピー済み" : "招待URLをコピー"}
+                <span className="px-2.5 py-1">{copiedUrl ? "URLをコピー済み" : "招待URLをコピー"}</span>
               </button>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <RoomLinks slug={room.slug} rankingLabel="今週の番付" />
-            <Link to={`/r/${room.slug}/live`} className="btn-keycap px-3 py-1.5 font-bold">全体練習</Link>
+            <Link to={`/r/${room.slug}/live`} className="btn-scissor"><span className="px-3 py-1.5">全体練習</span></Link>
           </div>
         </div>
       )}
@@ -1120,9 +1120,9 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     type="button"
                     disabled={settingsBusy}
                     onClick={() => void saveBasicSettings(true)}
-                    className="btn-keycap-light px-3 py-2 text-xs font-bold"
+                    className="btn-scissor-light text-xs"
                   >
-                    合言葉を解除
+                    <span className="px-3 py-2">合言葉を解除</span>
                   </button>
                 )}
               </div>
