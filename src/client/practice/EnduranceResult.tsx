@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { computeScoreMetrics } from "../../shared/scoring";
+import { kanaLabel } from "../components/PracticeMethod";
+import { strokeCap, strokeName } from "../lib/kana-keys";
 import { CopyResult } from "../components/CopyResult";
 import { formatAccuracy } from "../lib/practice";
 import { Link } from "../lib/router";
@@ -40,8 +42,11 @@ function Difference({ value, unit }: { value: number; unit: "打" | "ポイン�
   );
 }
 
-function RetriedPairs({ rows }: { rows: EnduranceReport["corrections"] }) {
+function RetriedPairs({ rows, kana }: { rows: EnduranceReport["corrections"]; kana: boolean }) {
   if (!rows.length) return null;
+  const keycap = (key: string) => kana
+    ? <kbd className="keycap-badge" title={strokeName(key)}>{strokeCap(key)}</kbd>
+    : <kbd className="keycap-badge">{key.toUpperCase()}</kbd>;
   return (
     <section className="endurance-retries">
       <h3>打ち直しが多かった並び</h3>
@@ -50,22 +55,25 @@ function RetriedPairs({ rows }: { rows: EnduranceReport["corrections"] }) {
           <tr><th scope="col">並び</th><th scope="col">打ち直し</th><th scope="col">最初の誤打</th></tr>
         </thead>
         <tbody>
-          {rows.map(({ pair, count, retries, common }) => (
-            <tr key={pair}>
+          {rows.map(({ pair, count, retries, common }) => {
+            const [from, to] = kana ? pair.split("/") : pair;
+            return <tr key={pair}>
               <th scope="row">
-                <span><kbd className="keycap-badge">{pair[0].toUpperCase()}</kbd> → <kbd className="keycap-badge">{pair[1].toUpperCase()}</kbd></span>
+                <span>{keycap(from)} → {keycap(to)}</span>
               </th>
               <td><span>{count}回中 <span><b>{retries}</b> 回</span></span></td>
               <td>{common
-                ? <span><kbd className="keycap-badge">{common[0].toUpperCase()}</kbd> が {common[1]}回</span>
+                ? <span>{keycap(common[0])} が {common[1]}回</span>
                 : "—"}</td>
-            </tr>
-          ))}
+            </tr>;
+          })}
         </tbody>
       </table>
       <details>
         <summary>ミスと打ち直しの数え方</summary>
-        <p>同じ位置で何度間違えても、打ち直しは1か所と数えます。「き」を K → O → O → I と打つと、ミスは2回、K → I の打ち直しは1か所です。</p>
+        <p>同じ位置で何度間違えても、打ち直しは1か所と数えます。{kana
+          ? "「が」を か → ゜ → ゜ → ゛ と打つと、ミスは2回、か → ゛ の打ち直しは1か所です。英数字を打ったときもキーのかなで示します。"
+          : "「き」を K → O → O → I と打つと、ミスは2回、K → I の打ち直しは1か所です。"}</p>
         <p>打ち直す前に練習が終わった場合は、ミスだけを数えます。</p>
         <p>最初に押し間違えたキーが打ち直しの半数を超えた場合に、そのキーと回数を「最初の誤打」に表示します。</p>
       </details>
@@ -98,6 +106,7 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
   const before = completed && previous ? totalCounts(previous) : null;
   const previousAccuracy = before && accuracy(before);
   const { score, keysPerSec } = computeScoreMetrics(total.correct, total.misses, durationMs);
+  const kana = report.method === "kana";
   const pack = packTitle === "すべて" ? "すべての問題集" : packTitle;
   const points = score.toLocaleString("ja-JP");
   const correct = total.correct.toLocaleString("ja-JP");
@@ -105,14 +114,14 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
   const origin = siteOrigin();
   const shareText = completed && currentAccuracy !== null ? [
     `打鍵部の耐久練習「${pack}」を${full}分完走しました！`,
-    `${points} pt｜正打数 ${correct}打｜正確率 ${accuracyText}`,
+    `${kana ? kanaLabel + "｜" : ""}${points} pt｜正打数 ${correct}打｜正確率 ${accuracyText}`,
     "#打鍵部",
     ...(origin ? [origin + endurancePath] : []),
   ].join("\n") : null;
   return (
     <article className="endurance-result">
       <header className="text-xs font-bold text-ink-muted">
-        耐久練習の記録票　<span className="font-medium">{pack}</span>
+        耐久練習の記録票　<span className="font-medium">{pack}{kana && "　" + kanaLabel}</span>
       </header>
       <div className="mb-3 mt-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 ref={heading} tabIndex={-1} aria-describedby={report.storageError ? storageNotice : undefined}
@@ -140,7 +149,8 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
         <div><dt>平均速度</dt><dd><b>{keysPerSec.toFixed(2)}</b> 打/秒</dd></div>
       </dl>
       {currentAccuracy !== null && <MinuteChart intervals={intervals.slice(0, full)} partial={partial} />}
-      <RetriedPairs rows={report.corrections} />
+      <RetriedPairs rows={report.corrections} kana={kana} />
+      {report.saving && <p role="status" className="mt-4 text-sm">記録を保存しています。</p>}
       {report.storageError && <p id={storageNotice} role="status" className="mt-4 text-sm text-shu">このブラウザに記録をすべて保存できませんでした。</p>}
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-4 text-sm font-bold">
         <button type="button" onClick={() => onRetry(false)} className="btn-keycap px-5 py-3">もう一度</button>

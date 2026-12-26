@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCheerSettings } from "../training/CheerSettings";
 import { createCheerPlayer, voices } from "../training/cheer-voices";
 import { createCheerPicker, playbackKind, type Cheer } from "../training/cheers";
 import { createEnduranceCheers } from "./endurance-cheers";
-import { readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
+import { loadEnduranceCheers } from "./endurance-local";
+import { saveEnduranceCheers, updateEndurance } from "./endurance-storage";
 
 type Schedule = ReturnType<typeof createEnduranceCheers>;
 
@@ -11,9 +12,10 @@ function visible() {
   return !document.hidden && !document.querySelector("dialog[open]");
 }
 
-export function useEnduranceCheers() {
-  const [options, setOptions] = useState(() => readEnduranceCheers(voices));
+export function useEnduranceCheers(onSave?: (failed: boolean) => void) {
+  const [{ options, unavailable }, setPreferences] = useState(() => loadEnduranceCheers(voices));
   const [storageError, setStorageError] = useState(false);
+  const edit = useRef(0);
   const [player] = useState(createCheerPlayer);
   const [pick] = useState(() => createCheerPicker());
   const [cue, setCue] = useState<{ text: string; until: number; praise: boolean }>();
@@ -36,8 +38,14 @@ export function useEnduranceCheers() {
 
   function change(next: typeof options) {
     setCue(undefined);
-    setOptions(next);
-    setStorageError(!saveEnduranceCheers(next));
+    setPreferences({ options: next, unavailable: false });
+    // Queue a new choice after an earlier request to erase these settings.
+    const ticket = ++edit.current;
+    updateEndurance(() => saveEnduranceCheers(next), saved => {
+      if (ticket !== edit.current) return;
+      setStorageError(!saved);
+      onSave?.(!saved);
+    });
   }
 
   const { controls, stopVoice } = useCheerSettings({
@@ -49,12 +57,18 @@ export function useEnduranceCheers() {
     time: { enabled: options.time, onChange: time => change({ ...options, time }) },
   });
 
-  function reset(clearSettings = false) {
+  function reset(settings?: "refresh" | "cleared") {
     stopVoice();
     setCue(undefined);
     setResult(undefined);
-    if (clearSettings) {
-      setOptions(readEnduranceCheers(voices));
+    if (settings) {
+      const next = loadEnduranceCheers(voices);
+      if (next.unavailable && settings !== "cleared") {
+        setPreferences(prev => ({ ...prev, unavailable: true }));
+        return;
+      }
+      edit.current++;
+      setPreferences(next);
       setStorageError(false);
     }
   }
@@ -98,7 +112,7 @@ export function useEnduranceCheers() {
   }, [result, player, voice]);
 
   return {
-    options, cue, createSchedule, tick, strike, reset, finish, resultText: result?.line.text,
+    options, unavailable, cue, createSchedule, tick, strike, reset, finish, resultText: result?.line.text,
     settings: { children: <div className="training-settings">{controls}</div>, storageError, stopVoice },
   };
 }

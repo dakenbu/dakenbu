@@ -4,7 +4,7 @@ import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import { createWordEngine, wordKeystrokeRanges } from "../../shared/word-typing";
 import { enduranceLog, minuteMs, totalCounts, type KeyCounts } from "./endurance-stats";
 import {
-  clearRecord, finishEndurance, packs, readEndurance, saveEndurance, saveKeyHistory,
+  clearRecord, enduranceResult, packs, readEndurance, saveEndurance, saveKeyHistory, updateEndurance,
 } from "./endurance-storage";
 
 const results = "dakenbu_endurance_v1";
@@ -24,6 +24,11 @@ beforeEach(() => {
   } });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
+
+function finishEndurance(...args: Parameters<typeof enduranceResult>) {
+  const { report, save } = enduranceResult(...args);
+  return save?.() ?? report;
+}
 
 function run() {
   const log = enduranceLog(3);
@@ -137,7 +142,7 @@ describe("耐久練習のブラウザ保存", () => {
     expect(runs()[0]).toEqual(sample(2));
     expect(runs()[1].ki).toEqual(expected);
     expect(Object.keys(runs()[1].ki.timing!)).toEqual(["plain", "afterRepeat", "afterN"]);
-    expect(clearRecord("keys")).toBe(true);
+    expect(clearRecord("keys")).toEqual({ shared: true, kana: true });
     expect(entries.has(keys)).toBe(false);
     expect(readEndurance().records["3:preset-ja-daily"]).toEqual(report.intervals);
   });
@@ -194,11 +199,11 @@ describe("耐久練習のブラウザ保存", () => {
 
   it("キー別と条件別の集計を独立して消せる", () => {
     finishEndurance(daily, run());
-    expect(clearRecord("keys")).toBe(true);
+    expect(clearRecord("keys")).toEqual({ shared: true, kana: true });
     expect(entries.has(keys)).toBe(false);
     expect(readEndurance().conditions).toEqual(daily);
     saveKeyHistory(sample(2));
-    expect(clearRecord("endurance")).toBe(true);
+    expect(clearRecord("endurance")).toEqual({ shared: true, kana: true, cheers: true });
     expect(readEndurance()).toEqual({ conditions: initial, records: {} });
     expect(runs()).toEqual([sample(2)]);
   });
@@ -252,6 +257,144 @@ describe("耐久練習のブラウザ保存", () => {
     expect(report.storageError).toBe(true);
     expect(report.intervals[0]).toEqual({ correct: 4, misses: 2 });
     expect(report.corrections[0].retries).toBe(2);
-    expect(clearRecord("endurance")).toBe(false);
+    expect(clearRecord("endurance")).toEqual({ shared: false, kana: false, cheers: false });
   });
+});
+
+describe("かな入力の耐久練習", () => {
+  const history = "dakenbu_weakness_jis_kana_v1";
+  const kanaResults = "dakenbu_endurance_jis_kana_v1";
+
+  function kanaRun() {
+    const log = enduranceLog(3, "kana");
+    const hit = { accepted: true, expectedKey: "っ", wordCompleted: false };
+    // がっこう。Shift なしの「つ」を2回打ってから打ち直す。
+    for (const t of [0, 5000]) {
+      log.record("KeyT", hit, t);
+      log.record("BracketLeft", hit, t + 125);
+      log.record("KeyZ", { ...hit, accepted: false }, t + 200);
+      log.record("KeyZ", { ...hit, accepted: false }, t + 245);
+      log.record("+KeyZ", hit, t + 260);
+      log.record("KeyB", hit, t + 390);
+      log.record("Digit4", { ...hit, wordCompleted: true }, t + 490);
+    }
+    return log;
+  }
+
+  it("同じ時間と問題集でも前回比とキー集計を混ぜず、従来の記録も残す", () => {
+    const original = finishEndurance(daily, run());
+    const romajiKeys = entries.get(keys);
+    const first = finishEndurance(daily, kanaRun());
+    expect(first.previous).toBeUndefined();
+    expect(first.method).toBe("kana");
+    expect(first.intervals[0]).toEqual({ correct: 10, misses: 4 });
+    expect(first.corrections).toEqual([{ pair: "BracketLeft/+KeyZ", count: 2, retries: 2, common: ["KeyZ", 2] }]);
+    expect(entries.get(keys)).toBe(romajiKeys);
+    expect(readEndurance().records).toEqual({ "3:preset-ja-daily": original.intervals });
+    expect(JSON.parse(entries.get(kanaResults)!).records).toEqual({ "3:preset-ja-daily": first.intervals });
+    saveEndurance({ ...daily, minutes: 5 });
+    expect(finishEndurance(daily, run()).previous).toEqual(original.intervals);
+    expect(finishEndurance(daily, kanaRun()).previous).toEqual(first.intervals);
+
+    const historyRuns = JSON.parse(entries.get(history)!).runs;
+    expect(historyRuns).toHaveLength(2);
+    expect(historyRuns[0]).toEqual(historyRuns[1]);
+    expect(historyRuns[0]["KeyT/BracketLeft"].timing).toEqual({ plain: { 120: 2 } });
+    expect(historyRuns[0]["BracketLeft/+KeyZ"].firstMiss).toEqual({ KeyZ: 2 });
+    expect(historyRuns[0]["+KeyZ/KeyB"].timing).toBeUndefined();
+    expect(historyRuns[0]["Digit4/KeyT"]).toBeUndefined();
+
+    expect(clearRecord("keys")).toEqual({ shared: true, kana: true });
+    expect(entries.has(history) || entries.has(keys)).toBe(false);
+    expect(entries.has(results) && entries.has(kanaResults)).toBe(true);
+    expect(clearRecord("endurance")).toEqual({ shared: true, kana: true, cheers: true });
+    expect(entries.has(results) || entries.has(kanaResults)).toBe(false);
+    expect(readEndurance().records).toEqual({});
+  });
+
+  it("公開前から開いたタブが旧形式の記録を書き戻しても、かなの前回記録が残る", () => {
+    const kana = finishEndurance(daily, kanaRun());
+    const legacy = finishEndurance(daily, run());
+    entries.set(results, JSON.stringify({
+      conditions: initial, records: { "3:preset-ja-daily": legacy.intervals },
+    }));
+    expect(readEndurance().conditions).toEqual(initial);
+    expect(finishEndurance(daily, kanaRun()).previous).toEqual(kana.intervals);
+    expect(finishEndurance(daily, run()).previous).toEqual(legacy.intervals);
+  });
+
+  it("読み出しだけ失敗しても、かなの完走で既存の記録を空にしない", () => {
+    finishEndurance(daily, run());
+    finishEndurance(daily, kanaRun());
+    const previous = new Map(entries);
+    vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("read failed"); });
+    expect(saveEndurance({ minutes: 10, pack: "all" }).saved).toBe(false);
+    expect(finishEndurance(daily, kanaRun())).toMatchObject({ conditionsSaved: false, storageError: true });
+    expect(entries).toEqual(previous);
+  });
+
+  it("ロックを拒否されたら記録を上書きせず、未対応なら同期で保存する", async () => {
+    const { report, save } = enduranceResult(daily, kanaRun());
+    expect(report.saving).toBe(true);
+    const request = vi.fn().mockRejectedValue(new Error("blocked"));
+    Object.assign(window, { navigator: { locks: { request } } });
+    const done = vi.fn();
+    updateEndurance(save!, done);
+    await Promise.resolve();
+    expect(request).toHaveBeenCalledWith(results, save);
+    expect(done).toHaveBeenCalledWith(undefined);
+    expect(entries.size).toBe(0);
+    Object.assign(window, { navigator: {} });
+    updateEndurance(save!, done);
+    expect(done).toHaveBeenLastCalledWith(expect.objectContaining({ saving: false, storageError: false }));
+    expect(entries.has(kanaResults) && entries.has(history)).toBe(true);
+  });
+
+  it("かな完走記録だけ読めないときは既存の記録を保ち、条件とキー別履歴を更新する", () => {
+    finishEndurance(daily, kanaRun());
+    const previous = entries.get(kanaResults);
+    vi.spyOn(window.localStorage, "getItem").mockImplementation(key => {
+      if (key === kanaResults) throw new Error("read failed");
+      return entries.get(key) ?? null;
+    });
+    expect(finishEndurance({ ...daily, pack: "all" }, kanaRun())).toMatchObject({ conditionsSaved: true, storageError: true });
+    expect(entries.get(kanaResults)).toBe(previous);
+    expect(JSON.parse(entries.get(history)!).runs).toHaveLength(2);
+    expect(readEndurance().conditions.pack).toBe("all");
+  });
+
+  it("打ちかけの回は保存せず、不正な履歴の位置や余分な打鍵を除く", () => {
+    entries.set(history, JSON.stringify({ runs: [
+      { "KeyT/+Space": { count: 1, firstMiss: { "+KeyT": 1 } } },
+      { "KeyT/KeyT/KeyT": { count: 1, firstMiss: {} } },
+      { "+KeyT": { count: 1, firstMiss: { "++KeyT": 1 } } },
+      { ki: { count: 1, firstMiss: {} } },
+      { Numpad1: { count: 1, firstMiss: {} } },
+    ] }));
+    finishEndurance(daily, kanaRun(), 60_000);
+    expect(entries.size).toBe(1);
+    expect(JSON.parse(entries.get(history)!).runs).toHaveLength(5);
+    finishEndurance(daily, kanaRun());
+    const saved = JSON.parse(entries.get(history)!).runs;
+    expect(saved).toHaveLength(2);
+    expect(saved[0]).toEqual({ "KeyT/+Space": { count: 1, firstMiss: { "+KeyT": 1 } } });
+  });
+});
+
+it.each([
+  ["endurance", results], ["endurance", "dakenbu_endurance_jis_kana_v1"], ["endurance", "dakenbu_endurance_cheers_v1"],
+  ["keys", keys], ["keys", "dakenbu_weakness_jis_kana_v1"],
+] as const)("%s の消去で %s だけが失敗しても残りを消す", (which, blocked) => {
+  const pair = which === "keys" ? [keys, "dakenbu_weakness_jis_kana_v1"]
+    : [results, "dakenbu_endurance_jis_kana_v1", "dakenbu_endurance_cheers_v1"];
+  for (const key of pair) entries.set(key, "saved");
+  window.localStorage.removeItem = key => {
+    if (key === blocked) throw new Error("blocked");
+    entries.delete(key);
+  };
+  expect(clearRecord(which)).toEqual({
+    shared: blocked !== pair[0], kana: blocked !== pair[1],
+    cheers: which === "endurance" ? blocked !== pair[2] : undefined,
+  });
+  expect([...entries.keys()]).toEqual([blocked]);
 });

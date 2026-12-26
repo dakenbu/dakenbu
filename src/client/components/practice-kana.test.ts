@@ -3,10 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EnduranceBoard } from "../practice/EndurancePractice";
-import { TypingGame } from "./TypingGame";
+import { TypingGame, type GameBoardProps } from "./TypingGame";
 
 const personal = { method: "kana", select: vi.fn() } as const;
 const school = { id: "1", display: "学校", reading: "がっこう" };
+const dependency = { id: "2", display: "依存", reading: "いぞん", alternatives: ["いそん"] };
 const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 let host: HTMLElement;
 let root: Root;
@@ -88,6 +89,41 @@ it("初打待ちの Space と反復は開始せず、余分な Shift で計時�
   expect(onComplete).toHaveBeenCalledTimes(1);
 });
 
+it("カウント中は同じ盤と無効な入力欄を保ち、IME中のEscで中止せず開始前の長押しを無視する", () => {
+  const onComplete = vi.fn(), onKeyJudged = vi.fn(), onAbort = vi.fn();
+  act(() => root.render(createElement(TypingGame, {
+    personal, packTitle: "耐久", words: [school, dependency], board: EnduranceBoard, durationSec: 60,
+    onComplete, onKeyJudged, onAbort,
+  })));
+  const field = host.querySelector("input")!;
+  expect(field.disabled).toBe(true);
+  expect(host.querySelector(".practice-method")).not.toBeNull();
+  start();
+  expect(host.querySelector(".practice-method")).toBeNull();
+  expect(stroke("Escape", { key: "Escape", isComposing: true })).toBe(false);
+  expect(stroke("Escape", { key: "Escape" })).toBe(true);
+  expect(board()).toBeNull();
+  expect(onAbort).not.toHaveBeenCalled();
+  start();
+  const target = board();
+  expect(document.activeElement).toBe(target);
+  expect(stroke("Slash")).toBe(true);
+  advance(2999);
+  expect(host.innerHTML).not.toMatch(/学校|がっこう|か゛|依存|いぞん|か（T）/);
+  advance(1);
+  expect(board()).toBe(target);
+  expect(host.querySelector("input")).toBe(field);
+  expect(document.activeElement).toBe(target);
+  stroke("KeyT", { at: 2999 });
+  stroke("KeyT", { repeat: true });
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  stroke("KeyT");
+  expect(onKeyJudged).toHaveBeenCalledWith("KeyT", expect.objectContaining({ accepted: true }), 0, 3000);
+  stroke("Escape", { key: "Escape" });
+  expect(onAbort).toHaveBeenCalledExactlyOnceWith(0);
+  expect(onComplete).not.toHaveBeenCalled();
+});
+
 it("非対応の読みが後ろにあっても開始前に説明し、ローマ字に自動で切り替えない", () => {
   const onComplete = vi.fn();
   act(() => root.render(createElement(TypingGame, {
@@ -112,6 +148,47 @@ it("サーバーで開始する練習では個人のかな選択を渡されて�
   expect(board()).toBeNull();
   expect(host.querySelector(".prompt-guide")?.textContent).toBe("gakkou");
   expect(host.querySelector("input")?.disabled).toBe(false);
+});
+
+it("かなの待機中に押し始めたキーを英字に切り替えても、離すまで耐久の採点に入れない", () => {
+  const onKeyJudged = vi.fn();
+  const props = { packTitle: "耐久", words: [school], board: EnduranceBoard, onComplete: vi.fn(), onKeyJudged };
+  act(() => root.render(createElement(TypingGame, { ...props, personal })));
+  const options = { target: document.body, key: "g" };
+  stroke("KeyG", options);
+  act(() => root.render(createElement(TypingGame, { ...props, personal: { ...personal, method: "roman" } })));
+  start();
+  stroke("KeyG", { ...options, repeat: true });
+  advance(3000);
+  stroke("KeyG", { ...options, repeat: true });
+  expect(onKeyJudged).not.toHaveBeenCalled();
+  act(() => { window.dispatchEvent(new KeyboardEvent("keyup", { key: "g", code: "KeyG" })); });
+  stroke("KeyG", options);
+  expect(onKeyJudged).toHaveBeenCalledExactlyOnceWith("g", expect.objectContaining({ accepted: true }), 0, 3000);
+});
+
+it.each(["入力が先", "タイマーが先"])("開始1ms前に押したEscは配送が遅れてもカウント取消にする（%s）", order => {
+  const onAbort = vi.fn(), onComplete = vi.fn(), onPlayingChange = vi.fn();
+  let remaining = 0;
+  function timer(props: GameBoardProps) {
+    remaining = props.timeLeftMs;
+    return createElement(EnduranceBoard, props);
+  }
+  act(() => root.render(createElement(TypingGame, {
+    personal, packTitle: "耐久", words: [school], board: timer, durationSec: 60, onComplete, onAbort, onPlayingChange,
+  })));
+  start();
+  if (order === "タイマーが先") {
+    advance(3001);
+    advance(1100);
+    expect(remaining).toBeLessThan(60_000);
+  } else vi.spyOn(performance, "now").mockReturnValue(3001);
+  expect(stroke("Escape", { key: "Escape", at: 2999 })).toBe(true);
+  expect(remaining).toBe(60_000);
+  expect(board()).toBeNull();
+  expect(onAbort).not.toHaveBeenCalled();
+  expect(onComplete).not.toHaveBeenCalled();
+  expect(onPlayingChange.mock.calls.flat()).toEqual(order === "タイマーが先" ? [true, false] : []);
 });
 
 it("Shift＋Escは初打待ち、カウント中、入力中のいずれでも横取りしない", () => {

@@ -169,6 +169,9 @@ async function openWithClock(t) {
   }, seconds);
   await page.goto("http://localhost/practice/endurance");
   await button("3分").click();
+  // Some cases immediately replace the document. The selection shares
+  // a Web Lock with completed runs and may still be waiting to write.
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_endurance_v1"))?.conditions?.minutes === 3);
   return { page, button, toggle, setElapsed };
 }
 
@@ -285,6 +288,7 @@ test("使い方で耐久の応援ペースを選び、練習中に連続正解�
   await button("練習設定").click();
   assert.deepEqual(await pace.getByRole("button").allTextContents(), ["頻繁", "普通", "まれ"]);
   assert.equal(await button("頻繁").getAttribute("aria-pressed"), "true");
+  assert.equal(await button("3分").getAttribute("aria-pressed"), "true");
   assert.match(await pace.textContent(), /正解が5打以上/);
   assert.doesNotMatch(await pace.textContent(), /秒/);
   await button("完了").click();

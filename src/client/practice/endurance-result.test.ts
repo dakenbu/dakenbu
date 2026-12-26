@@ -149,3 +149,17 @@ describe("耐久練習の表示", () => {
     expect(idle).not.toMatch(/1分ごとの推移|Xで共有|結果をコピー/);
   });
 });
+
+it("かなの打ち直しは Shift と JIS キーのかなで示し、記録票に入力方式を明記する", () => {
+  const html = result({ method: "kana", corrections: corrections({
+    "BracketLeft/+KeyZ": { count: 4, firstMiss: { KeyZ: 2 } },
+    "Space/KeyT": { count: 3, firstMiss: { "+Space": 2 } },
+  }, "kana") });
+  expect(html).toContain("かな入力（JIS）");
+  expect(html).toContain("Shift＋つ");
+  expect(html).toContain(">Space</kbd>");
+  expect(html).toContain("Shift＋Space");
+  expect(html).toContain("P の右隣");
+  expect(html).not.toContain("BracketLeft");
+  expect(html).not.toContain("K → O");
+});

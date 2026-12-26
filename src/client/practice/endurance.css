@@ -40,6 +40,7 @@ header:has(+ main .endurance-board [data-compact=true]) {
 .endurance-page details { font-size: 12px; line-height: 1.8; color: var(--color-ink-muted) }
 .endurance-page summary { cursor: pointer; width: fit-content; padding: 8px 0 }
 .endurance-records { margin-top: 14px }
+.endurance-records button[aria-disabled=true] { cursor: wait }
 .endurance-records button { cursor: pointer; padding: 9px 0; text-decoration: underline; text-underline-offset: 3px }
 
 @media (min-width: 601px) {
@@ -119,7 +120,7 @@ header:has(+ main .endurance-board [data-compact=true]) {
   vertical-align: middle; flex-wrap: wrap; white-space: nowrap;
 }
 .endurance-retries td b { font-size: 15px; line-height: 1 }
-.endurance-retries kbd { min-width: 23px; padding: 3px 4px; margin-bottom: 2px }
+.endurance-retries kbd { max-width: 100%; overflow-wrap: anywhere; white-space: normal; min-width: 23px; padding: 3px 4px; margin-bottom: 2px }
 
 @media (max-width: 600px) {
   .endurance-packs { grid-template-columns: repeat(2,minmax(0,1fr)) }
@@ -171,6 +172,10 @@ header:has(+ main .endurance-board [data-compact=true]) {
     clip-path: inset(50%);
   }
   .endurance-board .endurance-options > p { font-size: 12px }
+}
+@media (width < 36rem) {
+  /* Two toolbar rows before the countdown. Keep the title and Q1 aligned. */
+  .endurance-board { --stage-head: 240px }
 }
 @media (max-width: 385px) {
   .endurance-board { --stage-tail: 264px }

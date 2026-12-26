@@ -1,4 +1,6 @@
 import type { KeyInputResult } from "../../shared/typing-engine";
+import { isStrokeId } from "../lib/kana-keys";
+import type { InputMethod } from "../training/input-method";
 import { formatAccuracy, practiceMetrics } from "../lib/practice";
 
 export const minuteMs = 60_000;
@@ -29,7 +31,8 @@ function context(lead: string, previous: string, key: string): keyof KeyTiming {
 
 // The accepted spelling is only known when the cursor advances. In particular,
 // a guide showing "shi" can still accept "si" after a miss on the second key.
-export function enduranceLog(minutes: number) {
+export function enduranceLog(minutes: number, method: InputMethod = "roman") {
+  const kana = method === "kana";
   const intervals = Array.from({ length: minutes }, () => ({ correct: 0, misses: 0 }));
   const keys: KeyCounts = {};
   let previous = "";
@@ -45,8 +48,8 @@ export function enduranceLog(minutes: number) {
   function record(rawKey: string, result: KeyInputResult, elapsedMs: number, inputMs: number | null = elapsedMs) {
     const interval = intervals[Math.floor(elapsedMs / minuteMs)];
     if (!interval) return;
-    const key = rawKey.toLowerCase();
-    const eligible = /^[a-z-]$/.test(key);
+    const key = kana ? rawKey : rawKey.toLowerCase();
+    const eligible = kana ? isStrokeId(key) : /^[a-z-]$/.test(key);
     if (!result.accepted) {
       interval.misses++;
       firstMiss ||= eligible ? key : "other";
@@ -58,12 +61,13 @@ export function enduranceLog(minutes: number) {
     const gap = clean && previousMs !== null ? inputMs - previousMs : 0;
     const consecutive = gap > 0 && gap < pauseMs;
     if (eligible) {
-      const row: KeyCount = keys[previous + key] ??= { count: 0, firstMiss: {} };
+      const pair = kana && previous ? previous + "/" + key : previous + key;
+      const row: KeyCount = keys[pair] ??= { count: 0, firstMiss: {} };
       row.count++;
       if (firstMiss) row.firstMiss[firstMiss] = (row.firstMiss[firstMiss] ?? 0) + 1;
       if (consecutive) {
         const timing: KeyTiming = row.timing ??= {};
-        const bins = timing[context(lead, previous, key)] ??= {};
+        const bins = timing[kana ? "plain" : context(lead, previous, key)] ??= {};
         const bin = Math.floor(gap / gapBinMs) * gapBinMs;
         bins[bin] = (bins[bin] ?? 0) + 1;
       }
@@ -75,12 +79,16 @@ export function enduranceLog(minutes: number) {
     firstMiss = "";
   }
 
-  return { intervals, keys, record, interrupt };
+  return { method, intervals, keys, record, interrupt };
 }
 
-export function corrections(keys: KeyCounts) {
+export function isPair(key: string, method: InputMethod) {
+  return method === "kana" ? key.includes("/") : key.length === 2;
+}
+
+export function corrections(keys: KeyCounts, method: InputMethod = "roman") {
   return Object.entries(keys)
-    .filter(([pair]) => pair.length === 2)
+    .filter(([pair]) => isPair(pair, method))
     .map(([pair, { count, firstMiss }]) => {
       const entries = Object.entries(firstMiss);
       const retries = entries.reduce((sum, [, n]) => sum + n, 0);

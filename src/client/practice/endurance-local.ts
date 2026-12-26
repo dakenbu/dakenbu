@@ -8,8 +8,16 @@ export type CheerGapSec = typeof cheerGapsSec[number];
 export const defaultCheerGapSec: CheerGapSec = 7;
 
 export function load(key: string) {
+  let raw;
   try {
-    return JSON.parse(window.localStorage.getItem(key) ?? "null");
+    raw = window.localStorage.getItem(key);
+  } catch {
+    // A failed read is different from an empty store. Do not overwrite
+    // history for either method when only the write would succeed.
+    return undefined;
+  }
+  try {
+    return JSON.parse(raw ?? "null");
   } catch {
     return null;
   }
@@ -48,8 +56,13 @@ function cheerSettings(voices: VoiceList, data?: Record<string, unknown>) {
   };
 }
 
+export function loadEnduranceCheers(voices: VoiceList) {
+  const options = tryReadEnduranceCheers(voices);
+  return { options: options ?? cheerSettings(voices), unavailable: options === undefined };
+}
+
 export function readEnduranceCheers(voices: VoiceList) {
-  return tryReadEnduranceCheers(voices) ?? cheerSettings(voices);
+  return loadEnduranceCheers(voices).options;
 }
 
 export function saveEnduranceCheers(settings: ReturnType<typeof readEnduranceCheers>) {

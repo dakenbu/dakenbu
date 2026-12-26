@@ -2,10 +2,13 @@ import academic from "../../../data/endurance/academic.json";
 import daily from "../../../data/endurance/daily.json";
 import itAI from "../../../data/endurance/it-ai.json";
 import { PRESET_PACKS } from "../../shared/presets";
+import { isStrokeId } from "../lib/kana-keys";
+import type { InputMethod } from "../training/input-method";
+import { eraseRecords, recordWrites } from "./record-erasure";
 import { cheerKey, load, store } from "./endurance-local";
 import type { ReadingPrompt } from "../../shared/reading-variants";
 import {
-  corrections, gapBinMs, minuteMs, pauseMs, timingContexts,
+  corrections, gapBinMs, isPair, minuteMs, pauseMs, timingContexts,
   type Counts, type enduranceLog, type KeyCounts, type KeyTiming,
 } from "./endurance-stats";
 
@@ -29,18 +32,35 @@ export interface Conditions {
   pack: string;
 }
 
+// Older tabs rewrite the whole shared entry with only the record IDs they
+// recognize. Keep JIS results in their own entry across an app update.
+export const enduranceWrites = recordWrites();
 const enduranceKey = "dakenbu_endurance_v1";
+const kanaEnduranceKey = "dakenbu_endurance_jis_kana_v1";
 const keyHistory = "dakenbu_weakness_v1";
+const kanaKeyHistory = "dakenbu_weakness_jis_kana_v1";
+
 export { readEnduranceCheers, saveEnduranceCheers } from "./endurance-local";
 
-export function clearRecord(which: "endurance" | "keys") {
+// Selections, completions (including key histories) and erasure must read the
+// latest state *inside* the same lock. Without Web Locks use one synchronous
+// turn. A denied lock is not permission to overwrite an ongoing update.
+export function updateEndurance<T>(change: () => T, done: (value: T | undefined) => void) {
+  let value: T | undefined;
   try {
-    if (which === "endurance") window.localStorage.removeItem(cheerKey);
-    window.localStorage.removeItem(which === "endurance" ? enduranceKey : keyHistory);
-    return true;
-  } catch {
-    return false;
-  }
+    if (window.navigator?.locks) {
+      void enduranceWrites.track(window.navigator.locks.request(enduranceKey, change)).then(done, () => done(undefined));
+      return;
+    }
+    value = change();
+  } catch { /* report storage errors to the caller */ }
+  done(value);
+}
+
+export function clearRecord(which: "endurance" | "keys") {
+  return which === "endurance"
+    ? eraseRecords(enduranceKey, kanaEnduranceKey, cheerKey)
+    : eraseRecords(keyHistory, kanaKeyHistory);
 }
 
 function isCount(n: unknown): n is number {
@@ -48,12 +68,24 @@ function isCount(n: unknown): n is number {
 }
 
 export function readEndurance() {
+  return enduranceData(load(enduranceKey));
+}
+
+export function loadConditions() {
   const data = load(enduranceKey);
+  return { conditions: restoredConditions(data), unavailable: data === undefined };
+}
+
+function restoredConditions(data: ReturnType<typeof load>): Conditions {
   const lastMinutes = data?.conditions?.minutes;
-  const conditions: Conditions = {
+  return {
     minutes: retiredDurations.includes(lastMinutes) ? 10 : durations.includes(lastMinutes) ? lastMinutes : 5,
     pack: packs.some(pack => pack.id === data?.conditions?.pack) ? data.conditions.pack : "all",
   };
+}
+
+function enduranceData(data: ReturnType<typeof load>) {
+  const conditions = restoredConditions(data);
   const records: Record<string, Counts[]> = {};
   // Keep older completions under their original duration, separate from 10-minute runs.
   for (const minutes of [...durations, ...retiredDurations]) {
@@ -69,25 +101,36 @@ export function readEndurance() {
   return { conditions, records };
 }
 
-// Keep exactly one completed run for each duration and pack. A change of
+// Keep exactly one completed run for each duration, pack and method. A change of
 // selection only updates the defaults; it never clears a previous result.
-export function saveEndurance(conditions: Conditions, intervals?: Counts[]) {
-  const { records } = readEndurance();
+export function saveEndurance(conditions: Conditions, intervals?: Counts[], method: InputMethod = "roman") {
+  const shared = load(enduranceKey);
+  const kana = method === "kana" && !!intervals;
+  const data = kana ? load(kanaEnduranceKey) : shared;
+  const { records } = enduranceData(data);
   const id = conditions.minutes + ":" + conditions.pack;
   const previous = records[id];
   if (intervals) records[id] = intervals;
-  return { previous, saved: store(enduranceKey, { conditions, records }) };
+  // The last duration and pack are common. A failure in one store must
+  // neither overwrite unread records nor hide a failure in the other.
+  const conditionsSaved = shared !== undefined && store(enduranceKey, {
+    conditions, records: kana ? enduranceData(shared).records : records,
+  });
+  const saved = !kana || (data !== undefined && store(kanaEnduranceKey, { records }));
+  return { previous, saved: saved && conditionsSaved, conditionsSaved };
 }
 
-function isKeyCounts(run: KeyCounts) {
+function isKeyCounts(run: KeyCounts, method: InputMethod) {
+  const validKey = (value: string) => method === "kana" ? isStrokeId(value) : /^[a-z-]$/.test(value);
   if (!run || typeof run !== "object" || Array.isArray(run)) return false;
   const entries = Object.entries(run);
   return entries.length > 0 && entries.every(([key, row]) => {
-    if (!/^[a-z-]{1,2}$/.test(key) || !isCount(row?.count) || !row.count ||
+    const strokes = method === "kana" ? key.split("/") : [...key];
+    if (!strokes.length || strokes.length > 2 || !strokes.every(validKey) || !isCount(row?.count) || !row.count ||
       !row.firstMiss || typeof row.firstMiss !== "object" || Array.isArray(row.firstMiss)) return false;
     let sum = 0;
     for (const [wrong, n] of Object.entries(row.firstMiss)) {
-      if ((wrong !== "other" && !/^[a-z-]$/.test(wrong)) || !isCount(n)) return false;
+      if ((wrong !== "other" && !validKey(wrong)) || !isCount(n)) return false;
       sum += n;
     }
     return sum <= row.count;
@@ -115,25 +158,27 @@ function cleanTiming({ timing, count, firstMiss }: KeyCounts[string]): KeyTiming
 }
 
 // Canonical ordering also removes the order in which pairs, misses and contexts appeared.
-function orderedCounts(keys: KeyCounts): KeyCounts {
+function orderedCounts(keys: KeyCounts, method: InputMethod): KeyCounts {
   return Object.fromEntries(Object.keys(keys).sort().map(key => {
     const { count, firstMiss } = keys[key];
-    const timing = key.length === 2 ? cleanTiming(keys[key]) : undefined;
+    const timing = isPair(key, method) ? cleanTiming(keys[key]) : undefined;
     return [key, { count, firstMiss: Object.fromEntries(Object.entries(firstMiss).sort()), timing }];
   }));
 }
 
-export function saveKeyHistory(keys: KeyCounts) {
+export function saveKeyHistory(keys: KeyCounts, method: InputMethod = "roman") {
   if (!Object.keys(keys).length) return true;
-  const stored = load(keyHistory);
-  const runs: KeyCounts[] = Array.isArray(stored?.runs) ? stored.runs.slice(-19).filter(isKeyCounts) : [];
+  const storageKey = method === "kana" ? kanaKeyHistory : keyHistory;
+  const stored = load(storageKey);
+  if (stored === undefined) return false;
+  const runs: KeyCounts[] = Array.isArray(stored?.runs) ? stored.runs.slice(-19).filter((run: KeyCounts) => isKeyCounts(run, method)) : [];
   runs.push(keys);
   let count = 0;
   let start = runs.length;
   while (start > 0 && (count < 5000 || runs.length - start < 2)) {
     for (const row of Object.values(runs[--start])) count += row.count;
   }
-  return store(keyHistory, { runs: runs.slice(start).map(orderedCounts) });
+  return store(storageKey, { runs: runs.slice(start).map(run => orderedCounts(run, method)) });
 }
 
 export interface EnduranceReport {
@@ -141,16 +186,18 @@ export interface EnduranceReport {
   durationMs: number;
   intervals: Counts[];
   previous?: Counts[];
+  method?: InputMethod;
   corrections: ReturnType<typeof corrections>;
+  saving?: boolean;
   conditionsSaved: boolean;
   storageError: boolean;
 }
 
 // The timer may fire late in a background tab. Always use the selected duration
 // for a full run, and the actual elapsed time when the player stops early.
-export function finishEndurance(
+export function enduranceResult(
   conditions: Conditions, log: ReturnType<typeof enduranceLog>, elapsedMs?: number,
-): EnduranceReport {
+) {
   const completed = elapsedMs === undefined;
   const durationMs = elapsedMs ?? conditions.minutes * minuteMs;
   const full = Math.floor(durationMs / minuteMs);
@@ -159,11 +206,17 @@ export function finishEndurance(
   const hasTail = tail && (durationMs % minuteMs > 0 || tail.correct + tail.misses > 0);
   const intervals = log.intervals.slice(0, hasTail ? full + 1 : full);
   const saveRun = completed && intervals.some(row => row.correct + row.misses > 0);
-  const history = saveRun ? saveEndurance(conditions, intervals) : undefined;
-  const keysSaved = !saveRun || saveKeyHistory(log.keys);
-  return {
-    completed, durationMs, intervals, previous: history?.previous,
-    corrections: corrections(log.keys), conditionsSaved: history?.saved === true,
-    storageError: history?.saved === false || !keysSaved,
+  const report: EnduranceReport = {
+    completed, durationMs, intervals, previous: undefined, method: log.method, corrections: corrections(log.keys, log.method),
+    conditionsSaved: false, storageError: false, saving: saveRun,
   };
+  function save(): EnduranceReport {
+    const history = saveEndurance(conditions, intervals, log.method);
+    const keysSaved = saveKeyHistory(log.keys, log.method);
+    return {
+      ...report, saving: false, previous: history.previous, conditionsSaved: history.conditionsSaved,
+      storageError: !history.saved || !keysSaved,
+    };
+  }
+  return { report, save: saveRun ? save : undefined };
 }
