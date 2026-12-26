@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { matchPage, type PageRoute } from "../shared/page-routes";
 import { trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
@@ -20,6 +20,7 @@ import {
 import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";
+import type { KanaSlot } from "./training/kana/history";
 
 const RoomLivePage = lazy(() => import("./live/RoomLivePage"));
 const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
@@ -28,6 +29,18 @@ const ChallengePage = lazy(() => import("./pages/ChallengePage"));
 export function App() {
   const path = useLocationPath();
   const redirectTarget = legacyChallengeRedirect(path);
+  const route = matchPage(path);
+  // A trip to the home page must not cancel an accepted save or erase.
+  // Entering a room ends the personal visit, including queued operations.
+  const [personal] = useState<KanaSlot>({});
+  const room = route?.page === "room" || route?.page === "invite" || route?.page === "/live" || route?.page === "settings";
+  useLayoutEffect(() => {
+    if (room) {
+      personal.current?.leave();
+      personal.current = undefined;
+    }
+  }, [personal, room]);
+  useLayoutEffect(() => () => personal.current?.leave(), [personal]);
 
   useEffect(() => {
     if (redirectTarget) {
@@ -47,10 +60,10 @@ export function App() {
       </Suspense>
     );
   }
-  return <Site route={matchPage(path)} />;
+  return <Site route={route} personal={personal} />;
 }
 
-function Site({ route }: { route: PageRoute | null }) {
+function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot }) {
   const page = route?.page;
   const room = page === "room" ? route : null;
   const isHome = page === "/" || page === "/demo";
@@ -156,7 +169,7 @@ function Site({ route }: { route: PageRoute | null }) {
 
     if (practice) return <PracticePage route={practice} />;
 
-    if (page === "/training") return <trainingPage.Page />;
+    if (page === "/training") return <trainingPage.Page personal={personal} />;
 
     if (page === "/about") return <AboutPage />;
 

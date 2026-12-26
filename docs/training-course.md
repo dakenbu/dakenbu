@@ -1,5 +1,7 @@
 # 基礎練習の級・段位とお題を編集する
 
+一覧で「英字・ローマ字」と「かな入力（JIS）」を選びます。[かな入力の改訂手順](#かな入力の教材を改訂する)は独立しています。以下の CSV、ルームへの合格保存と通知は英字・ローマ字で使います。
+
 [`data/training.json`](../data/training.json) で練習の順序と合格条件を決め、[`data/training.csv`](../data/training.csv) で各練習のお題を指定します。
 通常練習を追加・改訂するときは、[改訂手順](#通常練習を改訂する手順)に沿って[公開台帳](../data/training-revisions.json)を更新し、[出題と進捗を確認](#確認する)します。
 
@@ -250,6 +252,16 @@ mixedLab,温度を300 Kに保つ,おんどを300 Kにたもつ
 dan5,"print(""Hi"")を実行する","print(""Hi"")をじっこうする"
 ```
 
+## かな入力の教材を改訂する
+
+[教材](../data/kana-training.json)には[別表](kana-training-lessons.md)の順に段階、課題、力だめしを置きます。`words` は出題順に並べた読みです。表記と読みが違うときは2要素の配列を使います。`moves` の各組は `keys` の2文字で往復する位置を、`examples` で例題を指定します。2往復と直後の例題を2回繰り返し、4級〜2級ではさらに `finish` の2問を打ちます。空白は半角空白1個で、`"0 "` の末尾も打鍵します。
+
+1. [仕様](kana-training.md)の運指、打数、既習範囲を守ります。読み、順序、反復、運指の変更では、その課題の `revision` を1増やします。打ち方が変わらない表記訂正は版を保ちます。どちらの場合も、変更箇所と理由を記録します。既習の補強課題は新しいIDの第1版として挿入できます。既存の課題ID・順番と初出の担当は維持します。4級〜2級の補強課題では、2組とも既習の位置を使います。力だめし専用の文は別の段の例題にも使えません。
+2. 直近の公開コミットが `HEAD` なら、`node scripts/check-kana-revisions.mjs --next "改訂の理由" --against HEAD` で次の台帳を一時ファイルに出力します。差分を確認してから[かなの公開台帳](../data/kana-training-revisions.json)に反映します。公開前に同じ版を直すときも、同じ公開コミットを指定します。`--against` を省くと作業中の台帳を基準にします。
+3. `node scripts/check-training-revisions.mjs --against HEAD` で同じ公開コミットと両方式を照合します。各課題の台帳には直近2版、本人の記録には最後に完了した1回だけ残ります。かなは公開時の運指と比べます。新しい位置を教える順番や課題、前提条件、試験や判定規則を変えるときは、進捗の引き継ぎ仕様を先に決めます。出題・合否・入力判定などコードで決まる規則を改めるときは、対応する `KANA_COURSE` または `KANA_INPUT_VERSION` も更新します。
+4. 公開前に旧版と新版を課題IDごとに見比べ、同じ技能を教えていることを確認します。題名や練習内容を別の課題と入れ替えないでください。力だめしは表示文の訂正も試験定義の変更として扱います。
+5. 下記の検査に加え、[受け入れ試験](kana-training.md#6-実装時の受け入れ試験)にある実機でのキーの位置、IME、読み上げ、履歴消去と複数の参加者を確認します。
+
 ## 確認する
 
 まず変更した課題について、動かす指、往復する2キー、直後の例題でその2キーを打つ箇所、変更前後の標準打数を確認します。次に、[4級〜2級](../src/client/training/training.test.ts)と[段位](../src/client/training/dan.test.ts)の試験で、各課題の出題順や打数を確かめます。課題数や境目を意図して変えたら、変更理由に合わせて試験と教材の例も更新します。
@@ -261,9 +273,12 @@ npm run typecheck
 npm test
 npm run build
 npm run test:training-layout
+npm run test:kana-training
 ```
 
 ビルド時にIDの重複、お題の不足、未習の文字、級の左右の出題数、段位の順序、読み欄の英数字・記号・空白の一致を検査します。公開コースの標準のローマ字表記に必要なキーも、2級の後の日本語練習までにそろうか確認します。[画面の試験](../scripts/check-training-layout.mjs)にはビルド直後のファイルと Chrome を使います。
+
+かな入力では[練習画面と打鍵](../scripts/check-kana-training.mjs)、[進捗の保存と参加者の切り替え](../scripts/check-kana-progress.mjs)も Chrome で確認します。Playwright 用のブラウザーを導入した環境では、`KANA_TEST_BROWSER=webkit npm run test:kana-training` と `KANA_TEST_BROWSER=firefox npm run test:kana-training` でも同じ操作を確認できます。自動試験では物理キーボードや実際の IME の動作は確認できません。
 
 `npm run dev` で起動し、別のブラウザプロファイルで `/training` を開いて変更箇所を打ちます。
 

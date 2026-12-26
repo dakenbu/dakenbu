@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { asyncPage } from "../lib/async-page";
+import type { KanaSlot } from "./kana/history";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
@@ -312,8 +314,44 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
   </>;
 }
 
-export default function TrainingPage({ room }: { room?: TrainingRoom }) {
-  const { reload, check } = useCourseVersion();
+const kanaPage = asyncPage("かな入力の基礎練習", () => import("./kana/Course"), props => props.modes);
+
+export default function TrainingPage({ room, personal }: { room?: TrainingRoom; personal?: KanaSlot }) {
+  return <TrainingVisit key={JSON.stringify([room?.slug, room?.member.id])} room={room} slot={room ? room.kanaSlot : personal} />;
+}
+
+function TrainingVisit({ room, slot }: { room?: TrainingRoom; slot?: KanaSlot }) {
+  const [kana, setKana] = useState(false);
+  const [local] = useState<KanaSlot>({});
+  const switching = useRef(false);
+  useLayoutEffect(() => () => local.current?.leave(), [local]);
+  const modes = <div className="mb-4 flex flex-wrap gap-1 text-sm font-bold" role="group" aria-label="入力方式">
+    {["英字・ローマ字", "かな入力（JIS）"].map((label, i) => <button type="button" key={label}
+      className="border-b-2 border-rule px-3 py-2 text-ink-muted hover:bg-pine-tint aria-pressed:border-pine aria-pressed:text-pine"
+      ref={button => {
+        if (button && switching.current && kana === !!i) {
+          switching.current = false;
+          if (!document.activeElement || document.activeElement === document.body) button.focus({ preventScroll: true });
+        }
+      }}
+      aria-pressed={kana === !!i} onClick={() => {
+        if (kana === !!i) return;
+        switching.current = true;
+        setKana(!!i);
+      }}>{label}</button>)}
+  </div>;
+  const from = window.history.state?.trainingFrom;
+  const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
+  // Keep the Roman course's writer and any unsaved progress alive. Only
+  // the visible course renders its controls and handles start requests.
+  return <RomanTraining room={room} modes={modes} returnTo={returnTo}
+    kana={kana && <kanaPage.Page slot={slot ?? local} member={room?.member} modes={modes} returnTo={returnTo} />} />;
+}
+
+function RomanTraining({ room, modes, returnTo, kana }: {
+  room?: TrainingRoom; modes: ReactNode; returnTo: string | null; kana: ReactNode;
+}) {
+  const { reload, check } = useCourseVersion(true, !kana);
   const starting = useRef<symbol | null>(null);
   const [writer] = useState(createProgressWriter);
   const [progress, setProgress] = useState(() => readProgress(room?.member));
@@ -328,7 +366,10 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   useLayoutEffect(() => { latest.current = { progress, warning }; }, [progress, warning]);
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
+  const visible = !kana;
+  useLayoutEffect(() => () => { starting.current = null; }, [visible]);
   useEffect(() => {
+    if (!visible) return;
     soundEngine.preload();
     const silence = () => {
       if (document.hidden) {
@@ -343,7 +384,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       soundEngine.stopPreview();
       player.stop();
     };
-  }, [player]);
+  }, [player, visible]);
   const pending = useRef(0);
   const onStorage = useEffectEvent((cleared: boolean) => {
     if (cleared) {
@@ -362,8 +403,6 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   const exam = session && !!lessons[session.id].exam;
   const usage = useUsage(!session ? null : room ? (exam ? "roomExam" : "roomLesson") : (exam ? "exam" : "lesson"),
     session?.id, !!active);
-  const from = window.history.state?.trainingFrom;
-  const returnTo = room?.returnTo ?? (typeof from === "string" && /^\/r\/[a-zA-Z0-9_-]+(?:\?packId=[\w%.-]+)?$/.test(from) ? from : null);
 
   function store(change: ProgressChange) {
     setProgress(prev => applyChange(prev, change));
@@ -380,7 +419,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
   }
 
   async function start(id: Lesson, guide?: boolean, entry?: Entry) {
-    if (starting.current || reload) return;
+    if (!visible || starting.current || reload) return;
     // Unlock audio during the gesture, before awaiting the version check.
     void soundEngine.prepare();
     const ticket = Symbol();
@@ -440,7 +479,8 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     } else setWarning("保存済みの記録を消去できませんでした。");
   }
 
-  if (reload && !session) return <div className="drill px-4 py-6"><ReloadCourse /></div>;
+  if (kana) return kana;
+  if (reload && !session) return <div className="drill px-4 py-6">{modes}<ReloadCourse /></div>;
 
   return (
     <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
@@ -448,6 +488,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         <h1 className="border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
         {!active && <Rank exams={progress.exams} />}
       </header>
+      {!session && modes}
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">

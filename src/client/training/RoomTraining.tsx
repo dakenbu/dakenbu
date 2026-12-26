@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { providerDisplayName, type RoomMemberInfo, type TrainingPass, type TrainingReceipt } from "../../shared/types";
 import type { TrainingRank } from "../../shared/training-rank";
 import { api, ApiError } from "../lib/api";
+import type { KanaSlot } from "./kana/history";
 import { Link } from "../lib/router";
 import { lessons, type Run } from "./lessons";
 import { stageLabel } from "./plan";
@@ -13,7 +14,10 @@ export interface TrainingRoom {
   name: string;
   member: RoomMemberInfo;
   anonymousToken: string;
+  kanaSlot?: KanaSlot;
+  admissionSignal?: AbortSignal;
   returnTo: string;
+  onRejoin?: () => void;
   onPassSaved?: (rank: TrainingRank, pass: Pick<TrainingPass, "examId" | "guided">) => void;
 }
 
@@ -107,6 +111,13 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   const [records, setRecords] = useState<Record<string, RecordState>>(() => room ? unsavedPasses(room.member, progress) : {});
   const [retried, setRetried] = useState<string>();
   const pending = useRef(new Map<string, TrainingPass>());
+  // Returning from the pack list creates a new retry queue, even if the
+  // admission is unchanged. The old response may still update the rank.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   // A keepalive request may have reached the server just as the page reloaded.
   useEffect(() => {
@@ -156,15 +167,17 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         // A retry must never add a notification that was not originally requested.
         notifyTarget: willNotify(pass) ? pass.notifyTarget : undefined,
       });
-      if (requests !== pending.current) return;
+      // After a new admission even the same ID can have a new retry.
+      if (requests !== pending.current || room.admissionSignal?.aborted) return;
       const superseded = requests.get(examId) !== pass;
       if (!coversPass(known.current.get(examId), pass.guided)) {
         known.current.set(examId, pass.guided);
         room.onPassSaved?.(lessons[examId].stage, { examId, guided: pass.guided });
       }
-      if (!superseded) forgetRetry(room.member.id, examId);
+      if (!superseded && mounted.current) forgetRetry(room.member.id, examId);
       update({ status }, superseded);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) room.onRejoin?.();
       if (pending.current.get(examId) !== pass) return;
       update({ status: "error", retry: pass,
         error: err instanceof ApiError ? err.message : "通信を確認してください。" });

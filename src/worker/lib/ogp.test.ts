@@ -43,17 +43,19 @@ function expectShareCard(html: string, origin: string, canonical: string) {
 }
 
 describe("Open challenge OGP / X share cards", () => {
-  it.each(["/training", "/training/"])("serves %s with the canonical training title and URL", async path => {
+  it.each(["/training", "/training/", "/r/lab-1/training", "/r/lab-1/training/"])("serves %s with the canonical training title and URL", async path => {
     const env = { APP_URL: "https://typing.example.org", ASSETS: {
       fetch: async () => new Response(baseHtml, { headers: { "content-type": "text/html" } }),
     } } as unknown as AppBindings;
-    const res = await worker.fetch(new Request("https://preview.example.org" + path + "?packId=secret"), env);
+    const res = await worker.fetch(new Request("https://preview.example.org" + path + "?packId=secret&member=nickname&mode=kana"), env);
     const html = await res.text();
     expect(res.status).toBe(200);
     expect(html).toContain("<title>基礎練習｜打鍵部</title>");
-    expect(html).toContain('property="og:url" content="https://typing.example.org/training"');
+    const [, description, image] = expectShareCard(html, env.APP_URL!, path.replace(/\/$/, ""));
+    expect(description).toContain("F と J");
+    expect(image).toBe("https://typing.example.org/og-training.png");
     expect(html).toContain('name="twitter:title" content="基礎練習｜打鍵部"');
-    expect(html).not.toMatch(/packId|secret/);
+    expect(html).not.toMatch(/packId|secret|nickname|mode=kana|jk-trial/);
   });
   it("rewrites index.html title, Open Graph, and Twitter/X card tags for /open/quantum and /open/often", () => {
     const quantumHtml = rewriteHtmlOgp(baseHtml, OPEN_CHALLENGE_OGP.quantum, "https://typing.example.org/");

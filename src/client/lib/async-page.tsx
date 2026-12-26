@@ -1,4 +1,4 @@
-import { type ComponentType, type PointerEvent, useLayoutEffect, useState } from "react";
+import { type ComponentType, type PointerEvent, type ReactNode, useLayoutEffect, useState } from "react";
 
 // React.lazy suspends on its first render even after a speculative import.
 // Keep the module as well as the in-flight request so the page can appear
@@ -6,6 +6,7 @@ import { type ComponentType, type PointerEvent, useLayoutEffect, useState } from
 export function asyncPage<Props extends object>(
   name: string,
   load: () => Promise<{ default: ComponentType<Props> }>,
+  recovery?: (props: Props) => ReactNode,
 ) {
   type PageModule = Awaited<ReturnType<typeof load>>;
   let ready: PageModule | undefined;
@@ -52,6 +53,7 @@ export function asyncPage<Props extends object>(
       </div>;
     }
     if (!page) return <div className="p-10 text-center text-sm">
+      {recovery?.(props)}
       <p role="alert">{name}を読み込めませんでした。</p>
       <div className="mt-4 flex flex-wrap justify-center gap-4">
         <button className="btn-keycap px-4 py-2" onClick={() => setPage(undefined)}>もう一度試す</button>

@@ -45,7 +45,9 @@ describe("shared room entry", () => {
     expect(buttons[0][1]).toContain('aria-describedby="room-training-hint"');
     expect(buttons[1][1]).toContain('type="submit" value="play"');
     expect(buttons[1][1]).not.toContain("aria-describedby");
-    expect(html.indexOf("合格した級")).toBeLessThan(html.indexOf("入室する"));
+    const notice = "英字・ローマ字の合格はルームに記録します。かな入力の記録はこのブラウザーにだけ残ります。";
+    expect(html).toContain(notice);
+    expect(html.indexOf(notice)).toBeLessThan(html.indexOf("入室する"));
   });
 
   it.each(["play", "training"] as const)("disables both actions during a %s admission", destination => {

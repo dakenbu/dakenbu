@@ -96,6 +96,7 @@ interface Props {
   storageError?: boolean;
   children?: ReactNode;
   stopVoice?: () => void;
+  onOpen?: (opener: HTMLButtonElement) => void;
   onDismiss?: () => void;
   resumeInput?: RefObject<HTMLInputElement | null>;
 }
@@ -103,7 +104,7 @@ interface Props {
 // A running timer updates the board every 50 ms, even when the dialog is open.
 export const PracticeSettings = memo(function PracticeSettings({
   label = "練習設定",
-  "aria-pressed": enabled, onClick, onMouseDown, timing, storageError, children, stopVoice, onDismiss, resumeInput,
+  "aria-pressed": enabled, onClick, onMouseDown, timing, storageError, children, stopVoice, onOpen, onDismiss, resumeInput,
 }: Props) {
   const { keyboard, miss } = useSoundSettings();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -134,9 +135,10 @@ export const PracticeSettings = memo(function PracticeSettings({
         <span>打鍵音<span className="max-[481px]:sr-only"> {enabled ? "ON" : "OFF"}</span></span>
       </button>
       <button type="button" aria-label={label} aria-haspopup="dialog" onMouseDown={onMouseDown}
-        onClick={() => {
+        onClick={event => {
           stopVoice?.();
           soundEngine.cancelPending();
+          onOpen?.(event.currentTarget);
           dialog.current?.showModal();
         }}>
         <Settings size={16} aria-hidden />{label}

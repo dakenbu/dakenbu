@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type {
   RoomMemberInfo,
   RoomPublicInfo,
@@ -8,7 +8,8 @@ import type {
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
-import { readStoredMember, storeMember } from "../lib/room-member";
+import { beginMemberJoin, readStoredMember, watchStoredMember, withMemberRename, type ActiveAdmission, type Admission } from "../lib/room-member";
+import type { KanaSlot } from "../training/kana/history";
 import { isCurrentWeek, practiceResult, type PracticeResult } from "../lib/practice";
 import { useJstWeek } from "../lib/useJstWeek";
 import { randomRequestId } from "../lib/request-id";
@@ -51,10 +52,70 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [member, setMember] = useState<RoomMemberInfo | null>(null);
-  const [anonymousToken, setAnonymousToken] = useState<string>("");
+  const [member, setMember] = useState<(RoomMemberInfo & { sessionOnly?: boolean }) | null>(null);
+  const [admission, setAdmission] = useState<ActiveAdmission & { kanaSlot: KanaSlot }>();
+  const lifetime = useRef<AbortController | null>(null);
+  const anonymousToken = admission?.token ?? "";
+  const pendingJoin = useRef<AbortController | null>(null);
   const [nickname, setNickname] = useState("");
+  const [renaming, setRenaming] = useState(false);
+  const entryToken = useRef<string | undefined>(undefined);
+  const [formRevision, resetForm] = useReducer(n => n + 1, 0);
   const [joining, setJoining] = useState<Destination | null>(null);
+
+  useLayoutEffect(() => {
+    const cancel = () => {
+      pendingJoin.current?.abort();
+      pendingJoin.current = null;
+      setJoining(null);
+      // The right to rename is scoped to the form opened by 名前変更.
+      // The admission still owns any writes waiting for the browser lock.
+      setRenaming(false);
+    };
+    window.addEventListener("popstate", cancel);
+    window.addEventListener("pagehide", cancel);
+    return () => {
+      window.removeEventListener("popstate", cancel);
+      window.removeEventListener("pagehide", cancel);
+      pendingJoin.current?.abort();
+      pendingJoin.current = null;
+      lifetime.current?.abort();
+      lifetime.current = null;
+    };
+  }, [slug]);
+
+  const rejoin = useCallback(() => {
+    pendingJoin.current?.abort();
+    pendingJoin.current = null;
+    setJoining(null);
+    lifetime.current?.abort();
+    lifetime.current = null;
+    setMember(null);
+    setRenaming(false);
+    setAdmission(undefined);
+    const saved = readStoredMember(slug);
+    entryToken.current = saved?.anonymousToken;
+    setNickname(saved?.nickname ?? "");
+    resetForm();
+    setError("参加者を確認するため、もう一度入室してください。");
+  }, [slug]);
+
+  // Start observing synchronously with the successful join, before any
+  // lazy import. Switching views changes neither the member nor the queue.
+  const admit = useCallback((visit: Admission, participant: RoomMemberInfo) => {
+    lifetime.current?.abort();
+    lifetime.current = visit.end;
+    const watch = watchStoredMember(slug, participant.id, visit, rejoin, name => {
+      setNickname(name);
+      resetForm(); // Reset an ordinary entry form, but preserve explicit rename edits.
+      setMember(current => current && current.id === participant.id ? { ...current, nickname: name } : current);
+    }, () => setMember(current => current?.sessionOnly ? { ...current, sessionOnly: false } : current));
+    const kanaSlot: KanaSlot = { checkMember: watch.check, currentNickname: watch.currentNickname };
+    visit.end.signal.addEventListener("abort", () => kanaSlot.current?.leave(), { once: true });
+    setAdmission({ ...visit, kanaSlot, watch, memberId: participant.id });
+    setNickname(visit.nickname);
+    setMember({ ...participant, nickname: visit.nickname, sessionOnly: !visit.remembered });
+  }, [rejoin, slug]);
 
   // Joining, finishing a run and handling a hidden pack can all refresh
   // the same list. An older response must not undo a rename or a removal.
@@ -108,58 +169,118 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
   // Restore once for the first usable list, regardless of which read won.
   const loadedSlug = room?.slug;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!loadedSlug) return;
-    const saved = readStoredMember(loadedSlug);
+    const request = beginMemberJoin(loadedSlug);
+    const saved = request.saved;
     if (!saved) {
+      request.cancel();
       setRestoring(false);
       return;
     }
     let cancelled = false;
+    entryToken.current = saved.anonymousToken;
     setNickname(saved.nickname);
-    void api.joinRoom(loadedSlug, saved).then(joined => {
+    void api.joinRoom(loadedSlug, { nickname: saved.nickname, anonymousToken: saved.anonymousToken, expectedNickname: saved.nickname }).then(joined => {
       if (cancelled) return;
-      setMember(joined.member);
-      setAnonymousToken(joined.anonymousToken);
+      const visit = request.confirm(joined.member.id, {
+        anonymousToken: joined.anonymousToken, nickname: joined.member.nickname, nicknameRevision: joined.member.nicknameRevision,
+      });
+      if (!visit) return rejoin();
+      admit(visit, joined.member);
     }).catch(() => {
       // Fall back to the same entry form on either route.
     }).finally(() => {
+      request.cancel();
       if (!cancelled) setRestoring(false);
     });
-    return () => { cancelled = true; };
-  }, [loadedSlug]);
+    return () => { cancelled = true; request.cancel(); };
+  }, [loadedSlug, rejoin, admit]);
 
   const handleJoin = async (e: FormEvent<HTMLFormElement>, destination: Destination) => {
     e.preventDefault();
-    if (joining) return;
+    if (joining || pendingJoin.current) return;
     setError(null);
     const entryUrl = window.location.href;
     const fields = new FormData(e.currentTarget);
+    const pending = new AbortController();
+    pendingJoin.current = pending;
     setJoining(destination);
     if (destination === "training") void trainingPage.preload();
-    try {
+    const submit = async () => {
+      // Read the name and identity after any queued rename has completed.
+      if (pending.signal.aborted || window.location.href !== entryUrl || (admission && !admission.watch.check())) return;
+      const requestedName = String(fields.get("nickname") ?? "").trim();
+      const request = beginMemberJoin(slug, admission);
+      pending.signal.addEventListener("abort", request.cancel, { once: true });
+      // On rename, use the confirmed identity even if its write failed
+      // and the prior participant is still in localStorage.
+      // Never use a participant who appeared after the form was shown:
+      // posting a nickname with that token would rename the other person.
+      if (admission) {
+        if (!request.accepts()) return rejoin();
+        if (!renaming && admission.watch.currentNickname() !== nickname) {
+          setNickname(admission.watch.currentNickname());
+          resetForm();
+          setError("名前が変わりました。確認してから入室してください。");
+          return;
+        }
+      } else if (request.saved?.anonymousToken !== entryToken.current || (request.saved?.nickname ?? "") !== nickname) {
+        // The same token may have been renamed while the stale form was open.
+        return rejoin();
+      }
+      // Only "名前変更" may submit a different name with an existing
+      // credential. Rejoining under another name is a fresh admission.
+      const returning = admission
+        ? (renaming || requestedName === nickname) && admission.token
+        : request.saved?.nickname === requestedName && request.saved.anonymousToken;
+      const expectedNickname = returning ? admission?.watch.currentNickname() ?? nickname : undefined;
       const res = await api.joinRoom(slug, {
-        nickname: String(fields.get("nickname") ?? "").trim(),
-        anonymousToken: anonymousToken || readStoredMember(slug)?.anonymousToken,
+        nickname: requestedName, expectedNickname,
+        anonymousToken: returning || undefined,
         passcode: String(fields.get("passcode") ?? "").trim() || undefined,
       });
 
       // A late response must not take someone back from a different page.
-      if (window.location.href !== entryUrl) return;
-      setNickname(res.member.nickname);
-      setMember(res.member);
-      setAnonymousToken(res.anonymousToken);
-      storeMember(slug, { anonymousToken: res.anonymousToken, nickname: res.member.nickname });
+      if (pending.signal.aborted || window.location.href !== entryUrl) return;
+      const visit = request.confirm(res.member.id, {
+        anonymousToken: res.anonymousToken, nickname: res.member.nickname, nicknameRevision: res.member.nicknameRevision,
+      });
+      if (!visit) return rejoin();
+      if (admission && !admission.end.signal.aborted && admission.memberId === res.member.id &&
+          admission.token === visit.token) {
+        // Renaming is not a departure. Keep the watch, queued writes,
+        // temporary progress and any erase failure with the same person.
+        visit.end.abort();
+        admission.watch.acceptName(visit);
+        if (!admission.watch.check()) return;
+        const currentName = admission.watch.currentNickname();
+        setNickname(currentName);
+        if (renaming && requestedName !== currentName) {
+          setError("名前が先に変更されました。現在の名前は「" + currentName + "」です。入力した名前を確認してから、もう一度入室してください。");
+          return;
+        }
+        setMember({ ...res.member, nickname: currentName, sessionOnly: !admission.watch.remembered() });
+      } else admit(visit, res.member);
+      setRenaming(false);
       // Change views only once the shared admission has succeeded.
       if ((destination === "training") !== training) {
         navigate(`/r/${slug}${destination === "training" ? "/training" : ""}${search}`, { replace: true });
       }
       // Refresh room header stats (e.g. memberCount) right after joining
       void refreshRoom();
+    };
+    try {
+      if (admission && renaming) await withMemberRename(admission.memberId, pending.signal, submit);
+      else await submit();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "参加に失敗しました");
+      if (pendingJoin.current === pending) setError(err instanceof ApiError ? err.message : "参加に失敗しました");
     } finally {
-      setJoining(null);
+      pending.abort();
+      if (pendingJoin.current === pending) {
+        pendingJoin.current = null;
+        setJoining(null);
+      }
     }
   };
 
@@ -186,26 +307,33 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
   const packId = initialPackId(room.packs, search);
   const links = packLinks(`/r/${slug}`, packId);
-  if (!member) {
-    return <RoomEntry training={training} room={room} links={links} nickname={nickname} error={error} joining={joining} onSubmit={handleJoin} />;
+  if (!member || !admission) {
+    return <RoomEntry key={renaming ? "rename" : formRevision} renaming={renaming} training={training} room={room} links={links} nickname={nickname} error={error} joining={joining} onSubmit={handleJoin} />;
   }
 
   if (training) {
     return <trainingPage.Page key={member.id} room={{
-      slug, name: room.name, member, anonymousToken, returnTo: links.play,
-      onPassSaved: (rank, pass) => setMember(current => current?.id === member.id ? {
+      slug, name: room.name, member, anonymousToken, kanaSlot: admission.kanaSlot, returnTo: links.play,
+      admissionSignal: admission.end.signal,
+      onRejoin: admission.watch.expire,
+      onPassSaved: (rank, pass) => setMember(current => !admission.end.signal.aborted && current?.id === member.id ? {
         ...current, training: withSavedPass(current.training, rank, pass),
       } : current),
     }} />;
   }
 
   return <RoomPlayer key={JSON.stringify([member.id, search])} room={room} serverWeekKey={serverWeekKey} member={member} anonymousToken={anonymousToken}
-    initialPack={packId} refreshFailed={!!roomError} refreshRoom={refreshRoom} loadPack={loadPack} changeName={() => setMember(null)} />;
+    initialPack={packId} refreshFailed={!!roomError} refreshRoom={refreshRoom} loadPack={loadPack}
+    changeName={() => {
+      setRenaming(true);
+      setMember(null);
+    }} />;
 }
 
 type Destination = "play" | "training";
 
-export function RoomEntry({ training, room, links, nickname, joining, error, onSubmit }: {
+export function RoomEntry({ training, room, links, nickname, joining, error, onSubmit, renaming }: {
+  renaming?: boolean;
   training: boolean;
   room: Pick<RoomPublicInfo, "name" | "hasPasscode" | "slug">;
   links: ReturnType<typeof packLinks>;
@@ -224,10 +352,10 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
   return (
     <div className="mx-auto max-w-md px-5 py-10 sm:py-14">
       <div className="border-y-2 border-ink bg-paper-white px-6 py-8 sm:px-8">
-        <div className="text-xs font-bold text-pine">参加受付</div>
+        <div className="text-xs font-bold text-pine">{renaming ? "名前変更" : "参加受付"}</div>
         <h1 className="mt-1 break-words text-2xl font-bold text-ink">{room.name}</h1>
         <p className="mt-1.5 text-xs leading-5 text-ink-muted">
-          アカウント登録は不要です。<br />
+          {renaming ? "名前を変えても、これまでの記録は引き継がれます。" : "アカウント登録は不要です。"}<br />
           プレイと基礎練習で同じ名前を使います。
           <br />
           {room.hasPasscode && "合言葉は入室用です。番付は入室前でも閲覧できます。"}
@@ -259,7 +387,7 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
               </button>
               {destination === "training" && (
                 <p id="room-training-hint" className="mt-3 text-center text-xs text-ink-muted">
-                  合格した級・段位をこのルームに記録します。
+                  英字・ローマ字の合格はルームに記録します。かな入力の記録はこのブラウザーにだけ残ります。
                 </p>
               )}
             </div>

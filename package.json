@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:about": "node --test scripts/check-about.mjs",
     "test:training-layout": "node --test scripts/check-training-layout.mjs",
+    "test:kana-training": "node --test --test-concurrency=1 --test-timeout=120000 scripts/check-kana-training.mjs scripts/check-kana-progress.mjs",
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
     "test:overtime": "node --test scripts/check-overtime.mjs",
     "test:room-live": "node scripts/check-room-live.mjs",

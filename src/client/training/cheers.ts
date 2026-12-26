@@ -93,8 +93,8 @@ export function createHeckler(pick: ReturnType<typeof createCheerPicker>) {
   return { strike, finish, reset };
 }
 
-export function createCheers(random = Math.random) {
-  const pick = createCheerPicker(random);
+export function createCheers(random = Math.random, catalog: readonly Cheer[] = lines) {
+  const pick = createCheerPicker(random, catalog);
   const heckler = createHeckler(pick);
   let lastAt = -Infinity;
   let hits = 0;
