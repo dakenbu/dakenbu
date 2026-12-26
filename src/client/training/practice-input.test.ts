@@ -24,6 +24,26 @@ function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId
 }
 
 describe("基礎練習のお題と入力欄", () => {
+  it("2往復の直後は、その単語の中で人差し指が進む向きを示す", () => {
+    expect(practice("ru", true, "frfrf")).toContain("afraid の F から R へ、左手の人差し指を動かします。");
+    expect(practice("ru", true, "frfrfafraidfrfrf")).toContain("airfare の R から F へ、左手の人差し指を戻します。");
+    expect(practice("ru", false, "frfrf")).not.toContain("afraid の F");
+    expect(practice("p", true, "lplpl")).toContain("L は薬指、P は小指");
+  });
+
+  it("境目は手前のお題で移動方向を示し、ガイドなしなら予告の単語だけを示す", () => {
+    expect(practice("reach", true)).toContain("fgfgf の最後の F から、次の G へ。");
+    const lag = practice("reach", true, "fgfgfgasfgfgfla");
+    expect(lag).toContain("lag の最後の G から、次の F へ。");
+    expect(lag).toContain("お題 lag の 3 文字目、g");
+    expect(lag).toContain('>flag</span>');
+    expect(lag).toContain("G → F");
+    const hidden = practice("reach", false, "fgfgfgasfgfgfla");
+    expect(hidden).toContain('>flag</span>');
+    expect(hidden).not.toContain("G → F");
+    expect(hidden).not.toContain("の最後の");
+  });
+
   it.each([true, false])("ガイドの有無にかかわらず、お題の位置で入力できる（ガイド %s）", guide => {
     const html = practice("intro", guide, "f");
     const fields = html.match(/<input [^>]*type="text"[^>]*>/g) ?? [];

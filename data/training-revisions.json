@@ -60,6 +60,27 @@
         "mixedCode": 1,
         "mixedReport": 1
       }
+    },
+    {
+      "source": "training.json@98bcfa00542ba34b3832c2369a3e1022b98c5fdb training.csv@856a278c031f444aeb1f83c3481850913060059b",
+      "reason": "4級から2級で新しいキーを習うとき、2往復と関連語を2回ずつ打つ。各級の復習も見直した。",
+      "digest": "f366a1a57990e7f044193247f49ecac8e3f8f370ee6c467cf0c13598100c6851",
+      "lessons": {
+        "reach": 2,
+        "mix": 2,
+        "ei": 2,
+        "ru": 2,
+        "o": 2,
+        "c": 2,
+        "mn": 2,
+        "vowels": 2,
+        "qw": 2,
+        "ty": 2,
+        "p": 2,
+        "zx": 2,
+        "vb": 2,
+        "alphabet": 2
+      }
     }
   ]
 }

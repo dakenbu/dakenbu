@@ -57,6 +57,30 @@ function makePrompt(target: string, reading: string, line: number): Prompt {
   return { target, reading, guide: parts.map(p => p.guide).join(""), parts };
 }
 
+// The practice input consumes only the original prompts. Store a cue on the
+// outgoing prompt when the two adjacent keys straddle a prompt boundary.
+function markTransitions(id: string, add: string, words: Prompt[]) {
+  const prompts = words.map(word => word.guide);
+  const fail = (message: string) => new Error(`training.csv: ${id} の${message}`);
+  for (const key of add) {
+    // P alternates with L. Its own home key is introduced in grade 1.
+    const home = key === "p" ? "l" : physicalKey(key, "jis").home;
+    const out = home + key, back = key + home;
+    const drill = out + out + home;
+    const rounds = prompts.flatMap((p, i) => p === drill ? [i] : []);
+    if (rounds.length !== 2 || rounds[0] !== prompts.findIndex(p => p.includes(key)))
+      throw fail(`${key} を導入する2往復の並びを確認してください`);
+    for (const i of rounds) {
+      const term = prompts[i + 1];
+      if (!term || term === drill) throw fail(`${drill} の次に単語を置いてください`);
+      if (term.includes(out) || term.includes(back)) continue;
+      if (term.startsWith(key)) words[i].transition = out;
+      else if (term.endsWith(key) && prompts[i + 2]?.startsWith(home)) words[i + 1].transition = back;
+      else throw fail(`${drill} と ${term} の指の動きがつながりません`);
+    }
+  }
+}
+
 // Practice and exams both select alternate readings from the displayed
 // text. Split mixed prompts first, just as the typing screen does.
 export function promptReadings(word: Prompt) {
@@ -127,7 +151,16 @@ export function compileTrainingCourse(input: unknown, csv: string) {
         keys += key;
       }
       const words = takeWords(lesson.id, keys, lesson.japanese);
-      return { ...lesson, keys, words };
+      // The learner types across word boundaries, including in review lessons.
+      const movementPractice = [4, 3, 2].includes(stage.grade ?? 0) && lesson.revision >= 2;
+      if (movementPractice && /([a-z])([a-z])\1\2\1\2\1/.test(words.map(w => w.guide).join("")))
+        throw new Error(`training.csv: ${lesson.id} の3往復の連続を避けてください`);
+      // Edition 2 introduced these drills. A later edition can also be
+      // based on the original one-trip prompts after a rollback.
+      const pairedDrills = !!lesson.add && movementPractice &&
+        (lesson.revision === 2 || words.some(w => /^([a-z])([a-z])\1\2\1$/.test(w.guide)));
+      if (pairedDrills) markTransitions(lesson.id, lesson.add, words);
+      return { ...lesson, keys, words, pairedDrills };
     });
     // Side courses inherit what the learner knows but introduce no prerequisites
     // for the next grade.

@@ -45,8 +45,9 @@ npm test -- src/client/training/hand-frames.test.ts src/client/training/hand-can
 
 ほかの5枚は `reachKeys` の順に1キー5コマずつです。構え、押す途中、打鍵、ホームからの移動の3分の1、3分の2の順で収めています。
 コマの並びや分割を変えたら [hand-frames.ts](../../src/client/training/hand-frames.ts) も更新します。
-`npm run dev` で起動し、`/training` の4級「人差し指で G と H」で、F・G・F と J・H・J を打って往復を確認します。
-3級の E と C では上下の段への移動、1級では数字と空白、反対の手で Shift を押す動きを確認します。
+`npm run dev` で起動し、`/training` の4級「人差し指で G と H」で、`fgfgf` → `gas` → `fgfgf` → `lag` → `flag` と打ちます。左の人差し指が2往復ずつ動き、`lag` の G から `flag` の F に戻ることを確認します。右の人差し指は `jhjhj` → `had` → `jhjhj` → `ash` → `jhjfgf` で確認します。
+3級では `eidk` で左右の中指が上の段から戻る動き、`dcdcd` で左の中指が下の段に移る動き、`jmjnj` で右の人差し指が M と N を打ち分ける動きを確認します。
+1級では数字と空白、反対の手で Shift を押す動きを確認します。
 四段では JIS と US の配列を切り替え、引用符、角括弧、波括弧、アンダースコアを確認します。JIS で「ろ」を含む課題では右 Shift も1キー分右に移ります。
 次に押すキーは深緑、担当する指は指先が杏色（基準色 `#EFA15F`）で、付け根に向かって肌色に戻ります。
 指先でキーの文字が隠れないこと、単独のキーを打つときに両手が同時に杏色にならないことも確かめます。
