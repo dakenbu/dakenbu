@@ -1,12 +1,16 @@
 import type { CheerStyle } from "../../shared/training-cheers";
 import { cheerGapMs as reactionGapMs, createCheerPicker, createHeckler, lines } from "../training/cheers";
+import { defaultCheerGapSec, minCheerStreak, type CheerGapSec } from "./endurance-local";
 
-type Options = { cheer: boolean; time: boolean; cheerStyle?: CheerStyle };
+type Options = { cheer: boolean; time: boolean; cheerStyle?: CheerStyle; cheerGapSec?: CheerGapSec };
 const byId = new Map(lines.map(line => [line.id, line]));
 
-const cheerGapMs = 15_000;
 const announcementGuardMs = 3_000;
 const quietBeforeFinishSec = 5;
+
+function cheerGapMs(options: Options) {
+  return (options.cheerGapSec ?? defaultCheerGapSec) * 1000;
+}
 
 export function createEnduranceCheers(duration: number, random = Math.random, pick = createCheerPicker(random)) {
   const heckler = createHeckler(pick);
@@ -16,10 +20,20 @@ export function createEnduranceCheers(duration: number, random = Math.random, pi
   }
   let lastSecond = duration;
   let finishedInBackground = false;
-  let nextCheerMs = cheerGapMs;
+  let lastCheerMs = 0;
   let nextReactionMs = 0;
   let hits = 0;
   let recovering = false;
+
+  // Apply pace changes to the current gap without restarting the run or its streaks.
+  function nextCheerMs(gapMs: number) {
+    return Math.max(lastCheerMs + gapMs, nextReactionMs);
+  }
+
+  function markCheer(elapsedMs: number) {
+    lastCheerMs = elapsedMs;
+    nextReactionMs = elapsedMs + reactionGapMs;
+  }
 
   function milestone(left: number, options: Options) {
     if (left <= 0 || left >= duration) return;
@@ -50,26 +64,27 @@ export function createEnduranceCheers(duration: number, random = Math.random, pi
     const id = milestone(left, options);
     if (!id) return;
     // An announcement must not shorten the gap between two ordinary cheers.
-    const announcement = id.startsWith("time-");
-    const atMs = announcement ? (duration - left) * 1000 : elapsedMs;
-    if (!announcement && atMs < nextCheerMs) return;
-    nextCheerMs = Math.max(nextCheerMs, atMs + (announcement ? announcementGuardMs : cheerGapMs));
-    nextReactionMs = Math.max(nextReactionMs, atMs + (announcement ? announcementGuardMs : reactionGapMs));
+    if (id.startsWith("time-")) {
+      nextReactionMs = Math.max(nextReactionMs, (duration - left) * 1000 + announcementGuardMs);
+    } else {
+      if (elapsedMs < nextCheerMs(cheerGapMs(options))) return;
+      markCheer(elapsedMs);
+    }
     return id === "last" ? pick("last") ?? pick("good") : byId.get(id);
   }
 
   // Reserve the seconds before a scheduled cue and the finish for that cue.
-  function canSpeak(elapsedMs: number, options: Options) {
+  function canSpeak(elapsedMs: number, time: boolean, gapMs: number) {
     if (elapsedMs >= (duration - quietBeforeFinishSec) * 1000) return false;
     for (const left of noticeTimes) {
       const untilMs = (duration - left) * 1000 - elapsedMs;
-      if (options.time) {
+      if (time) {
         // The key event can arrive before the board's next tick.
         if (untilMs <= announcementGuardMs && untilMs > -announcementGuardMs) return false;
       } else if (left === duration / 2 || left === 30) {
-        if (untilMs > 0 && untilMs < cheerGapMs) return false;
+        if (untilMs > 0 && untilMs < gapMs) return false;
         // Once tick has skipped a conflicting cue it no longer reserves this second.
-        if (untilMs <= 0 && untilMs > -1000 && left < lastSecond && elapsedMs >= nextCheerMs) return false;
+        if (untilMs <= 0 && untilMs > -1000 && left < lastSecond && elapsedMs >= nextCheerMs(gapMs)) return false;
       }
     }
     return true;
@@ -79,17 +94,17 @@ export function createEnduranceCheers(duration: number, random = Math.random, pi
     // Keep the streak accurate even when encouragement is temporarily disabled.
     hits = hit ? hits + 1 : 0;
     if (!hit) recovering = true;
-    const recovery = recovering && hits === 5;
+    const recovery = recovering && hits === minCheerStreak;
     if (recovery) recovering = false;
     const heckling = options.cheer && options.cheerStyle === "heckle";
-    const ordinary = options.cheer && (recovery || (hits > 0 && hits % 10 === 0)) && elapsedMs >= nextCheerMs;
+    const gapMs = cheerGapMs(options);
+    const ordinary = options.cheer && hits >= minCheerStreak && elapsedMs >= nextCheerMs(gapMs);
     if (!heckling) heckler.reset();
     if (!heckling && !ordinary) return;
-    const ready = visible && elapsedMs >= nextReactionMs && canSpeak(elapsedMs, options);
+    const ready = visible && elapsedMs >= nextReactionMs && canSpeak(elapsedMs, options.time, gapMs);
     const reaction = heckling && heckler.strike(hit, ready);
     if (!reaction && (!ordinary || !ready)) return;
-    nextReactionMs = elapsedMs + reactionGapMs;
-    nextCheerMs = elapsedMs + cheerGapMs;
+    markCheer(elapsedMs);
     if (reaction) {
       recovering = false;
       return reaction;

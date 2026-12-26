@@ -8,6 +8,86 @@ const cheer = { cheer: true, time: false };
 const time = { cheer: false, time: true };
 const heckle = { ...both, cheerStyle: "heckle" as const };
 
+it.each([4, 7, 10] as const)("5連続正解を超えていれば、%d秒経過後の最初の正打で毎回応援する", cheerGapSec => {
+  const run = createEnduranceCheers(300);
+  const gap = cheerGapSec * 1000;
+  const hit = (ms: number) => run.strike(true, ms, { ...cheer, cheerGapSec });
+  for (let n = 1; n <= 4; n++) expect(hit(500 * n)).toBeUndefined();
+  expect(hit(gap - 1)).toBeUndefined();
+  expect(hit(gap)).toBeDefined(); // 6th
+  expect(hit(2 * gap - 1)).toBeUndefined();
+  expect(hit(2 * gap + 300)).toBeDefined(); // 8th
+  expect(hit(3 * gap)).toBeUndefined();
+  expect(hit(3 * gap + 299)).toBeUndefined();
+  expect(hit(3 * gap + 300)).toBeDefined(); // 11th
+});
+
+it("設定時間を過ぎても4連続までは待ち、ミスの後も5連続になった正打で応援する", () => {
+  const run = createEnduranceCheers(180);
+  expect(run.tick(170, cheer)).toBeUndefined();
+  for (let n = 1; n <= 4; n++) expect(run.strike(true, 10_000 + n * 100, cheer)).toBeUndefined();
+  expect(run.strike(true, 10_500, cheer)).toBeDefined();
+  expect(run.strike(false, 17_500, cheer)).toBeUndefined();
+  for (let n = 1; n <= 4; n++) expect(run.strike(true, 17_500 + n * 100, cheer)).toBeUndefined();
+  expect(run.strike(true, 18_000, cheer)?.kind).toBe("recovery");
+});
+
+it.each([[4, 18], [7, 30], [10, 43]] as const)("毎秒4.28打で%d秒設定なら、最初の応援は%d打目", (cheerGapSec, first) => {
+  const run = createEnduranceCheers(180);
+  const cues: number[] = [];
+  for (let key = 1; key <= first * 3; key++) {
+    if (run.strike(true, key * 1000 / 4.28, { ...both, cheerGapSec })) cues.push(key);
+  }
+  expect(cues).toEqual([first, first * 2, first * 3]);
+});
+
+it.each([29, 30])("通常の応援が%d連続目に出るときの台詞を選ぶ", streak => {
+  const pick = vi.fn();
+  const run = createEnduranceCheers(180, Math.random, pick);
+  for (let i = 1; i < streak; i++) run.strike(true, i * 200, cheer);
+  run.strike(true, 7000, cheer);
+  expect(pick.mock.calls).toEqual([streak === 29 ? ["good", "great"] : ["great", "amazing"]]);
+});
+
+it("「頻繁」で長く正解が続いても、直近20件を避けながら応援し続ける", () => {
+  const run = createEnduranceCheers(600, () => 0);
+  const recent: string[] = [];
+  for (let n = 1; n <= 600; n++) {
+    const line = run.strike(true, n * 200, { ...cheer, cheerGapSec: 4 });
+    if (!line) continue;
+    expect(recent.slice(-20)).not.toContain(line.id);
+    recent.push(line.id);
+  }
+  expect(recent).toHaveLength(30);
+});
+
+it("途中でペースを変えると、連続正解を保ち、直前の応援から新しい間隔を数える", () => {
+  const run = createEnduranceCheers(180);
+  const frequent = { ...cheer, cheerGapSec: 4 as const };
+  const sparse = { ...cheer, cheerGapSec: 10 as const };
+  for (let n = 0; n < 9; n++) run.strike(true, 3000, cheer);
+  expect(run.strike(true, 4000, frequent)).toBeDefined();
+  for (let n = 0; n < 9; n++) run.strike(true, 6000, frequent);
+  expect(run.strike(true, 13_999, sparse)).toBeUndefined();
+  run.strike(false, 13_999, sparse);
+  for (let n = 0; n < 4; n++) run.strike(true, 13_999, sparse);
+  expect(run.strike(true, 14_000, sparse)?.kind).toBe("recovery");
+  for (let n = 0; n < 4; n++) run.strike(true, 17_999, sparse);
+  expect(run.strike(true, 18_000, frequent)).toBeDefined();
+});
+
+it.each([
+  [4, 63_000], [7, 63_500], [10, 66_500],
+] as const)("案内の3秒後と直前の応援から%d秒後のうち、遅い方から応援できる", (cheerGapSec, next) => {
+  const run = createEnduranceCheers(300);
+  const hit = (ms: number) => run.strike(true, ms, { ...cheer, cheerGapSec });
+  for (let n = 1; n <= 4; n++) run.strike(true, n * 500, both);
+  expect(run.strike(true, 56_500, both)).toBeDefined();
+  expect(run.tick(240, both)?.kind).toBe("time");
+  expect(hit(next - 1)).toBeUndefined();
+  expect(hit(next)).toBeDefined();
+});
+
 it("ヤジありなら開始直後でも3連続ミスで反応し、立て直すと味方につく", () => {
   const run = createEnduranceCheers(180, () => 0);
   const strike = (hit: boolean, ms: number) => run.strike(hit, ms, heckle);
@@ -57,7 +137,7 @@ it("時報をオフにしても直前の案内から3秒は控え、毎分の禁
   expect(run.tick(120, heckle)?.kind).toBe("time");
   for (let n = 0; n < 3; n++) expect(run.strike(false, 62_999, off)).toBeUndefined();
   expect(run.strike(false, 63_000, off)?.kind).toBe("heckle");
-  expect(run.strike(false, 75_001, off)).toBeUndefined();
+  expect(run.strike(false, 83_001, off)).toBeUndefined();
   expect(run.tick(90, off)?.kind).toBe("good");
   expect(run.strike(false, 92_999, off)).toBeUndefined();
   expect(run.strike(false, 93_000, off)?.kind).toBe("taunt");
@@ -103,14 +183,14 @@ it.each([90, 30])("設定を閉じた時点で過ぎた残り%d秒の代わり�
 it.each([90, 30])("残り%d秒の応援を省いた直後の打鍵で追い打ちができる", left => {
   const at = (180 - left) * 1000;
   const run = createEnduranceCheers(180);
-  for (let i = 0; i < 3; i++) run.strike(false, at - 6000, heckle);
+  for (let i = 0; i < 3; i++) run.strike(false, at - 5000, heckle);
   const off = { ...heckle, time: false };
   expect(run.strike(false, at - 2000, off)).toBeUndefined();
   expect(run.tick(left, off)).toBeUndefined();
   expect(run.strike(false, at + 100, off)?.kind).toBe("taunt");
 });
 
-it.each([90, 30])("残り%d秒の応援が遅れたときも表示から3秒と15秒を厳守する", left => {
+it.each([90, 30])("残り%d秒の応援が遅れたときも表示から3秒と7秒を厳守する", left => {
   const at = (180 - left) * 1000;
   const off = { ...heckle, time: false };
   const run = createEnduranceCheers(180);
@@ -121,10 +201,10 @@ it.each([90, 30])("残り%d秒の応援が遅れたときも表示から3秒と1
   expect(run.strike(false, at + 3799, off)).toBeUndefined();
   expect(run.strike(false, at + 3800, off)?.kind).toBe("heckle");
   const normal = createEnduranceCheers(180);
-  const streak = (ms: number) => Array.from({ length: 10 }, () => normal.strike(true, ms, cheer)).at(-1);
   expect(normal.tick(left, cheer, true, at + 800)).toBeDefined();
-  expect(streak(at + 15_799)).toBeUndefined();
-  expect(streak(at + 15_800)).toBeDefined();
+  for (let n = 1; n <= 4; n++) normal.strike(true, at + n * 1000, cheer);
+  expect(normal.strike(true, at + 7799, cheer)).toBeUndefined();
+  expect(normal.strike(true, at + 7800, cheer)).toBeDefined();
 });
 
 it.each([0, 1, 2, 3, 10])("完走時の立て直しは未表示かつ3連続正解以上に限る（%i打）", hits => {
@@ -143,11 +223,11 @@ it.each([0, 1])("ヤジありに変える前のミスが%d回なら、その回�
   expect(run.finish(2, misses, heckle)?.kind).toBe(misses ? "done" : "bow");
 });
 
-it.each([14_999, 15_000])("感心から%dミリ秒後の20連続正解には通常応援の間隔を適用する", gap => {
+it.each([6999, 7000])("感心から%dミリ秒後の次の正打には通常応援の間隔を適用する", gap => {
   const run = createEnduranceCheers(180);
-  const streak = (at: number) => Array.from({ length: 10 }, () => run.strike(true, at, heckle)).at(-1);
-  expect(streak(1000)?.kind).toBe("respect");
-  expect(Boolean(streak(1000 + gap))).toBe(gap === 15_000);
+  for (let n = 1; n < 10; n++) expect(run.strike(true, n * 100, heckle)).toBeUndefined();
+  expect(run.strike(true, 1000, heckle)?.kind).toBe("respect");
+  expect(Boolean(run.strike(true, 1000 + gap, heckle))).toBe(gap === 7000);
 });
 
 it("ふつう、応援オフ、時間案内だけの間のミスをヤジに持ち越さない", () => {
@@ -191,15 +271,16 @@ it("連続正解とミスからの回復を応援し、直前の応援と時間�
   const run = createEnduranceCheers(180, () => 0);
   const hits = (n: number, ms: number) => Array.from({ length: n }, () => run.strike(true, ms, both)).filter(Boolean);
   expect(hits(10, 20_000)).toMatchObject([{ kind: "good" }]);
-  expect(hits(10, 34_999)).toHaveLength(0);
-  run.strike(false, 39_000, both);
-  expect(hits(5, 40_000)).toMatchObject([{ kind: "recovery" }]);
+  expect(hits(10, 26_999)).toHaveLength(0);
+  run.strike(false, 26_999, both);
+  expect(hits(4, 26_999)).toHaveLength(0);
+  expect(hits(1, 27_000)).toMatchObject([{ kind: "recovery" }]);
   expect(hits(5, 59_000)).toHaveLength(0);
   expect(run.tick(120, both)?.text).toBe("あと2分です！");
   expect(hits(10, 62_999)).toHaveLength(0);
   expect(hits(10, 63_000)).toHaveLength(1);
-  expect(hits(10, 77_999)).toHaveLength(0);
-  expect(hits(10, 78_000)).toHaveLength(1);
+  expect(hits(10, 69_999)).toHaveLength(0);
+  expect(hits(10, 70_000)).toHaveLength(1);
 });
 
 it.each([180, 300, 600])("完走の5秒前から応援を控える（%i秒）", duration => {
@@ -210,13 +291,15 @@ it.each([180, 300, 600])("完走の5秒前から応援を控える（%i秒）", 
   }
 });
 
-it("時間案内を挟んでも通常の応援同士は15秒空ける", () => {
+it("時間案内を挟んでも通常の応援同士は選んだ7秒を空ける", () => {
   const run = createEnduranceCheers(180);
-  const streak = (ms: number) => Array.from({ length: 10 }, () => run.strike(true, ms, both)).at(-1);
-  expect(streak(54_000)).toBeDefined();
-  expect(run.tick(120, both)?.kind).toBe("time");
-  expect(streak(68_000)).toBeUndefined();
-  expect(streak(69_000)).toBeDefined();
+  const options = { ...both, cheerGapSec: 7 as const };
+  const hit = (ms: number) => run.strike(true, ms, options);
+  for (let n = 1; n <= 4; n++) hit(n * 500);
+  expect(hit(56_999)).toBeDefined();
+  expect(run.tick(120, options)?.kind).toBe("time");
+  expect(hit(63_998)).toBeUndefined();
+  expect(hit(63_999)).toBeDefined();
 });
 
 it("時間案内だけの場合と無入力のときは完走をほめない", () => {
@@ -267,21 +350,27 @@ it("初期設定はオフ。キー別の集計を消しても設定は残り、�
   }
 });
 
-it.each([90, 30])("応援だけのときは残り%d秒の応援の前後も15秒空ける", left => {
+it.each([90, 30])("お知らせがオフなら残り%d秒の応援の前後も選んだ間隔を空ける", left => {
   const at = (180 - left) * 1000;
-  for (const gap of [15_000, 14_999, 5_100]) {
-    const run = createEnduranceCheers(180);
-    const streak = (ms: number) => Array.from({ length: 10 }, () => run.strike(true, ms, cheer)).at(-1);
-    expect(Boolean(streak(at - gap))).toBe(gap === 15_000);
-    expect(run.tick(left, cheer)).toBeDefined();
-    expect(streak(at + 14_999)).toBeUndefined();
-    expect(streak(at + 15_000)).toBeDefined();
+  for (const cheerGapSec of [4, 7, 10] as const) {
+    const options = { ...cheer, cheerGapSec };
+    const gap = cheerGapSec * 1000;
+    for (const offset of [0, 1]) {
+      const run = createEnduranceCheers(180);
+      const hit = (ms: number) => run.strike(true, ms, options);
+      for (let n = 1; n <= 4; n++) hit(n * 500);
+      expect(Boolean(hit(at - gap + offset))).toBe(offset === 0);
+      expect(run.tick(left, options)).toBeDefined();
+      expect(hit(at + gap - 1)).toBeUndefined();
+      expect(hit(at + gap)).toBeDefined();
+    }
   }
 });
 
-it("時報を直前にオフにしても15秒以内に応援を重ねない", () => {
+it("時報を直前にオフにしても7秒未満で応援を重ねない", () => {
   const run = createEnduranceCheers(180);
-  expect(Array.from({ length: 10 }, () => run.strike(true, 84_000, both)).at(-1)).toBeDefined();
+  for (let n = 1; n <= 4; n++) run.strike(true, n * 500, both);
+  expect(run.strike(true, 83_001, both)).toBeDefined();
   expect(run.tick(90, cheer)).toBeUndefined();
 });
 
@@ -291,7 +380,5 @@ it("応援オフ中のミスと回復を連続正解の判定に反映する", (
   run.strike(false, 14_000, time);
   expect(run.strike(true, 20_000, cheer)).toBeUndefined();
   for (let n = 0; n < 4; n++) expect(run.strike(true, 21_000, time)).toBeUndefined();
-  const next = Array.from({ length: 5 }, () => run.strike(true, 22_000, cheer));
-  expect(next.slice(0, 4)).toEqual(Array(4).fill(undefined));
-  expect(next[4]?.kind).toMatch(/^(good|great)$/);
+  expect(run.strike(true, 22_000, cheer)?.kind).toMatch(/^(good|great)$/);
 });

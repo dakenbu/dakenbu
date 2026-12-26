@@ -3,6 +3,7 @@ import { readCheerStyle } from "../../shared/training-cheers";
 // Keep preference access independent of the endurance word packs and statistics.
 export const cheerKey = "dakenbu_endurance_cheers_v1";
 export const cheerGapsSec = [4, 7, 10] as const;
+export const minCheerStreak = 5;
 export type CheerGapSec = typeof cheerGapsSec[number];
 export const defaultCheerGapSec: CheerGapSec = 7;
 
