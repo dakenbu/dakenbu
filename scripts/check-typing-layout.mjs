@@ -750,6 +750,36 @@ async function checkAbortVisible(board, path) {
   }), abort + "ボタンが隠れています");
 }
 
+for (const [width, height] of [[320, 568], [393, 852], [1280, 660]]) {
+  test(`公開コースの記録票は読む操作で閉じず、再挑戦ボタンで戻れる（${width}px）`, async t => {
+    const touch = width < 600;
+    const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch, reducedMotion: "reduce" });
+    t.after(() => page.close());
+    page.setDefaultTimeout(5000);
+    await page.clock.install();
+    const { board, start } = await openBoard(page, "/open/quantum");
+    await start.click();
+    await board.locator(".start-countdown").waitFor();
+    await page.clock.fastForward(3100);
+    const guide = board.locator(".prompt-guide");
+    for (let i = 0; i < 4; i++) await page.keyboard.type(await guide.textContent());
+    await page.clock.fastForward(61_000);
+    const card = page.locator(".challenge-result");
+    await card.locator("h2:focus").waitFor();
+    assert.equal(await card.locator("button kbd").count(), 0);
+    for (const key of ["Space", "Space", "Shift+Space", "Enter"]) await page.keyboard.press(key);
+    const submit = card.locator('button[type="submit"]');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const nickname = card.locator("#open-nickname-input");
+    await nickname.fill("部員");
+    await nickname.press("Space");
+    assert.equal(await nickname.inputValue(), "部員 ");
+    await card.getByRole("button", { name: "もう一度打つ", exact: true }).press(touch ? "Space" : "Enter");
+    await start.waitFor();
+    assert.equal(await card.count(), 0);
+  });
+}
+
 test("長文打ちの開始後も練習設定と打鍵音を同じ位置に保つ", async t => {
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
   t.after(() => page.close());

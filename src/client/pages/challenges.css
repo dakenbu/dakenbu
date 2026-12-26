@@ -43,9 +43,6 @@
   .challenge-bar > div { height: 70px }
   .challenge-heading { margin-bottom: 20px }
 }
-@media (pointer: coarse), (max-width: 640px) {
-  .challenge-result button kbd { display: none }
-}
 @media (max-width: 760px) {
   .challenge-width { width: min(100% - 36px, 640px) }
   .challenge-bar > div { height: 68px }
