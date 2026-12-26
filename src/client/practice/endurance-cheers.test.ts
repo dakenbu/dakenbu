@@ -23,36 +23,40 @@ it("ヤジありなら開始直後でも3連続ミスで反応し、立て直す
 it("ヤジよりも時間案内と完走を優先する", () => {
   const run = createEnduranceCheers(180, () => 0);
   const misses = (ms: number) => Array.from({ length: 3 }, () => run.strike(false, ms, heckle)).filter(Boolean);
-  expect(misses(55_000)).toHaveLength(0);
+  expect(misses(57_000)).toHaveLength(0);
   expect(run.tick(120, heckle)?.kind).toBe("time");
-  expect(misses(67_999)).toHaveLength(0);
-  expect(run.strike(false, 68_000, heckle)?.kind).toBe("heckle");
-  expect(run.strike(false, 70_999, heckle)).toBeUndefined();
-  expect(run.strike(false, 71_000, heckle)?.kind).toBe("taunt");
+  expect(misses(62_999)).toHaveLength(0);
+  expect(run.strike(false, 63_000, heckle)?.kind).toBe("heckle");
+  expect(run.strike(false, 65_999, heckle)).toBeUndefined();
+  expect(run.strike(false, 66_000, heckle)?.kind).toBe("taunt");
   run.strike(true, 72_000, heckle);
   expect(misses(175_000)).toHaveLength(0);
   expect(run.finish(1, 10, heckle)?.kind).toBe("done");
 });
 
-it.each([180, 300, 600])("案内の5秒前から8秒後の直前までは時計の更新と打鍵の順序を問わず黙る（%i秒）", duration => {
+it.each([180, 300, 600])("時計の更新より打鍵が先でも、案内の3秒前から3秒後の直前まで黙る（%i秒）", duration => {
   const notices = new Set([duration / 2, 30]);
   for (let left = 60; left < duration; left += 60) notices.add(left);
   for (const left of notices) {
     const at = (duration - left) * 1000;
-    for (const offset of [-5001, -5000, 0, 1, 7999, 8000]) {
-      const run = createEnduranceCheers(duration);
-      const cues = Array.from({ length: 3 }, () => run.strike(false, at + offset, heckle));
-      expect(cues.filter(Boolean)).toHaveLength(offset === -5001 || offset === 8000 ? 1 : 0);
+    for (const offset of [-3001, -3000, 0, 1, 2999, 3000]) {
+      const expected = offset === -3001 || offset === 3000 ? 1 : 0;
+      const normal = createEnduranceCheers(duration);
+      const heckling = createEnduranceCheers(duration);
+      const cheers = Array.from({ length: 10 }, () => normal.strike(true, at + offset, both));
+      const heckles = Array.from({ length: 3 }, () => heckling.strike(false, at + offset, heckle));
+      expect(cheers.filter(Boolean)).toHaveLength(expected);
+      expect(heckles.filter(Boolean)).toHaveLength(expected);
     }
   }
 });
 
-it("時報をオフにしても直前の案内から8秒は控え、毎分の禁止時間は設けない", () => {
+it("時報をオフにしても直前の案内から3秒は控え、毎分の禁止時間は設けない", () => {
   const run = createEnduranceCheers(180);
   const off = { ...heckle, time: false };
   expect(run.tick(120, heckle)?.kind).toBe("time");
-  for (let n = 0; n < 3; n++) expect(run.strike(false, 67_999, off)).toBeUndefined();
-  expect(run.strike(false, 68_000, off)?.kind).toBe("heckle");
+  for (let n = 0; n < 3; n++) expect(run.strike(false, 62_999, off)).toBeUndefined();
+  expect(run.strike(false, 63_000, off)?.kind).toBe("heckle");
   expect(run.strike(false, 75_001, off)).toBeUndefined();
   expect(run.tick(90, off)?.kind).toBe("good");
   expect(run.strike(false, 92_999, off)).toBeUndefined();
@@ -192,16 +196,16 @@ it("連続正解とミスからの回復を応援し、直前の応援と時間�
   expect(hits(5, 40_000)).toMatchObject([{ kind: "recovery" }]);
   expect(hits(5, 59_000)).toHaveLength(0);
   expect(run.tick(120, both)?.text).toBe("あと2分です！");
-  expect(hits(10, 67_999)).toHaveLength(0);
-  expect(hits(10, 68_000)).toHaveLength(1);
-  expect(hits(10, 82_999)).toHaveLength(0);
-  expect(hits(10, 83_000)).toHaveLength(1);
+  expect(hits(10, 62_999)).toHaveLength(0);
+  expect(hits(10, 63_000)).toHaveLength(1);
+  expect(hits(10, 77_999)).toHaveLength(0);
+  expect(hits(10, 78_000)).toHaveLength(1);
 });
 
-it.each([60_000, 90_000, 150_000, 180_000])("時間案内・完走の5秒前から応援を控える (%i ms)", at => {
+it.each([180, 300, 600])("完走の5秒前から応援を控える（%i秒）", duration => {
   for (const before of [5001, 5000]) {
-    const run = createEnduranceCheers(180);
-    const cues = Array.from({ length: 10 }, () => run.strike(true, at - before, both));
+    const run = createEnduranceCheers(duration);
+    const cues = Array.from({ length: 10 }, () => run.strike(true, duration * 1000 - before, both));
     expect(cues.filter(Boolean)).toHaveLength(before > 5000 ? 1 : 0);
   }
 });

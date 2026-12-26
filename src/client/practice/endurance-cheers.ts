@@ -5,8 +5,8 @@ type Options = { cheer: boolean; time: boolean; cheerStyle?: CheerStyle };
 const byId = new Map(lines.map(line => [line.id, line]));
 
 const cheerGapMs = 15_000;
-const afterAnnouncementMs = 8_000;
-const quietBeforeSec = 5;
+const announcementGuardMs = 3_000;
+const quietBeforeFinishSec = 5;
 
 export function createEnduranceCheers(duration: number, random = Math.random, pick = createCheerPicker(random)) {
   const heckler = createHeckler(pick);
@@ -53,19 +53,19 @@ export function createEnduranceCheers(duration: number, random = Math.random, pi
     const announcement = id.startsWith("time-");
     const atMs = announcement ? (duration - left) * 1000 : elapsedMs;
     if (!announcement && atMs < nextCheerMs) return;
-    nextCheerMs = Math.max(nextCheerMs, atMs + (announcement ? afterAnnouncementMs : cheerGapMs));
-    nextReactionMs = Math.max(nextReactionMs, atMs + (announcement ? afterAnnouncementMs : reactionGapMs));
+    nextCheerMs = Math.max(nextCheerMs, atMs + (announcement ? announcementGuardMs : cheerGapMs));
+    nextReactionMs = Math.max(nextReactionMs, atMs + (announcement ? announcementGuardMs : reactionGapMs));
     return id === "last" ? pick("last") ?? pick("good") : byId.get(id);
   }
 
   // Reserve the seconds before a scheduled cue and the finish for that cue.
   function canSpeak(elapsedMs: number, options: Options) {
-    if (elapsedMs >= (duration - quietBeforeSec) * 1000) return false;
+    if (elapsedMs >= (duration - quietBeforeFinishSec) * 1000) return false;
     for (const left of noticeTimes) {
       const untilMs = (duration - left) * 1000 - elapsedMs;
       if (options.time) {
         // The key event can arrive before the board's next tick.
-        if (untilMs <= quietBeforeSec * 1000 && untilMs > -afterAnnouncementMs) return false;
+        if (untilMs <= announcementGuardMs && untilMs > -announcementGuardMs) return false;
       } else if (left === duration / 2 || left === 30) {
         if (untilMs > 0 && untilMs < cheerGapMs) return false;
         // Once tick has skipped a conflicting cue it no longer reserves this second.
