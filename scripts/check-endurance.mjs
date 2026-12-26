@@ -143,7 +143,7 @@ async function openWithClock(t) {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== "http://localhost") return route.abort();
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
-    if (pathname === "/practice/endurance") return route.fulfill({ body: index, contentType: "text/html" });
+    if (pathname === "/" || pathname === "/practice/endurance") return route.fulfill({ body: index, contentType: "text/html" });
     if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
     return route.abort();
   });
@@ -171,6 +171,171 @@ async function openWithClock(t) {
   await button("3分").click();
   return { page, button, toggle, setElapsed };
 }
+
+async function startWithCountdownClock(page) {
+  // Anchor elapsed time to the countdown. Waiting for the cursor can take another keystroke's worth of time.
+  await page.evaluate(() => {
+    window.gameMs = Math.floor(performance.now());
+    window.gameStart = window.gameMs + 3000;
+  });
+  await page.locator(".exercise-start").click();
+  await page.evaluate(() => { delete window.gameMs; });
+  const cursor = page.locator(".prompt-cursor");
+  await cursor.waitFor();
+  return cursor;
+}
+
+test("使い方で保存済みの設定を読めなくなっても、応援ペースと他の選択を保つ", async t => {
+  const { page, button, toggle } = await openWithClock(t);
+  await page.goto("http://localhost/");
+  await button("応援機能をオンにする").click();
+  await button("耐久練習").click();
+  await toggle("応援").click();
+  await button("ヤジあり").click();
+  await button("女性A").click();
+  await page.evaluate(() => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (name) {
+      if (name !== "dakenbu_endurance_cheers_v1") return get.call(this, name);
+      Storage.prototype.getItem = get;
+      throw new DOMException("Blocked", "SecurityError");
+    };
+  });
+  await button("まれ").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "true");
+  const warning = page.getByRole("dialog").getByRole("alert");
+  await warning.waitFor();
+  for (const name of ["まれ", "ヤジあり", "女性A"]) {
+    assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+  }
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_endurance_cheers_v1")));
+  assert.equal(saved.cheerGapSec, 7, "読めないときは書き込まない");
+  await page.evaluate(() => localStorage.setItem("dakenbu_endurance_cheers_v1", "{"));
+  await button("頻繁").click();
+  assert.equal(await toggle("応援").getAttribute("aria-checked"), "true");
+  assert.equal(await warning.count(), 1);
+  for (const name of ["頻繁", "ヤジあり", "女性A"]) {
+    assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+  }
+  assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_endurance_cheers_v1")), "{");
+  await page.evaluate(saved => localStorage.setItem("dakenbu_endurance_cheers_v1", JSON.stringify(saved)), saved);
+  await button("ふつう").click();
+  await warning.waitFor({ state: "hidden" });
+  await page.goto("http://localhost/practice/endurance");
+  await button("練習設定").click();
+  for (const name of ["頻繁", "ふつう", "女性A"]) {
+    assert.equal(await button(name).getAttribute("aria-pressed"), "true");
+  }
+});
+
+test("使い方で応援ペースの保存に失敗しても、次の変更で一緒に保存する", async t => {
+  const { page, button, toggle } = await openWithClock(t);
+  await page.goto("http://localhost/");
+  await page.evaluate(() => {
+    const key = "dakenbu_endurance_cheers_v1";
+    localStorage.setItem(key, JSON.stringify({ cheer: true, cheerGapSec: 7, time: false }));
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name !== key) return save.call(this, name, value);
+      Storage.prototype.setItem = save;
+      throw new DOMException("Full", "QuotaExceededError");
+    };
+  });
+  await button("応援機能をオンにする").click();
+  await button("耐久練習").click();
+  await button("まれ").click();
+  const warning = page.getByRole("dialog").getByRole("alert");
+  await warning.waitFor();
+  assert.equal(await button("まれ").getAttribute("aria-pressed"), "true");
+  // Another tab changes only the time announcement while the pace is still unsaved.
+  await page.evaluate(() => {
+    const key = "dakenbu_endurance_cheers_v1";
+    const saved = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...saved, time: true }));
+  });
+  await button("ヤジあり").click();
+  await warning.waitFor({ state: "hidden" });
+  assert.equal(await button("まれ").getAttribute("aria-pressed"), "true");
+  await page.goto("http://localhost/practice/endurance");
+  await button("練習設定").click();
+  assert.equal(await button("まれ").getAttribute("aria-pressed"), "true");
+  assert.equal(await button("ヤジあり").getAttribute("aria-pressed"), "true");
+  assert.equal(await toggle("残り時間のお知らせ").getAttribute("aria-checked"), "true");
+});
+
+test("使い方で耐久の応援ペースを選び、練習中に連続正解を保ったまま変更できる", async t => {
+  const { page, button, toggle, setElapsed } = await openWithClock(t);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("http://localhost/");
+  await button("応援機能をオンにする").click();
+  const pace = page.getByRole("group", { name: "応援ペース" });
+  await toggle("応援").click();
+  assert.equal(await pace.count(), 0, "基礎練習には表示しない");
+  await button("耐久練習").click();
+  assert.equal(await pace.count(), 0, "応援オフでは表示しない");
+  await toggle("応援").click();
+  assert.deepEqual(await pace.getByRole("button").allTextContents(), ["頻繁", "普通", "まれ"]);
+  assert.doesNotMatch(await pace.textContent(), /秒/);
+  assert.equal(await button("普通").getAttribute("aria-pressed"), "true");
+  await button("頻繁").press("Space");
+  assert.ok(await pace.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("目次に戻る").click();
+
+  await page.goto("http://localhost/practice/endurance");
+  await button("練習設定").click();
+  assert.deepEqual(await pace.getByRole("button").allTextContents(), ["頻繁", "普通", "まれ"]);
+  assert.equal(await button("頻繁").getAttribute("aria-pressed"), "true");
+  assert.match(await pace.textContent(), /正解が5打以上/);
+  assert.doesNotMatch(await pace.textContent(), /秒/);
+  await button("完了").click();
+  const cursor = await startWithCountdownClock(page);
+  const cue = page.locator(".exercise-status [role=status]");
+  async function hit(count) {
+    for (let i = 0; i < count; i++) await page.keyboard.press(await cursor.textContent());
+  }
+  await setElapsed(4.2);
+  await hit(4);
+  assert.equal(await cue.textContent(), "");
+  await hit(1);
+  assert.ok(await cue.textContent());
+  const guide = page.locator(".prompt-guide");
+  const beforeChange = await guide.innerHTML();
+  await button("練習設定").click();
+  await button("まれ").press("Enter");
+  await button("完了").click();
+  assert.equal(await guide.innerHTML(), beforeChange);
+  await setElapsed(14.199);
+  await hit(1);
+  assert.equal(await cue.textContent(), "");
+  await setElapsed(14.2);
+  await hit(1); // The seventh correct key is enough. No need to wait for the tenth.
+  assert.ok(await cue.textContent());
+  assert.equal(await page.evaluate(() => window.requested.length), 0, "文字のみ");
+
+  // Use the longest recorded announcement. Its audio runs on the real clock.
+  await button("練習設定").click();
+  assert.equal(await button("まれ").getAttribute("aria-pressed"), "true");
+  await button("頻繁").press("Space");
+  await toggle("残り時間のお知らせ").click();
+  await button("女性A").click();
+  await button("完了").click();
+  await setElapsed(146.3);
+  await hit(1);
+  await page.waitForFunction(() => window.lastVoice?.ended);
+  assert.equal(await page.evaluate(() => window.requested.length), 1);
+  await setElapsed(150);
+  await page.getByText("あと30秒です！", { exact: true }).waitFor();
+  await page.waitForFunction(() => window.lastVoice?.src.includes("time-30-") && window.lastVoice.ended);
+  await setElapsed(152.999);
+  await hit(2);
+  assert.equal(await cue.textContent(), "あと30秒です！");
+  assert.equal(await page.evaluate(() => window.requested.length), 2);
+  await setElapsed(153);
+  await hit(1);
+  await page.waitForFunction(() => window.played.length === 3);
+  assert.match(await page.evaluate(() => window.played[2]), /\/(good|great)-/);
+  assert.equal(await page.evaluate(() => window.requested.length), 3);
+});
 
 test("設定を閉じた瞬間までに過ぎた時報だけを飛ばす", async t => {
   const { page, button, toggle, setElapsed } = await openWithClock(t);
