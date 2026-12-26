@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
@@ -39,6 +39,14 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [resentNotice, setResentNotice] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nameError = mode === "register" && error === RESERVED_ADMIN_NAME_ERROR;
+  const [announceNameError, setAnnounceNameError] = useState(false);
+
+  useEffect(() => {
+    // The error description is already in the DOM when focus arrives.
+    if (nameError) nameInput.current?.focus();
+  }, [nameError]);
 
   useEffect(() => {
     const sp = new URLSearchParams(search);
@@ -52,8 +60,11 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
     e.preventDefault();
     setError(null);
     setResentNotice(false);
+    // Enter in the name field needs a notification because focus won't change.
+    setAnnounceNameError(nameInput.current === document.activeElement);
     if (mode === "register" && isReservedAdminName(name)) {
       setError(RESERVED_ADMIN_NAME_ERROR);
+      if (nameError) nameInput.current?.focus();
       return;
     }
     setSubmitting(true);
@@ -104,21 +115,21 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           <div className="text-xs font-bold text-[#176448]">仮登録を受け付けました</div>
           <h1 className="mt-1 text-xl font-bold text-[#202622]">確認メールを送信しました</h1>
           <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
-            <strong className="font-mono text-[#202622]">{pendingEmail}</strong>{" "}
+            <strong className="font-mono wrap-anywhere text-[#202622]">{pendingEmail}</strong>{" "}
             宛に確認リンクを送りました。メール内のリンクを開いて登録を完了してください。
           </p>
-          <p className="mt-3 text-xs leading-relaxed text-[#7E857F]">
+          <p className="mt-3 text-xs leading-relaxed text-ink-muted">
             リンクの有効期限は 30 分です。届かない場合は迷惑メールフォルダもご確認ください。
           </p>
 
           {resentNotice && (
-            <div className="mt-4 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2.5 text-xs font-medium text-[#176448]">
+            <div role="status" className="mt-4 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2.5 text-xs font-medium text-[#176448]">
               確認メールを再送しました。最新のメール内のリンクを開いてください。
             </div>
           )}
 
           {error && (
-            <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+            <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
               {error}
             </div>
           )}
@@ -139,7 +150,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
                 setError(null);
                 setResentNotice(false);
               }}
-              className="w-full py-2 text-xs text-[#7E857F] underline underline-offset-2 hover:text-[#202622] cursor-pointer"
+              className="w-full py-2 text-xs text-ink-muted underline underline-offset-2 hover:text-[#202622] cursor-pointer"
             >
               入力画面に戻る
             </button>
@@ -150,35 +161,39 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   }
 
   return (
-    <div className="mx-auto max-w-md px-5 py-14">
-      <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
-        <div className="flex gap-6 border-b border-[#D6D3C7] pb-2 text-sm">
+    <div className="mx-auto max-w-md px-[min(1.25rem,5vw)] py-14">
+      <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-[min(1.5rem,6vw)] py-8 sm:px-8">
+        <h1 className="sr-only">{mode === "register" ? "新規登録" : "ログイン"}</h1>
+        <div role="group" aria-label="新規登録とログインの切り替え"
+          className="flex flex-wrap items-end gap-x-[min(1.5rem,4vw)] border-b border-[#D6D3C7] text-sm">
           <button
             type="button"
+            aria-pressed={mode === "register"}
             onClick={() => {
               setMode("register");
               setError(null);
               navigate("/login?mode=register");
             }}
-            className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
+            className={`-mb-px min-h-11 cursor-pointer border-b-2 py-2 transition ${
               mode === "register"
                 ? "border-[#176448] font-bold text-[#202622]"
-                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                : "border-transparent font-medium text-ink-muted hover:text-[#202622]"
             }`}
           >
-            ルームを作る（新規登録）
+            <span className="inline-block">ルームを作る</span><span className="inline-block">（新規登録）</span>
           </button>
           <button
             type="button"
+            aria-pressed={mode === "login"}
             onClick={() => {
               setMode("login");
               setError(null);
               navigate("/login");
             }}
-            className={`-mb-[9px] border-b-2 pb-2 transition cursor-pointer ${
+            className={`-mb-px min-h-11 cursor-pointer whitespace-nowrap border-b-2 py-2 transition ${
               mode === "login"
                 ? "border-[#176448] font-bold text-[#202622]"
-                : "border-transparent font-medium text-[#7E857F] hover:text-[#202622]"
+                : "border-transparent font-medium text-ink-muted hover:text-[#202622]"
             }`}
           >
             ログイン
@@ -197,7 +212,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             >
               Google アカウントで続ける
             </a>
-            <div className="my-4 flex items-center gap-3 text-xs text-[#7E857F]">
+            <div className="my-4 flex items-center gap-3 text-xs text-ink-muted">
               <div className="h-px flex-1 bg-[#D6D3C7]" />
               <span>またはメール</span>
               <div className="h-px flex-1 bg-[#D6D3C7]" />
@@ -205,8 +220,8 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
           </div>
         )}
 
-        {error && (
-          <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+        {error && !nameError && (
+          <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
             {error}
           </div>
         )}
@@ -223,16 +238,24 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
                 管理者名
               </label>
               <input
+                ref={nameInput}
                 id="auth-name"
+                aria-invalid={nameError || undefined}
+                aria-describedby={nameError ? "auth-name-error" : undefined}
                 name="name"
                 type="text"
                 autoComplete="name"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setError(null);
+                }}
                 placeholder="例：藤本（埼玉大学）"
-                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+                className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-ink-muted focus:outline-2 focus:outline-pine aria-invalid:border-shu"
               />
+              {nameError && <p id="auth-name-error" role={announceNameError ? "alert" : undefined}
+                className="mt-1 text-sm text-shu">{error}</p>}
             </div>
           )}
 
@@ -249,7 +272,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@university.ac.jp"
-              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-ink-muted focus:border-[#176448] focus:outline-none"
             />
           </div>
 
@@ -267,7 +290,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="8文字以上"
-              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
+              className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-ink-muted focus:border-[#176448] focus:outline-none"
             />
           </div>
 
