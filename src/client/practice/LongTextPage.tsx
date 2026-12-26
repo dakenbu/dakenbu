@@ -89,7 +89,7 @@ export function PassageResult({ passage, result, onRetry }: {
       </div>
       <ScoreStats showSpeed={false} result={{ ...metrics, correctKeys: result.correctKeys, missKeys: result.missKeys }}>
         <div>
-          <dt className="text-[11px] text-ink-faint">所要時間</dt>
+          <dt>所要時間</dt>
           <dd className="mt-0.5 font-mono text-lg font-bold">{duration}</dd>
         </div>
       </ScoreStats>
