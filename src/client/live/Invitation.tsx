@@ -65,13 +65,17 @@ export function Invite({ path, choice }: { path: string; choice?: InviteChoice }
     const timer = window.setTimeout(() => setCopied(undefined), 2500);
     return () => window.clearTimeout(timer);
   }, [copied]);
-  const primary = choice && choice !== "number";
+  const style = choice
+    ? `${choice === "number" ? "btn-keycap-light" : "btn-keycap"} text-sm font-bold`
+    : "btn-scissor-light text-xs sm:text-sm";
   const label = choice ? "招待リンク" : "招待URL";
   return <div className="min-w-0">
-    <button type="button" className={`${primary ? "btn-keycap" : "btn-keycap-light"} px-3 py-2 font-bold ${choice ? "text-sm" : "text-xs sm:text-sm"}`}
+    <button type="button" className={style}
       onClick={async () => setCopied(await copyToClipboard(url))}>
-      {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-      {copied ? "コピーしました" : label + "をコピー"}
+      <span className="inline-flex items-center gap-2 px-3 py-2">
+        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+        {copied ? "コピーしました" : label + "をコピー"}
+      </span>
     </button>
     {copied === false && <label className="mt-3 block text-xs">こちらをコピーしてください
       <input aria-label={"全体練習の" + label} readOnly value={url}
