@@ -203,7 +203,8 @@ main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 }
 @media (max-height: 749px) {
   .drill-practice .drill-keys { --reserved: 465px; }
-  .drill-practice .drill-prompt > div { font-size: 3rem; }
+  /* Keep eight-letter words on one line in the narrowest practice view. */
+  .drill-practice .drill-prompt > div { font-size: min(3rem, 13.5vw); }
   .drill:has(.drill-practice) { padding-top: .5rem; }
 }
 /* Leave room for a two-line finger hint and the lesson tip, even with cheers on. */

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
+import { physicalKey, type Layout } from "../../shared/training-keyboard";
 import { TypingInput } from "../components/TypingInput";
 import { TrainingSettings, type TrainingSettingsProps } from "./TrainingSettings";
 import { Hands } from "./Hands";
@@ -9,6 +10,16 @@ import { stageLabel } from "./plan";
 import { isMissCheer, playbackKind, type Cheer, type createCheers } from "./cheers";
 
 const imeNotice = { message: "日本語入力をオフにして、半角英数に切り替えてください。" };
+
+function movementTip(guide: string, previous: string | undefined, layout: Layout) {
+  const drill = previous?.match(/^([a-z])([a-z])\1\2\1$/);
+  if (!drill) return;
+  const [, home, key] = drill;
+  const { finger, home: assigned } = physicalKey(key, layout);
+  if (assigned !== home) return; // L and P use different fingers.
+  if (guide.includes(home + key)) return `${guide} の ${home.toUpperCase()} から ${key.toUpperCase()} へ、${finger}を動かします。`;
+  if (guide.includes(key + home)) return `${guide} の ${key.toUpperCase()} から ${home.toUpperCase()} へ、${finger}を戻します。`;
+}
 
 interface Props extends Omit<TrainingSettingsProps, "guide"> {
   id: Lesson;
@@ -41,6 +52,9 @@ export function Practice({
   const term = run.terms?.[index]?.reading ? run.terms[index] : undefined;
   const byQuestion = !!(stage.dan || term);
   const next = run.terms?.[index + 1]?.target ?? run.groups[index + 1];
+  const pair = guide && practice?.words[index].transition?.toUpperCase();
+  const motion = pair ? `${word} の最後の ${pair[0]} から、次の ${pair[1]} へ。`
+    : guide && practice?.add && movementTip(word, practice.words[index - 1]?.guide, layout);
   const keys = exam?.length ? exam.keys : initial.target;
   const allowRestart = stage.dan || /[+=]/.test(keys);
   const instruction = term?.parts ? "日本語は小文字のローマ字で、英数字と記号は見本どおりに打ちます。"
@@ -163,7 +177,9 @@ export function Practice({
           />
         </div>
         <div className="drill-next mt-3">
-          <p className="text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span></p>
+          <p className="text-sm text-ink-muted">次　<span className="font-mono">{next ? displayKeys(next) : "これで最後"}</span>
+            {pair && <b className="ml-3 whitespace-nowrap font-mono text-pine">{pair[0]} → {pair[1]}</b>}
+          </p>
           {cheer && <div className="drill-cheer" role="status">
             {cue && <span key={cue.id} data-long={cue.text.length > 12 || undefined}>{cue.text}</span>}
           </div>}
@@ -181,7 +197,7 @@ export function Practice({
       <div className="mx-auto max-w-md text-center">
         <div role="status" className={`mt-2 min-h-6 text-sm font-medium ${pause || notice ? "text-shu" : "text-ink-muted"}`}>
           {pause ? (pause === "hidden" ? "練習を一時停止しました。" : "お題をクリックするか、Tab キーでお題に戻ると再開します。")
-            : notice?.message || (guide && practice?.tip) || instruction}
+            : notice?.message || motion || (guide && practice?.tip) || instruction}
         </div>
         {pause === "hidden" && <button className="btn-keycap px-6 py-2" onClick={() => {
           setPause(null);

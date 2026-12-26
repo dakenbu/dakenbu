@@ -33,7 +33,6 @@ describe("the training course format", () => {
   it("adds exactly the designated letters before each exam", () => {
     expect(begin("intro", false).groups).toEqual(["fj", "jf", "fjfj"]);
     expect(begin("home", false).target).toContain("flask");
-    expect(begin("reach", false).groups.slice(0, 2)).toEqual(["fgf", "jhj"]);
     for (const [exam, keys] of Object.entries({
       test5: "asdfjkl", test4: "asdfghjkl", test3: "asdfghjkleiruocmn", test2: "abcdefghijklmnopqrstuvwxyz",
     })) {
@@ -62,6 +61,83 @@ describe("the training course format", () => {
     const course = compileTrainingCourse(sample, source);
     expect(course[0].lessons[0].words.map(row => row.target)).toEqual([" ", " A ", ","]);
     expect(() => compileTrainingCourse(sample, header + 'a," ,')).toThrow(/training.csv:2/);
+  });
+});
+
+describe("finger movements in grades 4 to 2", () => {
+  const practice = stages.filter(s => [4, 3, 2].includes(s.grade ?? 0)).flatMap(s => s.lessons);
+
+  it.each(["jis", "us"] as const)("connects every drill to the intended movement on %s", layout => {
+    const joins: string[] = [];
+    let inside = 0, total = 0, prompts = 0;
+    for (const { id, add, words, tip, revision } of practice) {
+      const { groups, target } = begin(id, false);
+      expect(revision).toBe(2);
+      expect(tip, id).toBeTruthy();
+      total += target.length;
+      prompts += groups.length;
+      expect(target, id).not.toMatch(/([a-z])([a-z])\1\2\1\2\1/);
+      for (const key of add) {
+        const anchor = key === "p" ? "l" : physicalKey(key, layout).home;
+        const drill = anchor + key + anchor + key + anchor;
+        const indexes = groups.flatMap((word, i) => word === drill ? [i] : []);
+        expect(indexes).toHaveLength(2);
+        expect(groups.findIndex(word => word.includes(key))).toBe(indexes[0]);
+        for (const i of indexes) {
+          const term = groups[i + 1];
+          if (term.includes(anchor + key) || term.includes(key + anchor)) inside++;
+          else {
+            const j = term.startsWith(key) ? i : i + 1;
+            const pair = groups[j].at(-1)! + groups[j + 1][0];
+            expect(pair).toBe(j === i ? anchor + key : key + anchor);
+            expect(words[j].transition).toBe(pair);
+            joins.push(groups[j] + "→" + groups[j + 1]);
+          }
+        }
+      }
+    }
+    expect([practice.length, prompts, total, inside]).toEqual([14, 124, 558, 25]);
+    expect(joins).toEqual(["fgfgf→gas", "lag→flag", "jhjhj→had", "ash→jhjfgf", "dcdcd→code",
+      "disc→disk", "jmjmj→milk", "cream→jar", "jyjyj→yes", "toy→jet", "mix→salt", "fvfvf→vase", "csv→file"]);
+    expect(practice.flatMap(l => l.words).filter(w => w.transition)).toHaveLength(13);
+    expect(begin("p", false).target).not.toContain(";");
+  });
+
+  it("practises both directions inside afraid, airfare, fuji and kaiju", () => {
+    expect(begin("ru", true).groups).toEqual([
+      "frfrf", "afraid", "frfrf", "airfare", "jujuj", "fuji", "jujuj", "kaiju", "rufj", "surf",
+    ]);
+    const atEnd = play(begin("reach", true), "fgfgfgasfgfgflag");
+    expect(position(atEnd)).toEqual({ index: 4, word: "flag", at: 0 });
+    expect(position(play(atEnd, " "))).toEqual(position(atEnd));
+    expect(position(play(atEnd, "f")).at).toBe(1);
+  });
+
+  it.each([true, false])("keeps the second jujuj after fuji distinct from the first (guide %s)", guided => {
+    const run = begin("ru", guided);
+    expect(run.groups.slice(4, 7)).toEqual(["jujuj", "fuji", "jujuj"]);
+    const again = play(run, run.groups.slice(0, 6).join(""));
+    expect(position(again)).toEqual({ index: 6, word: "jujuj", at: 0 });
+    const missed = play(again, "u");
+    expect(missed.misses).toBe(1);
+    expect(position(missed)).toEqual(position(again));
+    expect(position(play(missed, "jujuj"))).toMatchObject({ index: 7, at: 0 });
+  });
+
+  it("combines the two reaches after practising them separately", () => {
+    for (const [id, combined] of Object.entries({
+      reach: "jhjfgf", ei: "eidk", ru: "rufj", mn: "jmjnj",
+      qw: "qwas", ty: "tyfj", zx: "zxas", vb: "fvfbf",
+    })) {
+      expect(begin(id, false).groups, id).toContain(combined);
+    }
+    expect(begin("mix", false).groups[0]).toBe("ghfj");
+  });
+
+  it("reviews all five vowels after K and all 26 letters in words", () => {
+    const words = begin("vowels", false).groups.slice(1);
+    for (const vowel of "aiueo") expect(words.some(word => word.includes("k" + vowel))).toBe(true);
+    expect(new Set(begin("alphabet", false).target)).toEqual(new Set("abcdefghijklmnopqrstuvwxyz"));
   });
 });
 

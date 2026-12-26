@@ -21,38 +21,38 @@
   {
     "grade": 4,
     "title": "人差し指を伸ばして戻す",
-    "note": "G は左手、H は右手の人差し指で。打ったら F と J の突起に指を戻しましょう。",
+    "note": "左の人差し指で F と G を2往復。短い単語を一つ挟んで、もう2往復します。右の人差し指で J と H も同じように打ちます。",
     "lessons": [
-      { "id": "reach", "title": "人差し指で G と H", "add": "gh" },
-      { "id": "mix", "title": "指を伸ばす単語の練習" }
+      { "id": "reach", "revision": 2, "title": "人差し指で G と H", "add": "gh", "tip": "人差し指を内側に伸ばし、F と J の突起に戻します。" },
+      { "id": "mix", "revision": 2, "title": "単語の中で G と H を打ち分ける", "tip": "G は左、H は右の人差し指で。反対の手で打つ間に指を戻します。" }
     ],
     "exam": { "id": "test4", "length": 40, "threshold": 93 }
   },
   {
     "grade": 3,
     "title": "上の段と下の段に指を動かす",
-    "note": "中指と人差し指を上の段へ。母音がそろったら、下の段に指を曲げて短い単語を打ちます。",
+    "note": "上の段へは指を伸ばし、下の段へは指を曲げます。2往復したら、単語を一つ挟んで同じ指でもう2往復します。",
     "lessons": [
-      { "id": "ei", "title": "中指で E と I", "add": "ei" },
-      { "id": "ru", "title": "人差し指で R と U", "add": "ru" },
-      { "id": "o", "title": "右手の薬指で O", "add": "o" },
-      { "id": "c", "title": "左手の中指で C", "add": "c" },
-      { "id": "mn", "title": "右手の人差し指で M と N", "add": "mn" },
-      { "id": "vowels", "title": "母音を使って単語を打つ" }
+      { "id": "ei", "revision": 2, "title": "中指で E と I", "add": "ei", "tip": "中指を上の段へ。I を打つ間に、左の中指を E から D に戻します。" },
+      { "id": "ru", "revision": 2, "title": "人差し指で R と U", "add": "ru", "tip": "左は F と R、右は J と U。単語の前後に人差し指で2往復ずつ。" },
+      { "id": "o", "revision": 2, "title": "右手の薬指で O", "add": "o", "tip": "右の薬指を上の段の O に伸ばし、同じ指で L に戻ります。" },
+      { "id": "c", "revision": 2, "title": "左手の中指で C", "add": "c", "tip": "左の中指を下の段の C へ。右手で打つ間に D に戻します。" },
+      { "id": "mn", "revision": 2, "title": "右手の人差し指で M と N", "add": "mn", "tip": "右の人差し指を J に置きます。M は右下、N は左下です。" },
+      { "id": "vowels", "revision": 2, "title": "カ行で母音を打ち分ける", "tip": "母音を一通り打ったら、右の中指で K を打って母音をつなぎます。" }
     ],
     "exam": { "id": "test3", "length": 40, "threshold": 93 }
   },
   {
     "grade": 2,
     "title": "英字26文字を使う",
-    "note": "端のキーと中央のキーを分けて練習します。下の段は指を曲げて、打ったら元の位置へ。",
+    "note": "小指と薬指で端のキーを、人差し指で中央のキーを練習します。単語の前後で同じ動きを繰り返し、最後に英字26文字を復習します。",
     "lessons": [
-      { "id": "qw", "title": "左手で Q と W", "add": "qw" },
-      { "id": "ty", "title": "人差し指で T と Y", "add": "ty" },
-      { "id": "p", "title": "右手の小指で P", "add": "p" },
-      { "id": "zx", "title": "小指と薬指で Z と X", "add": "zx" },
-      { "id": "vb", "title": "左手の人差し指で V と B", "add": "vb" },
-      { "id": "alphabet", "title": "英字26文字の復習" }
+      { "id": "qw", "revision": 2, "title": "左の小指で Q、薬指で W", "add": "qw", "tip": "上の段に伸ばしたら、小指は A に、薬指は S に戻します。" },
+      { "id": "ty", "revision": 2, "title": "人差し指で T と Y", "add": "ty", "tip": "左右の人差し指を R と U より一つずつ内側に伸ばします。" },
+      { "id": "p", "revision": 2, "title": "右手の小指で P", "add": "p", "tip": "L は薬指、P は小指で。小指を戻すときは「;」を押しません。" },
+      { "id": "zx", "revision": 2, "title": "左の小指で Z、薬指で X", "add": "zx", "tip": "A と S から下の段へ。小指を Z に、薬指を X に曲げます。" },
+      { "id": "vb", "revision": 2, "title": "左手の人差し指で V と B", "add": "vb", "tip": "左の人差し指を F から右下の V へ。B はさらに一つ右です。" },
+      { "id": "alphabet", "revision": 2, "title": "英字26文字の復習", "tip": "次の文字を別の指で打つ間に、使った指を元の位置に戻します。" }
     ],
     "exam": { "id": "test2", "length": 40, "threshold": 95 }
   },
