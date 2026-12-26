@@ -1189,7 +1189,7 @@ it.each(["before", "settings", "outside"] as const)("preserves exam accuracy and
     : [...initial.target.slice(0, -1)].reduce((prev, key, i) => strike(prev, key, i), initial);
   const onDone = vi.fn<(run: Run) => void>();
   act(() => root.render(createElement(Practice, {
-    id: "test5", initial: run, cheer: false, layout: "jis", player: createCheerPlayer(),
+    id: "test5", initial: run, cheer: false, layout: "jis", player: createCheerPlayer(), checkVersion: async () => true,
     cheers: createCheers(), onGuide: vi.fn(), onCheer: vi.fn(), onLayout: vi.fn(), onExit: vi.fn(), onDone,
   })));
   if (target !== "outside") {

@@ -101,7 +101,7 @@ export function passMessage(record: RecordState) {
 }
 
 export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress,
-  start: (examId: string, guide?: boolean) => void, history: ProgressHistory) {
+  start: ((examId: string, guide?: boolean) => void) | undefined, history: ProgressHistory) {
   const targetFor = (id: string) => lessons[id].exam?.dan ? progress.danNotifyTarget : progress.notifyTarget;
   const known = useRef(new Map(room?.member.training.passes.map(p => [p.examId, p.guided])));
   const [records, setRecords] = useState<Record<string, RecordState>>(() => room ? unsavedPasses(room.member, progress) : {});
@@ -207,9 +207,9 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
               void submit(retry);
             }}>もう一度保存する</button>
           </> : <>再送に必要な打数が残っていません。{" "}
-            <button className="drill-link" onClick={() => start(examId, solo && !lessons[examId].exam?.dan ? false : progress.guide)}>
+            {start && <button className="drill-link" onClick={() => start(examId, solo && !lessons[examId].exam?.dan ? false : progress.guide)}>
               {rank}の力だめしを{solo && "ガイドなしで"}受け直す
-            </button>
+            </button>}
           </>}
         </p>;
       })}
