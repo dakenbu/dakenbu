@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -89,6 +89,7 @@ export async function pruneRoomSessions(db: D1Database, now = Date.now()): Promi
 const joinSchema = z.object({
   nickname: z.string().trim().min(1, "ニックネームを入力してください").max(24),
   anonymousToken: z.string().trim().min(8).max(128).optional(),
+  expectedNickname: z.string().trim().min(1).max(24).optional(),
   joinRequest: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   passcode: z.string().trim().max(32).optional(),
 });
@@ -238,20 +239,29 @@ playRoutes.post("/r/:slug/join", async (c) => {
   }
 
   if (existing) {
-    await db
-      .update(schema.roomMembers)
-      .set({
-        nickname: parsed.data.nickname,
-        userId: existing.userId ?? authUser?.id ?? null,
-      })
-      .where(eq(schema.roomMembers.id, existing.id));
+    // A restore or rename can reach D1 after another tab renamed this
+    // participant. Compare and return the actual name in the same update.
+    // Older clients and live forms omit the precondition.
+    const { nickname, expectedNickname } = parsed.data;
+    const { nickname: names, nicknameRevision: revision } = schema.roomMembers;
+    const next = expectedNickname === undefined ? nickname
+      : sql`case when ${names} = ${expectedNickname} then ${nickname} else ${names} end`;
+    // SQLite evaluates both assignments against the same row. Only an
+    // actual change advances the revision, even for older clients.
+    const [row] = await db.update(schema.roomMembers).set({
+      nickname: next,
+      nicknameRevision: sql`${revision} + case when ${names} <> ${next} then 1 else 0 end`,
+      userId: existing.userId ?? authUser?.id ?? null,
+    }).where(eq(schema.roomMembers.id, existing.id)).returning({ nickname: names, nicknameRevision: revision });
+    if (!row) return c.json({ error: "もう一度ルームに入室してください。" }, 401);
 
     return c.json({
       member: {
         id: existing.id,
-        nickname: parsed.data.nickname,
+        nickname: row.nickname,
+        nicknameRevision: row.nicknameRevision,
         linkedUserId: existing.userId ?? authUser?.id ?? null,
-        training: await memberTraining(db, room, existing.id, parsed.data.nickname),
+        training: await memberTraining(db, room, existing.id, row.nickname),
       },
       anonymousToken: existing.anonymousToken,
     });
@@ -271,6 +281,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
     id: memberId, roomId: room.id, userId, anonymousToken, nickname, createdAt: Date.now(),
   });
   let created = true;
+  let nicknameRevision = 0;
   if (joinRequest) {
     const rows = await insert.onConflictDoNothing({ target: schema.roomMembers.id })
       .returning({ id: schema.roomMembers.id });
@@ -283,6 +294,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
         return c.json({ error: "前回の入室を確認できませんでした。もう一度入室してください。" }, 409);
       }
       anonymousToken = prior.anonymousToken;
+      nicknameRevision = prior.nicknameRevision;
       created = false;
     }
   } else await insert;
@@ -292,6 +304,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
       member: {
         id: memberId,
         nickname,
+        nicknameRevision,
         linkedUserId: userId,
         training: await memberTraining(db, room, memberId, nickname),
       },

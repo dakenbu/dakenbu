@@ -232,10 +232,10 @@ export const api = {
     }),
   joinRoom: (
     slug: string,
-    payload: { nickname: string; anonymousToken?: string; passcode?: string; joinRequest?: string },
+    payload: { nickname: string; anonymousToken?: string; passcode?: string; joinRequest?: string; expectedNickname?: string },
     signal?: AbortSignal,
   ) =>
-    request<{ member: RoomMemberInfo; anonymousToken: string }>(`/api/r/${slug}/join`, {
+    request<{ member: RoomMemberInfo & { nicknameRevision?: number }; anonymousToken: string }>(`/api/r/${slug}/join`, {
       method: "POST",
       body: JSON.stringify(payload),
       signal,

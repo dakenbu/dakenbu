@@ -694,7 +694,7 @@ export class LiveSession {
     });
     if (signal.aborted || this.stopped || identity !== this.identity) return;
     this.entry = undefined;
-    storeMember(this.link.slug, { nickname: member.nickname, anonymousToken });
+    storeMember(this.link.slug, { nickname: member.nickname, anonymousToken, nicknameRevision: member.nicknameRevision });
     this.requestedSeat = joinId;
     void this.link.connect(anonymousToken);
   });

@@ -127,6 +127,7 @@ export const roomMembers = sqliteTable("room_members", {
   userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
   anonymousToken: text("anonymous_token").notNull().unique(),
   nickname: text("nickname").notNull(),
+  nicknameRevision: integer("nickname_revision").notNull().default(0),
   createdAt: integer("created_at").notNull(),
 });
 

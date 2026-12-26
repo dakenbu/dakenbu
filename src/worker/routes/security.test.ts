@@ -391,6 +391,52 @@ describe("Room join & passcode hardening", () => {
     expect(data.anonymousToken).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("0015 は既存の参加者と英字の合格を保ち、名前の変更番号だけを初期化する", async () => {
+    const { roomId, slug } = await seedRoomAndPack();
+    db.sqlite.exec("ALTER TABLE room_members DROP COLUMN nickname_revision");
+    db.sqlite.prepare(`INSERT INTO room_members(id, room_id, nickname, anonymous_token, created_at)
+      VALUES ('existing-member', ?, 'A', 'test-only-existing-member', 1234)`).run(roomId);
+    const examId = trainingExams[0].id;
+    db.sqlite.prepare("INSERT INTO room_training_passes(member_id, exam_id, guided) VALUES ('existing-member', ?, 1)").run(examId);
+    db.sqlite.exec(readFileSync("drizzle/0015_room_member_nickname_revision.sql", "utf8"));
+    const read = () => db.sqlite.prepare(`SELECT m.nickname, m.nickname_revision, m.created_at, p.guided
+      FROM room_members m JOIN room_training_passes p ON p.member_id = m.id
+      WHERE m.id = 'existing-member' AND p.exam_id = ?`).get(examId);
+    expect(read()).toEqual({ nickname: "A", nickname_revision: 0, created_at: 1234, guided: 1 });
+    const res = await apiFetch(`/api/r/${slug}/join`, {
+      method: "POST", body: JSON.stringify({ nickname: "B", anonymousToken: "test-only-existing-member", expectedNickname: "A" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ member: {
+      id: "existing-member", nickname: "B", nicknameRevision: 1, training: { passes: [{ examId, guided: true }] },
+    } });
+    expect(read()).toEqual({ nickname: "B", nickname_revision: 1, created_at: 1234, guided: 1 });
+  });
+
+  it("入室と改名の古い要求は、先に確定した別タブの名前を戻さない", async () => {
+    const { slug } = await seedRoomAndPack();
+    async function join(nickname: string, anonymousToken?: string, expectedNickname?: string) {
+      const res = await apiFetch(`/api/r/${slug}/join`, {
+        method: "POST", body: JSON.stringify({ nickname, anonymousToken, expectedNickname }),
+      });
+      expect(res.status).toBe(anonymousToken ? 200 : 201);
+      return await res.json() as { member: { id: string; nickname: string; nicknameRevision: number }; anonymousToken: string };
+    }
+    const a = await join("A");
+    expect(a.member.nicknameRevision).toBe(0);
+    for (const name of ["A2", "A", "A1"]) {
+      const { member } = await join(name, a.anonymousToken, "A");
+      expect(member.id).toBe(a.member.id);
+      expect(member.nickname).toBe("A2");
+      expect(member.nicknameRevision).toBe(1);
+    }
+    expect((await join("A2", a.anonymousToken, "A2")).member.nicknameRevision).toBe(1);
+    expect((await join("A3", a.anonymousToken, "A2")).member).toMatchObject({ nickname: "A3", nicknameRevision: 2 });
+    expect((await join("A4", a.anonymousToken)).member).toMatchObject({ nickname: "A4", nicknameRevision: 3 });
+    expect((await join("A", a.anonymousToken, "A4")).member).toMatchObject({ nickname: "A", nicknameRevision: 4 });
+    expect((await join("A")).member.nicknameRevision).toBe(0);
+  });
+
   it("allows many valid joins from a shared IP while blocking after 10 failed passcode attempts", async () => {
     const { slug } = await seedRoomAndPack({ passcode: "secret123" });
     // Shared university NAT: 12 students entering the right passcode all succeed
