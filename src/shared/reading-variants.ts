@@ -26,17 +26,7 @@ export function matchesReadingEdge(written: string | undefined, spoken: string |
   return symbol(normalizeReading(written)) === symbol(spoken);
 }
 
-const dependentTail = (value: string) => value.match(/[んっ]+$/)?.[0] ?? "";
-
-// The first reading in each part is always the author's guide. An explicit
-// list (including []) overrides automatic expansion for the entire prompt.
-export function readingParts({ display, reading, alternatives }: ReadingPrompt): ReadingPart[] {
-  const primary = normalizeReading(reading);
-  if (alternatives !== undefined) {
-    const readings = new Set([primary, ...alternatives.map(normalizeReading).filter(Boolean)]);
-    return [{ display, readings: [...readings] }];
-  }
-
+function dictionaryMatches(display: string, primary: string) {
   const matches: { written: number; start: number; original: string; options: readonly string[] }[] = [];
   for (const { term, options, spelling, pronunciation } of dictionary) {
     if (!display.includes(term)) continue;
@@ -60,7 +50,38 @@ export function readingParts({ display, reading, alternatives }: ReadingPrompt):
       matches.push({ written, start, original: hit[0], options });
     }
   }
-  matches.sort((a, b) => a.written - b.written);
+  return matches.sort((a, b) => a.written - b.written);
+}
+
+// Kana can finish ん and っ independently. Keep each matched term and
+// the text up to the next match together, even across a silent middle dot.
+export function kanaReadingParts(display: string, primary: string): string[][] {
+  const matches = dictionaryMatches(display, primary);
+  if (!matches.length) return [[primary]];
+  const parts: string[][] = [];
+  if (matches[0].start > 0) parts.push([primary.slice(0, matches[0].start)]);
+  for (const [index, { start, original, options }] of matches.entries()) {
+    const end = start + original.length;
+    const next = matches[index + 1]?.start ?? primary.length;
+    if (next < end) return [[primary]];
+    const tail = primary.slice(end, next);
+    parts.push([original, ...options.filter(value => value !== original)].map(value => value + tail));
+  }
+  return parts;
+}
+
+const dependentTail = (value: string) => value.match(/[んっ]+$/)?.[0] ?? "";
+
+// The first reading in each part is always the author's guide. An explicit
+// list (including []) overrides automatic expansion for the entire prompt.
+export function readingParts({ display, reading, alternatives }: ReadingPrompt): ReadingPart[] {
+  const primary = normalizeReading(reading);
+  if (alternatives !== undefined) {
+    const readings = new Set([primary, ...alternatives.map(normalizeReading).filter(Boolean)]);
+    return [{ display, readings: [...readings] }];
+  }
+
+  const matches = dictionaryMatches(display, primary);
   const parts: ReadingPart[] = [];
   let from = 0;
   let displayFrom = 0;
