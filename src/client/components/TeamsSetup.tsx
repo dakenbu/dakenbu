@@ -143,7 +143,7 @@ export function TeamsSetupModal({
       }}
     >
       <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden border border-[#B8B4A4] bg-[#F7F6F0]">
-        <div className="flex items-center justify-between border-b border-[#D6D3C7] px-6 py-4">
+        <div className="flex items-center justify-between gap-2 border-b border-[#D6D3C7] px-6 py-4">
           <h3 id="teams-setup-title" className="text-base font-bold text-[#202622]">
             {isReplacingTeams ? "Microsoft Teams 連携先を変更" : "Microsoft Teams に追加"}
           </h3>
@@ -151,7 +151,7 @@ export function TeamsSetupModal({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="text-sm text-[#58605A] hover:text-[#202622] disabled:opacity-50 cursor-pointer"
+            className="shrink-0 text-sm text-[#58605A] hover:text-[#202622] disabled:opacity-50 cursor-pointer"
           >
             閉じる
           </button>
@@ -174,9 +174,9 @@ export function TeamsSetupModal({
                         href={installUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="btn-keycap-light px-4 py-2 text-xs font-bold"
+                        className="btn-scissor-light text-xs"
                       >
-                        Teams で「打鍵部」を開く（別タブ）
+                        <span className="px-4 py-2">Teams で「打鍵部」を開く（別タブ）</span>
                       </a>
                     </div>
                   )}
@@ -192,20 +192,20 @@ export function TeamsSetupModal({
                           <code className="font-mono text-sm font-bold text-[#176448]">
                             {linkData.command}
                           </code>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => void handleCopyCommand()}
-                              className="btn-keycap px-3 py-1.5 text-xs font-bold"
+                              className="btn-scissor text-xs"
                             >
-                              {copiedCmd ? "コピーしました" : "コマンドをコピー"}
+                              <span className="px-3 py-1.5">{copiedCmd ? "コピーしました" : "コマンドをコピー"}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => void issueCode()}
-                              className="btn-keycap-light px-2.5 py-1.5 text-xs font-bold"
+                              className="btn-scissor-light text-xs"
                             >
-                              再発行
+                              <span className="px-2.5 py-1.5">再発行</span>
                             </button>
                           </div>
                         </div>
@@ -238,14 +238,14 @@ export function TeamsSetupModal({
               </p>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
               <button
                 type="button"
                 disabled={busy}
                 onClick={onClose}
-                className="btn-keycap-light px-4 py-2 text-xs font-bold"
+                className="btn-scissor-light text-xs"
               >
-                閉じる
+                <span className="px-4 py-2">閉じる</span>
               </button>
               <button
                 type="button"
@@ -305,14 +305,14 @@ export function TeamsSetupModal({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#D6D3C7] px-6 py-4">
               <button
                 type="button"
                 disabled={saving}
                 onClick={onClose}
-                className="btn-keycap-light px-4 py-2 text-xs font-bold"
+                className="btn-scissor-light text-xs"
               >
-                キャンセル
+                <span className="px-4 py-2">キャンセル</span>
               </button>
               <button
                 type="submit"
