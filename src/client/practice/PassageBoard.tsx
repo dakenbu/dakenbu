@@ -7,7 +7,7 @@ import { passageScroller } from "./passage-scroll";
 const PassageText = memo(function PassageText({
   words, completed, playing,
 }: Pick<TypingBoardProps, "words" | "completed"> & { playing: boolean }) {
-  const text = useRef<HTMLParagraphElement>(null);
+  const text = useRef<HTMLDivElement>(null);
   const active = useRef<HTMLSpanElement>(null);
 
   const scroll = useRef<ReturnType<typeof passageScroller> | null>(null);
@@ -24,11 +24,15 @@ const PassageText = memo(function PassageText({
   }, [completed, playing]);
 
   return (
-    <p
+    <div
       ref={text}
+      role="region"
+      aria-label="全文"
+      tabIndex={0}
+      onKeyDown={() => scroll.current?.stop()}
       onWheel={() => scroll.current?.stop()}
       onPointerDown={() => scroll.current?.stop()}
-      className="relative mt-2 max-h-[3lh] sm:max-h-[4lh] overflow-y-auto leading-loose sm:text-lg"
+      className="relative mt-2 max-h-[3lh] sm:max-h-[4lh] overflow-y-auto leading-loose sm:text-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pine"
     >
       {words.map((item, index) => (
         <span key={item.id} ref={index === completed ? active : null}
@@ -37,7 +41,7 @@ const PassageText = memo(function PassageText({
           {item.display}
         </span>
       ))}
-    </p>
+    </div>
   );
 });
 
@@ -52,7 +56,7 @@ export function PassageBoard(props: TypingBoardProps) {
 
   return (
     <>
-      <section aria-label="全文" className="mb-5">
+      <section className="passage-text mb-5">
         <h2 className="text-sm font-bold text-pine">全文</h2>
         <PassageText words={words} completed={completed} playing={playing} />
       </section>
