@@ -14,8 +14,8 @@ function returnToAboutTitle() {
 export function Footer() {
   const xAccount = officialXAccount();
   return (
-    <footer className="mt-16 border-t border-[#D6D3C7] bg-[#F7F6F0]">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-xs text-[#7E857F] sm:px-6">
+    <footer className="mt-8 border-t border-[#D6D3C7] bg-[#F7F6F0] sm:mt-16">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-3 text-xs text-ink-muted sm:px-6 sm:py-6">
         <div className="flex items-center gap-3">
           <Link to="/" className="font-bold text-[#202622] hover:text-[#176448]">
             打鍵部
@@ -23,7 +23,7 @@ export function Footer() {
           <span>© 2026 dakenbu</span>
         </div>
 
-        <nav className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:gap-5">
+        <nav aria-label="フッター" className="flex flex-wrap items-center gap-x-3 sm:gap-x-5 [&_a]:inline-flex [&_a]:min-h-8 [&_a]:items-center pointer-coarse:[&_a]:min-h-11">
           <Link to="/about" onNavigate={returnToAboutTitle} className="font-bold text-pine hover:underline">打鍵部について</Link>
           <Link to="/docs/api" className="transition hover:text-[#202622]">番付API</Link>
           <Link to={roomGuidePath} className="transition hover:text-[#202622]">{roomGuideTitle}</Link>
