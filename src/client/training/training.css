@@ -6,7 +6,7 @@ header:has(+ main .drill-practice) { position: fixed; inset-inline: 0; }
 main:has(.drill-practice) { padding-top: calc(20 * var(--spacing) + 1px); }
 
 .drill-sheet {
-  @apply border-y-2 border-ink bg-paper-white p-5 sm:p-8;
+  @apply border-y-2 border-ink bg-paper-white py-5 px-[min(1.25rem,6.25vw)] sm:p-8;
 }
 .drill-grade {
   @apply border-b border-rule py-6;
