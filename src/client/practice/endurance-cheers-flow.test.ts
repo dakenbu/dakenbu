@@ -60,6 +60,63 @@ function click(title: string) {
   act(() => cheers.tick(run, 179));
 }
 
+it("ペースを変えると文字と声に反映し、応援をオフにしても選んだペースを覚える", () => {
+  const selected = () => host.querySelector(".cheer-pace [aria-pressed=true]")?.textContent;
+  expect(selected()).toBe("普通");
+  expect(host.querySelector(".cheer-pace")?.textContent).not.toContain("秒");
+  click("ふつう");
+  click("頻繁");
+  expect(readEnduranceCheers(audio.voices).cheerGapSec).toBe(4);
+  press(true, 4000, 4);
+  expect(cheers.cue).toBeUndefined();
+  expect(played).toHaveLength(0);
+  press(true, 4050);
+  expect(cheers.cue?.text).toBeTruthy();
+  expect(played).toHaveLength(1);
+  click("まれ");
+  expect(cheers.cue).toBeUndefined();
+  expect(pause).toHaveBeenCalledOnce();
+  press(true, 14_049);
+  expect(cheers.cue).toBeUndefined();
+  press(true, 14_050);
+  expect(cheers.cue?.text).toBeTruthy();
+  expect(played).toHaveLength(2);
+  click("応援");
+  expect(host.querySelector(".cheer-pace")).toBeNull();
+  expect(readEnduranceCheers(audio.voices)).toEqual({
+    cheer: false, cheerStyle: "normal", cheerGapSec: 10, time: true, voiceId: "A",
+  });
+  click("応援");
+  expect(selected()).toBe("まれ");
+  click("普通");
+  expect(readEnduranceCheers(audio.voices).cheerGapSec).toBe(7);
+});
+
+it("練習中にペースを保存できなくても選択を保ち、次の変更で保存する", () => {
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  click("まれ");
+  expect(cheers.settings.storageError).toBe(true);
+  expect(cheers.options.cheerGapSec).toBe(10);
+  expect(readEnduranceCheers(audio.voices).cheerGapSec).toBe(7);
+  click("ふつう");
+  expect(cheers.settings.storageError).toBe(false);
+  expect(readEnduranceCheers(audio.voices)).toMatchObject({ cheerGapSec: 10, cheerStyle: "normal" });
+});
+
+it("ペースの変更でヤジや立て直しの判定はリセットしない", () => {
+  press(false, 1000, 2);
+  click("まれ");
+  press(false, 1100);
+  expect(played[0].src).toMatch(/^A\/heckle-/);
+  click("頻繁");
+  press(true, 4099, 3);
+  expect(played).toHaveLength(1);
+  press(true, 4100);
+  expect(played[1].src).toMatch(/^A\/comeback-/);
+});
+
 it("話者変更は連続ミスと立て直し待ちを保ち、ミスすると称賛を取り消す", async () => {
   press(false, 1000, 2);
   click("B");

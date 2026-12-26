@@ -43,7 +43,11 @@ export function useEnduranceCheers() {
   const { controls, stopVoice } = useCheerSettings({
     cheer: options.cheer, cheerStyle: options.cheerStyle, voice, player,
     onCheer: setting => change({ ...options, ...("cheerVoice" in setting ? { voiceId: setting.cheerVoice } : setting) }),
-  }, { enabled: options.time, onChange: time => change({ ...options, time }) });
+  }, {
+    gapSec: options.cheerGapSec,
+    onGapChange: cheerGapSec => change({ ...options, cheerGapSec }),
+    time: { enabled: options.time, onChange: time => change({ ...options, time }) },
+  });
 
   function reset(clearSettings = false) {
     stopVoice();
