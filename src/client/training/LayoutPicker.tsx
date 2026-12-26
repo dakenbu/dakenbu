@@ -21,7 +21,7 @@ export function LayoutPicker({ layout, onLayout }: {
     if (released) onLayout(next);
     else setPreview(next);
   }
-  return <div className="flex items-center gap-2 text-xs">
+  return <div className="flex flex-wrap items-center gap-2 text-xs">
     <span>配列</span>
     <div className="drill-layout" data-layout={preview ?? layout}>
       <span aria-hidden="true">日本語 JIS</span>

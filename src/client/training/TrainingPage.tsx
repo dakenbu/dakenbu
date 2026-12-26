@@ -181,8 +181,8 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
   // A shuffled sentence test has no first prompt until the learner starts it.
   const examples = exam?.dan ? "fj" : item.practice?.add || item.practice?.words[0].guide || item.keys;
   return <>
-    <section className="drill-sheet grid items-center gap-x-7 md:grid-cols-[4fr_5fr]">
-      <div className="drill-heading col-span-full">
+    <section className="drill-sheet @container grid grid-cols-1 items-center gap-x-7 md:grid-cols-[4fr_5fr]">
+      <div className="drill-heading col-span-full @max-[14rem]:flex-wrap">
         <p className="text-sm font-bold text-pine">{resume ? `前回の続き　／　${label(stage)}`
           : `${label(stage)}　／　最初の${item.practice!.words.map(w => w.guide).join("").length}文字`}</p>
         {settings}
@@ -203,7 +203,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
-          <button ref={startButton} className={primary} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
+          <button ref={startButton} className={`${primary} max-w-full flex-wrap`} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
             <ArrowRight size={16} />
