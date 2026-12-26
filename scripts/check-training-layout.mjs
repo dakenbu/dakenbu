@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
 import { practiceToolsPosition } from "./typing-stage.mjs";
+import { trainingVersion } from "./training-revisions.ts";
 import { compileTrainingCourse } from "../src/shared/training-course.ts";
 import definition from "../data/training.json" with { type: "json" };
 
 const course = compileTrainingCourse(definition, readFileSync("data/training.csv", "utf8"));
+const version = trainingVersion(course);
 const lessons = course.flatMap(stage => stage.lessons).filter(lesson => lesson.japanese);
 assert.ok(lessons.length, "日本語の課題が見つかりません");
 const assets = ".cloudflare/output/v1/workers/default/assets";
@@ -15,11 +17,12 @@ const browser = await chromium.launch({ channel: "chrome" });
 after(() => browser.close());
 
 // Exercise the built page and its real CSS without a running Worker or external requests.
-async function practiceBrowser(viewport) {
-  const page = await browser.newPage({ viewport, locale: "ja-JP", serviceWorkers: "block" });
+async function practiceBrowser(viewport, context) {
+  const page = context ? await context.newPage() : await browser.newPage({ viewport, locale: "ja-JP", serviceWorkers: "block" });
   await page.route("**/*", route => {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== "http://localhost") return route.abort();
+    if (pathname === "/api/training/version") return route.fulfill({ json: { version } });
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
     if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
     if (route.request().isNavigationRequest()) return route.fulfill({ path: join(assets, "index.html") });
@@ -417,6 +420,117 @@ test("基礎練習の配信ファイルが古いときは、自動更新せず�
   await page.locator(".drill-item").first().waitFor();
 });
 
+test("版の確認中に配列を変えても、復習と一覧に新しい設定を引き継ぐ", async t => {
+  const page = await returningStudent({ width: 1280, height: 800 }, true, "jis");
+  t.after(() => page.close());
+  const path = "**/api/training/version";
+  const { promise, resolve } = Promise.withResolvers();
+  await page.route(path, async route => {
+    await promise;
+    await route.fulfill({ json: { version } });
+  });
+  const requested = page.waitForRequest(path);
+  await page.getByRole("button", { name: /新しいお題を試す/ }).click();
+  await requested;
+  await page.getByRole("slider", { name: "キーボード配列" }).press("ArrowRight");
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_training_v2"))?.layout === "us");
+  resolve();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  assert.equal(await page.locator(".drill-keys").getAttribute("data-layout"), "us");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("slider", { name: "キーボード配列" }).getAttribute("aria-valuetext"), "英語 US");
+});
+
+test("力だめしで間違えたキーの復習も、教材の更新後は再読み込みを待つ", async t => {
+  const page = await returningStudent({ width: 1280, height: 800 }, true, "jis");
+  t.after(() => page.close());
+  await page.getByRole("button", { name: "4級の力だめし" }).click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  await page.keyboard.type("zzzz");
+  for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+  const retry = page.getByRole("button", { name: "このキーを復習する" });
+  await retry.waitFor();
+  await page.route("**/api/training/version", route => route.fulfill({ json: { version: "0".repeat(64) } }));
+  await retry.click();
+  await page.getByRole("button", { name: "ページを再読み込み" }).waitFor();
+  assert.equal(await retry.count(), 0);
+});
+
+test("教材の更新後は課題を始めず、読み込み直すと同じ履歴で再開できる", async t => {
+  const page = await returningStudent({ width: 320, height: 568 }, true, "jis");
+  t.after(() => page.close());
+  const path = "**/api/training/version";
+  const reload = page.getByRole("button", { name: "ページを再読み込み" });
+  await page.route(path, route => route.fulfill({ json: { version: "0".repeat(64) } }));
+  await page.getByRole("button", { name: /新しいお題を試す/ }).click();
+  await reload.waitFor();
+  assert.equal(await page.locator(".drill-practice, .drill-item").count(), 0);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_training_v1")).resume), "kana");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.unroute(path);
+  await reload.click();
+  await page.getByRole("button", { name: /続きから練習する/ }).click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  assert.equal(await page.locator(".drill-spelling > div").innerText(), "neko");
+});
+
+test("打鍵中に教材の更新が分かっても今の課題を終えられる。次に進むには読み込み直す", async t => {
+  const page = await returningStudent({ width: 1280, height: 800 }, false, "us");
+  t.after(() => page.close());
+  await page.route("**/api/training/version", route => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: /新しいお題を試す/ }).click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  const keys = revised[0].words.map(w => w.guide).join("");
+  await page.keyboard.type(keys[0]);
+  await page.route("**/api/training/version", route => route.fulfill({ json: { version: "0".repeat(64) } }));
+  const checked = page.waitForResponse("**/api/training/version");
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await checked;
+  await page.keyboard.type(keys.slice(1));
+  await page.locator("#training-result").waitFor();
+  await page.getByRole("button", { name: "ページを再読み込み" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /次のお題を復習する|もう一度/ }).count(), 0);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_training_v2"))?.revisions?.reach?.revision === 2);
+});
+
+for (const title of ["「っ」「ん」「きょ」を含む文", "初段の力だめし"]) {
+  test(`${title}の「やり直す」も版を確認し、更新時は今の入力を保つ`, async t => {
+    const page = await openTraining(false);
+    t.after(() => page.close());
+    page.setDefaultTimeout(4000);
+    const button = name => page.getByRole("button", { name, exact: true });
+    const path = "**/api/training/version";
+    await button(title).click();
+    const line = page.locator(".drill-spelling > div");
+    const retry = button("やり直す");
+    const progress = page.locator(".drill-practice progress");
+    const word = async () => (await line.innerText()).replaceAll("␣", " ");
+    await page.locator(".drill-spelling input:focus").waitFor();
+    for (const response of ["same", "offline", "changed"]) {
+      const first = await word();
+      await page.keyboard.type(first[0]);
+      const before = await progress.getAttribute("value");
+      assert.ok(Number(before) > 0);
+      await page.route(path, route => response === "offline" ? route.abort()
+        : route.fulfill({ json: { version: response === "same" ? version : "0".repeat(64) } }), { times: 1 });
+      await retry.click();
+      if (response !== "changed") {
+        await page.locator(".drill-practice progress[value='0']").waitFor();
+        continue;
+      }
+      await retry.waitFor({ state: "detached" });
+      await page.getByText("教材が更新されました。今の課題は最後まで打てます。", { exact: true }).waitFor();
+      assert.equal(await progress.getAttribute("value"), before);
+      assert.equal(await word(), first);
+      await page.locator(".drill-spelling input:focus").waitFor();
+      await page.keyboard.type(first.slice(1));
+    }
+    for (let i = 0; i < 10 && await line.count(); i++) await page.keyboard.type(await word());
+    await page.locator("#training-result").waitFor();
+    await button("ページを再読み込み").waitFor();
+  });
+}
+
 async function openTraining(cheer, firstLine = false) {
   const page = await practiceBrowser({ width: 320, height: 568 });
   await page.addInitScript(({ cheer, firstLine }) => {
@@ -545,6 +659,137 @@ function checkLayout(initialTop) {
     }
   }
 }
+
+const revised = course.filter(s => [4, 3, 2].includes(s.grade)).flatMap(s => s.lessons);
+async function returningStudent(viewport, guide, layout, context) {
+  const page = await practiceBrowser(viewport, context);
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(({ completed, guide, layout }) => {
+    if (localStorage.getItem("dakenbu_training_v1")) return;
+    const progress = { guide, layout, cheer: true, completed, resume: "kana", exams: { test2: ["solo"] } };
+    localStorage.setItem("dakenbu_training_v1", JSON.stringify(progress));
+    localStorage.setItem("dakenbu_sound_enabled", "false");
+  }, { completed: ["intro", ...revised.map(l => l.id)], guide, layout });
+  await page.goto("http://localhost/training");
+  await page.getByRole("complementary", { name: "練習の更新" }).waitFor();
+  return page;
+}
+
+for (const [width, height] of [[320, 568], [320, 800], [1280, 800]]) {
+  test(`${width}×${height} で4〜2級の全558打を復習する（JIS・US、ガイドあり・なし）`, async t => {
+    async function complete(layout, guide) {
+      const page = await returningStudent({ width, height }, guide, layout);
+      t.after(() => page.close());
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      const button = name => page.getByRole("button", { name });
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      assert.equal(await fits(), true);
+      assert.match(await page.locator("button:focus").innerText(), /続きから練習する/);
+      await button(/新しいお題を試す/).click();
+      let keys = 0, edges = 0;
+      for (const [i, { title, words }] of revised.entries()) {
+        await page.locator(".drill-spelling input:focus").waitFor();
+        assert.match(await page.locator(".drill-title").innerText(), new RegExp(title));
+        for (const [index, word] of words.entries()) {
+          const actual = await page.locator(".drill-spelling > div").evaluate(line => ({
+            word: line.textContent,
+            next: document.querySelector(".drill-next p > span").textContent,
+            cue: document.querySelector(".drill-next b")?.textContent,
+            focus: document.activeElement === document.querySelector(".drill-spelling input"),
+            fits: line.clientHeight <= Math.ceil(parseFloat(getComputedStyle(line).lineHeight)) &&
+              line.scrollWidth <= line.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+          }));
+          const cue = guide && word.transition ? [...word.transition.toUpperCase()].join(" → ") : undefined;
+          assert.deepEqual(actual, { word: word.guide, next: words[index + 1]?.guide ?? "これで最後",
+            cue, focus: true, fits: true }, `${title} ${word.guide} ${layout} guide=${guide}`);
+          if (actual.cue) edges++;
+          await page.keyboard.type(word.guide);
+          keys += word.guide.length;
+        }
+        await page.locator("#training-result").waitFor();
+        assert.equal(await fits(), true, title);
+        assert.equal(await page.getByText("100.0%", { exact: true }).count(), 1);
+        assert.match(await page.locator("button:focus").innerText(),
+          i === revised.length - 1 ? /練習一覧へ/ : /次のお題を復習する/);
+        await page.keyboard.press("Space");
+      }
+      await button(/続きから練習する/).waitFor();
+      await page.getByText("お題更新", { exact: true }).first().waitFor({ state: "detached" });
+      await page.waitForFunction(items => {
+        const saved = JSON.parse(localStorage.getItem("dakenbu_training_v2"));
+        return items.every(({ id, revision }) => saved?.revisions?.[id]?.revision === revision && saved.lastMisses[id] === 0);
+      }, revised.map(({ id, revision }) => ({ id, revision })));
+      await page.reload();
+      await button(/続きから練習する/).waitFor();
+      assert.equal(await page.getByText("お題更新", { exact: true }).count(), 0);
+      assert.equal(await page.getByText("腕前　2級（ガイドなし）", { exact: true }).count(), 1);
+      assert.equal(await page.locator(".drill-sheet h2:not(dialog h2)").innerText(), "ひらがなとローマ字");
+      assert.deepEqual([keys, edges, errors], [558, guide ? 13 : 0, []]);
+    }
+    await Promise.all(["jis", "us"].flatMap(layout => [true, false].map(guide => complete(layout, guide))));
+  });
+}
+
+test("一覧や復習結果に移る前の長押しを引き継がず、Space と Enter を押し直すと進む", async t => {
+  for (const key of ["Space", "Enter"]) {
+    for (const finish of [false, true]) {
+      const page = await returningStudent({ width: 1024, height: 800 }, true, "jis");
+      t.after(() => page.close());
+      const button = name => page.getByRole("button", { name });
+      const field = page.locator(".drill-spelling input:focus");
+      await button(/新しいお題を試す/).click();
+      await field.waitFor();
+      await page.keyboard.down(key);
+      if (finish) await page.keyboard.type(revised[0].words.map(w => w.guide).join(""));
+      else await button("中断して一覧へ").click();
+      const action = finish ? /次のお題を復習する/ : /続きから練習する/;
+      await button(action).waitFor();
+      assert.match(await page.locator("button:focus").innerText(), action);
+      await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      assert.equal(await field.count(), 0, `${key} の長押しで次の練習が始まった`);
+      assert.match(await page.locator("button:focus").innerText(), action);
+      await page.keyboard.press(key);
+      await field.waitFor();
+      assert.equal(await page.locator(".drill-spelling > div").innerText(), finish ? revised[1].words[0].guide : "neko");
+    }
+  }
+});
+
+test("別タブの非表示、復習の完了、通常の再開先と消去を反映する", async t => {
+  const context = await browser.newContext({ viewport: { width: 1080, height: 800 }, locale: "ja-JP", serviceWorkers: "block" });
+  t.after(() => context.close());
+  const a = await returningStudent(undefined, true, "jis", context);
+  const b = await practiceBrowser(undefined, context);
+  b.setDefaultTimeout(5000);
+  await b.goto("http://localhost/training");
+  const notice = page => page.getByRole("complementary", { name: "練習の更新" });
+  const row = (page, title) => page.locator("button.drill-item").filter({ hasText: title });
+  await notice(b).waitFor();
+  await notice(a).getByRole("button", { name: /新しいお題/ }).click();
+  await notice(b).getByRole("button", { name: "閉じる" }).click();
+  await a.locator(".drill-spelling input:focus").waitFor();
+  await a.keyboard.type(revised[0].words.map(w => w.guide).join(""));
+  await a.getByRole("button", { name: /次のお題を復習する/ }).waitFor();
+  await row(b, revised[0].title).getByText("お題更新").waitFor({ state: "detached" });
+  await b.getByRole("button", { name: /続きから練習する/ }).click();
+  await b.locator(".drill-spelling input:focus").waitFor();
+  await b.getByRole("button", { name: "中断して一覧へ" }).click();
+  await b.getByRole("button", { name: "ひらがなとローマ字", exact: true }).click();
+  await b.locator(".drill-spelling input:focus").waitFor();
+  await b.keyboard.type(course.flatMap(s => s.lessons).find(l => l.id === "kana").words.map(w => w.guide).join(""));
+  await b.locator("#training-result").waitFor();
+  await a.getByText(/「前回の続き」は「長音/).waitFor();
+  await a.getByRole("button", { name: /次のお題を復習する/ }).click();
+  await a.locator(".drill-spelling input:focus").waitFor();
+  await b.getByRole("button", { name: "練習一覧へ" }).click();
+  b.once("dialog", dialog => dialog.accept());
+  await b.getByRole("button", { name: "基礎練習の記録を消す" }).click();
+  await a.getByRole("button", { name: "仮入部を始める" }).waitFor();
+  await notice(a).waitFor({ state: "detached" });
+  assert.equal(await a.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")).revisions), undefined);
+});
 
 for (const cheer of [false, true]) {
   test(`320×568 で日本語練習の説明文が打鍵中も画面に収まる（応援${cheer ? "あり" : "なし"}）`, async t => {

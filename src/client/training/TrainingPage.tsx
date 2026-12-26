@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronRight, LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
@@ -10,9 +10,11 @@ import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson, type Lesson, type Run } from "./lessons";
 import { examSize, stageLabel as label, type Stage } from "./plan";
 import {
-  achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy, nextStep,
-  readProgress, syncHistory, type Progress, type ProgressChange,
+  achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy,
+  previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
+import { useCourseVersion } from "./version";
+import { choose, nextLesson, updateLabel, updates, type Entry, type Selection } from "./review";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { LayoutPicker } from "./LayoutPicker";
 import { createCheers, type Cheer } from "./cheers";
@@ -25,7 +27,9 @@ import "./training.css";
 
 export { GuideCheers } from "./GuideCheers";
 
-type Session = { id: Lesson; run: Run; done: boolean; cheer?: Cheer; opened?: string[] };
+type Session = Selection & {
+  run: Run; done: boolean; cheer?: Cheer; opened?: string[];
+};
 const primary = "btn-keycap px-5 py-2.5 text-sm font-bold";
 const secondary = "btn-keycap-light px-4 py-2 text-sm font-bold";
 const basics = stages.filter(stage => !stage.dan);
@@ -39,8 +43,8 @@ function Rank({ exams }: { exams: Progress["exams"] }) {
   </p>;
 }
 
-type Navigation = { progress: Progress; start: (id: Lesson, guide?: boolean) => void };
-function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
+type Navigation = { progress: Progress; start: (id: Lesson, guide?: boolean, entry?: Entry) => void };
+function Section({ stage, progress, start, changed }: Navigation & { stage: Stage; changed: Set<string> }) {
   const { grade, dan, exam, lessons: items } = stage;
   const marks = exam && progress.exams[exam.id];
   const locked = !!lockedBy(progress, stage);
@@ -62,9 +66,13 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
       {(stage.branch || dan) && <p className="drill-grade-info mt-2 text-sm text-ink-muted">{stage.note}</p>}
       <div className="my-3 grid gap-x-6 sm:grid-cols-2">
         {items.map(({ id, title }) => (
-          <button className="drill-item" key={id} disabled={locked} onClick={() => start(id)}>
+          <button className="drill-item" key={`${id}-${changed.has(id)}-${progress.completed.includes(id)}`} disabled={locked}
+            onClick={() => start(id, undefined, "list")}>
             {title}
-            {progress.completed.includes(id) ? <Check size={17} aria-label="練習済み" /> : !locked && <ChevronRight size={16} />}
+            {progress.completed.includes(id) ? <span className="flex shrink-0 items-center gap-2 text-pine">
+              {changed.has(id) && <span className="text-xs font-bold">お題更新</span>}
+              <Check size={17} aria-label="練習済み" />
+            </span> : !locked && <ChevronRight size={16} />}
           </button>
         ))}
       </div>
@@ -81,23 +89,47 @@ function Section({ stage, progress, start }: Navigation & { stage: Stage }) {
   );
 }
 
-function Summary({ session: { id, run, opened, cheer }, start, exit, progress, receipt }: Navigation & {
-  session: Session; exit: () => void; receipt?: React.ReactNode;
+// Focus moves automatically to these buttons. Let a fresh key press use
+// native button activation, but ignore repeats carried over from the input.
+function ignoreHeldKey(event: React.KeyboardEvent<HTMLButtonElement>) {
+  if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+}
+
+function ReloadCourse() {
+  return <section role="alert" className="my-6 text-center">
+    <h2 className="text-lg font-bold">基礎練習のお題が更新されました</h2>
+    <p className="my-3 text-sm">練習を続けるには、ページを読み込み直してください。</p>
+    <button className={primary} onKeyDown={ignoreHeldKey} onClick={() => location.reload()}>ページを再読み込み</button>
+  </section>;
+}
+
+function Summary({ session, start, exit, progress, receipt, reload }: Navigation & {
+  session: Session; exit: () => void; receipt?: React.ReactNode; reload: boolean;
 }) {
+  const { id, run, opened, cheer, review: optional } = session;
   const { accuracy, passed, speed } = result(id, run);
   const { stage, exam, practice, finalExam } = lessons[id];
-  const next = nextStep(progress, id);
+  const next = nextLesson(progress, session);
   // Repeat an unassisted room attempt without changing the preference for other lessons.
-  const repeat = () => start(id, run.guided && progress.guide);
+  const repeatGuide = run.guided && progress.guide;
   const alt = lessons[id].alternative;
   const alternative = alt && !lockedBy(progress, lessons[alt].stage) ? alt : undefined;
-  const nextStage = next ? lessons[next].stage : null;
+  const target = next ? lessons[next] : undefined;
+  function actionLabel() {
+    if (!target) return "練習一覧へ";
+    if (optional) return "次のお題を復習する";
+    if (next === id) return "もう一度挑戦する";
+    if (target.practice?.startLabel) return target.practice.startLabel;
+    if (target.stage === stage) return target.title;
+    return target.stage.branch ? target.stage.title : `${label(target.stage)}の練習へ`;
+  }
   const advance = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  // Let the focused button handle Space natively, including after Tab navigation.
+  // Restore focus after the next action changes, unless the user has tabbed away.
   useEffect(() => {
-    (advance.current ?? heading.current)?.focus({ preventScroll: true });
-  }, []);
+    if (document.activeElement === document.body)
+      (advance.current ?? heading.current)?.focus({ preventScroll: true });
+  }, [next]);
   const missed = run.reviewKey;
   const review = missed && reviewLesson(stage, missed);
   const message = practice?.done ?? (exam ? passed ? `${label(stage)}に合格しました` : "力だめしの記録"
@@ -117,37 +149,58 @@ function Summary({ session: { id, run, opened, cheer }, start, exit, progress, r
       {exam && !passed && missed && (
         <p className="mt-4 text-sm">
           {keyHint(missed, progress.layout)}
-          {review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
+          {!reload && review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
         </p>
       )}
       {opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
         <LockKeyholeOpen size={18} />実績解除　{opened.length ? opened.join("と") + "が開きました" : label(stage)}
       </p>}
-      {next && next === finalExam && <p className="mt-4 text-sm">
+      {optional && progress.resume && <p className="mt-4 text-sm text-ink-muted">
+        「前回の続き」は「{lessons[progress.resume].title}」のままです。
+      </p>}
+      {!optional && next && next === finalExam && <p className="mt-4 text-sm">
         {stage.dan ? "力だめしでは、キーと指のガイドが消えます。" :
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
-      <div className="my-6 flex flex-wrap justify-center gap-4">
+      {reload ? <ReloadCourse /> : <div className="my-6 flex flex-wrap justify-center gap-4">
         {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
-        {next && nextStage && (
-          <button ref={advance} className={primary} aria-describedby="training-result" onClick={next === id ? repeat : () => start(next)}>
+        {(next || optional) && <button key={next} ref={advance} onKeyDown={ignoreHeldKey} aria-describedby="training-result"
+          className={primary + (optional && next ? " max-w-full flex-col gap-1 max-sm:px-2" : "")}
+          onClick={next ? () => start(next, next === id ? repeatGuide : undefined, "next") : exit}>
+          <span className="inline-flex items-center gap-2 text-balance">
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
-            {next === id ? "もう一度挑戦する" : lessons[next].practice?.startLabel ?? (nextStage === stage ? lessons[next].title
-              : nextStage.branch ? nextStage.title : `${label(nextStage)}の練習へ`)}
-            <ArrowRight size={15} />
-          </button>
-        )}
-        {next && alternative && <button className={secondary} onClick={() => start(alternative)}>
+            {actionLabel()}{next && <ArrowRight size={15} />}
+          </span>
+          {optional && target && <span className="text-balance text-xs font-medium">{label(target.stage)}　{target.title}</span>}
+        </button>}
+        {!optional && next && alternative && <button className={secondary} onClick={() => start(alternative)}>
           {label(lessons[alternative].stage)}　{lessons[alternative].stage.title}
         </button>}
-        {finalExam && next !== finalExam && <button className={secondary} onClick={() => start(finalExam)}>{lessons[finalExam].title}</button>}
+        {!optional && finalExam && next !== finalExam && <button className={secondary} onClick={() => start(finalExam)}>{lessons[finalExam].title}</button>}
         {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
-        {next !== id && <button className={secondary} onClick={repeat}>もう一度</button>}
-      </div>
+        {next !== id && <button className={secondary} onClick={() => start(id, repeatGuide)}>もう一度</button>}
+      </div>}
       {passed && <><div className="mb-4">{receipt}</div><TrainingShare examId={id} guided={run.guided} /></>}
-      <button className="drill-link" onClick={exit}>練習一覧へ</button>
+      {!reload && (!optional || next) && <button className="drill-link" onClick={exit}>練習一覧へ</button>}
     </section>
   );
+}
+
+function UpdateNotice({ progress, start, store }: Navigation & { store: (change: ProgressChange) => void }) {
+  const shown = updates(progress, true);
+  if (!shown.length) return null;
+  const first = lessons[shown[0]];
+  const drills = shown.some(id => lessons[id].practice?.pairedDrills) ? "2往復したら、続けて単語を打ちます。" : "";
+  return <aside aria-label="練習の更新" className="mt-4 border-b border-rule pb-4 text-sm">
+    <div className="flex items-start justify-between gap-4">
+      <h2 className="text-balance py-1 font-bold text-pine">{updateLabel(shown)}。</h2>
+      <button key={shown.join(" ")} className="shrink-0 py-1 text-ink-muted underline underline-offset-4" onClick={() => store({ close: shown })}>閉じる</button>
+    </div>
+    <p className="my-2 leading-6">{drills}合格と「前回の続き」はそのままです。</p>
+    <button key={first.id} className="drill-link py-1 text-left text-balance" onClick={() => start(first.id, undefined, "notice")}>
+      <span className="whitespace-nowrap">新しいお題を試す</span>　<span className="inline-block underline underline-offset-4">{label(first.stage)}　{first.title}</span>
+    </button>
+  </aside>;
 }
 
 function CourseList({ progress, start, store, startButton, inRoom, settings }: Navigation & {
@@ -172,19 +225,20 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
     if (pickedByKey && pickedByKey !== progress.layout) setPickedByKey(undefined);
   }, [pickedByKey, progress.layout]);
   const { resume } = progress;
+  const changed = new Set(updates(progress));
   const item = lessons[resume ?? first];
-  const { id, stage, exam } = item;
+  const { id, stage, exam, practice } = item;
   const last = stage.lessons.at(-1)!.id;
   const review = !lessons[last].next &&
     id === stage.lessons[0].id && (progress.completed.includes(last) ||
       !!(stage.exam && progress.exams[stage.exam.id]?.length));
   // A shuffled sentence test has no first prompt until the learner starts it.
-  const examples = exam?.dan ? "fj" : item.practice?.add || item.practice?.words[0].guide || item.keys;
+  const examples = exam?.dan ? "fj" : practice?.add || practice?.words[0].guide || item.keys;
   return <>
     <section className="drill-sheet @container grid grid-cols-1 items-center gap-x-7 md:grid-cols-[4fr_5fr]">
       <div className="drill-heading col-span-full @max-[14rem]:flex-wrap">
         <p className="text-sm font-bold text-pine">{resume ? `前回の続き　／　${label(stage)}`
-          : `${label(stage)}　／　最初の${item.practice!.words.map(w => w.guide).join("").length}文字`}</p>
+          : `${label(stage)}　／　最初の${practice!.words.map(w => w.guide).join("").length}文字`}</p>
         {settings}
       </div>
       <div>
@@ -203,7 +257,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
-          <button ref={startButton} className={`${primary} max-w-full flex-wrap`} onClick={() => start(id)} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
+          <button key={id} ref={startButton} onKeyDown={ignoreHeldKey} className={`${primary} max-w-full flex-wrap`} onClick={() => start(id, undefined, "resume")} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
             <ArrowRight size={16} />
@@ -218,6 +272,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
         <p className="mt-4 text-center text-xs text-ink-muted">左手の人差し指は F　／　右手の人差し指は J</p>
       </div>
     </section>
+    <UpdateNotice start={start} progress={progress} store={store} />
     <p className="mt-4 text-sm text-ink-muted">時間制限はありません。パソコンか、外付けキーボードをつないだ端末で練習してください。</p>
     <h2 className="mt-8 text-lg font-bold">練習一覧</h2>
     <p className="my-3 text-sm text-ink-muted">
@@ -236,25 +291,31 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
         </button>)}
       </div>)}
     </nav>
-    {basics.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
+    {basics.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} changed={changed} />)}
     {dans.length > 0 && <>
       <h2 className="mt-9 border-l-4 border-pine pl-3 text-lg font-bold">段位に挑戦</h2>
       <p className="mt-3 text-sm leading-6 text-ink-muted">
         1級に合格すると初段が開きます。ふだんの練習ではガイドを使えます。段位の力だめしでは、キーと指のガイドが消えます。
       </p>
     </>}
-    {dans.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} />)}
+    {dans.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} changed={changed} />)}
   </>;
 }
 
 export default function TrainingPage({ room }: { room?: TrainingRoom }) {
+  const { reload, check } = useCourseVersion();
+  const starting = useRef<symbol | null>(null);
   const [writer] = useState(createProgressWriter);
   const [progress, setProgress] = useState(() => readProgress(room?.member));
   const [cheers] = useState(() => createCheers());
   const [player] = useState(createCheerPlayer);
   const voice = voices.find(item => item.id === progress.cheerVoice);
-  const passes = useRoomPasses(room, progress, start, writer.history);
+  const passes = useRoomPasses(room, progress, reload ? undefined : start, writer.history);
+  const [changed, setChanged] = useState(false);
   const [warning, setWarning] = useState("");
+  // Keep the clicked choice, but use settings changed while checking the course.
+  const latest = useRef({ progress, warning });
+  useLayoutEffect(() => { latest.current = { progress, warning }; }, [progress, warning]);
   const [session, setSession] = useState<Session | null>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -267,6 +328,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     };
     document.addEventListener("visibilitychange", silence);
     return () => {
+      starting.current = null;
       document.removeEventListener("visibilitychange", silence);
       soundEngine.stopPreview();
       player.stop();
@@ -300,25 +362,44 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
       pending.current--;
       if (pending.current) return;
       if (saved) {
-        const latest = readProgress(room?.member);
-        setProgress(prev => syncHistory(prev, latest));
+        const savedProgress = readProgress(room?.member);
+        setProgress(prev => syncHistory(prev, savedProgress));
       }
       setWarning(saved ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
     });
   }
 
-  function start(id: Lesson, guide?: boolean) {
-    const current = writer.checkForClear() ? restoredProgress() : progress;
-    if (lockedBy(current, lessons[id].stage)) return;
+  async function start(id: Lesson, guide?: boolean, entry?: Entry) {
+    if (starting.current || reload) return;
+    // Unlock audio during the gesture, before awaiting the version check.
     void soundEngine.prepare();
+    const ticket = Symbol();
+    starting.current = ticket;
+    const ready = await check();
+    if (ticket !== starting.current) return;
+    starting.current = null;
+    if (!ready) return;
+    const cleared = writer.checkForClear();
+    const { progress: live, warning } = latest.current;
+    const canRead = !pending.current && !warning;
+    const current = cleared ? restoredProgress() : canRead ? syncHistory(live, writer.read(room?.member)) : live;
+    const choice = choose(progress, current, id, entry, session);
+    setChanged(!choice);
+    if (!choice) {
+      setProgress(current);
+      exit();
+      return;
+    }
     // A room retry can start without a guide. Only the settings switch changes the preference.
-    store({ resume: id });
+    if (choice.review) setProgress(current);
+    else store({ resume: id });
     player.stop();
     cheers.resetRun();
-    setSession({ id, run: begin(id, guide ?? current.guide), done: false });
+    setSession({ id, review: choice.review, run: begin(id, guide ?? current.guide), done: false });
     window.scrollTo(0, 0);
   }
   function exit() {
+    starting.current = null;
     player.stop();
     setSession(null);
     window.scrollTo(0, 0);
@@ -329,8 +410,10 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     });
   }
   function resetHistory() {
+    starting.current = null;
     player.stop();
     setSession(null);
+    setChanged(false);
     writer.discard();
     passes.clearRetries();
     setProgress(restoredProgress());
@@ -347,6 +430,8 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
     } else setWarning("保存済みの記録を消去できませんでした。");
   }
 
+  if (reload && !session) return <div className="drill px-4 py-6"><ReloadCourse /></div>;
+
   return (
     <div className="drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9">
       <header className="mb-5 flex flex-wrap items-center justify-between gap-2">
@@ -354,6 +439,7 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         {!active && <Rank exams={progress.exams} />}
       </header>
       {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
+      {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
         <strong className="text-pine">個人練習</strong>　記録はこのブラウザだけに残り、チームには通知されません。
         {returnTo && <> <Link className="drill-link" to={returnTo}>ルームに入室する</Link></>}
@@ -365,8 +451,9 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
-        receipt={passes.status(session.id)} /> :
-        <Practice id={session.id} initial={session.run} storageError={!!warning} layout={progress.layout}
+        reload={reload} receipt={passes.status(session.id)} /> :
+        <Practice id={session.id} initial={session.run} reload={reload} checkVersion={check}
+          storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             (lessons[session.id].exam?.dan
               ? <TrainingOptIn room={room} dan target={progress.danNotifyTarget} change={danNotifyTarget => store({ danNotifyTarget })} />
@@ -380,15 +467,15 @@ export default function TrainingPage({ room }: { room?: TrainingRoom }) {
             usage("finish", session.id);
             if (writer.checkForClear()) return;
             const { passed } = result(session.id, run);
-            if (passed) passes.report(session.id, run);
+            if (passed && !session.review) passes.report(session.id, run);
             const change: ProgressChange = {
-              lesson: session.id, pass: passed ? run.guided ? "guided" : "solo" : null, misses: run.misses,
+              lesson: session.id, review: !!session.review, pass: passed ? run.guided ? "guided" : "solo" : null, misses: run.misses,
             };
             const next = applyChange(progress, change);
             const stage = lessons[session.id].stage;
             const opened = !achieved(progress, stage) && achieved(next, stage)
               ? stages.filter(s => lockedBy(progress, s) && !lockedBy(next, s)).map(label) : undefined;
-            const cheer = progress.cheer ? cheers.finish(run.misses, progress.lastMisses[session.id], progress.cheerStyle) : undefined;
+            const cheer = progress.cheer ? cheers.finish(run.misses, previousMisses(progress, session.id), progress.cheerStyle) : undefined;
             player.play(cheer && voice?.clips.get(cheer.id), { kind: "result" });
             store(change);
             setSession({ ...session, run, done: true, opened, cheer });

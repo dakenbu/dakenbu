@@ -9,8 +9,8 @@ import { handFrame } from "./hand-frames";
 import * as canvas from "./hand-canvas";
 import { Hands } from "./Hands";
 import { KeyboardDiagram } from "./KeyboardDiagram";
-import { begin } from "./lessons";
-import { fresh, readProgress, saveProgress } from "./progress";
+import { begin, stages } from "./lessons";
+import { completedEdition, createProgressWriter, fresh, readProgress, saveProgress, type Progress } from "./progress";
 import { keepRetry } from "./room-pass-retry";
 import type { TrainingRoom } from "./RoomTraining";
 import TrainingPage from "./TrainingPage";
@@ -181,6 +181,24 @@ it.each([0, 1])("途中でヤジありにしても、切り替え前のミスが
   expect(result?.kind === "bow").toBe(misses === 0);
 });
 
+it("やり直すための版確認中に続きを打つと、遅れて返った応答で入力が消えない", async () => {
+  saveProgress({ ...fresh(), exams: { test1: ["solo"] } });
+  await mount();
+  await click("「っ」「ん」「きょ」を含む文");
+  const field = host.querySelector<HTMLInputElement>(".drill-spelling input")!;
+  await typeKeys(field, "k");
+  let respond!: () => void;
+  const pending = new Promise<Response>(resolve => { respond = () => resolve(Response.error()); });
+  const request = vi.fn(() => pending);
+  vi.stubGlobal("fetch", request);
+  await click("やり直す");
+  expect(request).toHaveBeenCalledWith("/api/training/version", expect.anything());
+  await typeKeys(field, "i");
+  await act(async () => { respond(); });
+  expect(host.querySelector("progress")?.value).toBe(2 / 10);
+  expect(document.activeElement).toBe(field);
+});
+
 it("やり直すと再生中のヤジ、連続ミス、立て直し待ちが消える", async () => {
   const clips = new Map(lines.map(line => [line.id, line.id + ".mp3"]));
   vi.spyOn(cheerAudio, "voices", "get").mockReturnValue([{ id: "test", name: "テスト", clips }]);
@@ -307,7 +325,7 @@ it.each(["最後まで聞く", "もう一度", "タブを隠す"])("応援中で
   if (action === "もう一度") await click("もう一度");
   if (action === "タブを隠す") {
     vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
   }
   played[0].clip.dispatchEvent(new Event("ended"));
   if (action === "最後まで聞く") {
@@ -859,4 +877,217 @@ it("昇段のみの同意では昇級の通知を付けず、結果画面から�
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
   expect(host.querySelector(".drill-sheet")?.textContent).toContain("合格をルームに記録しました");
+});
+
+const revisedIds = stages.filter(s => [4, 3, 2].includes(s.grade ?? 0)).flatMap(s => s.lessons.map(l => l.id));
+function oldCourse(resume: string | null = "kana"): Progress {
+  return { ...fresh(), completed: ["intro", "home", ...revisedIds], resume,
+    exams: { test2: ["solo", "guided"], test3: ["guided"], test4: ["solo"], test5: ["solo"] } };
+}
+const notice = () => host.querySelector('[aria-label="練習の更新"]');
+const updatedRows = () => [...host.querySelectorAll("button.drill-item")].filter(item => item.textContent?.includes("お題更新"));
+async function press(text: string, selector = "button") {
+  const matches = [...host.querySelectorAll<HTMLButtonElement>(selector)].filter(b => b.textContent?.includes(text));
+  expect(matches, text).toHaveLength(1);
+  expect(matches[0].disabled, text).toBe(false);
+  await act(async () => matches[0].click());
+}
+const pressRow = (title: string) => press(title, "button.drill-item");
+const pressNotice = () => press("新しいお題を試す", '[aria-label="練習の更新"] button');
+async function revisit(r?: TrainingRoom) {
+  act(() => root.unmount());
+  root = createRoot(host);
+  await mount(r);
+}
+
+it("初回と力だめしのみの合格では更新を勧めない。ルームの復元で練習済みを増やさない", async () => {
+  await mount();
+  expect(notice()).toBeNull();
+  saveProgress({ ...oldCourse(), completed: ["intro"] });
+  await revisit();
+  expect(notice()).toBeNull();
+  expect(updatedRows()).toHaveLength(0);
+  expect(host.querySelectorAll('[aria-label="練習済み"]')).toHaveLength(1);
+  expect(host.querySelector('[aria-label="練習済み"]')?.closest("button")?.textContent).toContain("F と J から始める");
+  await revisit(room("test2"));
+  expect(host.textContent).toContain("腕前　2級");
+  expect(notice()).toBeNull();
+  expect(updatedRows()).toHaveLength(0);
+  expect(host.querySelectorAll('[aria-label="練習済み"]')).toHaveLength(0);
+  await click("1級の力だめし");
+  expect(host.querySelector(".drill-practice")).not.toBeNull();
+});
+
+it("中断と再読込では14件。ルームの案内から全件を復習しても腕前・再開先・ガイドを保ち、合格を送らない", async () => {
+  const r = room("test2");
+  const save = vi.spyOn(api, "saveTrainingPass");
+  const p = { ...oldCourse(), guide: false, cheer: true, notifyTarget: "target" };
+  saveProgress(p, r.member.id);
+  await mount(r);
+  expect(document.activeElement?.textContent).toContain("続きから練習する");
+  expect(notice()?.textContent).toContain("4級〜2級の14課題");
+  expect(updatedRows()).toHaveLength(14);
+  const marks = host.querySelectorAll('[aria-label="練習済み"]').length;
+  await pressNotice();
+  const field = host.querySelector<HTMLInputElement>(".drill-spelling input")!;
+  await typeKeys(field, "fgfgfgas");
+  await click("中断して一覧へ");
+  expect(updatedRows()).toHaveLength(14);
+  await revisit(r);
+  expect(updatedRows()).toHaveLength(14);
+  await pressNotice();
+  for (const [i, id] of revisedIds.entries()) {
+    expect(host.querySelector(".drill-spelling > div")?.textContent).toBe(begin(id, false).groups[0]);
+    await finish();
+    expect(host.textContent).toContain("「前回の続き」は「ひらがなとローマ字」のままです。");
+    const now = readProgress(r.member);
+    expect(now).toMatchObject({ resume: "kana", guide: false, cheer: true, completed: p.completed, notifyTarget: "target" });
+    expect(now.exams).toEqual({ ...fresh().exams, ...p.exams });
+    expect(completedEdition(now, id)).toBe(2);
+    expect(host.querySelector(".drill-sheet")?.textContent).not.toContain("力だめし");
+    if (i < revisedIds.length - 1) await press("次のお題を復習する");
+  }
+  expect(document.activeElement?.textContent).toContain("練習一覧へ");
+  await press("練習一覧へ");
+  expect(notice()).toBeNull();
+  expect(updatedRows()).toHaveLength(0);
+  expect(host.querySelectorAll('[aria-label="練習済み"]')).toHaveLength(marks);
+  expect(save).not.toHaveBeenCalled();
+  await press("続きから練習する");
+  expect(host.querySelector(".drill-spelling > div")?.textContent).toBe("neko");
+}, 15_000);
+
+it.each(["主ボタン", "一覧"])("再開先と同じ ru でも入口で次の課題を選ぶ（%s）", async entry => {
+  saveProgress(oldCourse("ru"));
+  await mount();
+  if (entry === "一覧") await pressRow("人差し指で R と U");
+  else await press("続きから練習する");
+  expect(host.querySelector(".drill-spelling > div")?.textContent).toBe("frfrf");
+  await finish();
+  expect(readProgress().resume).toBe(entry === "一覧" ? "ru" : "o");
+  await press("練習一覧へ");
+  expect(updatedRows()).toHaveLength(13);
+  expect(notice()?.textContent).toContain("13課題");
+});
+
+it.each(["kana", "home", "ru"])("案内を閉じた後も一覧から更新を復習できる。更新のない練習済みの行からは単発で復習する（続き %s）", async resume => {
+  saveProgress(oldCourse(resume));
+  await mount();
+  await click("閉じる");
+  await revisit();
+  expect(notice()).toBeNull();
+  expect(updatedRows()).toHaveLength(14);
+  await pressRow("人差し指で R と U");
+  await finish();
+  expect(document.activeElement?.textContent).toContain("次のお題を復習する");
+  await press("練習一覧へ");
+  for (const title of ["人差し指で R と U", "ホームポジションの復習"]) {
+    await pressRow(title);
+    await click("中断して一覧へ");
+    await pressRow(title);
+    await finish();
+    expect(host.textContent).not.toContain("次のお題を復習する");
+    await click("もう一度");
+    await finish();
+    expect(readProgress().resume).toBe(resume);
+    await press("練習一覧へ");
+  }
+});
+
+it("案内を見た後に別タブが先頭を終えていたら、別の課題を自動で始めない", async () => {
+  saveProgress(oldCourse());
+  await mount();
+  await createProgressWriter().update(undefined, { lesson: "reach", pass: null, review: true, misses: 0 });
+  await pressNotice();
+  expect(host.textContent).toContain("一覧から選び直してください");
+  expect(host.querySelector(".drill-practice")).toBeNull();
+  expect(notice()?.textContent).toContain("13課題");
+  expect(readProgress().resume).toBe("kana");
+});
+
+it("復習中に別タブで進めた再開先を保ち、古い変更通知を受けても戻さない", async () => {
+  saveProgress(oldCourse());
+  await mount();
+  await pressRow("人差し指で R と U");
+  const store = createProgressWriter();
+  await store.update(undefined, { resume: "c", guide: false });
+  await notify("dakenbu_training_v2", null, JSON.stringify(oldCourse()));
+  expect(host.querySelector(".drill-keys")).not.toBeNull();
+  await finish();
+  expect(readProgress().resume).toBe("c");
+  expect(host.textContent).toContain("「前回の続き」は「左手の中指で C」のままです。");
+  await press("練習一覧へ");
+  expect(updatedRows()).toHaveLength(13);
+  await store.update(undefined, { lesson: "reach", pass: null, review: true, misses: 0 });
+  await notify("dakenbu_training_v2", null, localStorage.getItem("dakenbu_training_v2"));
+  expect(updatedRows()).toHaveLength(12);
+});
+
+it("復習中に消去された場合は結果を残さず、復習も案内も閉じる", async () => {
+  saveProgress(oldCourse());
+  await mount();
+  await pressNotice();
+  const previous = localStorage.getItem("dakenbu_training_v2");
+  saveProgress(null);
+  await notify("dakenbu_training_v2", previous, cleared);
+  expect(host.querySelector(".drill-practice")).toBeNull();
+  expect(notice()).toBeNull();
+  expect(readProgress().completed).toEqual([]);
+});
+
+it("第2版の初回は第1版と比べず、2回目は第2版内の改善を伝える", async () => {
+  saveProgress({ ...oldCourse(), cheer: true, lastMisses: { ru: 5 } });
+  await mount();
+  await pressRow("人差し指で R と U");
+  for (const [round, [misses, kind]] of ([[2, "done"], [1, "improved"], [0, "perfect"], [1, "done"]] as const).entries()) {
+    if (round > 0) await press("もう一度");
+    if (misses) await typeKeys(host.querySelector<HTMLInputElement>(".drill-spelling input")!, "!".repeat(misses));
+    await finish();
+    const message = host.querySelector("#training-result + p")?.textContent;
+    expect(lines.find(line => line.text === message)?.kind).toBe(kind);
+    expect(readProgress().revisions?.ru).toEqual({ revision: 2 });
+    expect(readProgress().lastMisses.ru).toBe(misses);
+  }
+});
+
+it("第2版の全14件が対象のときは反復方法と引き継ぐ記録を明記する", async () => {
+  saveProgress(oldCourse());
+  await mount();
+  expect(notice()?.querySelector("h2")?.textContent).toBe("4級〜2級の14課題を更新しました。");
+  expect(notice()?.querySelector("p")?.textContent).toBe("2往復したら、続けて単語を打ちます。合格と「前回の続き」はそのままです。");
+});
+
+it.each(["閉じた", "完了した"])("第2版を%s後は第3版を案内し、最後まで打った版とミス数だけを残す", async action => {
+  const ru = stages.flatMap(s => s.lessons).find(l => l.id === "ru")!;
+  const key = "dakenbu_training_v2";
+  const previous = { ...oldCourse(), completed: ["intro", "ru"], lastMisses: { ru: 3 } };
+  saveProgress(previous);
+  await mount();
+  if (action === "閉じた") {
+    await click("閉じる");
+    expect(readProgress().revisions?.ru).toEqual({ revision: 1, dismissed: 2 });
+  } else {
+    await pressNotice();
+    await typeKeys(host.querySelector<HTMLInputElement>(".drill-spelling input")!, "!");
+    await finish();
+    expect(readProgress().revisions?.ru).toEqual({ revision: 2 });
+    expect(readProgress().lastMisses.ru).toBe(1);
+  }
+  const original = ru.revision;
+  try {
+    ru.revision = 3;
+    await revisit();
+    expect(notice()?.textContent).toContain("3級の1課題");
+    await pressNotice();
+    await finish();
+    await revisit();
+    expect(notice()).toBeNull();
+    expect(updatedRows()).toHaveLength(0);
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    expect(saved.revisions).toEqual({ ru: { revision: 3 } });
+    expect(saved.lastMisses).toEqual({ ru: 0 });
+    expect(saved.resume).toBe("kana");
+    expect(Object.keys(localStorage).filter(k => k.startsWith("dakenbu_training_")).sort())
+      .toEqual(["dakenbu_training_v1", key]);
+  } finally { ru.revision = original; }
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent } from "react";
 import { physicalKey, type Layout } from "../../shared/training-keyboard";
 import { TypingInput } from "../components/TypingInput";
 import { TrainingSettings, type TrainingSettingsProps } from "./TrainingSettings";
@@ -24,6 +24,8 @@ function movementTip(guide: string, previous: string | undefined, layout: Layout
 interface Props extends Omit<TrainingSettingsProps, "guide"> {
   id: Lesson;
   initial: Run;
+  reload?: boolean;
+  checkVersion: () => Promise<boolean>;
   cheers: ReturnType<typeof createCheers>;
   examNotice?: React.ReactNode;
   onStart?: () => void;
@@ -32,7 +34,8 @@ interface Props extends Omit<TrainingSettingsProps, "guide"> {
 }
 
 export function Practice({
-  id, initial, cheer, cheerStyle, cheers, voice, player, onCheer, layout, examNotice, onLayout, onGuide, onStart, onDone, onExit, storageError,
+  id, initial, reload, checkVersion, cheer, cheerStyle, cheers, voice, player, onCheer, layout, examNotice,
+  onLayout, onGuide, onStart, onDone, onExit, storageError,
 }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const [run, setRun] = useState(initial);
@@ -48,6 +51,9 @@ export function Practice({
   const { stage, title, exam, practice } = lessons[id];
   // run.guided records any use of the guide, even if it was later hidden.
   const [guide, setGuide] = useState(initial.guided);
+  // A late version response must not reset newer input or a different exercise.
+  const restart = useRef(0);
+  useLayoutEffect(() => () => { restart.current++; }, [run, guide, pause]);
   const { index, at, word } = position(run);
   const term = run.terms?.[index]?.reading ? run.terms[index] : undefined;
   const byQuestion = !!(stage.dan || term);
@@ -205,7 +211,11 @@ export function Practice({
         }}>再開</button>}
       </div>
       <div className="drill-controls mt-4 border-t border-rule pt-4">
-        {allowRestart && <button {...toggleProps} onClick={() => {
+        {reload && <span role="status">教材が更新されました。今の課題は最後まで打てます。</span>}
+        {!reload && allowRestart && <button {...toggleProps} onClick={async () => {
+          const attempt = ++restart.current;
+          const ready = await checkVersion();
+          if (!ready || restart.current !== attempt) return;
           soundEngine.cancelPending();
           player.stop();
           setCue(undefined);

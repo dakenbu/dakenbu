@@ -8,6 +8,8 @@ import { bindPendingRetries } from "./retry-storage";
 
 export type Pass = "guided" | "solo";
 export interface Progress {
+  // One entry per lesson. Missing revision on a completed lesson means edition 1.
+  revisions?: Partial<Record<Lesson, { revision: number; dismissed?: number }>>;
   guide: boolean;
   cheer: boolean;
   cheerStyle: CheerStyle;
@@ -297,8 +299,8 @@ export function listenForProgress(memberId: string | undefined, sync: (cleared: 
 // Keep the current exercise's controls stable. In particular, turning on the
 // guide elsewhere must not silently turn an unassisted attempt into a guided one.
 export function syncHistory(current: Progress, saved: Progress): Progress {
-  const { completed, exams, lastMisses, resume } = saved;
-  return { ...current, completed, exams, lastMisses, resume,
+  const { completed, exams, lastMisses, resume, revisions } = saved;
+  return { ...current, completed, exams, lastMisses, resume, revisions,
     notifyTarget: current.notifyTarget === saved.notifyTarget ? current.notifyTarget : undefined,
     danNotifyTarget: current.danNotifyTarget === saved.danNotifyTarget ? current.danNotifyTarget : undefined };
 }
@@ -333,6 +335,14 @@ function parseProgress(p: Stored | undefined, memberId?: string): Progress {
   if (memberId && typeof p.notifyTarget === "string") progress.notifyTarget = p.notifyTarget;
   if (memberId && typeof p.danNotifyTarget === "string") progress.danNotifyTarget = p.danNotifyTarget;
   progress.completed = p.completed.filter((id: unknown) => typeof id === "string" && lessons[id]?.practice);
+  for (const id of progress.completed) {
+    const entry = p.revisions?.[id];
+    if (!entry) continue;
+    const revision = Number.isSafeInteger(entry.revision) && entry.revision > 0 ? entry.revision : 1;
+    const { dismissed } = entry;
+    const hidden = dismissed !== undefined && Number.isSafeInteger(dismissed) && dismissed > revision;
+    (progress.revisions ??= {})[id] = hidden ? { revision, dismissed } : { revision };
+  }
   for (const { id, exam } of ranked) {
     const marks = p.exams[id];
     if (Array.isArray(marks) && marks.every(m => m === "guided" || m === "solo"))
@@ -501,16 +511,41 @@ export function saveProgress(p: Progress | null, memberId?: string, gradeChoice 
 
 // A tab contributes only the action it just performed, never its snapshot of
 // the other lessons. Replaying finish also preserves both kinds of pass.
-type LessonResult = { lesson: Lesson; pass: Pass | null; misses: number };
+type LessonResult = { lesson: Lesson; pass: Pass | null; misses: number; review?: boolean };
 export type ProgressChange =
   | Partial<Pick<Progress, "guide" | "cheer" | "cheerStyle" | "cheerVoice" | "layout" | "notifyTarget" | "danNotifyTarget" | "resume">>
+  | { close: Lesson[] }
   | LessonResult;
 
+export function completedEdition(p: Progress, id: Lesson) {
+  return p.completed.includes(id) ? p.revisions?.[id]?.revision ?? 1 : 0;
+}
+
+export function previousMisses(p: Progress, id: Lesson) {
+  const { practice } = lessons[id];
+  if (practice && practice.revision !== completedEdition(p, id)) return;
+  return p.lastMisses[id];
+}
+
 export function applyChange(p: Progress, change: ProgressChange): Progress {
+  if ("close" in change) {
+    const revisions = { ...p.revisions };
+    for (const id of change.close) {
+      const revision = lessons[id].practice?.revision;
+      const done = completedEdition(p, id);
+      if (done && revision && done < revision)
+        revisions[id] = { revision: done, dismissed: revision };
+    }
+    return { ...p, revisions };
+  }
   if (!("lesson" in change)) return { ...p, ...change };
-  const { lesson, pass, misses } = change;
-  const next = finish(p, lesson, pass);
+  const { lesson, pass, misses, review } = change;
+  const { practice, stage } = lessons[lesson];
+  if (review && (!practice || !p.completed.includes(lesson) || lockedBy(p, stage))) return p;
+  const next = review ? { ...p } : finish(p, lesson, pass);
   if (next === p) return p;
+  // Replace the version and its score in the same progress write.
+  if (practice) next.revisions = { ...p.revisions, [lesson]: { revision: practice.revision } };
   return { ...next, lastMisses: { ...p.lastMisses, [lesson]: misses } };
 }
 

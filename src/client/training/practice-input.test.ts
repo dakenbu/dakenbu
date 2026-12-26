@@ -18,7 +18,7 @@ function practice(id: string, guide: boolean, typed = "", cheer = false, voiceId
   const initial = [...typed].reduce((run, key, i) => strike(run, key, i), begin(id, guide));
   return renderToStaticMarkup(createElement(Practice, {
     id, initial, cheer, voice: voices.find(item => item.id === voiceId), cheers: createCheers(),
-    player: createCheerPlayer(), onCheer() {}, layout: "jis",
+    player: createCheerPlayer(), onCheer() {}, layout: "jis", checkVersion: async () => true,
     onLayout() {}, onGuide() {}, onDone() {}, onExit() {},
   }));
 }
