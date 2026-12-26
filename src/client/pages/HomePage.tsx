@@ -16,7 +16,6 @@ const PRACTICE_CARD =
   "group rounded-b-[7px] border border-rule border-t-[3px] border-t-pine bg-paper-white shadow-[0_3px_0_#E9E6DC] transition hover:border-pine focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
 const PRACTICE_TITLE =
   "block text-base font-bold leading-snug text-ink transition-colors group-hover:text-pine lg:text-lg";
-const PRACTICE_LINK_ICON = "transition-transform motion-safe:group-hover:translate-x-0.5";
 
 const SAMPLE_BOARD = [
   { rank: "01", name: "田中（M1）", kps: "5.82", score: "2,840" },
@@ -58,7 +57,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
       <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">{preview}</div>
       <span id={`${id}-action`} className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
         {action}
-        <PageLinkIcon className={PRACTICE_LINK_ICON} />
+        <PageLinkIcon />
       </span>
     </>
   );

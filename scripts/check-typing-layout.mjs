@@ -458,6 +458,26 @@ test("使い方の設定を保存できない場合は、選択を試しつつ�
   assert.equal(await dialog.locator(".misses [aria-pressed=true]").innerText(), "なし");
 });
 
+test("トップの練習カードにマウスを重ねても別ページのアイコンがボタン内でずれない", async t => {
+  const { page } = await openHome(t);
+  await page.evaluate(() => document.fonts.ready);
+  for (const id of ["training", "practice", "live"]) {
+    const action = page.locator(`#${id}-action`);
+    const offset = () => action.evaluate(async button => {
+      const icon = button.querySelector(".page-link-icon");
+      await Promise.all(icon.getAnimations().map(animation => animation.finished));
+      const key = button.getBoundingClientRect();
+      const mark = icon.getBoundingClientRect();
+      return [mark.x - key.x, mark.y - key.y];
+    });
+    const resting = await offset();
+    await page.locator(`#${id}-intro`).hover();
+    assert.deepEqual(await offset(), resting, id);
+    await action.hover();
+    assert.deepEqual(await offset(), resting, id);
+  }
+});
+
 test("トップの自主練からTabで全体練習へ進み、Enterで専用ページを開ける", async t => {
   const { page } = await openHome(t);
   await page.locator("#practice-guide").focus();
