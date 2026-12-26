@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareKanaPrompt, type KanaJudgment, type Stroke } from "../../shared/kana-input-engine";
 import { attachKanaInput, type KanaStart } from "./kana-input";
+import { KanaRun, preparePlan } from "../training/kana/run";
 
 const waiting = { mode: "firstKey", waitingSinceMs: 90, durationMs: 1000 } as const;
 const countdown = { mode: "scheduled", startMs: 100, durationMs: 1000 } as const;
@@ -42,6 +43,103 @@ function setup(reading: string, start: KanaStart = untimed) {
 }
 
 describe("kana board event boundary", () => {
+  it.each([{ isComposing: true }, { keyCode: 229 }, { key: "Process" }])("IMEの案内にも時刻を適用する %o", data => {
+    const { input, options, board, key, onIme, onStroke } = setup("は");
+    input.detach();
+    const current = attachKanaInput(board, { ...options, start: { mode: "untimed", startMs: 140 } });
+    cleanup.push(current.detach);
+    for (const at of [139, 151, Infinity, NaN]) key("KeyF", { ...data, at });
+    key("KeyF", { ...data, repeat: true });
+    expect(onIme).not.toHaveBeenCalled();
+    key("KeyF", { ...data, at: 140 });
+    expect(onIme).toHaveBeenCalledOnce();
+    expect(onStroke).not.toHaveBeenCalled();
+  });
+
+  it("変換終了とフォーカス喪失を伝え、テンキーによる確認の失敗は採点しない", () => {
+    const { input, options, board, key, onStroke, onIme } = setup("ほ");
+    input.detach();
+    const onImeEnd = vi.fn(), onUnsupported = vi.fn();
+    const current = attachKanaInput(board, { ...options, onImeEnd, onUnsupported });
+    cleanup.push(current.detach);
+    board.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(onIme).toHaveBeenCalledOnce();
+    board.dispatchEvent(new CompositionEvent("compositionend"));
+    expect(onImeEnd).toHaveBeenCalledOnce();
+    expect(key("Numpad0").defaultPrevented).toBe(false);
+    key("Numpad0", { at: 99 });
+    expect(onUnsupported).toHaveBeenCalledOnce();
+    for (const value of ["", "Unidentified", "<"]) expect(key("IntlBackslash", { key: value }).defaultPrevented).toBe(false);
+    for (const code of ["", "Unidentified"]) expect(key(code, { key: "𠮷" }).defaultPrevented).toBe(false);
+    for (const value of ["Tab", "Enter", "Shift", "KanaMode"]) key(value, { key: value });
+    expect(onUnsupported).toHaveBeenCalledTimes(6);
+    expect(onStroke).not.toHaveBeenCalled();
+    board.blur();
+    expect(onImeEnd).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["pagehide", "visibilitychange"])("%s で blur がなくても変換中の状態を残さない", name => {
+    const { board, key, onStroke } = setup("は");
+    board.dispatchEvent(new CompositionEvent("compositionstart"));
+    key("KeyF");
+    expect(onStroke).not.toHaveBeenCalled();
+    if (name === "pagehide") window.dispatchEvent(new Event(name));
+    else {
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event(name));
+      hidden.mockReturnValue(false);
+    }
+    expect(document.activeElement).toBe(board);
+    key("KeyF");
+    expect(onStroke).toHaveBeenCalledTimes(1);
+  });
+
+  it("終了用の Esc にも時刻・フォーカス・変換中・修飾キー・長押しの条件を適用する", () => {
+    const { input, options, board, key, onStroke } = setup("が");
+    const onEscape = vi.fn();
+    expect(key("Escape", { key: "Escape" }).defaultPrevented).toBe(false);
+    input.detach();
+    const listen = () => attachKanaInput(board, { ...options, start: { mode: "untimed", startMs: 140 }, onEscape });
+    const current = listen();
+    const esc = (init: KeyboardEventInit & { at?: number } = {}) => key("Escape", { key: "Escape", ...init });
+    for (const init of [{ at: 139 }, { at: 151 }, { repeat: true }, { ctrlKey: true }, { metaKey: true },
+      { altKey: true }, { isComposing: true }, { keyCode: 229 }]) expect(esc(init).defaultPrevented).toBe(false);
+    board.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(esc().defaultPrevented).toBe(false);
+    board.blur();
+    esc();
+    expect(onEscape).not.toHaveBeenCalled();
+    current.detach();
+    const resumed = listen();
+    cleanup.push(resumed.detach);
+    expect(esc({ at: 140 }).defaultPrevented).toBe(true);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(onStroke).not.toHaveBeenCalled();
+  });
+
+  it("問送りでは S を動かさず、前問の処理前に発生した打鍵も到着順に受ける", () => {
+    const { input, board, key } = setup("は");
+    input.detach();
+    const { plan } = preparePlan({ from: "new", task: {
+      kind: "lesson", id: "jk-test", title: "問送り", revision: 1, stage: 0, hits: 4,
+      words: ["は", "ままは"].map(reading => ({ display: reading, reading, alternatives: [] })),
+    } });
+    const run = new KanaRun(plan!, { guide: true, cheer: false });
+    const onStroke = vi.fn((s: Stroke, timing: { eventMs: number; startMs: number; nowMs: number }) =>
+      run.stroke(s, timing.nowMs));
+    const listener = attachKanaInput(board, {
+      start: { mode: "untimed", startMs: 50 }, onStroke, onIme() {},
+    });
+    cleanup.push(listener.detach);
+    key("KeyF", { at: 100, now: 140 });
+    key("KeyJ", { at: 110, now: 150 });
+    key("KeyJ", { at: 90, now: 150 });
+    key("KeyF", { at: 151, now: 150 });
+    expect(onStroke.mock.calls.map(([, timing]) => [timing.eventMs, timing.startMs])).toEqual([[100, 50], [110, 50], [90, 50]]);
+    expect(run.logs.map(l => l.correctKeys)).toEqual([1, 2]);
+    expect(run.state.remaining[0].label).toBe("は");
+  });
+
   it("accepts Space only on the board, leaving controls and their default actions alone", () => {
     const { board, key, onStroke, records, engine } = setup("o(n log n)");
     expect(board.tabIndex).toBe(0);
