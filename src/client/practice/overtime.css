@@ -233,15 +233,6 @@ header:has(+ main .overtime-board [data-compact=true]) { position: static; min-h
   .overtime-result dd { font-size: 16px }
 }
 @media (max-width: 450px) {
-  header:has(+ main .overtime-board) > div { min-height: min-content; column-gap: 16px }
-  header:has(+ main .overtime-board) nav > :is(a, button):not([hidden], .hidden) {
-    display: inline-flex;
-    align-items: center;
-    white-space: normal;
-    text-wrap: balance;
-    line-height: 1.1;
-    min-height: 30px;
-  }
   /* At large text sizes let the exit and keyboard buttons share the row
      with the question number. Only the pair of settings wraps together. */
   .overtime-board .exercise-controls { flex-wrap: wrap; justify-content: end; gap: 4px 8px }

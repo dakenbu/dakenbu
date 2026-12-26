@@ -61,23 +61,23 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
         ログアウトを確認できませんでした。ログイン状態が続いている可能性があります。少し待って、もう一度ログアウトしてください。
       </p>}
       <div
-        className={`mx-auto flex max-w-5xl items-center justify-between px-5 transition-[height] duration-200 min-[20rem]:whitespace-nowrap max-[22.5rem]:px-3 sm:px-6 ${
-          scrolled ? "h-13" : "h-20"
+        className={`mx-auto flex max-w-5xl flex-wrap content-center items-center justify-between gap-x-[6px] whitespace-nowrap px-[min(1.25rem,6vw)] transition-[min-height] duration-200 motion-reduce:transition-none max-[22.5rem]:px-[10px] sm:px-6 ${
+          scrolled ? "min-h-[52px]" : "min-h-[80px]"
         }`}
       >
         <Link
           to="/"
           onNavigate={home?.reset}
           aria-label="打鍵部（だけんぶ）"
-          className="inline-flex items-center gap-2.5 leading-none text-[#202622] transition hover:text-[#176448]"
+          className={`inline-flex shrink-0 items-center gap-2.5 leading-none text-ink transition hover:text-pine ${scrolled ? "py-[6px]" : "py-[20px]"}`}
         >
           <Wordmark scrolled={scrolled} />
         </Link>
 
-        <nav className={`flex items-center max-[22.5rem]:gap-2 max-[22.5rem]:text-xs ${
-          home ? "gap-3 text-xs sm:gap-5 sm:text-sm" : "gap-5 text-sm"
+        <nav aria-label="メイン" className={`my-[4px] ml-auto flex max-w-full flex-wrap items-center justify-end gap-y-1 max-[22.5rem]:gap-x-[8px] max-[22.5rem]:text-xs ${
+          home ? "gap-x-[12px] text-xs sm:gap-x-5 sm:text-sm" : "gap-x-[20px] text-sm"
         }`}>
-          {home && !home.focused && <Link to="#how-to" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
+          {home && !home.focused && <Link to="#how-to" className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
             使い方 <span aria-hidden="true" className="max-[25rem]:hidden">↓</span>
           </Link>}
           {user ? (
@@ -101,10 +101,10 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
             </>
           ) : home ? (
             <>
-              {!home.focused && <Link to="#room-guide" className="inline-flex min-h-11 items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
+              {!home.focused && <Link to="#room-guide" className="inline-flex min-h-[44px] items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">
                 仲間と使う <span aria-hidden="true" className="max-[25rem]:hidden">↓</span>
               </Link>}
-              <Link to="/login" className="inline-flex min-h-11 items-center font-bold text-pine underline-offset-4 hover:underline">
+              <Link to="/login" className="inline-flex min-h-[44px] items-center font-bold text-pine underline-offset-4 hover:underline">
                 ログイン
               </Link>
             </>
@@ -112,13 +112,13 @@ export function Navbar({ user, onLogout, home }: NavbarProps) {
             <>
               <Link
                 to="/login"
-                className="font-medium text-[#58605A] transition hover:text-[#202622]"
+                className="inline-flex min-h-[44px] items-center font-medium text-ink-muted transition hover:text-ink"
               >
                 ログイン
               </Link>
               <Link
                 to="/login?mode=register"
-                className="btn-keycap px-3.5 py-1.5 text-xs font-bold"
+                className="btn-keycap min-h-[44px] px-[14px] py-[6px] text-xs font-bold max-[24rem]:px-[6px]"
               >
                 ルームを作る
               </Link>
