@@ -839,17 +839,17 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                     type="button"
                     disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
                     onClick={() => void sendNotification("test")}
-                    className="btn-keycap px-3 py-1.5 font-bold"
+                    className="btn-scissor"
                   >
-                    テスト送信
+                    <span className="px-3 py-1.5">テスト送信</span>
                   </button>
                   <button
                     type="button"
                     disabled={testingWebhook || savingWebhook || !!deliveryWarning || Boolean(webhookUrl.trim())}
                     onClick={() => void sendNotification("digest")}
-                    className="btn-keycap-light px-3 py-1.5 font-bold"
+                    className="btn-scissor-light"
                   >
-                    週次まとめを今すぐ送信
+                    <span className="px-3 py-1.5">週次まとめを今すぐ送信</span>
                   </button>
                   <button
                     type="button"
