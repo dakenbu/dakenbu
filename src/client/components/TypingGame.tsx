@@ -896,7 +896,7 @@ export function TypingGame({
             <span
               className={`border-b-2 pb-0.5 font-bold ${
                 missFlash
-                  ? "border-[#B83B2A] bg-[#FBECE9] text-[#B83B2A]"
+                  ? "border-[#B83B2A] bg-[#FBECE9] text-[#B83B2A] motion-reduce:outline-2 motion-reduce:outline-shu"
                   : "animate-caret border-[#176448] text-[#202622]"
               }`}
             >
