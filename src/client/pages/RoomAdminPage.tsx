@@ -20,6 +20,7 @@ import { siteOrigin } from "../lib/site";
 import { RoomGuideLink } from "./room-guide";
 
 type RoomDetail = Awaited<ReturnType<typeof api.getRoomDetail>>;
+type NotificationDraft = { version: string; url: string; enabled: boolean; config: NotifyConfig };
 
 interface RoomAdminPageProps {
   roomId: string;
@@ -46,9 +47,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const [webhookUrl, setWebhookUrl] = useState("");
-  const [webhookEnabled, setWebhookEnabled] = useState(true);
-  const [notifyConfig, setNotifyConfig] = useState<NotifyConfig | null>(null);
+  const [notificationDraft, setNotificationDraft] = useState<NotificationDraft>();
+  const [notificationError, setNotificationError] = useState("");
+  const savedNotifications = detail && {
+    version: detail.notificationVersion, url: "",
+    enabled: detail.room.webhookEnabled || !detail.room.webhookUrlHint, config: detail.room.notifyConfig,
+  };
+  const notifications = notificationDraft ?? savedNotifications;
+  const staleDraft = notifications?.version !== detail?.notificationVersion;
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [deliveryWarning, setDeliveryWarning] = useState("");
@@ -107,7 +113,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     active.current = false;
     detailRequest.current?.abort();
     setDetail(undefined);
-    setWebhookUrl("");
+    setNotificationDraft(undefined);
     setPasscode("");
     setLoadError(err.status);
     setLoading(false);
@@ -125,8 +131,6 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       const latest = await api.getRoomDetail(roomId, request.signal);
       if (request.signal.aborted) return;
       setDetail(latest);
-      setWebhookEnabled(latest.room.webhookEnabled || !latest.room.webhookUrlHint);
-      setNotifyConfig(latest.room.notifyConfig);
       return latest;
     } catch (err) {
       if (request.signal.aborted || rejectAccess(err)) return;
@@ -135,6 +139,15 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       if (!request.signal.aborted) setLoading(false);
     }
   }, [roomId, rejectAccess]);
+
+  const handleCodeError = useCallback((err: unknown) => {
+    if (rejectAccess(err)) return;
+    if (err instanceof ApiError && err.status === 409) {
+      setShowTeamsModal(false);
+      setNotificationError(err.message);
+      void loadDetail();
+    }
+  }, [loadDetail, rejectAccess]);
 
   useLayoutEffect(() => {
     active.current = true;
@@ -160,6 +173,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     } else if (intErr) {
       const map: Record<string, string> = {
         cancelled: "連携がキャンセルされました。",
+        notification_conflict: "通知設定が変更されたため連携しませんでした。最新の設定を確認してください。",
         slack_unconfigured: "Slack App の認証情報が未設定です。",
         discord_unconfigured: "Discord App の認証情報が未設定です。",
         invalid_state: "認証セッションの有効期限が切れました。もう一度お試しください。",
@@ -180,68 +194,58 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  const handleSaveWebhook = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!room || !notifyConfig) return;
-    if (webhookUrl.trim() && room.webhookUrlHint &&
-        !window.confirm("現在の通知先を置き換えます。今後の通知は新しい通知先にだけ届きます。保存しますか？")) return;
+  const saveNotifications = async (
+    change: Omit<Parameters<typeof api.saveNotifications>[1], "version">, success: string, modal = false,
+  ) => {
+    if (!room || !notifications || staleDraft || blocked || savingWebhook || (notificationDraft && (modal || change.remove))) return;
     setSavingWebhook(true);
+    setNotificationError("");
     try {
-      if (webhookUrl.trim() || room.webhookUrlHint) {
-        await api.saveWebhook(room.id, {
-          url: webhookUrl.trim() || undefined,
-          enabled: webhookEnabled,
-        });
-        // Two different URLs can have the same redacted hint.
-        if (webhookUrl.trim()) resetDelivery();
-      }
-      if (!setup) await api.updateRoom(room.id, { notifyConfig });
-      setWebhookUrl("");
-      showMessage("ok", "Webhook・通知設定を保存しました");
-      await loadDetail();
-      window.scrollTo({ top: 0 });
+      await api.saveNotifications(room.id, { version: notifications.version, ...change });
+      if (change.url || change.remove) resetDelivery();
+      showMessage("ok", success);
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "保存に失敗しました");
-      window.scrollTo({ top: 0 });
+      if (rejectAccess(err)) return;
+      // Keep a rejected input editable. If the write may have reached D1
+      // or the version is stale, show only the server's current choices.
+      if (isRejection(err) && err.status !== 409) {
+        if (modal) throw err;
+        setNotificationError(err.message);
+        return;
+      }
+      setNotificationError(err instanceof ApiError && err.status === 409
+        ? "通知設定が変更されていたため保存しませんでした。最新の設定を確認してください。"
+        : "通知設定の保存結果を確認できませんでした。再取得した通知先と通知条件を確認してください。");
     } finally {
       setSavingWebhook(false);
     }
+    setNotificationDraft(undefined);
+    await loadDetail();
+    if (active.current) window.scrollTo({ top: 0 });
   };
 
-  const handleSaveTeamsWebhook = async (url: string) => {
-    if (!room) return;
-    await api.saveWebhook(room.id, { url, enabled: true });
-    resetDelivery();
-    setWebhookUrl("");
-    showMessage("ok", "Microsoft Teams との連携が完了しました。「テスト送信」で動作確認できます。");
-    await loadDetail();
-    window.scrollTo({ top: 0 });
+  const handleSaveWebhook = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!room || !notifications) return;
+    const url = notifications.url.trim() || undefined;
+    if (url && room.webhookUrlHint &&
+        !window.confirm("現在の通知先を置き換えます。今後の通知は新しい通知先にだけ届きます。保存しますか？")) return;
+    await saveNotifications({
+      url, enabled: url || room.webhookUrlHint ? notifications.enabled : undefined,
+      notifyConfig: setup ? undefined : notifications.config,
+    }, "Webhook・通知設定を保存しました");
   };
 
-  const handleSaveGoogleChatWebhook = async (url: string) => {
-    if (!room) return;
-    await api.saveWebhook(room.id, { url, enabled: true });
-    resetDelivery();
-    setWebhookUrl("");
-    showMessage("ok", "Google Chat との連携が完了しました。「テスト送信」で動作確認できます。");
-    await loadDetail();
-    window.scrollTo({ top: 0 });
-  };
+  const connectWebhook = (provider: string, url: string) => saveNotifications({ url, enabled: true },
+    `${provider} との連携が完了しました。「テスト送信」で動作確認できます。`, true);
 
   const handleRemoveWebhook = async () => {
     if (!room || !window.confirm("登録済みのWebhook URLを削除しますか？")) return;
-    try {
-      await api.saveWebhook(room.id, { remove: true });
-      resetDelivery();
-      showMessage("ok", "Webhookを削除しました");
-      await loadDetail();
-    } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "削除に失敗しました");
-    }
+    await saveNotifications({ remove: true }, "Webhookを削除しました");
   };
 
   const sendNotification = async (kind: "test" | "digest") => {
-    if (!room || testingWebhook || deliveryWarning) return;
+    if (!room || blocked || staleDraft || savingWebhook || testingWebhook || deliveryWarning) return;
     const destination = destinationVersion.current;
     setTestingWebhook(true);
     try {
@@ -259,6 +263,11 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       }
     } catch (err) {
       if (destination !== destinationVersion.current || rejectAccess(err)) return;
+      if (err instanceof ApiError && err.status === 409) {
+        setNotificationError(err.message);
+        await loadDetail();
+        return;
+      }
       // An HTTP 400 may itself carry a missing provider receipt. If its
       // body was lost, the status alone cannot establish a refusal.
       if (isRejection(err) && err.code !== "delivery_unconfirmed" &&
@@ -459,8 +468,29 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     : loading && <p role="status" className="mx-auto max-w-5xl px-5 py-12 text-center text-sm text-ink-muted">
       ルーム設定を読み込み中…
     </p>;
-  if (!detail || !room || !notifyConfig) return loadNotice;
+  if (!detail || !room || !notifications || !savedNotifications) return loadNotice;
   const { packs, integrations } = detail;
+  const { url: webhookUrl, enabled: webhookEnabled, config: notifyConfig } = notifications;
+  // A separate connection flow cannot carry unsaved event selections.
+  const connectingBlocked = !!notificationDraft || blocked || savingWebhook;
+  const connectUrl = (provider: "slack" | "discord") => {
+    if (connectingBlocked) return;
+    const query = new URLSearchParams({ roomId: room.id, version: detail.notificationVersion });
+    if (setup) query.set("setup", "notify");
+    return `/api/integrations/${provider}/connect?${query}`;
+  };
+  const editNotifications = (change: Partial<NotificationDraft>) => {
+    setNotificationError("");
+    const next = { ...notifications, ...change };
+    if (!room.webhookUrlHint && !next.url.trim()) next.enabled = savedNotifications.enabled;
+    const keys = Object.keys(next.config) as (keyof NotifyConfig)[];
+    const dirty = next.url || next.enabled !== savedNotifications.enabled ||
+      keys.some(key => next.config[key] !== savedNotifications.config[key]);
+    setNotificationDraft(dirty ? next : undefined);
+  };
+  const toggleEvent = (key: keyof NotifyConfig) => {
+    editNotifications({ config: { ...notifyConfig, [key]: !notifyConfig[key] } });
+  };
   const customPacks = packs.filter((p) => p.roomId !== null);
   const presetPacks = packs.filter((p) => p.roomId === null);
   const inviteUrl = `${siteOrigin()}/r/${room.slug}`;
@@ -849,8 +879,16 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       )}
 
       {/* TAB 2: WEBHOOK */}
+      {(setup === "notify" || (!setup && tab === "webhook")) && (notificationError || staleDraft) && (
+        <div className="mt-4 border-l-2 border-shu px-4 py-2 text-sm">
+          <p role="alert" className="text-shu">{staleDraft
+            ? "編集中に通知設定が変わりました。この下書きは保存できません。" : notificationError}</p>
+          {staleDraft && <button type="button" className="mt-2 font-bold text-pine underline"
+            onClick={() => { setNotificationDraft(undefined); setNotificationError(""); }}>下書きを破棄して最新の設定を表示</button>}
+        </div>
+      )}
       {(setup === "notify" || (!setup && tab === "webhook")) && (
-        <form onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
+        <form inert={staleDraft || showTeamsModal || showGoogleChatModal} onSubmit={(e) => void handleSaveWebhook(e)} className="mt-6 space-y-8">
           <div className="border-b border-[#D6D3C7] pb-6">
             <h2 className="text-base font-bold text-[#202622]">
               Slack・Discord・Teams・Google Chat 連携
@@ -858,6 +896,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             <p className="mt-1 text-xs leading-relaxed text-[#58605A]">
               通知先は1ルームにつき1か所です。新しく連携すると、以前の通知先には届かなくなります。
             </p>
+
+            {notificationDraft && !staleDraft && (
+              <p role="status" className="mt-3 text-sm text-ink">
+                通知設定を編集中です。別の方法で連携する前に、変更を保存するか破棄してください。
+                <button type="button" className="ml-2 font-bold text-pine underline"
+                  onClick={() => { setNotificationDraft(undefined); setNotificationError(""); }}>変更を破棄</button>
+              </p>
+            )}
 
             {/* Connected status banner */}
             {room.webhookUrlHint && (
@@ -895,6 +941,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   </button>
                   <button
                     type="button"
+                    disabled={connectingBlocked}
                     onClick={() => void handleRemoveWebhook()}
                     className="px-2 py-1 text-[#B83B2A] hover:underline cursor-pointer"
                   >
@@ -917,7 +964,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {integrations.slack ? (
                 <a
-                  href={`/api/integrations/slack/connect?roomId=${encodeURIComponent(room.id)}${setup ? "&setup=notify" : ""}`}
+                  href={connectUrl("slack")}
+                  aria-disabled={connectingBlocked}
                   className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
                 >
                   {room.webhookProvider === "slack" ? "Slack 連携先を変更" : "Slack に追加"}
@@ -935,7 +983,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
               {integrations.discord ? (
                 <a
-                  href={`/api/integrations/discord/connect?roomId=${encodeURIComponent(room.id)}${setup ? "&setup=notify" : ""}`}
+                  href={connectUrl("discord")}
+                  aria-disabled={connectingBlocked}
                   className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
                 >
                   {room.webhookProvider === "discord" ? "Discord 連携先を変更" : "Discord に追加"}
@@ -953,6 +1002,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
               <button
                 type="button"
+                disabled={connectingBlocked}
                 onClick={() => setShowTeamsModal(true)}
                 className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
               >
@@ -961,6 +1011,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
               <button
                 type="button"
+                disabled={connectingBlocked}
                 onClick={() => setShowGoogleChatModal(true)}
                 className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
               >
@@ -990,7 +1041,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   type="password"
                   autoComplete="off"
                   value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  onChange={(e) => editNotifications({ url: e.target.value })}
                   placeholder={room.webhookUrlHint ? "通知先を変更する場合のみ入力" : "コピーした URL をここに貼り付け"}
                   className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
                 />
@@ -1024,7 +1075,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
               )}
             </details>
 
-            {!setup && (
+            {!setup && (room.webhookUrlHint || webhookUrl.trim()) && (
               <div className="mt-4 flex items-center gap-3 text-xs text-[#202622]">
                 <button
                   type="button"
@@ -1032,7 +1083,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                   aria-label="Webhook 通知を有効にする"
                   aria-checked={webhookEnabled}
                   data-checked={webhookEnabled}
-                  onClick={() => setWebhookEnabled((v) => !v)}
+                  onClick={() => editNotifications({ enabled: !webhookEnabled })}
                   className="toggle-switch"
                 >
                   <span className="toggle-switch-thumb" />
@@ -1082,11 +1133,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 ).map((item) => (
                   <div
                     key={item.key}
-                    onClick={() =>
-                      setNotifyConfig((prev) =>
-                        prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
-                      )
-                    }
+                    onClick={() => toggleEvent(item.key)}
                     className="flex items-center justify-between gap-4 py-3.5 cursor-pointer"
                   >
                     <div>
@@ -1101,9 +1148,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                       data-checked={notifyConfig[item.key]}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setNotifyConfig((prev) =>
-                          prev ? { ...prev, [item.key]: !prev[item.key] } : prev,
-                        );
+                        toggleEvent(item.key);
                       }}
                       className="toggle-switch"
                     >
@@ -1215,12 +1260,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       {showTeamsModal && (
         <TeamsSetupModal
           roomId={room.id}
+          notificationVersion={detail.notificationVersion}
+          onCodeError={handleCodeError}
           teamsAppEnabled={integrations.teamsApp}
           teamsAppInstallUrl={integrations.teamsAppInstallUrl}
           hasExistingWebhook={Boolean(room.webhookUrlHint)}
           isReplacingTeams={isTeamsProvider(room.webhookProvider)}
           onClose={() => setShowTeamsModal(false)}
-          onSaveWebhookUrl={handleSaveTeamsWebhook}
+          onSaveWebhookUrl={url => connectWebhook("Microsoft Teams", url)}
           onRefresh={async () => { await loadDetail(); }}
         />
       )}
@@ -1230,7 +1277,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           hasExistingWebhook={Boolean(room.webhookUrlHint)}
           isReplacingGoogleChat={room.webhookProvider === "google_chat"}
           onClose={() => setShowGoogleChatModal(false)}
-          onSaveWebhookUrl={handleSaveGoogleChatWebhook}
+          onSaveWebhookUrl={url => connectWebhook("Google Chat", url)}
         />
       )}
     </div>

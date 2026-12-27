@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
+import { saveRoomNotifications } from "../db/room-notifications";
 import { getAuthenticatedUser } from "../lib/auth";
 import {
   decryptSecret,
@@ -44,6 +45,7 @@ const STATE_TTL_MS = 1000 * 60 * 10; // 10 minutes
 
 interface IntegrationState extends Record<string, unknown> {
   setup?: boolean;
+  notificationVersion: string;
   nonce: string;
   roomId: string;
   userId: string;
@@ -62,57 +64,23 @@ function integrationRedirect(state: IntegrationState | null, key: "integration_e
 
 async function saveOAuthWebhook(params: {
   env: AppBindings;
-  roomId: string;
-  provider: WebhookProvider;
+  state: IntegrationState;
   webhookUrl: string;
   channelLabel: string | null;
   workspaceName: string | null;
 }): Promise<{ ok: boolean; error?: string }> {
-  const { env, roomId, provider, webhookUrl, channelLabel, workspaceName } = params;
+  const { env, state, webhookUrl, channelLabel, workspaceName } = params;
   const check = validateWebhookUrl(webhookUrl);
-  if (!check.valid || check.provider !== provider || !check.urlHint) {
+  if (!check.valid || check.provider !== state.provider || !check.urlHint) {
     return { ok: false, error: "invalid_webhook_url" };
   }
 
   const encryptedUrl = await encryptSecret(webhookUrl.trim(), getWebhookEncryptionKey(env));
-  const db = drizzle(env.DB, { schema });
-  const now = Date.now();
-
-  const existing = await db.query.roomWebhooks.findFirst({
-    where: eq(schema.roomWebhooks.roomId, roomId),
+  const saved = await saveRoomNotifications(env.DB, state.roomId, state.userId, state.notificationVersion, null, {
+    kind: "replace", enabled: true, provider: state.provider, encryptedUrl, urlHint: check.urlHint,
+    channelLabel, workspaceName,
   });
-
-  if (existing) {
-    await db
-      .update(schema.roomWebhooks)
-      .set({
-        provider,
-        encryptedUrl,
-        urlHint: check.urlHint,
-        channelLabel,
-        workspaceName,
-        externalTargetId: null,
-        enabled: 1,
-        updatedAt: now,
-      })
-      .where(eq(schema.roomWebhooks.roomId, roomId));
-  } else {
-    await db.insert(schema.roomWebhooks).values({
-      id: crypto.randomUUID(),
-      roomId,
-      provider,
-      encryptedUrl,
-      urlHint: check.urlHint,
-      channelLabel,
-      workspaceName,
-      externalTargetId: null,
-      enabled: 1,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
-
-  return { ok: true };
+  return saved ? { ok: true } : { ok: false, error: "notification_conflict" };
 }
 
 // ---------- SLACK APP OAUTH (incoming-webhook) ----------
@@ -136,11 +104,15 @@ integrationRoutes.get("/slack/connect", async (c) => {
   });
   if (!room) return c.redirect("/dashboard");
 
+  if (room.notificationVersion !== c.req.query("version")) {
+    return c.redirect(roomNotificationPath(roomId, c.req.query("setup") === "notify") + "&integration_error=notification_conflict");
+  }
   const nonce = generateRandomSlug(24);
   const state = await signSessionToken(
     {
       nonce,
       setup: c.req.query("setup") === "notify",
+      notificationVersion: room.notificationVersion,
       roomId: room.id,
       userId: user.id,
       provider: "slack",
@@ -208,6 +180,9 @@ integrationRoutes.get("/slack/callback", async (c) => {
     where: and(eq(schema.rooms.id, state.roomId), eq(schema.rooms.ownerId, user.id)),
   });
   if (!room) return c.redirect("/dashboard");
+  if (room.notificationVersion !== state.notificationVersion) {
+    return c.redirect(integrationRedirect(state, "integration_error", "notification_conflict"));
+  }
 
   const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/integrations/slack/callback`;
   const tokenRes = await fetch("https://slack.com/api/oauth.v2.access", {
@@ -241,8 +216,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
 
   const saved = await saveOAuthWebhook({
     env: c.env,
-    roomId: room.id,
-    provider: "slack",
+    state,
     webhookUrl: tokenJson.incoming_webhook.url,
     channelLabel: tokenJson.incoming_webhook.channel ?? null,
     workspaceName: tokenJson.team?.name ?? null,
@@ -278,11 +252,15 @@ integrationRoutes.get("/discord/connect", async (c) => {
   });
   if (!room) return c.redirect("/dashboard");
 
+  if (room.notificationVersion !== c.req.query("version")) {
+    return c.redirect(roomNotificationPath(roomId, c.req.query("setup") === "notify") + "&integration_error=notification_conflict");
+  }
   const nonce = generateRandomSlug(24);
   const state = await signSessionToken(
     {
       nonce,
       setup: c.req.query("setup") === "notify",
+      notificationVersion: room.notificationVersion,
       roomId: room.id,
       userId: user.id,
       provider: "discord",
@@ -351,6 +329,9 @@ integrationRoutes.get("/discord/callback", async (c) => {
     where: and(eq(schema.rooms.id, state.roomId), eq(schema.rooms.ownerId, user.id)),
   });
   if (!room) return c.redirect("/dashboard");
+  if (room.notificationVersion !== state.notificationVersion) {
+    return c.redirect(integrationRedirect(state, "integration_error", "notification_conflict"));
+  }
 
   const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/integrations/discord/callback`;
   const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
@@ -389,8 +370,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
 
   const saved = await saveOAuthWebhook({
     env: c.env,
-    roomId: room.id,
-    provider: "discord",
+    state,
     webhookUrl,
     channelLabel: wh?.name || "Discord チャンネル",
     workspaceName: null,
@@ -487,7 +467,12 @@ integrationRoutes.post("/teams/messages", async (c) => {
         try {
           const parsed = JSON.parse(await decryptSecret(row.encryptedUrl, key)) as TeamsBotTarget;
           if (parsed.teamId === teamId) {
-            await db.delete(schema.roomWebhooks).where(eq(schema.roomWebhooks.id, row.id));
+            // Replacement keeps the row ID. Only unlink the exact target
+            // whose team we checked before the asynchronous decryption.
+            const hooks = schema.roomWebhooks;
+            await db.delete(hooks).where(and(
+              eq(hooks.id, row.id), eq(hooks.provider, "teams_bot"), eq(hooks.encryptedUrl, row.encryptedUrl),
+            ));
           }
         } catch {
           // ignore malformed rows
@@ -570,6 +555,10 @@ integrationRoutes.post("/teams/messages", async (c) => {
       await reply(buildTextActivity("連携先のルームが見つかりませんでした。"));
       return c.json({ ok: true });
     }
+    if (room.ownerId !== linkRow.userId || room.notificationVersion !== linkRow.notificationVersion) {
+      await reply(buildTextActivity("通知設定が変わりました。管理画面で確認し、新しいコードを発行してください。"));
+      return c.json({ ok: true });
+    }
 
     const channelConversationId = extractChannelConversationId(activity);
     if (!channelConversationId) {
@@ -610,21 +599,25 @@ integrationRoutes.post("/teams/messages", async (c) => {
     const [linked] = await c.env.DB.batch([
       c.env.DB.prepare(`INSERT INTO room_webhooks (id, room_id, provider, encrypted_url, url_hint,
           workspace_name, channel_label, external_target_id, enabled, created_at, updated_at)
-        SELECT ?1, room_id, 'teams_bot', ?2, 'Microsoft Teams（アプリ）', ?3, ?4, ?5, 1, ?6, ?6
-        FROM teams_link_codes WHERE code = ?7 AND room_id = ?8 AND created_at = ?9
-          AND consumed_at IS NULL AND expires_at >= ?6
+        SELECT ?1, code.room_id, 'teams_bot', ?2, 'Microsoft Teams（アプリ）', ?3, ?4, ?5, 1, ?6, ?6
+        FROM teams_link_codes code JOIN rooms r ON r.id = code.room_id AND r.owner_id = code.user_id
+          AND r.notification_version = code.notification_version
+        WHERE code.code = ?7 AND code.room_id = ?8 AND code.created_at = ?9 AND code.notification_version = ?10
+          AND code.consumed_at IS NULL AND code.expires_at >= ?6
         ON CONFLICT(room_id) DO UPDATE SET
           provider = excluded.provider, encrypted_url = excluded.encrypted_url, url_hint = excluded.url_hint,
           workspace_name = excluded.workspace_name, channel_label = excluded.channel_label,
-          external_target_id = excluded.external_target_id, enabled = 1, updated_at = excluded.updated_at`)
+          external_target_id = excluded.external_target_id, enabled = 1, updated_at = excluded.updated_at
+        RETURNING room_id`)
         .bind(crypto.randomUUID(), encryptedTarget, workspaceName, channelLabel, channelConversationId,
-          linkedAt, linkRow.code, room.id, linkRow.createdAt),
+          linkedAt, linkRow.code, room.id, linkRow.createdAt, linkRow.notificationVersion),
       c.env.DB.prepare(`UPDATE teams_link_codes SET consumed_at = ?1
-        WHERE code = ?2 AND room_id = ?3 AND created_at = ?4 AND consumed_at IS NULL AND expires_at >= ?1`)
+        WHERE code = ?2 AND room_id = ?3 AND created_at = ?4 AND consumed_at IS NULL AND expires_at >= ?1
+          AND changes() = 1`)
         .bind(linkedAt, linkRow.code, room.id, linkRow.createdAt),
     ]);
-    if (linked.meta.changes !== 1) {
-      await reply(buildTextActivity("連携コードは使用済みか、有効期限が切れています。管理画面で新しいコードを発行してください。"));
+    if (!linked.results.length) {
+      await reply(buildTextActivity("連携コードは使用済みか、有効期限切れ、または通知設定が変更されています。管理画面で新しいコードを発行してください。"));
       return c.json({ ok: true });
     }
 

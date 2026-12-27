@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs";
+import { drizzle } from "drizzle-orm/d1";
 import { parse } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { RoomRankingResponse, RoomSummary, WordPackDetail } from "../../shared/types";
+import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
+import { saveRoomNotifications } from "../db/room-notifications";
+import * as schema from "../db/schema";
 import * as roomPacks from "../db/room-packs";
 import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
@@ -56,7 +60,7 @@ async function request(path: string, admin = false, init: RequestInit = {}) {
     { waitUntil: vi.fn() } as unknown as ExecutionContext);
 }
 
-function save(path: string, method: "POST" | "PUT", body: unknown) {
+function save(path: string, method: "POST" | "PUT" | "PATCH", body: unknown) {
   return request(path, true, {
     method,
     headers: { Origin: origin, "Content-Type": "application/json" },
@@ -147,6 +151,75 @@ async function submitScore(memberId: string, correctKeys: number) {
   expect(response.status).toBe(200);
   return response.json();
 }
+
+const notifications = "/rooms/room/notifications";
+const testUrl = "https://hooks.slack.com/services/T0/B0/" + "mock".repeat(4);
+const notifyConfig = { ...DEFAULT_NOTIFY_CONFIG, onEveryPlay: true, onTrainingPass: false };
+const readSettings = async () => (await request("/rooms/room", true)).json() as Promise<{
+  notificationVersion: string; room: RoomSummary;
+}>;
+
+it("saves the destination and event choices together, retaining omitted settings and metadata", async () => {
+  env.WEBHOOK_ENCRYPTION_KEY = "test-only-webhook-key";
+  expect((await save(notifications, "PUT", { version: "", notifyConfig, enabled: true })).status).toBe(400);
+  expect((await save(notifications, "PUT", { version: "", notifyConfig, url: "invalid" })).status).toBe(400);
+  expect((await save(notifications, "PUT", { notifyConfig })).status).toBe(409);
+  expect((await save("/rooms/room/webhook", "PUT", { url: testUrl, enabled: true })).status).toBe(409);
+  expect((await save("/rooms/foreign/notifications", "PUT", { version: "", notifyConfig })).status).toBe(404);
+  expect((await save(notifications, "PUT", { version: "", notifyConfig })).status).toBe(200);
+  const events = await readSettings();
+  expect(events.notificationVersion).toBeTruthy();
+  expect((await save(notifications, "PUT", { version: events.notificationVersion, url: testUrl, enabled: false })).status).toBe(200);
+  const connected = await readSettings();
+  expect(connected.room).toMatchObject({ webhookProvider: "slack", webhookEnabled: false, notifyConfig });
+  expect(connected.notificationVersion).not.toBe(events.notificationVersion);
+  expect(JSON.stringify(connected)).not.toContain(testUrl);
+  for (const body of [{ url: testUrl }, { enabled: true }, { remove: true }]) {
+    expect((await save("/rooms/room/webhook", "PUT", body)).status).toBe(409);
+  }
+  expect((await save("/rooms/room", "PATCH", { notifyConfig: DEFAULT_NOTIFY_CONFIG })).status).toBe(409);
+  expect((await save("/rooms/room", "PATCH", {})).status).toBe(400);
+  expect(await readSettings()).toEqual(connected);
+  db.sqlite.exec("UPDATE room_webhooks SET channel_label = 'lab' WHERE room_id = 'room'");
+  const fresh = await readSettings();
+  expect((await save(notifications, "PUT", { version: connected.notificationVersion, remove: true })).status).toBe(409);
+  const { onTrainingPass: _, ...olderConfig } = DEFAULT_NOTIFY_CONFIG;
+  expect((await save(notifications, "PUT", {
+    version: fresh.notificationVersion, enabled: true, notifyConfig: olderConfig,
+  })).status).toBe(200);
+  const enabled = await readSettings();
+  expect(enabled.room).toMatchObject({ webhookEnabled: true, webhookChannelLabel: "lab",
+    notifyConfig: { ...olderConfig, onTrainingPass: false } });
+  expect((await save(notifications, "PUT", { version: enabled.notificationVersion, remove: true })).status).toBe(200);
+  expect((await readSettings()).room).toMatchObject({ webhookProvider: null, notifyConfig: enabled.room.notifyConfig });
+});
+
+it("rolls back preferences if the destination fails and guards the second write after a stale read", async () => {
+  db.sqlite.exec(`CREATE TRIGGER fail_hook BEFORE INSERT ON room_webhooks
+    BEGIN SELECT RAISE(ABORT, 'injected destination failure'); END;`);
+  const replace = { kind: "replace", enabled: true, encryptedUrl: "fake", provider: "slack", urlHint: "masked" } as const;
+  await expect(saveRoomNotifications(db.d1, "room", "owner", "", JSON.stringify(notifyConfig), replace))
+    .rejects.toThrow("injected destination failure");
+  expect(await readSettings()).toMatchObject({ notificationVersion: "", room: { notifyConfig: DEFAULT_NOTIFY_CONFIG } });
+  db.sqlite.exec("DROP TRIGGER fail_hook");
+  const write = (version: string) => saveRoomNotifications(db.d1, "room", "owner", version, "{}", replace);
+  expect(await write("")).toBe(true);
+  const connected = await readSettings();
+  for (const hook of [replace, { kind: "toggle", enabled: false } as const, { kind: "remove" } as const]) {
+    expect(await saveRoomNotifications(db.d1, "room", "owner", "", JSON.stringify(notifyConfig), hook)).toBe(false);
+    expect(await readSettings()).toEqual(connected);
+  }
+  db.sqlite.exec("UPDATE rooms SET notify_config_json='{ \"onEveryPlay\":true }' WHERE id='room'");
+  expect(await write(connected.notificationVersion)).toBe(false);
+  const send = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected request"));
+  const result = await webhook.dispatchRoomWebhook({
+    db: drizzle(db.d1, { schema }), roomId: "room", encryptionKey: "unused",
+    notificationVersion: connected.notificationVersion,
+    event: { type: "test", roomUrl: origin, roomName: "Lab" },
+  });
+  expect(result).toMatchObject({ ok: false, error: "Webhookが設定されていないか無効です" });
+  expect(send).not.toHaveBeenCalled();
+});
 
 function watchLeaderNotifications() {
   env.WEBHOOK_ENCRYPTION_KEY = "test-only-webhook-key";

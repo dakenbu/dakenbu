@@ -1,5 +1,5 @@
 import { challengeActions, podiumLines, type PodiumEntry } from "./leaderboard";
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import { getJstDayKey } from "../../shared/scoring";
 import { rankName } from "../../shared/training-rank";
@@ -576,6 +576,7 @@ export async function dispatchRoomWebhook(params: {
   roomId: string;
   event: WebhookEventPayload;
   manualTarget?: string;
+  notificationVersion?: string;
   memberId?: string;
   trainingTarget?: string;
   packId?: string;
@@ -583,8 +584,11 @@ export async function dispatchRoomWebhook(params: {
 }): Promise<DeliveryResult> {
   const { db, encryptionKey, teamsBot, roomId, event, memberId, packId, bypassRateLimit } = params;
 
+  // An automatic event was selected under one set of preferences. Never
+  // combine those preferences with a destination from a later save.
   const webhook = await db.query.roomWebhooks.findFirst({
-    where: eq(schema.roomWebhooks.roomId, roomId),
+    where: and(eq(schema.roomWebhooks.roomId, roomId), params.notificationVersion === undefined ? undefined
+      : sql`EXISTS (SELECT 1 FROM rooms WHERE id = ${roomId} AND notification_version = ${params.notificationVersion})`),
   });
 
   if (params.manualTarget !== undefined && (!webhook || await webhookVersion(webhook.encryptedUrl) !== params.manualTarget)) {

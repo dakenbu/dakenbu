@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "../db/d1.test-helper";
 import worker from "../index";
 import * as teamsBot from "../lib/teams-bot";
+import * as secrets from "../lib/crypto";
 import { decryptSecret, encryptSecret, hashPassword, sha256Base64Url, signSessionToken, verifyPassword } from "../lib/crypto";
 import { roomGreeting } from "../../shared/room-greeting";
 import { getJstWeekKey } from "../../shared/scoring";
@@ -64,6 +65,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+async function saveNotificationSettings(admin: string, headers: HeadersInit, change: object) {
+  const response = await apiFetch(admin, { headers });
+  const { notificationVersion: version } = await response.json() as { notificationVersion?: string };
+  return apiFetch(admin + "/notifications", {
+    method: "PUT", headers, body: JSON.stringify({ version, ...change }),
+  });
+}
 
 async function seedRoomAndPack(options: { passcode?: string } = {}) {
   const userId = "user-1";
@@ -1162,7 +1171,10 @@ describe("room ranking API v1", () => {
     await issue();
     const version = await activeVersion();
     expect((await patchRoom({ name: "新しい名前" })).status).toBe(200);
-    expect((await patchRoom({ notifyConfig: DEFAULT_NOTIFY_CONFIG })).status).toBe(200);
+    expect((await patchRoom({ notifyConfig: DEFAULT_NOTIFY_CONFIG })).status).toBe(409);
+    const headers = { Cookie: await adminCookie() };
+    const saved = await saveNotificationSettings("/api/rooms/room-1", headers, { notifyConfig: DEFAULT_NOTIFY_CONFIG });
+    expect(saved.status).toBe(200);
     expect(await activeVersion()).toBe(version);
   });
 
@@ -1285,7 +1297,8 @@ describe("OAuth webhook connection boundaries", () => {
     const session = await signSessionToken(
       { uid: userId, exp: BASE_TIME + 60_000 }, SESSION_SECRET,
     );
-    const response = await apiFetch(`/api/integrations/${provider}/connect?roomId=${roomId}${setup ? "&setup=notify" : ""}`, {
+    const current = db.sqlite.prepare("SELECT notification_version FROM rooms WHERE id=?").get(roomId)!;
+    const response = await apiFetch(`/api/integrations/${provider}/connect?roomId=${roomId}&version=${current.notification_version}${setup ? "&setup=notify" : ""}`, {
       headers: { Cookie: `dakenbu_session=${session}` },
     });
     const location = response.headers.get("location") ?? "";
@@ -1374,6 +1387,28 @@ describe("OAuth webhook connection boundaries", () => {
     expect(row.provider).toBe(provider);
     expect(row.encrypted_url).not.toContain(webhookUrl);
     expect(await decryptSecret(row.encrypted_url, WEBHOOK_KEY)).toBe(webhookUrl);
+
+    const pending = await beginConnection(provider, roomId);
+    const headers = { Cookie: `dakenbu_session=${pending.session}; ${pending.nonceCookie}` };
+    const start = `/api/integrations/${provider}/connect?roomId=${roomId}`;
+    for (const suffix of ["", "&version=old"]) {
+      const conflict = await apiFetch(start + suffix, { headers });
+      expect(conflict.headers.get("location")).toContain("integration_error=notification_conflict");
+    }
+    const exchange = vi.fn(async () => {
+      db.sqlite.exec("UPDATE room_webhooks SET enabled=0");
+      return Response.json(provider === "slack"
+        ? { ok: true, incoming_webhook: { url: webhookUrl } }
+        : { webhook: { url: webhookUrl } });
+    });
+    vi.stubGlobal("fetch", exchange);
+    const failed = await apiFetch(
+      `/api/integrations/${provider}/callback?code=code&state=${encodeURIComponent(pending.state)}`, { headers },
+    );
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(failed.headers.get("location")).toContain("integration_error=notification_conflict");
+    expect(db.sqlite.prepare("SELECT enabled FROM room_webhooks").get()?.enabled).toBe(0);
+    expect(db.sqlite.prepare("SELECT encrypted_url FROM room_webhooks").get()?.encrypted_url === row.encrypted_url).toBe(true);
   });
 });
 
@@ -1628,10 +1663,14 @@ describe("Room webhook setup and test delivery", () => {
     const token = await signSessionToken({ uid: userId, exp: BASE_TIME + 3600_000 }, SESSION_SECRET);
     const headers = { Cookie: `dakenbu_session=${token}` };
     const path = `/api/rooms/${roomId}/webhook`;
-    const saved = await apiFetch(path, { method: "PUT", headers, body: JSON.stringify({ url }) });
+    const admin = "/api/rooms/" + roomId;
+    const saved = await saveNotificationSettings(admin, headers, { url });
     expect(saved.status).toBe(200);
     const data = await saved.json();
-    expect(data).toMatchObject({ ok: true, webhook: { provider, enabled: true } });
+    expect(data).toMatchObject({ ok: true });
+    const current = await (await apiFetch(admin, { headers })).json();
+    expect(current).toMatchObject({ room: { webhookProvider: provider, webhookEnabled: true } });
+    expect(JSON.stringify(current)).not.toContain(url);
     expect(JSON.stringify(data)).not.toContain(url);
     const row = db.sqlite.prepare("SELECT encrypted_url FROM room_webhooks WHERE room_id = ?").get(roomId);
     if (typeof row?.encrypted_url !== "string") throw new Error("Missing stored webhook");
@@ -1644,7 +1683,7 @@ describe("Room webhook setup and test delivery", () => {
         const result = await apiFetch("/api/rooms/" + roomId, { headers });
         return (await result.json() as { room: { webhookVersion: string } }).room.webhookVersion;
       },
-      replace: (url: string) => apiFetch(path, { method: "PUT", headers, body: JSON.stringify({ url }) }),
+      replace: (url: string) => saveNotificationSettings(admin, headers, { url }),
       logs: () => db.sqlite.prepare("SELECT event_type FROM notification_logs WHERE room_id = ?").all(roomId),
       roomUrl: `${origin}/r/${slug}`,
     };
@@ -1812,7 +1851,7 @@ describe("room training milestones", () => {
     const headers = { Cookie: `dakenbu_session=${token}` };
     const admin = "/api/rooms/" + roomId;
     async function install(url: string) {
-      const res = await apiFetch(admin + "/webhook", { method: "PUT", headers, body: JSON.stringify({ url }) });
+      const res = await saveNotificationSettings(admin, headers, { url });
       expect(res.status).toBe(200);
     }
     if (url) await install(url);
@@ -1995,9 +2034,8 @@ describe("room training milestones", () => {
   it.each(["disabled", "paused", "replaced", "renamed"])("does not send after the destination or name is %s", async change => {
     const { headers, admin, install, pass, join, anonymousToken, send, records } = await trainingRoom();
     if (change === "disabled") {
-      const update = (notifyConfig: object, authenticated = true) => apiFetch(admin, {
-        method: "PATCH", headers: authenticated ? headers : {}, body: JSON.stringify({ notifyConfig }),
-      });
+      const update = (notifyConfig: object, authenticated = true) =>
+        saveNotificationSettings(admin, authenticated ? headers : {}, { notifyConfig });
       const settings = { ...DEFAULT_NOTIFY_CONFIG, onEveryPlay: true, onTrainingPass: false };
       expect((await update(settings, false)).status).toBe(401);
       expect((await update(settings)).status).toBe(200);
@@ -2561,7 +2599,7 @@ describe("Teams link code consumption", () => {
   async function setup() {
     const { roomId, userId } = await seedRoomAndPack();
     Object.assign(env, { TEAMS_BOT_APP_ID: "test", TEAMS_BOT_APP_PASSWORD: "test", TEAMS_BOT_TENANT_ID: "tenant" });
-    db.sqlite.prepare("INSERT INTO teams_link_codes VALUES ('DKB-123456', ?, ?, ?, NULL, ?)")
+    db.sqlite.prepare("INSERT INTO teams_link_codes VALUES ('DKB-123456', ?, ?, ?, NULL, ?, '')")
       .run(roomId, userId, BASE_TIME + 60_000, BASE_TIME);
     vi.spyOn(teamsBot, "verifyBotFrameworkJwt").mockResolvedValue({ valid: true });
     const reply = vi.spyOn(teamsBot, "sendTeamsBotActivity").mockResolvedValue({ ok: true, status: 200 });
@@ -2575,13 +2613,42 @@ describe("Teams link code consumption", () => {
     return { reply, meta, link };
   }
 
+  it.each(["unchanged", "teams_bot", "slack"])("only unlinks the target verified for an uninstalled team (%s)", async next => {
+    const { reply } = await setup();
+    const encrypted = await encryptSecret(JSON.stringify({ teamId: "removed" }), WEBHOOK_KEY);
+    db.sqlite.prepare(`INSERT INTO room_webhooks
+      (id,room_id,provider,encrypted_url,url_hint,external_target_id,enabled,created_at,updated_at)
+      VALUES ('same','room-1','teams_bot',?,'hint','channel',1,1,2)`).run(encrypted);
+    const original = secrets.decryptSecret;
+    const decrypt = vi.spyOn(secrets, "decryptSecret").mockImplementationOnce(async (input, key) => {
+      if (next !== "unchanged") {
+        const replacement = await encryptSecret(JSON.stringify({ teamId: "retained" }), WEBHOOK_KEY);
+        db.sqlite.prepare("UPDATE room_webhooks SET provider=?, encrypted_url=? WHERE id='same'").run(next, replacement);
+      }
+      return original(input, key);
+    });
+    const response = await apiFetch("/api/integrations/teams/messages", {
+      method: "POST", body: JSON.stringify({
+        type: "installationUpdate", action: "remove", serviceUrl: "https://smba.trafficmanager.net/test/",
+        conversation: { id: "another-channel", conversationType: "channel" }, channelData: { team: { id: "removed" } },
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(decrypt).toHaveBeenCalledOnce();
+    expect(reply).not.toHaveBeenCalled();
+    expect(db.sqlite.prepare("SELECT provider FROM room_webhooks").all())
+      .toEqual(next === "unchanged" ? [] : [{ provider: next }]);
+  });
+
   it("retains only the last issued code when two admin tabs request a replacement", async () => {
     const { link } = await setup();
     const token = await signSessionToken({ uid: "user-1", exp: BASE_TIME + 60_000 }, SESSION_SECRET);
     vi.spyOn(teamsBot, "generateTeamsLinkCode").mockReturnValueOnce("DKB-000001").mockReturnValueOnce("DKB-000002");
-    const issue = () => apiFetch("/api/rooms/room-1/teams-link-code", {
-      method: "POST", headers: { Cookie: "dakenbu_session=" + token }, body: "{}",
+    const issue = (version: string | null = "") => apiFetch("/api/rooms/room-1/teams-link-code", {
+      method: "POST", headers: { Cookie: "dakenbu_session=" + token }, body: JSON.stringify({ version: version ?? undefined }),
     });
+    expect((await issue(null)).status).toBe(409);
+    expect((await issue("old")).status).toBe(409);
     expect((await Promise.all([issue(), issue()])).map(r => r.status)).toEqual([200, 200]);
     expect(db.sqlite.prepare("SELECT code FROM teams_link_codes").all()).toEqual([{ code: "DKB-000002" }]);
     await link("obsolete");
@@ -2615,6 +2682,7 @@ describe("Teams link code consumption", () => {
     const { link, reply } = await setup();
     db.sqlite.exec(`INSERT INTO room_webhooks (id, room_id, provider, encrypted_url, url_hint, enabled, created_at, updated_at)
       VALUES ('old', 'room-1', 'slack', 'unused', 'hint', 0, 1, 2);
+      UPDATE teams_link_codes SET notification_version=(SELECT notification_version FROM rooms WHERE id='room-1');
       CREATE TRIGGER abort_update BEFORE UPDATE ON room_webhooks BEGIN SELECT RAISE(ABORT,'test'); END`);
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect((await link("first")).status).toBe(500);
@@ -2627,6 +2695,23 @@ describe("Teams link code consumption", () => {
       .toEqual([{ id: "old", provider: "teams_bot", enabled: 1, external_target_id: "second", created_at: 1 }]);
     expect(db.sqlite.prepare("SELECT consumed_at FROM teams_link_codes").get()?.consumed_at).toBe(BASE_TIME);
     expect(JSON.stringify(reply.mock.calls[0][0].activity)).toContain("連携が完了しました");
+  });
+
+  it("rejects pre-migration codes and settings changes during the metadata lookup", async () => {
+    const { link, meta, reply } = await setup();
+    db.sqlite.exec("UPDATE teams_link_codes SET notification_version=NULL");
+    expect((await link("legacy")).status).toBe(200);
+    expect(meta).not.toHaveBeenCalled();
+    db.sqlite.exec("UPDATE teams_link_codes SET notification_version=''");
+    meta.mockImplementationOnce(async () => {
+      db.sqlite.prepare("UPDATE rooms SET notify_config_json = ?").run(JSON.stringify(DEFAULT_NOTIFY_CONFIG));
+      return { workspaceName: null, channelLabel: null };
+    });
+    expect((await link("pending")).status).toBe(200);
+    expect(meta).toHaveBeenCalledTimes(1);
+    expect(reply.mock.calls[1][0].activity.text).toContain("通知設定");
+    expect(db.sqlite.prepare("SELECT * FROM room_webhooks").all()).toEqual([]);
+    expect(db.sqlite.prepare("SELECT consumed_at FROM teams_link_codes").get()?.consumed_at).toBeNull();
   });
 
   it("rechecks expiry after the metadata lookup", async () => {

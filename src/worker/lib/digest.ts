@@ -88,6 +88,7 @@ export async function sendWeeklyDigestForRoom(
     teamsBot: getTeamsBotCredentials(env),
     roomId,
     manualTarget,
+    notificationVersion: bypassConfigCheck ? undefined : room.notificationVersion,
     bypassRateLimit: true,
     event: {
       type: "weekly_digest",

@@ -30,6 +30,7 @@ function detail(version: string | null, name = "研究室", hasPasscode = false)
       notifyConfig: DEFAULT_NOTIFY_CONFIG, memberCount: 0, totalPlays: 0, createdAt: 0,
     },
     integrations: { slack: false, discord: false, teamsApp: false, teamsAppInstallUrl: null },
+    notificationVersion: "",
     packs: [],
   };
 }
@@ -161,7 +162,76 @@ it.each([401, 403, 404])("hides all previous settings if access is lost on refre
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
 });
 
-it.each(["settings", "room", "key", "pack"])("clears private controls on a rejected session (%s)", async target => {
+it("does not advance the version of draft notifications on another settings refresh", async () => {
+  const save = vi.spyOn(api, "saveNotifications");
+  await click("通知設定");
+  const each = () => host.querySelector<HTMLButtonElement>('[aria-label="全プレイ結果を毎回通知"]')!;
+  await act(async () => each().click());
+  await click("基本設定");
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce({ ...detail(null), notificationVersion: "changed" });
+  await click("基本設定を保存");
+  await click("通知設定");
+  expect(each().getAttribute("aria-checked")).toBe("true");
+  expect(each().closest("form")?.hasAttribute("inert")).toBe(true);
+  await click("通知設定を保存");
+  expect(save).not.toHaveBeenCalled();
+  await click("下書きを破棄して最新の設定を表示");
+  expect(each().getAttribute("aria-checked")).toBe("false");
+  expect(each().closest("form")?.hasAttribute("inert")).toBe(false);
+});
+
+it("requires saving or discarding notification edits before using a separate connection flow", async () => {
+  const info = detail(null);
+  info.notificationVersion = "first";
+  info.integrations.slack = info.integrations.discord = true;
+  Object.assign(info.room, { webhookProvider: "slack", webhookUrlHint: "Slack", webhookEnabled: true,
+    notifyConfig: { ...DEFAULT_NOTIFY_CONFIG, onEveryPlay: true } });
+  vi.mocked(api.getRoomDetail).mockResolvedValue(info);
+  await act(async () => root.render(createElement(RoomAdminPage, { key: "connected", roomId: "lab" })));
+  await click("通知設定");
+  const links = () => host.querySelectorAll('a[href^="/api/integrations/"]');
+  const event = host.querySelector<HTMLButtonElement>('[aria-label="全プレイ結果を毎回通知"]')!;
+  const save = vi.spyOn(api, "saveNotifications");
+  expect(links()).toHaveLength(2);
+  for (const link of links()) expect(link.getAttribute("href")).toContain("roomId=lab&version=first");
+  await act(async () => event.click());
+  expect(event.getAttribute("aria-checked")).toBe("false");
+  expect(links()).toHaveLength(0);
+  for (const label of ["Teams に追加", "Google Chat に追加", "解除"]) {
+    expect(button(label)?.disabled).toBe(true);
+    await click(label);
+  }
+  expect(window.confirm).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  await click("変更を破棄");
+  expect(event.getAttribute("aria-checked")).toBe("true");
+  expect(links()).toHaveLength(2);
+  expect(button("解除")?.disabled).toBe(false);
+  const url = host.querySelector<HTMLInputElement>("#webhook-url")!;
+  type(url, "https://example.invalid/");
+  expect(links()).toHaveLength(0);
+  type(url, "");
+  expect(links()).toHaveLength(2);
+});
+
+it("ties a Teams code to the version on screen and closes the dialog on conflict", async () => {
+  const info = detail(null);
+  info.notificationVersion = "before";
+  info.integrations.teamsApp = true;
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(info).mockResolvedValue({ ...info, notificationVersion: "after" });
+  const issue = vi.spyOn(api, "createTeamsLinkCode").mockRejectedValue(new ApiError("設定に変更があります", 409));
+  await act(async () => root.render(createElement(RoomAdminPage, { key: "teams", roomId: "lab" })));
+  await click("通知設定");
+  await click("Teams に追加");
+  expect(issue).toHaveBeenCalledExactlyOnceWith("lab", "before", expect.any(AbortSignal));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("設定に変更があります");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  await click("Teams に追加");
+  expect(issue).toHaveBeenLastCalledWith("lab", "after", expect.any(AbortSignal));
+  expect(issue).toHaveBeenCalledTimes(2);
+});
+
+it.each(["settings", "room", "key", "notifications", "pack"])("clears private controls on a rejected session (%s)", async target => {
   const expired = new ApiError("セッション切れ", 401);
   await click("有効にしてキーを発行");
   expect(keyField()).not.toBeNull();
@@ -174,6 +244,10 @@ it.each(["settings", "room", "key", "pack"])("clears private controls on a rejec
   } else if (target === "room") {
     vi.spyOn(api, "deleteRoom").mockRejectedValueOnce(expired);
     await click("このルームを削除する");
+  } else if (target === "notifications") {
+    vi.spyOn(api, "saveNotifications").mockRejectedValueOnce(expired);
+    await click("通知設定");
+    await click("通知設定を保存");
   } else {
     vi.spyOn(api, "createPack").mockRejectedValueOnce(expired);
     await click("問題集（専用 0 ／ 標準 0）");
@@ -196,6 +270,18 @@ it.each([true, false])("distinguishes an incorrect password from an expired sess
   await click(submit);
   expect(!!host.querySelector('a[href="/login"]')).toBe(!wrong);
   expect(!!button(submit)).toBe(wrong);
+});
+
+it("only saves the connection on the initial setup step", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  history.replaceState({}, "", "/dashboard/rooms/lab?setup=notify");
+  const save = vi.spyOn(api, "saveNotifications").mockResolvedValue({ ok: true });
+  await act(async () => root.render(createElement(RoomAdminPage, { key: "setup", roomId: "lab" })));
+  const url = "https://example.invalid/sample";
+  type(host.querySelector<HTMLInputElement>("#webhook-url")!, url);
+  await click("通知先を保存");
+  expect(save).toHaveBeenCalledExactlyOnceWith("lab", { version: "", url, enabled: true, notifyConfig: undefined });
+  expect(api.updateRoom).not.toHaveBeenCalled();
 });
 
 it("keeps a newly issued key through renames and passcode changes without a revocation prompt", async () => {
@@ -411,7 +497,7 @@ it.each(["remove", "replace", "late", "settings"])("keeps an uncertain delivery 
   info.room.webhookUrlHint = "Slack";
   info.room.webhookEnabled = true;
   vi.mocked(api.getRoomDetail).mockResolvedValue(info);
-  vi.spyOn(api, "saveWebhook").mockResolvedValue({ ok: true, webhook: null });
+  vi.spyOn(api, "saveNotifications").mockResolvedValue({ ok: true });
   let lose!: (error: Error) => void;
   const send = vi.spyOn(api, "testWebhook").mockImplementation(() => new Promise((_, reject) => { lose = reject; }));
   await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "channel" })));
@@ -474,7 +560,7 @@ it("does not advance the edit version of an open form when notification settings
   const refreshed = detail(null);
   refreshed.packs.push({ ...initial.packs[0], title: "下書き", editVersion: "v2", isActive: false, words: [...words].reverse() });
   vi.mocked(api.getRoomDetail).mockResolvedValueOnce(initial).mockResolvedValue(refreshed);
-  vi.spyOn(api, "updateRoom").mockResolvedValue({ ok: true });
+  vi.spyOn(api, "saveNotifications").mockResolvedValue({ ok: true });
   const save = vi.spyOn(api, "updatePack").mockRejectedValue(new ApiError("別の画面で更新されました", 409));
   await act(async () => root.render(createElement(RoomAdminPage, { roomId: "lab", key: "editing" })));
   await click("問題集（専用 1 ／ 標準 0）");

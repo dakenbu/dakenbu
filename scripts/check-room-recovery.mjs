@@ -44,6 +44,19 @@ async function localResponse(route) {
   catch { throw new Error("ローカルで応答を取得できませんでした"); }
 }
 
+// Let the Worker finish the write. Drop only the acknowledgement.
+async function loseResponse(page, path, status) {
+  let count = 0;
+  await page.route(path, async route => {
+    if (route.request().method() === "GET") return route.fallback();
+    const response = await localResponse(route);
+    if (++count !== 1) return route.fulfill({ response });
+    assert.equal(response.status(), status);
+    await route.abort("failed");
+  });
+  return () => count;
+}
+
 test("別タブで更新後の削除を拒否し、成績と進行中の練習を残す", async t => {
   const { page, db, origin } = await fixture(t);
   const now = Date.now();
@@ -83,6 +96,44 @@ test("別タブで更新後の削除を拒否し、成績と進行中の練習�
     assert.deepEqual(state, { scores: 1, active: 1, words: 3, title: "今学期の演習" });
   }
 });
+
+for (const mode of ["確定後に応答を失う", "保存が失敗する", "別のタブで更新する"]) {
+  test("通知設定を1回で保存して実際の状態を再取得する　" + mode, async t => {
+    const { page, origin, db } = await fixture(t);
+    await db.prepare("UPDATE rooms SET notify_config_json=? WHERE id='room'").bind(JSON.stringify({ onEveryPlay: true })).run();
+    await db.prepare(`INSERT INTO room_webhooks(id,room_id,provider,encrypted_url,url_hint,enabled,created_at,updated_at)
+      VALUES ('test','room','slack','invalid','placeholder',0,0,0)`).run();
+    await page.goto(origin + "/dashboard/rooms/room?tab=webhook");
+    const each = page.getByRole("switch", { name: "全プレイ結果を毎回通知" });
+    const enabled = page.getByRole("switch", { name: "Webhook 通知を有効にする" });
+    assert.equal(await each.getAttribute("aria-checked"), "true");
+    assert.equal(await enabled.getAttribute("aria-checked"), "false");
+    await enabled.click();
+    await each.click();
+    const writes = [];
+    page.on("request", r => {
+      if (r.url().startsWith(origin + detail) && r.method() !== "GET") writes.push([r.method(), new URL(r.url()).pathname]);
+    });
+    const path = origin + detail + "/notifications";
+    if (mode === "確定後に応答を失う") await loseResponse(page, path, 200);
+    if (mode === "保存が失敗する") {
+      await db.prepare(`CREATE TRIGGER injected_failure BEFORE UPDATE ON room_webhooks
+        BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`).run();
+    }
+    if (mode === "別のタブで更新する") await db.prepare("UPDATE room_webhooks SET encrypted_url='changed'").run();
+    const refresh = page.waitForResponse(origin + detail);
+    await button(page, "通知設定を保存").click();
+    await refresh;
+    await page.getByRole("alert").filter({ hasText: /確認できません|保存しません/ }).waitFor();
+    const stored = await db.prepare(`SELECT enabled, json_extract(notify_config_json,'$.onEveryPlay') AS each
+      FROM rooms JOIN room_webhooks ON room_webhooks.room_id=rooms.id WHERE rooms.id='room'`).first();
+    const success = mode === "確定後に応答を失う";
+    assert.deepEqual(writes, [["PUT", detail + "/notifications"]]);
+    assert.deepEqual(stored, { enabled: Number(success), each: Number(!success) });
+    assert.equal(await enabled.getAttribute("aria-checked"), String(success));
+    assert.equal(await each.getAttribute("aria-checked"), String(!success));
+  });
+}
 
 for (const [path, chunk] of [
   ["/open/quantum", "ChallengePage"], ["/live", "TemporaryRoom"], ["/r/lab/live", "RoomLivePage"],

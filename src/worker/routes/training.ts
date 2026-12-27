@@ -111,6 +111,7 @@ trainingRoutes.post("/r/:slug/training/passes", async c => {
   try {
     const sent = await dispatchRoomWebhook({
       db, roomId: room.id, memberId: member.id, trainingTarget: notifyTarget,
+      notificationVersion: room.notificationVersion,
       encryptionKey: getWebhookEncryptionKey(c.env), teamsBot: getTeamsBotCredentials(c.env),
       event: {
         type: "training_pass", roomName: room.name, nickname: member.nickname, grade: exam.grade, dan: exam.dan,

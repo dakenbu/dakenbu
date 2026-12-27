@@ -534,6 +534,7 @@ playRoutes.post("/r/:slug/scores", async (c) => {
     if (event) {
       c.executionCtx.waitUntil(dispatchRoomWebhook({
         db, encryptionKey: getWebhookEncryptionKey(c.env), teamsBot: getTeamsBotCredentials(c.env),
+        notificationVersion: room.notificationVersion,
         roomId: room.id, memberId: member.id, packId: session.packId, event,
       }));
     }

@@ -185,13 +185,14 @@ export const api = {
       room: RoomSummary & { rankingKeyVersion: string | null };
       packs: WordPackDetail[];
       integrations: IntegrationAvailability;
+      notificationVersion: string;
     }>(`/api/rooms/${roomId}`, { signal }, data => validRoom(data.room) && data.room.id === roomId &&
-      typeof data.integrations?.slack === "boolean" &&
+      typeof data.notificationVersion === "string" && typeof data.integrations?.slack === "boolean" &&
       (data.room.rankingKeyVersion === null || typeof data.room.rankingKeyVersion === "string") &&
       Array.isArray(data.packs) && data.packs.every(validPack)),
   updateRoom: (
     roomId: string,
-    payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },
+    payload: { name?: string; passcode?: string | null },
   ) =>
     requestConfirmation(`/api/rooms/${roomId}`, {
       method: "PATCH",
@@ -206,16 +207,16 @@ export const api = {
     requestConfirmation(`/api/rooms/${roomId}`, { method: "DELETE" }),
 
   // Webhook & Teams App
-  saveWebhook: (roomId: string, payload: { url?: string; enabled?: boolean; remove?: boolean }) =>
-    request<{
-      ok: boolean;
-      webhook: { provider: string; urlHint: string; enabled: boolean } | null;
-    }>(`/api/rooms/${roomId}/webhook`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  createTeamsLinkCode: (roomId: string) =>
-    request<TeamsLinkCodeResponse>(`/api/rooms/${roomId}/teams-link-code`, { method: "POST" }),
+  saveNotifications: (roomId: string, payload: {
+    version: string; url?: string; enabled?: boolean; remove?: boolean; notifyConfig?: NotifyConfig;
+  }) => requestConfirmation(`/api/rooms/${roomId}/notifications`, {
+    method: "PUT", body: JSON.stringify(payload),
+  }),
+  createTeamsLinkCode: (roomId: string, version: string, signal?: AbortSignal) =>
+    requestChecked<TeamsLinkCodeResponse>(`/api/rooms/${roomId}/teams-link-code`, {
+      method: "POST", body: JSON.stringify({ version }), signal,
+    }, data => typeof data?.code === "string" && !!data.code && typeof data.command === "string" && !!data.command &&
+      typeof data.installUrl === "string" && !!data.installUrl && Number.isFinite(data.expiresAt)),
   testWebhook: (roomId: string, version?: string) => sendNotification(roomId, "test", version),
   sendWeeklyDigest: (roomId: string, version?: string) => sendNotification(roomId, "digest", version),
 

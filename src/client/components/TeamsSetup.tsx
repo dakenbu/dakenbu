@@ -1,10 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { TeamsLinkCodeResponse } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 
 interface TeamsSetupModalProps {
   roomId: string;
+  notificationVersion: string;
+  onCodeError: (err: unknown) => void;
   teamsAppEnabled: boolean;
   teamsAppInstallUrl: string | null;
   hasExistingWebhook: boolean;
@@ -16,6 +18,8 @@ interface TeamsSetupModalProps {
 
 export function TeamsSetupModal({
   roomId,
+  notificationVersion,
+  onCodeError,
   teamsAppEnabled,
   teamsAppInstallUrl,
   hasExistingWebhook,
@@ -35,23 +39,31 @@ export function TeamsSetupModal({
 
   const busy = saving || refreshing;
 
+  const issuing = useRef<AbortController | null>(null);
   const issueCode = useCallback(async () => {
+    issuing.current?.abort();
+    const request = new AbortController();
+    issuing.current = request;
     setLoadingCode(true);
+    setLinkData(null);
     setError(null);
     try {
-      const res = await api.createTeamsLinkCode(roomId);
-      setLinkData(res);
+      const res = await api.createTeamsLinkCode(roomId, notificationVersion, request.signal);
+      if (!request.signal.aborted) setLinkData(res);
     } catch (err) {
+      if (request.signal.aborted) return;
+      onCodeError(err);
       setError(err instanceof ApiError ? err.message : "連携コードの発行に失敗しました。");
     } finally {
-      setLoadingCode(false);
+      if (!request.signal.aborted) setLoadingCode(false);
     }
-  }, [roomId]);
+  }, [roomId, notificationVersion, onCodeError]);
 
   useEffect(() => {
     if (teamsAppEnabled) {
       void issueCode();
     }
+    return () => issuing.current?.abort();
   }, [teamsAppEnabled, issueCode]);
 
   useEffect(() => {
@@ -213,7 +225,11 @@ export function TeamsSetupModal({
                           有効期限：10分間（1回限り有効）。送信後、Bot から完了メッセージが届きます。
                         </p>
                       </>
-                    ) : null}
+                    ) : (
+                      <button type="button" className="font-bold text-pine underline" onClick={() => void issueCode()}>
+                        連携コードを再発行
+                      </button>
+                    )}
                   </div>
                 </li>
               </ol>

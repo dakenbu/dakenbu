@@ -53,6 +53,7 @@ export const rooms = sqliteTable("rooms", {
   passcodeHash: text("passcode_hash"),
   rankingApiKeyHash: text("ranking_api_key_hash"),
   notifyConfigJson: text("notify_config_json").notNull(),
+  notificationVersion: text("notification_version").notNull().default(""),
   createdAt: integer("created_at").notNull(),
 });
 
@@ -75,6 +76,7 @@ export const roomWebhooks = sqliteTable("room_webhooks", {
 
 export const teamsLinkCodes = sqliteTable("teams_link_codes", {
   code: text("code").primaryKey(),
+  notificationVersion: text("notification_version"),
   roomId: text("room_id")
     .notNull()
     .references(() => rooms.id, { onDelete: "cascade" }),
