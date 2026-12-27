@@ -326,7 +326,8 @@ test("長文は開始時と次の予告を守り、最後まで打てば方式�
 });
 
 test("3分完走後に方式別の前回記録、打ち直し、再挑戦を確認する", async t => {
-  const page = await visit(t, "/practice/endurance", { fixed: true, width: 390 });
+  let returningToRoman = false;
+  const page = await visit(t, "/practice/endurance", { fixed: true, width: 390, allowEnduranceView: () => returningToRoman });
   await selected(page);
   await page.evaluate(() => {
     localStorage.setItem("dakenbu_endurance_v1", JSON.stringify({
@@ -364,6 +365,15 @@ test("3分完走後に方式別の前回記録、打ち直し、再挑戦を確�
   await send(page, ["Digit6"]);
   await advance(page, 180000);
   await result.getByText(/前回比 −10打/).first().waitFor();
+  await restoreMethod(page, "roman", { trace: true });
+  assert.deepEqual(await methodAccesses(page), []);
+  assert.ok((await shareText(page)).includes(kana));
+  returningToRoman = true;
+  await button(page, "もう一度").click();
+  await selected(page, roman);
+  assert.deepEqual(await methodAccesses(page), ["tab.getItem"]);
+  assert.ok(await page.locator(".exercise-start").isVisible());
+  assert.equal(await page.locator(".start-countdown").count(), 0);
 });
 
 test("延長戦で15正打後に元の締切を越えて入力し、選択と再挑戦で最長記録を取り違えない", async t => {
