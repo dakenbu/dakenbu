@@ -1007,18 +1007,32 @@ for (const path of ["/demo", passage, "/practice/endurance", "/practice/overtime
   });
 }
 
-test("延長戦の記録票には完走した方式を残し、タブの復元で次の方式が変わるときは予告する", async t => {
+test("カウント中に履歴から戻っても延長戦の判定・記録票・共有文を保ち、次の方式だけ変える", async t => {
   const page = await visit(t, "/practice/overtime", { fixed: true });
   await selected(page);
   await start(page);
+  await page.locator(".start-countdown").waitFor();
+  await restoreMethod(page, "roman", { trace: true });
+  await focused(page);
+  assert.deepEqual(await methodAccesses(page), []);
   await advance(page, 3000);
-  await send(page, ["Digit6"]);
-  await advance(page, 30000);
+  await send(page, [...greeting, "Digit6", "KeyZ", "KeyT", "Semicolon"]);
+  assert.match(await page.locator(".overtime-notice").innerText(), /＋2秒/);
+  assert.deepEqual(await methodAccesses(page), []);
+  await advance(page, 32000);
   const result = page.locator(".overtime-result");
   await result.waitFor();
+  await result.getByText("次は英字・ローマ字で打ちます。").waitFor();
+  assert.deepEqual(await methodAccesses(page), ["tab.getItem"]);
+  assert.ok((await result.innerText()).includes(kana));
+  assert.ok((await shareText(page)).includes(kana));
+  await result.locator(".overtime-best").filter({ hasText: "最長 32秒" }).waitFor();
+  const best = await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_overtime_jis_kana_v1"))?.best);
+  assert.deepEqual(best, { [daily]: 32 });
+  await restoreMethod(page, "kana");
+  assert.equal(await result.getByText(/次は英字/).count(), 0);
   await restoreMethod(page, "roman");
   await result.getByText("次は英字・ローマ字で打ちます。").waitFor();
-  assert.ok((await result.innerText()).includes(kana));
   await button(page, "もう一度").click();
   await page.locator(".start-countdown").waitFor();
   assert.equal(await board(page).count(), 0);
