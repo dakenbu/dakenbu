@@ -9,6 +9,11 @@ const migrations = readdirSync("drizzle").filter(file => file.endsWith(".sql")).
 // Exercise the Worker routes against the same schema as a fresh local database.
 export function createTestD1() {
   const sqlite = new DatabaseSync(":memory:");
+  // Keep the public registration statement on the test's controllable clock.
+  sqlite.function("unixepoch", precision => {
+    if (precision !== "subsec") throw new Error("Expected subsecond clock");
+    return Date.now() / 1000;
+  });
   for (const migration of migrations) sqlite.exec(migration);
   // SQLite's changes() repeats the last write count after a SELECT. The delta
   // gives each statement in a batch its own count, including reads and RETURNING.

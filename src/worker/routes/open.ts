@@ -158,7 +158,9 @@ const OPEN_TABLES_DDL = [
     topic TEXT NOT NULL,
     started_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    consumed INTEGER NOT NULL DEFAULT 0
+    consumed INTEGER NOT NULL DEFAULT 0,
+    method TEXT NOT NULL DEFAULT 'roman' CHECK (method IN ('roman', 'kana')),
+    revision TEXT, first_word_id TEXT, seed INTEGER, registered_at INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS idx_open_play_sessions_expires
     ON open_play_sessions (expires_at)`,
@@ -173,7 +175,8 @@ const OPEN_TABLES_DDL = [
     miss_keys INTEGER NOT NULL,
     completed_words INTEGER NOT NULL,
     week_key TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    method TEXT NOT NULL DEFAULT 'roman' CHECK (method IN ('roman', 'kana'))
   )`,
   `CREATE INDEX IF NOT EXISTS idx_open_scores_topic_week
     ON open_scores (topic, week_key, score DESC)`,

@@ -199,7 +199,14 @@ export const openPlayers = sqliteTable("open_players", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+const openMethod = () => text("method", { enum: ["roman", "kana"] }).notNull().default("roman");
+
 export const openPlaySessions = sqliteTable("open_play_sessions", {
+  method: openMethod(),
+  revision: text("revision"),
+  firstWordId: text("first_word_id"),
+  registeredAt: integer("registered_at"),
+  seed: integer("seed"),
   id: text("id").primaryKey(),
   topic: text("topic").notNull(),
   startedAt: integer("started_at").notNull(),
@@ -208,6 +215,7 @@ export const openPlaySessions = sqliteTable("open_play_sessions", {
 });
 
 export const openScores = sqliteTable("open_scores", {
+  method: openMethod(),
   id: text("id").primaryKey(),
   topic: text("topic").notNull(),
   playerId: text("player_id")
