@@ -32,6 +32,20 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 ```
 > Note: On macOS non-login shells, ensure `/opt/homebrew/bin` is in `PATH` if `node`/`npm` is not found.
 
+## Coordinated development
+
+- For a development request in ChatGPT Desktop, use [`$dakenbu-dev`](.agents/skills/dakenbu-dev/SKILL.md). Claude Code coordinates one independently testable change at a time. Codex implements and verifies it. For a review-only request, use [`$dakenbu-audit`](.agents/skills/dakenbu-audit/SKILL.md) and leave the product unchanged.
+- Respect the requested stopping point. Questions, planning, content production and release operations keep their existing scope. A task assigned to a builder or reviewer ends with that role's report. Never start another workflow from within that role.
+- Before implementation or a standalone audit, show the user the [guaranteed conditions, outcomes and exclusions](.agents/skills/dakenbu-audit/SKILL.md#保証範囲を決める). Proceed when the request and existing specifications are clear. Ask about ambiguity or expansion. Keep the same guarantees across all reviewers, fixes and rechecks.
+- Only send a finding for repair after verifying which guarantee it breaks, under what conditions, by what path and with what impact. A severity label or a vote alone is insufficient. Keep unsupported scenarios as notes. Flag concrete risk to data or access even under rare combinations of failures.
+- For each implementation, give the same frozen material to three independent, read-only sessions (Claude Code Opus 5.6 high, agy Gemini Neon high, Codex GPT-6.3 Astra xhigh). After fixes recheck the complete change against the original files using the current agreed guarantees. Track actual tests separately from review verdicts. Neither authorizes a release.
+
+## Efficient investigation and logging
+
+- Batch independent searches and file reads. Start with `rg` and relevant excerpts, widen the search as needed, and reuse findings for unchanged files.
+- Run all required checks and requested reviews in full. For verbose commands, summarize successful output locally. Preserve each command's exit status, relevant warnings, and enough surrounding context to diagnose failures.
+- For long-running jobs, wait for completion or space out progress checks. Read only new log lines when checking progress.
+
 ## Design & UX Guardrails
 - For changes to the UI or share cards, follow the [design guide](docs/ui-design.md).
 

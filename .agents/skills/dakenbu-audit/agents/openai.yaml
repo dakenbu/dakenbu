@@ -1,0 +1,4 @@
+interface:
+  display_name: "打鍵部の独立監査"
+  short_description: "指定した同じ資料をOpus、Neon、Astraが独立に読み取り専用で監査"
+  default_prompt: "$dakenbu-audit で、指定する変更を3者で独立に監査し、指摘と未確認事項をまとめてください。"

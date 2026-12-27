@@ -1,0 +1,4 @@
+interface:
+  display_name: "打鍵部の開発"
+  short_description: "Claude Codeが作業を分け、Codexが実装し、3者が同じ版を独立監査"
+  default_prompt: "$dakenbu-dev で、次の依頼をClaude Codeの調整、Codexの実装、3者の独立監査まで進めてください。"
