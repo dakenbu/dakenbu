@@ -406,6 +406,11 @@ test("入力方式を保存できないブラウザでもメニューから長�
   assert.equal(await warning.getAttribute("id"), await button(page, kana).getAttribute("aria-describedby"));
   await page.locator('a[href="/practice/long-text"]').click();
   await selected(page);
+  const reopen = await toMenu(page, "long-text");
+  await selected(page);
+  await reopen();
+  await page.locator('a[href^="/practice/long-text/"]').first().waitFor();
+  assert.match(await warning.innerText(), /選び直す/);
   await page.locator('a[href^="/practice/long-text/"]').first().click();
   await selected(page);
   await start(page);
@@ -874,6 +879,44 @@ for (const remove of [false, true]) {
     assert.deepEqual(await saved(), ["kana", "kana"]);
   });
 }
+
+test("表示後に両方の保存先で全キーの読み書きと削除が禁止されても、選び直して打鍵・中断できる", async t => {
+  const page = await visit(t, "/demo", { method: "roman" });
+  await selected(page, roman);
+  await page.evaluate(() => {
+    for (const action of ["getItem", "setItem", "removeItem"]) {
+      Storage.prototype[action] = () => { throw new DOMException("blocked", "SecurityError"); };
+    }
+  });
+  await button(page, kana).click();
+  await selected(page);
+  const notice = page.locator(".practice-method [role=status]");
+  assert.match(await notice.innerText(), /選び直す/);
+  await page.locator(".home-try").click();
+  await focused(page);
+  await page.keyboard.press("6");
+  assert.equal(await page.locator(".demo-prompt .tracking-wider span").first().innerText(), "お");
+  await page.keyboard.press("Escape");
+  await selected(page);
+  assert.match(await notice.innerText(), /選び直す/);
+});
+
+test("入力方式を読み書きできなくても、腕試しを完走して同じ方式で再挑戦できる", async t => {
+  const page = await visit(t, "/demo", { block: true, method: null, fixed: true });
+  await selected(page, roman);
+  await button(page, kana).click();
+  await page.locator(".home-try").click();
+  await focused(page);
+  await send(page, ["Digit6"]);
+  await advance(page, 60000);
+  const result = page.getByRole("region", { name: "腕試しの記録票" });
+  await result.getByText(/選び直す必要がある/).waitFor();
+  await selected(page);
+  await result.getByRole("button", { name: /もう一度打つ/ }).click();
+  await focused(page);
+  await send(page, ["Digit6"]);
+  assert.equal(await page.locator(".demo-prompt .tracking-wider span").first().innerText(), "お");
+});
 
 test("デモの記録票から再挑戦するときは履歴から戻ったタブの方式を使う", async t => {
   const page = await visit(t, "/demo", { fixed: true });
