@@ -338,6 +338,198 @@ test("幅320pxでも打鍵音の変更から練習設定の案内までがフッ
   assert.ok(await dialog.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth));
 });
 
+test("ローマ字入力ガイドを使い方から開き、別の打ち方、分解入力、単語を同じ判定で試せる", async t => {
+  const { page } = await openHome(t);
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "ローマ字の打ち方を試す" }).click();
+  await dialog.getByRole("link", { name: /ローマ字入力ガイド/ }).press("Enter");
+  await page.waitForURL(origin + "/guide/romaji");
+  const title = page.getByRole("heading", { level: 1, name: "ローマ字入力ガイド" });
+  await title.waitFor();
+  assert.equal(await page.title(), "ローマ字入力ガイド | 打鍵部");
+  assert.ok(await title.evaluate(el => el === document.activeElement));
+  const search = page.getByRole("searchbox");
+  const saved = await page.evaluate(() => JSON.stringify(localStorage));
+  await search.fill("ＺＩ");
+  const row = page.locator("tbody tr");
+  assert.deepEqual(await row.locator("code").allTextContents(), ["ji", "zi"]);
+  const tryJi = row.getByRole("button", { name: "「じ」を試す" });
+  await tryJi.press("Enter");
+  const feedback = dialog.getByRole("status");
+  const input = dialog.getByRole("textbox");
+  for (const keys of ["ji", "zi"]) {
+    await page.keyboard.type(keys);
+    assert.equal(await input.inputValue(), keys);
+    assert.match(await feedback.innerText(), /正解/);
+  }
+  await input.fill("zizi");
+  assert.match(await feedback.innerText(), /もう一度/);
+  for (const value of ["ＺＩ", "ⓏⒾ"]) {
+    await input.fill(value);
+    assert.match(await feedback.innerText(), /半角英数/);
+  }
+  await input.fill("");
+  const ime = await page.context().newCDPSession(page);
+  for (const text of ["ｊ", "じ"]) {
+    await ime.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    assert.equal(await input.inputValue(), text);
+  }
+  await ime.send("Input.insertText", { text: "じ" });
+  await ime.detach();
+  assert.equal(await input.inputValue(), "じ");
+  assert.match(await feedback.innerText(), /半角英数/);
+  await input.fill("x".repeat(64));
+  await page.keyboard.type("zi");
+  assert.match(await feedback.innerText(), /正解/);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await tryJi.evaluate(el => el === document.activeElement));
+  await search.fill("silya");
+  await row.getByRole("button", { name: "「しゃ」を試す" }).click();
+  assert.match(await feedback.innerText(), /silya/);
+  await page.keyboard.type("silya");
+  assert.match(await feedback.innerText(), /正解/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "ほんやを試す" }).click();
+  await page.keyboard.type("hon");
+  assert.match(await feedback.innerText(), /次は n か '/);
+  await page.keyboard.type("ya");
+  assert.doesNotMatch(await feedback.innerText(), /正解/);
+  await input.fill("honnya");
+  assert.match(await feedback.innerText(), /正解/);
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).click();
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved);
+});
+
+test("ローマ字入力ガイドとトップで、IMEの変換中でも画面キーや別の例に切り替えられる", async t => {
+  const { page } = await openHome(t);
+  const ime = await page.context().newCDPSession(page);
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByRole("textbox");
+  const press = name => dialog.getByRole("button", { name, exact: true }).click();
+  async function compose(text) {
+    await input.fill("");
+    await ime.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    assert.equal(await input.inputValue(), text);
+  }
+  async function expectAnswer(keys) {
+    for (const key of keys) await press(key.toUpperCase());
+    assert.equal(await input.inputValue(), keys);
+    assert.match(await dialog.getByRole("status").innerText(), /正解/);
+  }
+  await page.getByRole("button", { name: "ローマ字の打ち方を試す" }).click();
+  await compose("し");
+  await expectAnswer("si");
+  await compose("し");
+  await dialog.getByRole("button", { name: /^ち/ }).click();
+  await expectAnswer("ti");
+  await dialog.getByRole("link", { name: /ローマ字入力ガイド/ }).click();
+  await page.getByRole("button", { name: "「じ」を試す" }).click();
+  await compose("じ");
+  await expectAnswer("zi");
+  await compose("ｊ");
+  await press("打ち直す");
+  assert.equal(await input.inputValue(), "");
+  await page.keyboard.type("ji");
+  assert.match(await dialog.getByRole("status").innerText(), /正解/);
+  await ime.detach();
+});
+
+test("ローマ字入力ガイドで直前の閉じる操作が次の試し打ちに影響しない", async t => {
+  const { page } = await openHome(t);
+  await page.goto(origin + "/guide/romaji");
+  await page.getByRole("button", { name: "「じ」を試す" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("zi");
+  // Open the next trial in the same task, before the previous close event.
+  await page.getByRole("button", { name: "「し」を試す" }).evaluate(button => {
+    document.querySelector("dialog[open]").close();
+    button.click();
+  });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await dialog.getByRole("textbox", { name: "しをローマ字で入力" }).inputValue(), "");
+  await page.keyboard.type("ci");
+  assert.match(await dialog.getByRole("status").innerText(), /正解/);
+});
+
+test("ローマ字入力ガイドの履歴とフッター再選択で、表示中の節からTab移動を再開する", async t => {
+  const { page } = await openHome(t);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await resizeHome(page, 320, 568);
+  await page.goto(origin + "/guide/romaji/");
+  await page.getByRole("button", { name: "すべて", exact: true }).click();
+  await page.locator('a[href="#tips"]').press("Enter");
+  await page.locator('#tips a[href="#lookup"]').press("Enter");
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement.id === "tips");
+  await page.goForward();
+  await page.waitForFunction(() => document.activeElement.id === "lookup");
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator("#lookup").evaluate(el => el.contains(document.activeElement)));
+  await page.locator('a[href="#tips"]').press("Enter");
+  const link = page.locator('footer a[href="/guide/romaji"]');
+  for (let i = 0; i < 2; i++) {
+    await link.press("Enter");
+    await page.waitForFunction(() => document.activeElement === document.querySelector("main h1") && scrollY === 0);
+  }
+  await resizeHome(page, 1280, 720);
+  await page.keyboard.press("Tab");
+  assert.ok(await page.locator('a[href="#tips"]').evaluate(el => el === document.activeElement && el.offsetWidth > 1));
+  await page.getByRole("button", { name: "「ひ」を試す" }).focus();
+  for (let step = 0; step < 26; step++) {
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
+      document.querySelector("header").getBoundingClientRect().bottom), "前の行に戻るときにフォーカスが隠れています");
+  }
+  await page.getByRole("searchbox").fill("silya");
+  assert.ok(!await page.evaluate(() => JSON.stringify(history.state).includes("silya")));
+  await page.locator('footer a[href="/terms"]').press("Enter");
+  await page.waitForURL(origin + "/terms");
+  await page.goBack();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: "すべて", exact: true }).getAttribute("aria-pressed"), "true");
+});
+
+test("ローマ字入力ガイドのフッター経由の表示と、狭い画面での検索・試し打ち", async t => {
+  const { page } = await openHome(t, { touch: true });
+  await resizeHome(page, 320, 568);
+  await page.locator("footer").getByRole("link", { name: "ローマ字入力ガイド" }).tap();
+  const search = page.getByRole("searchbox");
+  await search.waitFor();
+  await page.getByRole("button", { name: "2文字", exact: true }).tap();
+  await search.fill("ｼﾞ");
+  await page.getByRole("button", { name: "「じ」を試す" }).tap();
+  const dialog = page.getByRole("dialog");
+  assert.ok(await dialog.getByRole("textbox").evaluate(el => el !== document.activeElement));
+  for (const name of ["Z", "I"]) await dialog.getByRole("button", { name, exact: true }).tap();
+  assert.match(await dialog.getByRole("status").innerText(), /正解/);
+  await dialog.getByRole("button", { name: "閉じる", exact: true }).tap();
+  await search.fill("zzz");
+  await page.getByText(/一致する打ち方がありません/).waitFor();
+  await page.getByRole("button", { name: "検索をクリア" }).tap();
+  assert.equal(await page.getByRole("button", { name: "2文字", exact: true }).getAttribute("aria-pressed"), "true");
+  await page.getByRole("button", { name: "すべて", exact: true }).tap();
+  for (const size of ["100%", "200%"]) {
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth &&
+      [...document.querySelectorAll("tbody td, tbody th")].every(el => el.scrollWidth <= el.clientWidth + 1)), size);
+    await page.setViewportSize({ width: 320, height: size === "100%" ? 480 : 568 });
+    await page.getByRole("button", { name: "きってを試す" }).tap();
+    for (const name of "KITTE") await dialog.getByRole("button", { name, exact: true }).tap();
+    const result = dialog.getByRole("status");
+    assert.match(await result.innerText(), /正解/);
+    assert.ok(await result.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const modal = el.closest("dialog");
+      return rect.top >= modal.querySelector("header").getBoundingClientRect().bottom &&
+        rect.bottom <= modal.getBoundingClientRect().bottom && modal.scrollWidth <= modal.clientWidth;
+    }), size);
+    await dialog.getByRole("button", { name: "閉じる", exact: true }).tap();
+  }
+  await page.getByRole("button", { name: "しゃを試す", exact: true }).tap();
+  assert.match(await dialog.getByRole("status").innerText(), /silya/);
+});
+
 test("使い方の打鍵と試聴も、ミス音なしと打鍵音オフを区別する", async t => {
   const { page } = await openHome(t);
   // Observe existing audio sources without replacing playback or depending on a speaker.

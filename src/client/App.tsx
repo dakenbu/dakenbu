@@ -15,7 +15,7 @@ import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { roomGuidePath, roomGuideTitle, roomIntroTitle } from "./pages/room-guide";
 import {
-  AboutPage, GoogleChatGuidePage, PrivacyPage, RankingApiPage, roomAdminPage, RoomGuidePage, RoomIntroPage, TeamsGuidePage, TermsPage,
+  AboutPage, GoogleChatGuidePage, PrivacyPage, RankingApiPage, RomajiGuidePage, roomAdminPage, RoomGuidePage, RoomIntroPage, TeamsGuidePage, TermsPage,
 } from "./pages/routes";
 import PracticePage from "./practice/PracticePage";
 import { practiceRoute } from "./practice/routes";
@@ -134,6 +134,8 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
       document.title = "打鍵部について | 打鍵部";
     } else if (page === "/terms") {
       document.title = "利用規約 | 打鍵部";
+    } else if (page === "/guide/romaji") {
+      document.title = "ローマ字入力ガイド | 打鍵部";
     } else if (isRoomIntro) {
       document.title = roomIntroTitle + " | 打鍵部";
     } else if (isRoomGuide) {
@@ -177,6 +179,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
       return <TermsPage />;
     }
 
+    if (page === "/guide/romaji") return <RomajiGuidePage />;
     if (isRoomIntro) return <RoomIntroPage user={user} />;
     if (isRoomGuide) return <RoomGuidePage />;
     if (isApiGuide) return <RankingApiPage />;

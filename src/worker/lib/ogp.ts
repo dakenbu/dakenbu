@@ -21,6 +21,7 @@ const pageCards = {
   "/practice/long-text": "long-text",
   "/practice/endurance": "endurance",
   "/practice/overtime": "overtime",
+  "/guide/romaji": "romaji",
   "/guide/start": "room",
   "/guide/room": "settings",
   "/guide/teams": "teams",

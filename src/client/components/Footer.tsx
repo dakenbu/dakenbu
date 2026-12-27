@@ -2,13 +2,12 @@ import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
 import { roomGuidePath, roomGuideTitle } from "../pages/room-guide";
 
-// The router handles every change of URL, including leaving #contact.
-// Only an exact repeat of /about needs an explicit return to the title.
-function returnToAboutTitle() {
-  if (location.pathname !== "/about" || location.search || location.hash) return;
-  const title = document.getElementById("about-title");
-  if (!title) return;
-  title.focus({ preventScroll: true });
+// An exact repeat doesn't fire popstate. Keep keyboard focus with the title
+// when the router scrolls back up from the footer.
+function repeatArticle(path: string) {
+  if (location.pathname === path && !location.search && !location.hash) {
+    document.querySelector<HTMLElement>("main article h1")?.focus({ preventScroll: true });
+  }
 }
 
 export function Footer() {
@@ -24,9 +23,10 @@ export function Footer() {
         </div>
 
         <nav aria-label="フッター" className="flex flex-wrap items-center gap-x-3 sm:gap-x-5 [&_a]:inline-flex [&_a]:min-h-8 [&_a]:items-center pointer-coarse:[&_a]:min-h-11">
-          <Link to="/about" onNavigate={returnToAboutTitle} className="font-bold text-pine hover:underline">打鍵部について</Link>
+          <Link to="/about" onNavigate={() => repeatArticle("/about")} className="font-bold text-pine hover:underline">打鍵部について</Link>
           <Link to="/docs/api" className="transition hover:text-[#202622]">番付API</Link>
           <Link to={roomGuidePath} className="transition hover:text-[#202622]">{roomGuideTitle}</Link>
+          <Link to="/guide/romaji" onNavigate={() => repeatArticle("/guide/romaji")} className="transition hover:text-[#202622]">ローマ字入力ガイド</Link>
           <Link to="/terms" className="transition hover:text-[#202622]">
             利用規約
           </Link>

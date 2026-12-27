@@ -166,6 +166,26 @@ export function restoreArticlePosition(article: HTMLElement | null, focusFrom?: 
   };
 }
 
+export function restoreArticleHistory(article: HTMLElement | null, focusFrom: Element | null) {
+  if (!article) return;
+  let current = location.href;
+  const path = location.pathname.replace(/\/$/, "");
+  let cleanup = restoreArticlePosition(article, focusFrom);
+
+  // Back and Forward between fragments reuse the mounted article.
+  const revisit = () => {
+    if (location.pathname.replace(/\/$/, "") !== path || location.href === current) return;
+    current = location.href;
+    cleanup?.();
+    cleanup = restoreArticlePosition(article, document.activeElement);
+  };
+  window.addEventListener("popstate", revisit);
+  return () => {
+    window.removeEventListener("popstate", revisit);
+    cleanup?.();
+  };
+}
+
 export function useLocation(): { pathname: string; search: string } {
   const [loc, setLoc] = useState(() => ({
     pathname: window.location.pathname,

@@ -10,7 +10,8 @@
  * - Real-time adaptive romaji guide showing typed + remaining characters
  */
 
-const BASE_KANA_MAP: Record<string, string[]> = {
+// The input guide uses these in the same order as the in-game suggestions.
+export const BASE_KANA_MAP: Readonly<Record<string, readonly string[]>> = {
   あ: ["a"],
   い: ["i", "yi"],
   う: ["u", "wu", "whu"],
@@ -115,7 +116,7 @@ const BASE_KANA_MAP: Record<string, string[]> = {
   "・": ["/"],
 };
 
-const DIGRAPH_KANA_MAP: Record<string, string[]> = {
+export const DIGRAPH_KANA_MAP: Readonly<Record<string, readonly string[]>> = {
   きゃ: ["kya"],
   きゅ: ["kyu"],
   きょ: ["kyo"],
@@ -313,7 +314,7 @@ interface Candidate {
   romaji: string;
 }
 
-function getBaseOptionsForChar(ch: string): string[] {
+function getBaseOptionsForChar(ch: string): readonly string[] {
   const mapped = BASE_KANA_MAP[ch];
   if (mapped) return mapped;
   // Direct alphanumeric / ASCII passthrough
@@ -472,6 +473,11 @@ export class JapaneseTypingEngine {
 
   public isCompleted(): boolean {
     return this.pos >= this.reading.length;
+  }
+
+  /** All possible next keys, including split kana and contextual ん / っ. */
+  public nextKeys(): string[] {
+    return [...new Set(this.activeCandidates.map(c => c.romaji[this.buffer.length]))];
   }
 
   /**

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { IssueNotice } from "../components/IssueNotice";
 import { CHALLENGES } from "../lib/challenges";
-import { navigationFocus, Link, restoreArticlePosition } from "../lib/router";
+import { navigationFocus, Link, restoreArticleHistory } from "../lib/router";
 import { contactPageUrl, isOfficialSite } from "../lib/site";
 
 const link = "inline-block font-bold text-pine underline underline-offset-4 hover:text-ink";
@@ -18,25 +18,10 @@ function focusAddress(anchor: HTMLAnchorElement | null) {
 }
 
 function restoreAboutPosition(article: HTMLElement | null) {
-  if (!article) return;
-  let current = location.href;
   // An in-article link disappears on navigation. On return, resume from the
   // saved position if focus is still on the body. Leave new visits alone.
   const resume = history.state?.articleTop != null ? document.body : null;
-  let cleanup = restoreArticlePosition(article, navigationFocus() ?? resume);
-
-  // Back and Forward between the title and contact reuse the mounted article.
-  const revisit = () => {
-    if (location.pathname.replace(/\/$/, "") !== "/about" || location.href === current) return;
-    current = location.href;
-    cleanup?.();
-    cleanup = restoreArticlePosition(article, document.activeElement);
-  };
-  window.addEventListener("popstate", revisit);
-  return () => {
-    window.removeEventListener("popstate", revisit);
-    cleanup?.();
-  };
+  return restoreArticleHistory(article, navigationFocus() ?? resume);
 }
 
 function ContactEmail() {

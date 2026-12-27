@@ -216,6 +216,8 @@ describe("Slack and X link previews", () => {
     ["/practice/overtime", "延長戦", "overtime", "?v=2"],
     ["/practice/long-text", "長文打ち", "long-text", "?v=2"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
+    ["/guide/romaji", "ローマ字入力ガイド", "romaji"],
+    ["/guide/romaji/", "ローマ字入力ガイド", "romaji"],
     ["/guide/start", "研究室・チームで打鍵部を始める", "room"],
     ["/guide/room", "ルーム設定ガイド", "settings"],
     ["/guide/teams", "Microsoft Teams 連携ガイド", "teams"],
@@ -244,6 +246,7 @@ describe("Slack and X link previews", () => {
     expect(metaContent(html, "og:title")).toBe(title + "｜打鍵部");
     expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
+    if (image === "romaji") expect(metaContent(html, "og:description")).toContain("「じ」は ji でも zi でも正解");
   });
 
   it.each(catalog.passage)("uses the published manuscript title for $id", ({ id, title }) => {

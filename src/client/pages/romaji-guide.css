@@ -1,0 +1,62 @@
+.romaji-guide :is(a, button, input):not(dialog *) { scroll-margin-top: 7rem }
+.romaji-guide :is(a, button):focus-visible { outline: 2px solid var(--color-pine); outline-offset: 2px }
+
+.romaji-table {
+  container-type: inline-size;
+
+  & tr:has(button:hover), & tr:focus-within { background: var(--color-pine-tint) }
+  & tbody tr { position: relative; border-bottom: 1px solid var(--color-rule) }
+  & tbody button {
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--color-pine);
+    cursor: pointer;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  & tbody button::after { position: absolute; content: ""; inset: 0 }
+  & tbody th { padding: .5rem; font-size: 1.125rem }
+  & tbody td:not(:last-child) { font-size: 1rem; padding-block: .5rem }
+  & tbody td:last-child { text-align: right }
+  & tbody code { display: inline-block }
+  & tbody code:not(:last-child) { margin-right: .75rem }
+  & tbody td span { display: none }
+}
+
+/* At enlarged text sizes, keep a whole spelling together with its label. */
+@container (width < 17rem) {
+  .romaji-table {
+    & thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+    & tbody { display: block }
+    & tbody tr { display: grid; grid-template-columns: 1fr auto; padding-block: .5rem }
+    & tbody th, & tbody td:not(:last-child) { padding: 0 }
+    & tbody td:not(:last-child) { grid-column: 1 / -1 }
+    & tbody td:last-child { grid-column: 2; grid-row: 1 }
+    & tbody td span { display: block; margin: .25rem 0 0; font-size: .75rem; color: var(--color-ink-muted) }
+  }
+}
+
+/* Keep the feedback in view even when the example itself needs scrolling. */
+.romaji-dialog {
+  & button { min-height: 44px }
+  & .settings-body { padding-bottom: 0 }
+  & [role="group"] { gap: 10px 6px }
+  & [role="group"] button { width: 44px; height: 44px; font-size: 1rem }
+  & [role="status"] {
+    position: sticky;
+    bottom: 0;
+    background: var(--color-paper-white);
+    min-height: calc(3em + 20px);
+    padding-block: 10px;
+    text-wrap: balance;
+  }
+}
+@media (max-height: 640px) {
+  .romaji-dialog {
+    & header, & .settings-body { padding-top: 4px }
+    & header { padding-bottom: 4px }
+    & label { margin-block: 12px }
+    & [role="status"] { margin-top: 8px }
+  }
+}

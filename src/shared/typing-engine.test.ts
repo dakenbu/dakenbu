@@ -16,6 +16,21 @@ function typeAll(reading: string, keys: string) {
 }
 
 describe("JapaneseTypingEngine", () => {
+  it("offers exactly the next keys for the current spelling, including contextual kana", () => {
+    const engine = new JapaneseTypingEngine("じ");
+    expect(engine.nextKeys()).toEqual(["j", "z"]);
+    expect(engine.inputKey("z").accepted).toBe(true);
+    expect(engine.inputKey("a").accepted).toBe(false);
+    expect(engine.nextKeys()).toEqual(["i"]);
+    expect(engine.inputKey("i").wordCompleted).toBe(true);
+    expect(engine.nextKeys()).toEqual([]);
+
+    expect(typeAll("かんじ", "kan").engine.nextKeys()).toEqual(["j", "z", "n", "'"]);
+    expect(typeAll("ほんや", "hon").engine.nextKeys()).toEqual(["n", "'"]);
+    expect(typeAll("きって", "ki").engine.nextKeys()).toEqual(["t", "l", "x"]);
+    expect(typeAll("しゃ", "si").engine.nextKeys()).toEqual(["l", "x"]);
+  });
+
   it("accepts standard and alternate romaji variants (shi/si/ci, tsu/tu, fu/hu, chi/ti)", () => {
     expect(typeAll("しつふち", "shitsufuchi").engine.isCompleted()).toBe(true);
     expect(typeAll("しつふち", "situhuti").engine.isCompleted()).toBe(true);

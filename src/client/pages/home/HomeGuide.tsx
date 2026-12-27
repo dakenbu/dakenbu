@@ -1,7 +1,10 @@
-import { ChevronRight, Delete, Settings, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronRight, Settings, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { JapaneseTypingEngine } from "../../../shared/typing-engine";
+import { BASE_KANA_MAP } from "../../../shared/typing-engine";
+import { PageLinkIcon } from "../../components/PageLinkIcon";
 import { SettingSwitch, SoundChoices, toggleSound, useSoundSettings } from "../../components/PracticeSettings";
+import { RomajiSoundToggle, RomajiTrial } from "../../components/RomajiTrial";
+import { Link } from "../../lib/router";
 import { soundEngine } from "../../lib/sound";
 import { GuideCheers } from "../../training/route";
 
@@ -67,7 +70,7 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
           if (topic === "romaji" && document.activeElement instanceof HTMLInputElement
             && (event.target as Element).closest("button")) event.preventDefault();
         }}>
-          {topic === "romaji" ? <RomajiTrial /> : <>
+          {topic === "romaji" ? <HomeRomajiTrial enabled={enabled} /> : <>
             {topic === "sound" ? <GuideSounds /> : <CheerTrial onSaveError={setCheerError} />}
             <p className="mt-3 border-t border-rule pt-3 text-xs text-ink-muted">
               <span className="inline-block">練習画面では</span>
@@ -88,47 +91,12 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
   );
 }
 
-// Screen keys and input events have no matching keyup in the practice board.
-function playStroke(key: string, kind: "hit" | "miss" | "clear") {
-  soundEngine.press("HomeGuide", key, kind);
-  soundEngine.release("HomeGuide");
-}
+const examples = ["し", "ち", "つ", "ふ"];
 
-const examples = {
-  し: ["shi", "si", "ci"],
-  ち: ["chi", "ti"],
-  つ: ["tsu", "tu"],
-  ふ: ["fu", "hu"],
-};
-type Kana = keyof typeof examples;
-
-function judge(kana: Kana, typed: string) {
-  const engine = new JapaneseTypingEngine(kana);
-  const valid = [...typed].every(key => engine.inputKey(key).accepted);
-  return { valid, done: valid && engine.isCompleted() };
-}
-
-function RomajiTrial() {
+function HomeRomajiTrial({ enabled }: { enabled: boolean }) {
   const input = useRef<HTMLInputElement>(null);
-  const [kana, setKana] = useState<Kana>("し");
+  const [kana, setKana] = useState("し");
   const [typed, setTyped] = useState("");
-  const spellings = examples[kana];
-  const keys = [...new Set(spellings.join(""))];
-  const { valid, done } = judge(kana, typed);
-  const prefix = valid ? typed : "";
-  const nextKeys = [...new Set(spellings.filter(s => s.startsWith(prefix)).map(s => s.charAt(prefix.length)))];
-
-  function update(raw: string, play = true) {
-    const next = raw.normalize("NFKC").toLowerCase();
-    const retry = (done || !valid) && next.startsWith(typed) && next.length > typed.length;
-    // Keep an extra key so a pasted word like "ship" isn't accepted as "shi".
-    const letters = (retry ? next.slice(typed.length) : next).slice(0, 4);
-    if (play && letters) {
-      const result = judge(kana, letters);
-      playStroke(letters.at(-1)!, !result.valid ? "miss" : result.done ? "clear" : "hit");
-    }
-    setTyped(letters);
-  }
 
   return (
     <>
@@ -138,58 +106,27 @@ function RomajiTrial() {
       </p>
       <div className="mt-1 flex items-center justify-between">
         <p id="guide-kana" className="text-[15px] font-bold">試す文字を選ぶ</p>
-        <div className="practice-tools"><SoundToggle /></div>
+        <div className="practice-tools"><RomajiSoundToggle enabled={enabled} /></div>
       </div>
       <div className="settings-choices romaji-examples" role="group" aria-labelledby="guide-kana">
-        {(Object.keys(examples) as Kana[]).map(letter => (
+        {examples.map(letter => (
           <button key={letter} type="button" aria-pressed={kana === letter} onClick={() => {
+            // End any pending IME conversion before changing the example.
+            input.current?.blur();
             setKana(letter);
             setTyped("");
             if (window.matchMedia?.("(pointer: fine)").matches) input.current?.focus();
           }}>
             <span className="text-base">{letter}</span>
-            <span className="font-mono">{examples[letter].join("／")}</span>
+            <span className="font-mono">{BASE_KANA_MAP[letter].join("／")}</span>
           </button>
         ))}
       </div>
-      <label className="my-4 flex items-center justify-center gap-5 text-3xl font-bold">
-        {kana}
-        <input ref={input} aria-label={`${kana}をローマ字で入力`} autoComplete="off" autoCapitalize="off" spellCheck={false}
-          className="w-28 rounded border border-rule-strong bg-paper px-2 py-1 text-center font-mono text-2xl text-pine"
-          placeholder={spellings[0]} value={typed} maxLength={5}
-          onChange={event => {
-            const change = event.nativeEvent as InputEvent;
-            const value = event.target.value;
-            update(value, !change.isComposing && (change.inputType?.startsWith("insert") || value.length > typed.length));
-          }} />
-      </label>
-      <div className="flex justify-center gap-1.5" role="group" aria-label="画面のキーで入力">
-        {keys.map(key => (
-          <button key={key} type="button" className="btn-keycap-light size-11 font-mono font-bold" onClick={() => update(typed + key)}>
-            {key.toUpperCase()}
-          </button>
-        ))}
-        <button type="button" className="btn-keycap-light size-11" aria-label="打ち直す" onClick={() => setTyped("")}>
-          <Delete size={18} aria-hidden />
-        </button>
-      </div>
-      <p role="status" className="mt-4 text-center font-bold text-pine">
-        {done ? "正解！ ほかの打ち方も試せます。"
-          : !valid ? <>もう一度、<span className="font-mono">{nextKeys.join(" か ")}</span> から打ってみよう。</>
-          : typed ? <>次は <span className="font-mono">{nextKeys.join(" か ")}</span> を打ってみよう。</>
-          : <>見本は <span className="font-mono">{spellings[0]}</span>。<span className="font-mono">{spellings[1]}</span> で打ってみよう。</>}
-      </p>
+      <RomajiTrial kana={kana} spellings={BASE_KANA_MAP[kana]} input={input} typed={typed} setTyped={setTyped} />
+      <Link to="/guide/romaji" className="mt-1 inline-flex min-h-11 items-center gap-1 font-bold text-pine underline underline-offset-4">
+        ローマ字入力ガイドで一覧を見る <PageLinkIcon />
+      </Link>
     </>
-  );
-}
-
-function SoundToggle() {
-  const { enabled } = useSoundSettings();
-  return (
-    <button type="button" aria-pressed={enabled} onClick={toggleSound} title="打鍵音の設定はすべての練習で共通です">
-      {enabled ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}
-      <span>打鍵音 {enabled ? "ON" : "OFF"}</span>
-    </button>
   );
 }
 

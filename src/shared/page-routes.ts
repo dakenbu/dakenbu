@@ -2,7 +2,7 @@
 // their own shared catalog in challenges.ts. Only "/" uses the home card.
 export const fixedPages = [
   "/demo", "/training", "/practice", "/practice/long-text", "/practice/endurance", "/practice/overtime",
-  "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
+  "/guide/romaji", "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
   "/about", "/terms", "/privacy", "/login", "/verify-email", "/dashboard", "/live",
 ] as const;
 
