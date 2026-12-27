@@ -109,7 +109,7 @@ async function visit(t, path, { fixed = false, width = 1200, height = 880, touch
       for (const action of ["getItem", "setItem", "removeItem"]) {
         const original = Storage.prototype[action];
         Storage.prototype[action] = function (key, ...args) {
-          if (key === methodKey || key === "dakenbu_personal_method_revision_v1") throw new DOMException("Storage blocked", "SecurityError");
+          if (key === methodKey) throw new DOMException("Storage blocked", "SecurityError");
           return original.call(this, key, ...args);
         };
       }
@@ -525,11 +525,12 @@ test("第2問がかな非対応ならデモの両ボタンと開始キーを止�
   assert.ok(await page.locator(".home-try").isEnabled());
 });
 
-async function restoreMethod(page, method) {
-  await page.evaluate(({ methodKey, method }) => {
-    sessionStorage.setItem(methodKey, method);
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-  }, { methodKey, method });
+const showFromHistory = () => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+
+async function restoreMethod(page, method, { trace = false } = {}) {
+  await page.evaluate(({ methodKey, method }) => sessionStorage.setItem(methodKey, method), { methodKey, method });
+  if (trace) await page.evaluate(recordMethodAccess, methodKey);
+  await page.evaluate(showFromHistory);
 }
 
 test("履歴から復元したタブでは待機時にだけ選択を読み直す", async t => {
@@ -540,12 +541,14 @@ test("履歴から復元したタブでは待機時にだけ選択を読み直�
   await button(page, kana).click();
   await page.locator(".home-try").click();
   await focused(page);
-  await restoreMethod(page, "roman");
+  await restoreMethod(page, "roman", { trace: true });
   await focused(page);
   await page.keyboard.press("6");
   assert.equal(await page.locator(".demo-prompt .tracking-wider span").first().innerText(), "お");
+  assert.deepEqual(await methodAccesses(page), []);
   await page.keyboard.press("Escape");
   await selected(page, roman);
+  assert.deepEqual(await methodAccesses(page), ["tab.getItem"]);
 });
 
 // Keep the real lock and delay a write, a deletion or a second tab's save.
@@ -710,21 +713,24 @@ test("長文の中断確認を閉じた直後に移したフォーカスを奪�
   await focused(page);
 });
 
-test("履歴復元時にタブへの書き込みだけ失敗しても、読めたブラウザ既定を使う", async t => {
-  const page = await visit(t, "/demo", { method: "roman" });
-  await selected(page, roman);
+test("履歴復帰時にタブの記録がなければ、別のタブの既定を取り込まず画面の方式で始める", async t => {
+  const page = await visit(t, "/demo");
+  await selected(page);
   await page.evaluate(key => {
-    localStorage.setItem(key, "kana");
+    localStorage.setItem(key, "roman");
     sessionStorage.removeItem(key);
-    const write = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (this === sessionStorage && key === name) throw new DOMException("full", "QuotaExceededError");
-      return write.call(this, name, value);
-    };
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  }, methodKey);
+  await page.evaluate(recordMethodAccess, methodKey);
+  await page.evaluate(key => {
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: "roman", storageArea: localStorage }));
+    window.dispatchEvent(new Event("focus"));
   }, methodKey);
   await selected(page);
-  assert.match(await page.locator(".practice-method [role=status]").innerText(), /選び直す/);
+  assert.deepEqual(await methodAccesses(page), []);
+  await page.evaluate(showFromHistory);
+  assert.deepEqual(await methodAccesses(page), ["tab.getItem"]);
+  await selected(page);
+  assert.equal(await page.locator(".practice-method [role=status]").innerText(), "");
   await page.locator(".home-try").click();
   await focused(page);
 });
@@ -829,34 +835,43 @@ test("条件変更の直後に開始しても、遅れて失敗した条件の�
   assert.equal(await button(page, "3分").getAttribute("aria-pressed"), "true");
 });
 
-for (const fault of ["書き込み", "書き込みと削除", "全操作"]) {
-  test("両方の保存先で" + fault + "に失敗しても履歴の復元で選択を保つ", async t => {
+for (const remove of [false, true]) {
+  test("デモで両方に保存できず古い値の削除に" + (remove ? "成功" : "失敗") + "しても、選んだ方式で打てる", async t => {
     const page = await visit(t, "/demo", { method: "roman" });
     await selected(page, roman);
     await button(page, roman).click();
-    await page.evaluate(({ key, fault }) => {
-      for (const op of ["setItem", "removeItem", "getItem"]) {
-        if (op === "getItem" && fault !== "全操作") continue;
-        if (op === "removeItem" && fault === "書き込み") continue;
+    await page.evaluate(({ key, remove }) => {
+      for (const op of remove ? ["setItem"] : ["setItem", "removeItem"]) {
         const original = Storage.prototype[op];
         Storage.prototype[op] = function (name, ...args) {
-          if (!window.recovered && (key === name || fault === "全操作")) throw new DOMException("blocked", "SecurityError");
+          if (key === name && !window.recovered) throw new DOMException("blocked", "SecurityError");
           return original.call(this, name, ...args);
         };
       }
-    }, { key: methodKey, fault });
+    }, { key: methodKey, remove });
     await button(page, kana).click();
     await selected(page);
-    await page.evaluate(() => {
-      window.recovered = true;
-      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-    });
-    await selected(page);
-    assert.match(await page.locator(".practice-method [role=status]").innerText(), /選び直す/);
+    const notice = page.locator(".practice-method [role=status]");
+    assert.match(await notice.innerText(), /選び直す/);
     await page.locator(".home-try").click();
     await focused(page);
     await page.keyboard.press("6");
     assert.equal(await page.locator(".demo-prompt .tracking-wider span").first().innerText(), "お");
+    await page.keyboard.press("Escape");
+    await selected(page);
+    await page.evaluate(() => {
+      window.recovered = true;
+      window.dispatchEvent(new Event("focus"));
+    });
+    await selected(page);
+    assert.match(await notice.innerText(), /選び直す/);
+    const saved = () => page.evaluate(k => [sessionStorage.getItem(k), localStorage.getItem(k)], methodKey);
+    assert.deepEqual(await saved(), [remove ? null : "roman", "roman"]);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await selected(page, remove ? kana : roman);
+    await button(page, kana).click();
+    assert.equal(await notice.innerText(), "");
+    assert.deepEqual(await saved(), ["kana", "kana"]);
   });
 }
 
@@ -1106,7 +1121,7 @@ for (const name of ["endurance", "overtime"]) {
   }
 }
 
-test("延長戦の記録票でかなへの復元とタブへの保存失敗を知らせてから再挑戦する", async t => {
+test("延長戦の記録票でタブを読めないときは英字を保ち、かなを選び直して再挑戦できる", async t => {
   const page = await visit(t, "/practice/overtime", { fixed: true, method: "roman" });
   await selected(page, roman);
   await start(page);
@@ -1117,20 +1132,23 @@ test("延長戦の記録票でかなへの復元とタブへの保存失敗を�
   await page.evaluate(key => {
     localStorage.setItem(key, "kana");
     sessionStorage.removeItem(key);
-    const write = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (key === name) throw new DOMException("full", "QuotaExceededError");
-      return write.call(this, name, value);
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (name) {
+      if (this === sessionStorage && key === name) {
+        Storage.prototype.getItem = get;
+        throw new DOMException("blocked", "SecurityError");
+      }
+      return get.call(this, name);
     };
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
   }, methodKey);
-  await result.getByText("次はかな入力（JIS）で打ちます。").waitFor();
   await result.getByText(/選び直す必要があるかもしれません/).waitFor();
-  await selected(page);
-  await button(page, roman).press("Enter");
   await selected(page, roman);
+  assert.equal(await page.evaluate(k => sessionStorage.getItem(k), methodKey), null);
   await button(page, kana).press("Space");
   await selected(page);
+  await result.getByText("次はかな入力（JIS）で打ちます。").waitFor();
+  assert.equal(await result.locator(".practice-method [role=status]").innerText(), "");
   await button(page, "もう一度").click();
   await page.locator(".start-countdown").waitFor();
   await focused(page);
@@ -1709,36 +1727,22 @@ test("トップの腕試しをかなで完走しても表示1件だけを送る"
   await page.getByRole("region", { name: "腕試しの記録票" }).waitFor();
 });
 
-test("耐久でタブの控えだけを読めない復元時に、別タブの英字を保存したり集計したりしない", async t => {
+test("耐久では旧版の控えが残っていても、保存済みのタブの方式で再読み込み・履歴復帰する", async t => {
   const p = await visit(t, "/practice/endurance");
   await selected(p);
-  await p.evaluate(k => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (this === sessionStorage && name === k) throw new Error("blocked");
-      set.call(this, name, value);
-    };
-  }, methodKey);
-  await button(p, kana).click();
-  await p.evaluate(k => localStorage.setItem(k, "roman"), methodKey);
+  const legacyKey = "dakenbu_personal_method_revision_v1";
+  const legacy = JSON.stringify({ id: 1, clock: 1, fallback: "roman", replaces: "kana" });
+  await p.evaluate(({ methodKey, legacyKey, legacy }) => {
+    localStorage.setItem(methodKey, "roman");
+    sessionStorage.setItem(legacyKey, legacy);
+  }, { methodKey, legacyKey, legacy });
   await p.reload();
   await selected(p);
-  await p.evaluate(() => {
-    const get = Storage.prototype.getItem;
-    Storage.prototype.getItem = function (name) {
-      if (this === sessionStorage && name === "dakenbu_personal_method_revision_v1") {
-        Storage.prototype.getItem = get;
-        throw new Error("blocked");
-      }
-      return get.call(this, name);
-    };
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-  });
-  await selected(p);
-  const warning = p.getByText(/選び直す必要がある/);
-  await warning.waitFor();
-  assert.equal(await p.evaluate(k => sessionStorage.getItem(k), methodKey), null);
   await p.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
   await selected(p);
-  await warning.waitFor({ state: "hidden" });
+  assert.equal(await p.locator(".practice-method [role=status]").innerText(), "");
+  assert.equal(await p.evaluate(k => sessionStorage.getItem(k), legacyKey), legacy);
+  await start(p);
+  await p.locator(".start-countdown").waitFor();
+  await focused(p);
 });

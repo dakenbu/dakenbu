@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { openMethod, selectMethod, type InputMethod, type MethodChoice } from "../training/input-method";
+import { openMethod, restorePersonalMethod, selectMethod, type InputMethod, type MethodChoice } from "../training/input-method";
 
 export type PersonalMethod = MethodChoice & { select: (method: InputMethod) => void; restore?: () => void };
 
@@ -38,7 +38,7 @@ export function usePersonalMethod(): PersonalMethod | undefined {
     // until the selector or a direct retry is available. Leave active runs alone.
     restore: restored ? () => {
       setRestored(false);
-      setChoice(openMethod("personal", choice));
+      setChoice(restorePersonalMethod(choice));
     } : undefined,
   };
 }
