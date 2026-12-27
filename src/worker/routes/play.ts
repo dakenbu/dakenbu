@@ -381,8 +381,9 @@ playRoutes.post("/r/:slug/sessions", async (c) => {
     SELECT ?1, ?2, ?3, id, ?4, ?5 FROM word_packs
     WHERE id = ?6 AND is_active = 1 AND (room_id = ?2 OR room_id IS NULL)
       AND (?7 IS NULL OR EXISTS (SELECT 1 FROM words WHERE pack_id = ?6 AND id = ?7))
-  `).bind(sessionId, room.id, member.id, now, expiresAt, packId, firstWordId ?? null).run();
-  if (!started.meta.changes) {
+    RETURNING id
+  `).bind(sessionId, room.id, member.id, now, expiresAt, packId, firstWordId ?? null).first();
+  if (!started) {
     const pack = await db.query.wordPacks.findFirst({
       where: and(eq(schema.wordPacks.id, packId), activeRoomPackFilter(room.id)),
     });

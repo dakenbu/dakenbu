@@ -15,7 +15,7 @@ export default function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-ink-muted">最終更新日　2026年12月27日</p>
+        <p className="mt-1 font-mono text-xs text-ink-muted">最終更新日　2026年12月28日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">
@@ -35,6 +35,7 @@ export default function PrivacyPage() {
             <li>
               <strong className="text-[#202622]">ルーム参加者の情報：</strong>
               入力されたニックネームと変更の順序を区別する番号、ブラウザに保存されるランダムな匿名トークン、タイピングのスコア・速度・正確率等のプレイ記録
+              <p>参加後に練習を始めた件数を集計するため、通常ルームの個人プレイを初めて受け付けた日時を、ルームの参加記録ごとに保存します。最後まで打たずに終了した場合も含みます。</p>
             </li>
             <li>
               <strong className="text-[#202622]">通常ルームでの全体練習の記録</strong>

@@ -128,6 +128,7 @@ export const roomMembers = sqliteTable("room_members", {
   anonymousToken: text("anonymous_token").notNull().unique(),
   nickname: text("nickname").notNull(),
   nicknameRevision: integer("nickname_revision").notNull().default(0),
+  firstPlayStartedAt: integer("first_play_started_at"),
   createdAt: integer("created_at").notNull(),
 });
 

@@ -2,7 +2,8 @@
 // routing. Never copy production database IDs, domain names or secrets.
 import { Miniflare } from "miniflare";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
+export { migrateTestDatabase } from "../src/worker/db/migrate.test-helper.ts";
 import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -38,13 +39,6 @@ export function liveHeaderChecks() {
       console.log("Verified no-store and common headers on", [...operations].sort().join(", "));
     },
   };
-}
-
-export async function migrateTestDatabase(db) {
-  for (const name of readdirSync("drizzle").filter(n => n.endsWith(".sql")).sort()) {
-    const sql = readFileSync(`drizzle/${name}`, "utf8").replace(/--[^\n]*/g, "").split(";").filter(s => s.trim());
-    await db.batch(sql.map(s => db.prepare(s.trim())));
-  }
 }
 
 export function localWorker() {
