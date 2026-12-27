@@ -144,6 +144,19 @@ async function selected(page, name = kana) {
   assert.equal(await button(page, name).getAttribute("aria-pressed"), "true");
 }
 
+// Install after preparing the tab, so only the application's accesses count.
+function recordMethodAccess(key) {
+  window.methodAccesses = [];
+  for (const action of ["getItem", "setItem", "removeItem"]) {
+    const original = Storage.prototype[action];
+    Storage.prototype[action] = function (name, ...args) {
+      if (name === key) window.methodAccesses.push((this === sessionStorage ? "tab." : "shared.") + action);
+      return original.call(this, name, ...args);
+    };
+  }
+}
+const methodAccesses = page => page.evaluate(() => window.methodAccesses);
+
 async function focused(page) {
   assert.ok(await board(page).evaluate(element => document.activeElement === element));
   assert.equal(await page.locator(".practice-method, .keyboard-toggle, .reopen-keyboard").count(), 0);
@@ -184,10 +197,12 @@ test("トップの選択を再読み込み、デモと個人の基礎練習で�
   await selected(page);
   await page.goto(origin + "/training");
   await selected(page);
+  await page.addInitScript(recordMethodAccess, methodKey);
   await page.goto(origin + "/open/quantum");
   await page.locator(".exercise-start").waitFor();
   assert.equal(await page.locator(".practice-method, [data-kana-board]").count(), 0);
   assert.equal(await page.locator(".prompt input").isEnabled(), true);
+  assert.deepEqual(await methodAccesses(page), []);
   await page.goto(origin + "/demo");
   await selected(page);
   await button(page, "お題を選ぶ").click();
