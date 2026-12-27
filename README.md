@@ -207,6 +207,7 @@ npm run test:practice-kana    # ビルド後に Chrome で腕試し・長文打�
 # Playwright 用の WebKit や Firefox がある場合は KANA_TEST_BROWSER=webkit または firefox を指定できます。
 # 匿名集計を有効にしたビルドには KANA_TEST_EXPECT_USAGE=1 を指定すると、英字の表示を1件数えることも必須になります。
 npm run test:typing-layout  # 耐久練習・公開コース・通常ルームの個人プレイで、開始前から第1問までの表示を確認
+npm run test:room-recovery  # ビルド後にローカルの Chrome で、別タブの競合・保存後の通信断・読み込み失敗からの復帰を確認
 npm run test:overtime       # ビルド後にChromeで、延長戦のカウントダウン、IME、履歴復元、延長、再挑戦、狭い画面の表示を確認
 OVERTIME_BROWSER=webkit npm run test:overtime  # Playwright用WebKitの導入済み環境で共通の操作と表示を確認
 npm run test:room-live  # ビルド後に一時DBと Chrome で全体練習を2人で1回確認

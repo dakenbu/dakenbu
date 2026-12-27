@@ -152,13 +152,13 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
   }, []);
 
   useEffect(() => {
-    let current = true;
-    void api.getDemoPacks().then(res => {
-      if (current) setPacks(res.packs.filter(pack => pack.words.length > 0).sort((a, b) => orderOf(a) - orderOf(b)));
+    const controller = new AbortController();
+    void api.getDemoPacks(controller.signal).then(res => {
+      if (!controller.signal.aborted) setPacks(res.packs.filter(pack => pack.words.length > 0).sort((a, b) => orderOf(a) - orderOf(b)));
     }).catch(() => {
-      if (current) setPacks([]);
+      if (!controller.signal.aborted) setPacks([]);
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [attempt]);
 
   const selected = packs?.find(pack => pack.id === selectedId) ?? packs?.[0];

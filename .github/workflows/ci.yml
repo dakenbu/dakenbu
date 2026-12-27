@@ -38,6 +38,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:about
+      - run: npm run test:room-recovery
       - run: npm run test:training-layout
       - run: npm run test:kana-training
       - run: npm run test:practice-kana

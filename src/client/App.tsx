@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { matchPage, type PageRoute } from "../shared/page-routes";
 import { trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
 import { api } from "./lib/api";
+import { asyncPage } from "./lib/async-page";
 import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -22,9 +23,9 @@ import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";
 import type { KanaSlot } from "./training/kana/history";
 
-const RoomLivePage = lazy(() => import("./live/RoomLivePage"));
-const TemporaryStart = lazy(() => import("./live/TemporaryRoom"));
-const ChallengePage = lazy(() => import("./pages/ChallengePage"));
+const RoomLivePage = asyncPage("全体練習", () => import("./live/RoomLivePage")).Page;
+const TemporaryStart = asyncPage("一時ルーム", () => import("./live/TemporaryRoom")).Page;
+const ChallengePage = asyncPage("お題", () => import("./pages/ChallengePage")).Page;
 
 export function App() {
   const path = useLocationPath();
@@ -53,13 +54,7 @@ export function App() {
   }
 
   const topic = challengeForPath(path);
-  if (topic) {
-    return (
-      <Suspense fallback={<p className="p-10 text-center text-ink-muted">お題を読み込み中…</p>}>
-        <ChallengePage key={topic} topic={topic} />
-      </Suspense>
-    );
-  }
+  if (topic) return <ChallengePage key={topic} topic={topic} />;
   return <Site route={route} personal={personal} />;
 }
 
@@ -222,10 +217,8 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     const invite = route?.page === "invite" ? route.invite : undefined;
     if (page === "/live" || invite) {
       const signedIn = identity === undefined ? null : !!user;
-      return <Suspense fallback={<p className="p-10 text-center text-ink-muted">一時ルームを読み込み中…</p>}>
-        {invite ? <RoomLivePage key={"temp:" + invite} slug={invite} temporary signedIn={signedIn} /> :
-          <TemporaryStart signedIn={signedIn} />}
-      </Suspense>;
+      return invite ? <RoomLivePage key={"temp:" + invite} slug={invite} temporary signedIn={signedIn} /> :
+        <TemporaryStart signedIn={signedIn} />;
     }
     if (page === "invite") {
       return <section className="mx-auto max-w-xl px-5 py-12 text-center">
@@ -236,9 +229,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     }
 
     if (room?.section === "live") {
-      return <Suspense fallback={<p className="p-10 text-center text-ink-muted">全体練習を読み込み中…</p>}>
-        <RoomLivePage key={room.slug} slug={room.slug} ownerName={user?.name} />
-      </Suspense>;
+      return <RoomLivePage key={room.slug} slug={room.slug} ownerName={user?.name} />;
     }
 
     if (room?.section === "ranking") {

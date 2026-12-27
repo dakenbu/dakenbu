@@ -15,6 +15,7 @@
     "test:open-kana": "node --test --test-timeout=90000 scripts/check-open-kana.mjs",
     "test:practice-kana": "node --test --test-timeout=60000 scripts/check-practice-kana.mjs",
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
+    "test:room-recovery": "node --test --test-timeout=30000 scripts/check-room-recovery.mjs",
     "test:overtime": "node --test scripts/check-overtime.mjs",
     "test:room-live": "node scripts/check-room-live.mjs",
     "test:temporary-entry": "node scripts/check-temporary-entry.mjs",

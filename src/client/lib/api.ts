@@ -59,41 +59,29 @@ async function request<T>(path: string, init?: RequestInit, fallbackMessage?: st
 // Losing a response does not undo the operation. End the wait locally,
 // but never report success on a truncated body or resend automatically.
 async function requestChecked<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean, fallback?: string) {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  if (init.signal?.aborted) cancel();
-  init.signal?.addEventListener("abort", cancel);
-  const timer = globalThis.setTimeout(cancel, 15_000);
-  try {
-    const result = await request<T>(path, { ...init, signal: controller.signal }, fallback);
-    if (controller.signal.aborted || !confirmed(result)) throw new Error("unconfirmed");
-    return result;
-  } finally {
-    globalThis.clearTimeout(timer);
-    init.signal?.removeEventListener("abort", cancel);
-  }
-}
-
-// Public starts, scores and standings have the same 15 s deadline. A delayed
-// timer must not let either a late success or a late rejection change the UI.
-async function requestOpen<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean) {
   const waitMs = 15_000;
   const deadline = performance.now() + waitMs;
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), waitMs);
+  const cancel = () => controller.abort();
+  if (init.signal?.aborted) throw new Error("unconfirmed");
+  init.signal?.addEventListener("abort", cancel, { once: true });
+  const timer = globalThis.setTimeout(cancel, waitMs);
   const timeout = new Promise<never>((_, reject) => {
     controller.signal.addEventListener("abort", () => reject(new Error("unconfirmed")), { once: true });
   });
   try {
-    const response = request<T>(path, { ...init, signal: controller.signal })
+    // Include the body in the deadline even when a stream ignores abort.
+    // A delayed timer must not let a late success or error change the UI.
+    const response = request<T>(path, { ...init, signal: controller.signal }, fallback)
       .then(data => ({ data }), (error: unknown) => ({ error }));
     const result = await Promise.race([timeout, response]);
-    if (performance.now() >= deadline) throw new Error("unconfirmed");
+    if (controller.signal.aborted || performance.now() >= deadline) throw new Error("unconfirmed");
     if ("error" in result) throw result.error;
     if (!confirmed(result.data)) throw new Error("unconfirmed");
     return result.data;
   } finally {
     globalThis.clearTimeout(timer);
+    init.signal?.removeEventListener("abort", cancel);
   }
 }
 
@@ -135,6 +123,12 @@ async function readWeekly<T extends RoomRankingResponse>(
   return data;
 }
 
+function validPack(pack: WordPackDetail) {
+  return typeof pack?.id === "string" && !!pack.id && typeof pack.title === "string" &&
+    Array.isArray(pack.words) && pack.words.every(word => typeof word?.id === "string" &&
+      typeof word.display === "string" && typeof word.reading === "string" && !!word.reading);
+}
+
 export const api = {
   // Auth
   getMe: () => request<{ user: AuthUser | null; googleEnabled: boolean }>("/api/auth/me"),
@@ -164,7 +158,8 @@ export const api = {
     }),
 
   // Demo
-  getDemoPacks: () => request<{ packs: WordPackDetail[] }>("/api/demo/packs"),
+  getDemoPacks: (signal?: AbortSignal) => requestChecked<{ packs: WordPackDetail[] }>(
+    "/api/demo/packs", { signal }, data => Array.isArray(data.packs) && data.packs.every(validPack)),
 
   // Admin Rooms
   listRooms: () => request<{ rooms: RoomSummary[] }>("/api/rooms"),
@@ -292,13 +287,13 @@ export const api = {
   // Open challenges. A receipt confirms one player's submission. Only a
   // separate GET can replace the two tables, including after a retry.
   startOpenSession: (topic: ChallengeId, start: OpenStart) =>
-    requestOpen<OpenSession>(`/api/open/${topic}/v2/sessions`, {
+    requestChecked<OpenSession>(`/api/open/${topic}/v2/sessions`, {
       method: "POST", body: JSON.stringify(start),
     }, data => validStart(data, start)),
   submitOpenScore: (topic: ChallengeId, payload: OpenSubmission) =>
-    requestOpen<OpenReceipt>(`/api/open/${topic}/v2/scores`, {
+    requestChecked<OpenReceipt>(`/api/open/${topic}/v2/scores`, {
       method: "POST", body: JSON.stringify(payload),
     }, data => validReceipt(data, topic, payload)),
   getOpenRanking: (topic: ChallengeId) =>
-    requestOpen<OpenRankingResponse>(`/api/open/${topic}/ranking`, {}, data => validRanking(data, topic)),
+    requestChecked<OpenRankingResponse>(`/api/open/${topic}/ranking`, {}, data => validRanking(data, topic)),
 };
