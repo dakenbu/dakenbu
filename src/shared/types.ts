@@ -227,11 +227,52 @@ export interface RoomRankingResponse {
 
 export type InputMethod = "roman" | "kana";
 
+export interface OpenStart {
+  method: InputMethod;
+  revision: string;
+  firstWordId: string;
+}
+
+export interface OpenSession extends OpenStart {
+  sessionId: string;
+  startedAt: number;
+  seed: number;
+}
+
+export type OpenSubmission = Omit<ScoreSubmissionPayload, "missKeyCounts"> & {
+  nickname: string;
+  playerToken?: string;
+  submissionId: string;
+  shareOnX: boolean;
+  method: InputMethod;
+};
+
+export interface OpenBest {
+  rank: number;
+  score: number;
+  method: InputMethod;
+  isThisScore: boolean;
+}
+
+export interface OpenReceipt {
+  playerId: string;
+  playerToken: string;
+  nickname: string;
+  result: Omit<ScoreResultData, "weeklyRank" | "allTimeRank" | "isNewWeeklyLeader" | "notifiedReason"> & {
+    topic: string;
+    method: InputMethod;
+    weekKey: string;
+    serverWeekKey: string;
+  };
+  weeklyBest: OpenBest;
+  allTimeBest: OpenBest;
+}
+
 export interface OpenRankingResponse {
   topic: string;
   weekKey: string;
-  weeklyRanking: RankingEntry[];
-  allTimeRanking: RankingEntry[];
+  weeklyRanking: (RankingEntry & { method: InputMethod })[];
+  allTimeRanking: (RankingEntry & { method: InputMethod })[];
   weeklyTotalKeys: number;
   weeklyTotalPlays: number;
   weeklyTotalPlayers: number;

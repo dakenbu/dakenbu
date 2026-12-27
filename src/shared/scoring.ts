@@ -2,6 +2,11 @@ import type { RankGrade } from "./types";
 
 export const GAME_DURATION_SEC = 60;
 export const MAX_PLAUSIBLE_KEYS_PER_SEC = 18;
+export const MAX_SOLO_MISSES = 3000;
+// The public course includes five minutes to review the notes and register.
+export const OPEN_SESSION_MS = (GAME_DURATION_SEC + 300) * 1000;
+// Exact retries can recover an already saved score for one more hour.
+export const SCORE_RECOVERY_MS = 60 * 60 * 1000;
 
 export interface ComputedScoreMetrics {
   score: number;
