@@ -738,7 +738,8 @@ export function TypingGame({
     judge(key, code, eventMs, source, performance.now());
   }, [judge]);
 
-  useEffect(() => {
+  // A Space pressed as soon as history restores must start with the restored method.
+  useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (kana && (phaseRef.current !== "ready" || unavailable || hasOpenDialog(document))) return;
       if (phaseRef.current === "starting" || (scheduled && (phaseRef.current !== "playing" || e.repeat))) {

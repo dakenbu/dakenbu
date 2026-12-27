@@ -129,8 +129,8 @@ async function advance(page, ms) {
   await page.clock.fastForward(ms);
 }
 
-async function send(page, keys) {
-  return board(page).evaluate((target, keys) => keys.map(key => {
+async function send(page, keys, receiver = board(page)) {
+  return receiver.evaluate((target, keys) => keys.map(key => {
     const init = typeof key === "string" ? { code: key.replace(/^\+/, ""), shiftKey: key.startsWith("+") } : key;
     const event = new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true, ...init });
     Object.defineProperty(event, "timeStamp", { value: init.at ?? performance.now() });
@@ -600,12 +600,8 @@ test("2タブの耐久完走が重なっても両方式の記録が残り、保�
     await advance(page, 3000);
     await page.locator(".prompt-cursor").waitFor();
   }
-  await romanPage.evaluate(() => {
-    document.activeElement.blur();
-    const event = new KeyboardEvent("keydown", { key: "o", code: "KeyO", bubbles: true, cancelable: true });
-    Object.defineProperty(event, "timeStamp", { value: performance.now() });
-    document.body.dispatchEvent(event);
-  });
+  await romanPage.evaluate(() => document.activeElement.blur());
+  await send(romanPage, [{ key: "o", code: "KeyO" }], romanPage.locator("body"));
   await kanaPage.bringToFront();
   await board(kanaPage).focus();
   await send(kanaPage, ["Digit6", "KeyF"]);
@@ -1649,28 +1645,61 @@ for (const field of ["条件", "お知らせ", "問題集", "キー別", "最長
   });
 }
 
-for (const action of ["開始", "Space", "再挑戦"]) {
-  test("履歴復元と同じ処理中の" + action + "にも新しい方式を使う", async t => {
-    const retry = action === "再挑戦";
-    const page = await visit(t, "/demo", { fixed: true, method: retry ? "kana" : "roman" });
-    await selected(page, retry ? kana : roman);
-    if (retry) {
-      await page.locator(".home-try").click();
-      await focused(page);
-      await send(page, ["Digit6"]);
-      await advance(page, 60000);
-    }
-    const start = retry ? page.getByRole("button", { name: /もう一度打つ/ }) : page.locator(".home-try");
-    await start.evaluate((el, { methodKey, action }) => {
-      sessionStorage.setItem(methodKey, action === "再挑戦" ? "roman" : "kana");
-      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-      if (action === "Space") {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true }));
-      } else el.click();
-    }, { methodKey, action });
-    await page.locator(".demo-prompt").waitFor();
-    assert.equal(await board(page).count(), retry ? 0 : 1);
-  });
+// Restore and activate in one task. Space is a shortcut only when its hint
+// is fully visible, and the next-method notice can move it on restoration.
+async function startOnRestore(control, toKana, shortcut) {
+  await control.waitFor();
+  await control.evaluate((el, { methodKey, toKana, shortcut }) => {
+    sessionStorage.setItem(methodKey, toKana ? "kana" : "roman");
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    if (!shortcut) return el.click();
+    const hint = el.querySelector("kbd") ?? document.querySelector(".home-shortcut kbd");
+    hint.scrollIntoView({ block: "center", behavior: "instant" });
+    const event = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "timeStamp", { value: performance.now() });
+    document.body.dispatchEvent(event);
+    if (!event.defaultPrevented) throw new Error("Space が開始操作として受理されませんでした");
+  }, { methodKey, toKana, shortcut });
+}
+
+async function firstHit(page, demo, isKana) {
+  if (!demo) {
+    await page.locator(".start-countdown").waitFor();
+    await advance(page, 3000);
+  }
+  const guide = demo ? page.locator(".demo-prompt .tracking-wider") : preview(page);
+  await guide.waitFor();
+  if (isKana) await focused(page);
+  else assert.equal(await board(page).count(), 0);
+  assert.match(await guide.innerText(), isKana ? /^おはよう/ : /^ohay/);
+  // Use the same clock for the event and the first-key/countdown boundary.
+  if (isKana) await send(page, ["Digit6"]);
+  else await send(page, [{ key: "o", code: "KeyO" }], page.locator("body"));
+  assert.equal(await guide.locator("span").first().innerText(), isKana ? "お" : "o");
+}
+
+for (const path of ["/demo", "/practice/overtime"]) for (const retry of [false, true]) {
+  const demo = path === "/demo";
+  // Overtime offers a direct retry button without a Space shortcut.
+  for (const shortcut of (!demo && retry ? [false] : [false, true])) for (const toKana of [false, true]) {
+    const action = (shortcut ? "Space" : "クリック") + (retry ? "で再挑戦" : "で開始");
+    test(path + " 履歴復元と同じ処理中に" + action + "し、" + (toKana ? "かな" : "英字") + "で正打できる", async t => {
+      const context = await browser.newContext({ locale: "ja-JP", serviceWorkers: "block" });
+      await context.addInitScript(() => Object.defineProperty(navigator, "doNotTrack", { value: "1" }));
+      const page = await visit(t, path, { fixed: true, method: toKana ? "roman" : "kana", context, expectedViews: [] });
+      t.after(() => context.close());
+      await selected(page, toKana ? roman : kana);
+      const begin = page.locator(demo ? ".home-try" : ".exercise-start");
+      if (retry) {
+        await begin.click();
+        await firstHit(page, demo, !toKana);
+        await advance(page, demo ? 60000 : 30000);
+      }
+      const again = demo ? page.getByRole("button", { name: /もう一度打つ/ }) : button(page, "もう一度");
+      await startOnRestore(retry ? again : begin, toKana, shortcut);
+      await firstHit(page, demo, toKana);
+    });
+  }
 }
 
 test("方式ボタンの Enter を押したまま長文のリンクに移っても開かない", async t => {
