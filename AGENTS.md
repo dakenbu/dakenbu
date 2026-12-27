@@ -58,9 +58,14 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - Keep drafts and review notes in `data/practice-drafts/`. Every JSON file directly under `data/practice/` enters the public catalog and supplies a page title. Preserve published IDs.
 - Check drafts with `npm run practice:check -- <file>...` and generate each review prompt with `npm run --silent practice:review -- <file>`. Verify the sources, Japanese, readings and typing experience separately. Report any checks still outstanding. A generated prompt alone does not constitute a review.
 
+## Video production
+
+- For creating or revising 打鍵部 videos, use the project skill [`$dakenbu-video`](.agents/skills/dakenbu-video/SKILL.md) and the [video production guide](docs/video-production.md). Preparing a video, post and reply does not authorize publishing.
+
 ## Official X video posts
 
 - For video posts to the official 打鍵部 X account (`@dakenbu`), previews, or delivery checks, use `$dakenbu-x-post` (`~/.codex/skills/dakenbu-x-post/SKILL.md`). Use the existing API workflow without redeploying.
+- When a link reply is requested, prepare it before posting the video. Follow 「公式アカウント自身の投稿に返信する」 in the operator CLI's README as soon as the parent post is confirmed. A reply-only request must never republish the video.
 - Publish only on an explicit posting request. Preserve the selected copy and video revision. If either is unclear, ask even when only one candidate exists. Use the current checkout. If the skill or CLI is missing, stop.
 - Never retry automatically. If delivery is uncertain, ask the operator to compare the operations history and official X account. Wait for confirmation of non-delivery and an explicit retry request. Never bypass duplicate or budget checks.
 
