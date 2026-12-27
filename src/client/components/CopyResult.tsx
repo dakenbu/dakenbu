@@ -2,14 +2,17 @@ import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { copyToClipboard } from "../lib/clipboard";
 
-export function CopyResult({ text, online }: { text: string; online: boolean }) {
+export function CopyResult({ text, online }: { text: string | (() => string); online: boolean }) {
   const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
   const copied = status === "copied";
+  const current = () => typeof text === "function" ? text() : text;
+  const shareLink = () => `https://x.com/intent/tweet?text=${encodeURIComponent(current())}`;
   return (
     <>
       {online && (
         <a
-          href={`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`}
+          href={shareLink()}
+          onClick={e => { e.currentTarget.href = shareLink(); }}
           target="_blank"
           rel="noopener noreferrer"
           className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
@@ -20,7 +23,7 @@ export function CopyResult({ text, online }: { text: string; online: boolean }) 
       <button
         type="button"
         className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
-        onClick={async () => setStatus((await copyToClipboard(text)) ? "copied" : "manual")}
+        onClick={async () => setStatus((await copyToClipboard(current())) ? "copied" : "manual")}
       >
         {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
         <span aria-live="polite">{copied ? "コピーしました" : "結果をコピー"}</span>
@@ -32,7 +35,13 @@ export function CopyResult({ text, online }: { text: string; online: boolean }) 
             className="mt-2 block w-full rounded border border-rule bg-paper-white p-3 text-base"
             readOnly
             rows={4}
-            value={text}
+            value={current()}
+            onCopy={event => {
+              const latest = current();
+              if (latest === event.currentTarget.value) return;
+              event.preventDefault();
+              event.clipboardData.setData("text/plain", latest);
+            }}
             onFocus={(e) => e.currentTarget.select()}
           />
         </label>

@@ -8,9 +8,9 @@ export type PersonalMethod = MethodChoice & { select: (method: InputMethod) => v
 // subtree, so a choice also works during a visit with storage disabled.
 export const PracticeChoice = createContext<PersonalMethod | undefined>(undefined);
 
-// Only the demo and personal practice open this preference. In particular,
-// a visit to a ranked game must neither pin a tab nor opt in to kana.
-export function usePersonalMethod(): PersonalMethod | undefined {
+// The Web demo, personal practice and public courses share this choice.
+// The portable preview must never open or pin the preference.
+export function usePersonalMethod(enabled = true): PersonalMethod | undefined {
   const shared = useContext(PracticeChoice);
   const [choice, setChoice] = useState<MethodChoice | undefined>(
     typeof document === "undefined" ? { method: "roman" } : undefined,
@@ -18,7 +18,7 @@ export function usePersonalMethod(): PersonalMethod | undefined {
   const [restored, setRestored] = useState(false);
   const opened = useRef(false);
   useLayoutEffect(() => {
-    if (shared) return;
+    if (!enabled || shared) return;
     if (!opened.current) {
       opened.current = true;
       setChoice(openMethod("personal"));
@@ -30,7 +30,8 @@ export function usePersonalMethod(): PersonalMethod | undefined {
     }
     window.addEventListener("pageshow", pageShown);
     return () => window.removeEventListener("pageshow", pageShown);
-  }, [shared]);
+  }, [enabled, shared]);
+  if (!enabled) return;
   if (shared) return shared;
   if (choice) return {
     ...choice, select: method => setChoice(selectMethod("personal", method)),

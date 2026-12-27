@@ -186,7 +186,7 @@ async function countdown(page) {
 const greeting = ["Digit6", "KeyF", "Digit9", "Digit4", "KeyB", "BracketLeft", "KeyX", "BracketLeft", "KeyE", "KeyJ", "KeyR"];
 const shareText = async page => new URL(await page.locator('a[href*="x.com/intent/tweet"]').getAttribute("href")).searchParams.get("text");
 
-test("トップの選択を再読み込み、デモと個人の基礎練習で復元し、公開コースには持ち込まない", async t => {
+test("トップの選択を再読み込み、デモ、個人の基礎練習、公開コースで復元する", async t => {
   const page = await visit(t, "/", { method: null });
   await selected(page, roman);
   await button(page, kana).focus();
@@ -200,9 +200,9 @@ test("トップの選択を再読み込み、デモと個人の基礎練習で�
   await page.addInitScript(recordMethodAccess, methodKey);
   await page.goto(origin + "/open/quantum");
   await page.locator(".exercise-start").waitFor();
-  assert.equal(await page.locator(".practice-method, [data-kana-board]").count(), 0);
-  assert.equal(await page.locator(".prompt input").isEnabled(), true);
-  assert.deepEqual(await methodAccesses(page), []);
+  await selected(page);
+  assert.equal(await page.locator(".prompt input").isEnabled(), false);
+  assert.deepEqual(await methodAccesses(page), ["tab.getItem"]);
   await page.goto(origin + "/demo");
   await selected(page);
   await button(page, "お題を選ぶ").click();

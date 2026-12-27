@@ -43,7 +43,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
   const timed = board.mode !== "ordered";
   const stage = timed && !(active && compact);
   const readingId = useId();
-  const methods = !active && personal && <PracticeMethod choice={personal} />;
+  const methods = phase === "ready" && personal && <PracticeMethod choice={personal} />;
 
   return (
     <section ref={exercise} className={stage ? "exercise typing-stage" : "exercise"} aria-label="タイピング"

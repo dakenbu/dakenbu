@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { RoomRankingResponse } from "../../shared/types";
 import { App } from "../App";
 import { api } from "../lib/api";
-import ChallengePage from "./ChallengePage";
 import { RoomRankingPage } from "./RoomRankingPage";
 
 const room = {
@@ -146,14 +145,14 @@ it.each(['{"room":', '{}', 'null'])("rejects incomplete room and ranking respons
   await expect(api.getOpenRanking("physics")).rejects.toThrow();
 });
 
-it.each(["ranking", "open"])("reads a weekly GET once more when the browser crosses Monday first (%s)", async kind => {
+it("reads a room weekly GET once more when the browser crosses Monday first", async () => {
   vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
   vi.mocked(api.getRanking).mockRestore();
   const make = (weekKey: string) => ({ ...ranking("A"), weekKey, weeklyTotalPlayers: 1, allTimeTotalPlayers: 1 });
   const send = vi.fn().mockResolvedValueOnce(Response.json(make("2026-W51")))
     .mockResolvedValueOnce(Response.json(make("2026-W52")));
   vi.stubGlobal("fetch", send);
-  const data = kind === "open" ? api.getOpenRanking("physics") : api.getRanking("lab", "A");
+  const data = api.getRanking("lab", "A");
   await vi.advanceTimersByTimeAsync(2_000);
   expect(await data).toMatchObject({ weekKey: "2026-W52" });
   expect(send).toHaveBeenCalledTimes(2);
@@ -178,15 +177,14 @@ it.each([404, 503])("only retains the first ranking after a transient refresh fa
   }
 });
 
-it.each(["room", "open"])("keeps all-time standings available when the browser is ahead by more than two seconds (%s)", async kind => {
+it("keeps room all-time standings available when the browser is ahead by more than two seconds", async () => {
   vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
   vi.mocked(api.getRanking).mockRestore();
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const response = { ...ranking("A"), allTimeRanking: ranking("B").allTimeRanking, weeklyTotalPlayers: 1, allTimeTotalPlayers: 1 };
   const send = vi.fn(async (url: string) => url.includes("/ranking") ? Response.json(response) : new Response("{}"));
   vi.stubGlobal("fetch", send);
-  if (kind === "room") await show();
-  else await act(async () => root.render(createElement(ChallengePage, { topic: "physics" })));
+  await show();
   await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
   expect(send.mock.calls.filter(([url]) => url.includes("/ranking"))).toHaveLength(2);
   expect(host.textContent).not.toMatch(/Aの部員|Aの成長|2026-W51/);

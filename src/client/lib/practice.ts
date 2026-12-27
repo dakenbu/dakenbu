@@ -51,13 +51,13 @@ export function resultText(
   title: string,
   result: ScoreResultData,
   seconds: number,
-  options?: { path?: string; weeklyRank?: number },
+  options?: { path?: string; weeklyRank?: number; week?: string; method?: string },
 ) {
   const rankSuffix = options?.weeklyRank && isCurrentWeek(result.weekKey, result.serverWeekKey)
-    ? `｜今週 ${options.weeklyRank}位` : "";
+    ? `｜${options.week ?? "今週"} ${options.weeklyRank}位` : "";
   const origin = siteOrigin();
   return [
-    `「${title}」${seconds}秒で${result.completedWords}問${rankSuffix}`,
+    `「${title}」${seconds}秒で${result.completedWords}問${options?.method ? `｜${options.method}` : ""}${rankSuffix}`,
     `${result.score.toLocaleString("ja-JP")} pt（${result.rankGrade}）｜${result.keysPerSec} 打/秒｜正確率 ${result.accuracy}%`,
     "#打鍵部",
     ...(origin ? [`${origin}${options?.path ?? "/"}`] : []),

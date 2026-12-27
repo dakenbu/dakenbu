@@ -1,4 +1,5 @@
-export type InputMethod = "roman" | "kana";
+import type { InputMethod } from "../../shared/types";
+export type { InputMethod };
 export type MethodChoice = { method: InputMethod; notice?: string };
 
 const personalKey = "dakenbu_training_method_v1";

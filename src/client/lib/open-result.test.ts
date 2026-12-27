@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { computeScoreMetrics } from "../../shared/scoring";
 import type { OpenReceipt, OpenSession, OpenSubmission } from "../../shared/types";
+import { api } from "./api";
 import { copyRank, registrationLimit, validReceipt, validStart, weekLabel } from "./open-result";
 
 const topic = "quantum";
@@ -77,6 +78,26 @@ it("checks Monday again on copy, including a tie that belongs to another attempt
   expect(copyRank({ ...sample, result: { ...sample.result, serverWeekKey: "2026-W52" } }, "")).toBeUndefined();
   vi.advanceTimersByTime(1);
   expect(copyRank(sample, "2026-W51")).toBeUndefined();
+});
+
+it.each(["sessions", "scores", "ranking"])("ends the %s wait after 15 seconds, even if the late response ignores abort", async path => {
+  vi.useFakeTimers();
+  let respond!: (value: Response) => void;
+  const send = vi.fn((_path: string, _options: RequestInit) => new Promise<Response>(resolve => { respond = resolve; }));
+  vi.stubGlobal("fetch", send);
+  const promise = path === "sessions" ? api.startOpenSession(topic, session)
+    : path === "scores" ? api.submitOpenScore(topic, sent) : api.getOpenRanking(topic);
+  const result = expect(promise).rejects.toThrow("unconfirmed");
+  await vi.advanceTimersByTimeAsync(14999);
+  const [url, options] = send.mock.calls[0];
+  expect(url).toBe("/api/open/quantum/" + (path === "ranking" ? path : "v2/" + path));
+  expect(options.signal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(options.signal?.aborted).toBe(true);
+  await result;
+  respond(Response.json(path === "sessions" ? session : sample));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it("explains local limits before registration", () => {

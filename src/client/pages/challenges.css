@@ -74,6 +74,13 @@
   .challenge[data-topic=physics] .physics-figure { width: 105px }
 }
 .challenge .stage-title { word-break: keep-all }
+/* Reserve the two rows of controls and the two-line scoring note through
+   the countdown so Q1 appears where the title was on a phone. */
+@media (width < 36rem) {
+  .challenge:has(.open-ranking) .exercise.typing-stage { --stage-head: 132px }
+}
+.challenge-result { overflow-wrap: anywhere }
+.open-register-done dd { margin-left: auto }
 .open-ranking table th { white-space: nowrap }
 .open-ranking td:nth-child(2) { min-width: 5em }
 @media (max-width: 390px) {

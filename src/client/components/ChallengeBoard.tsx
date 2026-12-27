@@ -9,6 +9,9 @@ export function ChallengeBoard(props: GameBoardProps) {
     <TypingExercise
       board={props}
       settings={{ label: "音の設定" }}
+      readyOptions={props.personal && <p className="mt-2 text-center text-[0.8125rem] text-ink-muted">
+        番付は両方式共通です。正しく打ったキーの数と正確率で得点が決まります。
+      </p>}
       title={<h1 className="stage-title">{props.packTitle}</h1>}
       number={<><span aria-hidden="true">Q.</span>{number}</>}
       nextLabel="次の問題"

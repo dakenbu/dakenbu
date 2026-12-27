@@ -9,6 +9,7 @@ interface ScoreResultProps {
   packTitle: string;
   heading?: ReactNode;
   result: ScoreResultData;
+  scoreLabel?: string;
   maxCombo?: number;
   missKeyCounts: Record<string, number>;
   completedHints?: Array<{ display: string; hint: string }>;
@@ -35,6 +36,7 @@ export function ScoreResult({
   packTitle,
   heading,
   result,
+  scoreLabel = "スコア",
   maxCombo,
   missKeyCounts,
   completedHints = [],
@@ -86,7 +88,7 @@ export function ScoreResult({
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
         <div>
-          <div className="text-xs text-[#58605A]">スコア</div>
+          <div className="text-xs text-[#58605A]">{scoreLabel}</div>
           <div className="mt-1 font-mono text-5xl font-bold text-[#202622]">
             {result.score.toLocaleString()}
             <span className="ml-1.5 text-base font-medium text-[#58605A]">pt</span>

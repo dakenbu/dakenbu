@@ -172,6 +172,7 @@ type TypingGameProps = {
   packTitle: ReactNode;
   words: WordItem[];
   onStartSession?: () => Promise<void>;
+  openChallenge?: { choice: PersonalMethod; start: () => Promise<number | undefined> };
   onFocusModeChange?: (active: boolean) => void;
   onPlayingChange?: (isPlaying: boolean) => void;
   onTabReturn?: (elapsedMs: number) => void;
@@ -213,6 +214,7 @@ export function TypingGame({
   words,
   openingWord,
   onStartSession,
+  openChallenge,
   onFocusModeChange,
   onPlayingChange,
   onTabReturn,
@@ -265,9 +267,13 @@ export function TypingGame({
   const missTimerRef = useRef<number | null>(null);
   const imeTimerRef = useRef<number | null>(null);
 
-  // Only local games explicitly opt in. Never use a personal preference
-  // when playing a server session, room greeting or synchronized round.
+  // Only the Web public courses can combine a server seed with a personal
+  // choice. Room sessions, greetings and synchronized games stay roman.
+  if (scheduled || onStartSession || openingWord || mode !== "timed" || startMode !== "countdown") {
+    openChallenge = undefined;
+  }
   if (scheduled || onStartSession || openingWord) personal = undefined;
+  else if (openChallenge) personal = openChallenge.choice;
   const kana = personal?.method === "kana";
   const prepared = useMemo(() => kana && words.length ? prepareKanaWords(words) : undefined, [kana, words]);
   const unavailable = prepared === null ? "このお題はかな入力で打てません。英字・ローマ字に切り替えてください。" : undefined;
@@ -285,9 +291,9 @@ export function TypingGame({
     if (mode !== "timed") return false;
     // Compare against the actual deadline for bonus keys. Subtracting a
     // fractional start can round an exact tie down to 29,999.999… ms.
-    if (timeBonus || kana) return now >= startTimeRef.current + totalMs();
+    if (timeBonus || kana || openChallenge) return now >= startTimeRef.current + totalMs();
     return now - startTimeRef.current >= durationSec * 1000;
-  }, [durationSec, kana, mode, timeBonus, totalMs]);
+  }, [durationSec, kana, mode, openChallenge, timeBonus, totalMs]);
   const previewWord = usesCountdown ? null : openingWord ?? words[0] ?? null;
   const preview = useMemo(() => previewWord && prepared !== null
     ? roundWord(previewWord, mode === "ordered", prepared).display()
@@ -419,10 +425,10 @@ export function TypingGame({
     void soundEngine.prepare();
     changePhase("starting");
     const stillStarting = () => phaseRef.current === "starting";
+    let seed: number | undefined;
     try {
-      if (onStartSession) {
-        await onStartSession();
-      }
+      if (openChallenge) seed = await openChallenge.start();
+      else if (onStartSession) await onStartSession();
     } catch {
       if (stillStarting()) changePhase("ready");
       return;
@@ -438,7 +444,7 @@ export function TypingGame({
     missKeyCountsRef.current = {};
     wordLogsRef.current = [];
     completedHintsRef.current = new Map();
-    queueRef.current = typingQueue(words, scheduled ? "ordered" : mode, openingWord);
+    queueRef.current = typingQueue(words, scheduled ? "ordered" : mode, openingWord, seed);
 
     setCorrectKeys(0);
     setMissKeys(0);
@@ -462,7 +468,7 @@ export function TypingGame({
       setCountdown(COUNTDOWN_SEC);
       changePhase("countdown");
     }
-  }, [beginPlay, changePhase, kana, kanaStart, loadNextWord, mode, onFocusModeChange, onStartSession, openingWord, scheduled, startMode, timeBonus, totalMs, unavailable, words]);
+  }, [beginPlay, changePhase, kana, kanaStart, loadNextWord, mode, onFocusModeChange, onStartSession, openChallenge, openingWord, scheduled, startMode, timeBonus, totalMs, unavailable, words]);
 
   // Use the same deadline for the displayed number, the first key and Escape.
   // The browser can dispatch input before the final timeout gets a turn.

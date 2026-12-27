@@ -3,7 +3,10 @@ import type {
   IntegrationAvailability,
   NotifyConfig,
   OpenRankingResponse,
-  OpenScoreSubmitResponse,
+  OpenReceipt,
+  OpenSession,
+  OpenStart,
+  OpenSubmission,
   RoomMemberInfo,
   RoomPublicInfo,
   RoomRankingResponse,
@@ -18,6 +21,7 @@ import type {
 } from "../../shared/types";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { ChallengeId } from "../../shared/challenges";
+import { validRanking, validReceipt, validStart } from "./open-result";
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -70,6 +74,29 @@ async function requestChecked<T>(path: string, init: RequestInit, confirmed: (da
   }
 }
 
+// Public starts, scores and standings have the same 15 s deadline. A delayed
+// timer must not let either a late success or a late rejection change the UI.
+async function requestOpen<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean) {
+  const waitMs = 15_000;
+  const deadline = performance.now() + waitMs;
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), waitMs);
+  const timeout = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(new Error("unconfirmed")), { once: true });
+  });
+  try {
+    const response = request<T>(path, { ...init, signal: controller.signal })
+      .then(data => ({ data }), (error: unknown) => ({ error }));
+    const result = await Promise.race([timeout, response]);
+    if (performance.now() >= deadline) throw new Error("unconfirmed");
+    if ("error" in result) throw result.error;
+    if (!confirmed(result.data)) throw new Error("unconfirmed");
+    return result.data;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 function requestConfirmation(path: string, init: RequestInit) {
   return requestChecked<{ ok: boolean }>(path, init, data => data?.ok === true,
     "処理の完了を確認できませんでした。画面を更新してください。");
@@ -83,18 +110,14 @@ function sendNotification(roomId: string, kind: "test" | "digest", version?: str
 
 // Automatic refreshes can arrive during play or while a score awaits a retry.
 // Never replace a working view with an incomplete JSON response.
-function hasRankings(data: RoomRankingResponse | OpenRankingResponse) {
+function hasRankings(data: RoomRankingResponse) {
   return typeof data?.weekKey === "string" && Number.isFinite(data.weeklyTotalKeys) &&
     Array.isArray(data.weeklyRanking) && Array.isArray(data.allTimeRanking);
 }
 
-function hasOpenRanking(data: OpenRankingResponse) {
-  return hasRankings(data) && Number.isFinite(data.weeklyTotalPlayers) && Number.isFinite(data.allTimeTotalPlayers);
-}
-
 // A browser clock slightly ahead of the Worker can request Monday's
 // standings while the server still sees Sunday. Retry that GET once only.
-async function readWeekly<T extends RoomRankingResponse | OpenRankingResponse>(
+async function readWeekly<T extends RoomRankingResponse>(
   path: string, confirmed: (data: T) => boolean,
 ) {
   const read = () => requestChecked<T>(path, {}, confirmed);
@@ -266,24 +289,16 @@ export const api = {
       hasRankings(data) && !!data.packId && typeof data.packTitle === "string" && Array.isArray(data.weeklyGrowth));
   },
 
-  // Open challenges
-  startOpenSession: (topic: ChallengeId) =>
-    request<{ sessionId: string; startedAt: number }>(`/api/open/${topic}/sessions`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
-  submitOpenScore: (
-    topic: ChallengeId,
-    payload: Omit<ScoreSubmissionPayload, "missKeyCounts"> & {
-      nickname: string;
-      playerToken?: string;
-      shareOnX: boolean;
-    },
-  ) =>
-    requestChecked<OpenScoreSubmitResponse>(`/api/open/${topic}/scores`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }, data => !!(data?.result?.id && data.playerId && data.playerToken && hasOpenRanking(data.ranking))),
+  // Open challenges. A receipt confirms one player's submission. Only a
+  // separate GET can replace the two tables, including after a retry.
+  startOpenSession: (topic: ChallengeId, start: OpenStart) =>
+    requestOpen<OpenSession>(`/api/open/${topic}/v2/sessions`, {
+      method: "POST", body: JSON.stringify(start),
+    }, data => validStart(data, start)),
+  submitOpenScore: (topic: ChallengeId, payload: OpenSubmission) =>
+    requestOpen<OpenReceipt>(`/api/open/${topic}/v2/scores`, {
+      method: "POST", body: JSON.stringify(payload),
+    }, data => validReceipt(data, topic, payload)),
   getOpenRanking: (topic: ChallengeId) =>
-    readWeekly<OpenRankingResponse>(`/api/open/${topic}/ranking`, hasOpenRanking),
+    requestOpen<OpenRankingResponse>(`/api/open/${topic}/ranking`, {}, data => validRanking(data, topic)),
 };

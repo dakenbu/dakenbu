@@ -1293,14 +1293,22 @@ test("幅320pxのページ先頭から開始ボタンをSpaceで押しても折�
   await Promise.all([
     [400, "/practice/endurance", 1 / 1019.5],
     [300, "/practice/endurance", 1 / 1019.5],
-    [400, "/open/often", 1 / 113.5],
-    [300, "/open/often", 1 / 113.5],
+    [400, "/open/often"],
+    [300, "/open/often"],
     [400, "/r/lab"],
     [300, "/r/lab"],
   ].map(async ([height, path, random]) => {
     const page = await browser.newPage({ viewport: { width: 320, height }, locale: "ja-JP", serviceWorkers: "block" });
     t.after(() => page.close());
     const { board, room, start } = await openBoard(page, path, random);
+    if (path === "/open/often") {
+      // Public play now shuffles with the seed from the Worker. Pick the
+      // two-line Q2 「熱力学極限を取る」 for this layout-only run.
+      await page.route("**/v2/sessions", async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), seed: 186 } });
+      });
+    }
     if (room) {
       // Selecting the pack leaves keyboard focus on a button.
       await board.locator(".stage-title").click();
@@ -1320,6 +1328,7 @@ test("幅320pxのページ先頭から開始ボタンをSpaceで押しても折�
     } else if (path === "/open/often") {
       await page.keyboard.type(await guide.textContent());
       await board.getByText("Q.02", { exact: true }).waitFor({ timeout: 3000 });
+      assert.equal(await board.locator(".prompt-japanese").innerText(), "熱力学極限を取る");
     }
     await checkStage(board, before);
     assert.ok(await guide.evaluate(el => {
