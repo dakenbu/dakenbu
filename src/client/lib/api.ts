@@ -249,8 +249,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  deletePack: (roomId: string, packId: string) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}/packs/${packId}`, { method: "DELETE" }),
+  deletePack: (roomId: string, packId: string, editVersion: string, scoreCount: number) =>
+    requestConfirmation(`/api/rooms/${roomId}/packs/${packId}`, {
+      method: "DELETE", body: JSON.stringify({ editVersion, scoreCount }),
+    }),
 
   // Public / Student Room Play
   getRoomPublic: (slug: string, signal?: AbortSignal) =>

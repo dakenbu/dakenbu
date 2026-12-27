@@ -73,6 +73,8 @@ export interface WordPackSummary {
 
 export interface WordPackDetail extends WordPackSummary {
   editVersion?: string;
+  /** Included only for an owner's custom packs, alongside the version being confirmed. */
+  scoreCount?: number;
   words: WordItem[];
 }
 

@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type { WordItem, WordPackDetail, WordPackSummary } from "../../shared/types";
+import { SCORE_RECOVERY_MS } from "../../shared/scoring";
 import * as schema from "./schema";
 
 type Database = DrizzleD1Database<typeof schema>;
@@ -87,6 +88,30 @@ export async function sessionWords(db: D1Database, sessionId: string, packId: st
   return results;
 }
 
+// A new score or session doesn't advance the editor version. Check the
+// confirmed loss and both score-submission windows in the DELETE itself.
+export async function deleteRoomPack(
+  db: D1Database, owner: string, room: string, pack: string, version: string, count: number,
+) {
+  const now = Date.now();
+  const owned = `id = ?1 AND room_id = ?2 AND EXISTS (
+    SELECT 1 FROM rooms WHERE id = ?2 AND owner_id = ?3
+  )`;
+  const scores = "(SELECT COUNT(*) FROM scores WHERE room_id = ?2 AND pack_id = ?1)";
+  const [deleted, current] = await db.batch([
+    db.prepare(`DELETE FROM word_packs WHERE ${owned} AND edit_version = ?4 AND ${scores} = ?5
+      AND NOT EXISTS (SELECT 1 FROM play_sessions WHERE pack_id = ?1
+        AND ((consumed = 0 AND expires_at >= ?6) OR (consumed = 1 AND expires_at >= ?7)))
+      RETURNING id`).bind(pack, room, owner, version, count, now, now - SCORE_RECOVERY_MS),
+    db.prepare(`SELECT edit_version, ${scores} AS score_count FROM word_packs WHERE ${owned}`)
+      .bind(pack, room, owner),
+  ]);
+  if (deleted.results.length) return "deleted";
+  const row = current.results[0] as { edit_version: string; score_count: number } | undefined;
+  if (!row) return "missing";
+  return row.edit_version === version && row.score_count === count ? "playing" : "changed";
+}
+
 // Room entry and both rankings must choose the same default, even on a tie.
 const packOrder = [desc(isNotNull(packs.roomId)), desc(packs.createdAt), sql`${packs}.rowid`];
 
@@ -120,7 +145,12 @@ export async function roomPackSummaries(db: Database, roomId: string) {
 export async function roomPackDetails(db: Database, roomId: string): Promise<WordPackDetail[]> {
   // The edit version and the words shown with it must describe the same save.
   const [packRows, wordRows] = await db.batch([
-    db.select().from(packs).where(roomPackFilter(roomId)).orderBy(desc(packs.createdAt)),
+    db.select({
+      pack: packs,
+      scoreCount: db.$count(schema.scores, and(
+        eq(schema.scores.roomId, roomId), eq(schema.scores.packId, packs.id),
+      )).as("scoreCount"),
+    }).from(packs).where(roomPackFilter(roomId)).orderBy(desc(packs.createdAt)),
     db.select({ packId: words.packId, id: words.id, display: words.display, reading: words.reading, hint: words.hint })
       .from(words).innerJoin(packs, eq(words.packId, packs.id))
       .where(roomPackFilter(roomId)).orderBy(words.packId, words.sortOrder),
@@ -131,8 +161,9 @@ export async function roomPackDetails(db: Database, roomId: string): Promise<Wor
     if (items) items.push(word);
     else byPack.set(packId, [word]);
   }
-  return packRows.map(pack => {
+  return packRows.map(({ pack, scoreCount }) => {
     const items = byPack.get(pack.id) ?? [];
-    return { ...packSummary(pack, items.length), editVersion: pack.roomId ? pack.editVersion : undefined, words: items };
+    const confirm = pack.roomId ? { editVersion: pack.editVersion, scoreCount } : {};
+    return { ...packSummary(pack, items.length), ...confirm, words: items };
   });
 }

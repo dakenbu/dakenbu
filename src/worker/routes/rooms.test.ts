@@ -241,6 +241,48 @@ const editWords = ["A", "B", "C"].map(display => ({ display, reading: display.to
 const start = (packId: string, firstWordId?: string) =>
   playerRequest("sessions", { anonymousToken: "token-for-z", packId, firstWordId });
 
+function removePack(id: string, body?: { editVersion?: string; scoreCount?: number }) {
+  return request(packPath + "/" + id, true, {
+    method: "DELETE", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+}
+
+it("requires exactly the pack version and score count seen by the owner, including an explicit legacy empty version", async () => {
+  const old = { editVersion: "", scoreCount: 0 };
+  expect(await detail()).toMatchObject(old);
+  expect((await removePack("z")).status).toBe(409);
+  expect((await removePack("z", { scoreCount: 0 })).status).toBe(409);
+  for (const id of ["preset", "foreign", "missing"]) expect((await removePack(id, old)).status).toBe(404);
+  addScores();
+  expect((await removePack("z", old)).status).toBe(409);
+  expect(await detail()).toMatchObject({ scoreCount: 5 });
+  const confirmed = { ...old, scoreCount: 5 };
+  for (const title of ["new", "Z"]) {
+    const { editVersion } = await detail();
+    expect((await save(packPath + "/z", "PUT", { title, editVersion })).status).toBe(200);
+    expect((await removePack("z", confirmed)).status).toBe(409);
+  }
+  expect(await detail()).toMatchObject({ title: "Z", scoreCount: 5, wordCount: 2 });
+  const latest = { editVersion: (await detail()).editVersion, scoreCount: 5 };
+  expect((await removePack("z", latest)).status).toBe(200);
+  expect((await removePack("z", latest)).status).toBe(404);
+  expect((await removePack("draft", old)).status).toBe(200);
+  expect((await detail("preset")).wordCount).toBe(1);
+  expect(db.sqlite.prepare("SELECT id FROM word_packs WHERE id='foreign'").get()?.id).toBe("foreign");
+});
+
+it.each([0, 1])("protects active and recoverable sessions even when the owner has the current editor version (consumed=%i)", async consumed => {
+  addScores();
+  seedSession("z");
+  db.sqlite.exec(`UPDATE play_sessions SET consumed=${consumed}, expires_at=${now - consumed * 3_600_000}`);
+  const confirmed = { editVersion: "", scoreCount: 5 };
+  expect((await removePack("z", confirmed)).status).toBe(409);
+  expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM play_sessions").get()?.n).toBe(1);
+  expect((await detail()).scoreCount).toBe(5);
+  vi.mocked(Date.now).mockReturnValue(now + 1);
+  expect((await removePack("z", confirmed)).status).toBe(200);
+});
+
 it("keeps IDs across metadata edits and validates each run against its own pre-edit words", async () => {
   addScores();
   db.sqlite.exec("INSERT INTO words (id,pack_id,display,reading,sort_order) VALUES ('three','z','C','c',2)");

@@ -87,6 +87,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [showTeamsModal, setShowTeamsModal] = useState(false);
   const [showGoogleChatModal, setShowGoogleChatModal] = useState(false);
   const [savingPack, setSavingPack] = useState(false);
+  const [deletingPack, setDeletingPack] = useState(false);
+  const [packDeleteError, setPackDeleteError] = useState("");
   const [saveCheck, setSaveCheck] = useState<{ message: string; checked: boolean } | null>(null);
   const needsCheck = editingPack === "new" && saveCheck?.checked === false;
 
@@ -428,14 +430,25 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   };
 
   const handleDeletePack = async (pack: WordPackDetail) => {
-    if (!room) return;
-    if (!window.confirm(`カスタム問題集「${pack.title}」を削除しますか？`)) return;
+    if (!room || blocked || deletingPack) return;
+    const { editVersion, scoreCount } = pack;
+    if (editVersion === undefined || scoreCount === undefined) {
+      setPackDeleteError("問題集の最新版を確認できません。ページを再読み込みしてください。");
+      return;
+    }
+    const loss = scoreCount ? `と、この問題集のスコア履歴${scoreCount}件をすべて` : "を";
+    if (!window.confirm(`カスタム問題集「${pack.title}」${loss}削除しますか？ この操作は取り消せません。\n\n出題をやめるだけなら「編集」で「プレイ画面に表示する」をオフにしてください。`)) return;
+    setDeletingPack(true);
+    setPackDeleteError("");
     try {
-      await api.deletePack(room.id, pack.id);
+      await api.deletePack(room.id, pack.id, editVersion, scoreCount);
       showMessage("ok", "問題集を削除しました");
-      await loadDetail();
     } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "削除に失敗しました");
+      if (rejectAccess(err, true)) return;
+      setPackDeleteError(isRejection(err) ? err.message : "削除結果を確認できませんでした。最新の一覧を確認してください。");
+    } finally {
+      if (active.current) await loadDetail();
+      setDeletingPack(false);
     }
   };
 
@@ -717,12 +730,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[#D6D3C7] pb-3">
                   <div>
                     <h2 className="text-base font-bold text-[#202622]">このルーム専用の問題集</h2>
+                    {packDeleteError && <p role="alert" className="my-2 text-sm text-shu">{packDeleteError}</p>}
                     <p className="text-xs text-[#58605A]">
                       研究室の専門用語や論文表現をCSV・AI出力から登録できます
                     </p>
                   </div>
                   <button
                     type="button"
+                    disabled={deletingPack}
                     onClick={openNewPack}
                     className="btn-keycap px-4 py-2 text-xs font-bold"
                   >
@@ -757,6 +772,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                         <div className="flex items-center gap-3 text-xs">
                           <button
                             type="button"
+                            disabled={deletingPack}
                             onClick={() => openEditPack(pack)}
                             className="font-bold text-[#176448] hover:underline cursor-pointer"
                           >
@@ -764,6 +780,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                           </button>
                           <button
                             type="button"
+                            disabled={deletingPack}
                             onClick={() => void handleDeletePack(pack)}
                             className="text-[#7E857F] hover:text-[#B83B2A] cursor-pointer"
                           >

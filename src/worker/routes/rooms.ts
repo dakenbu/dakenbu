@@ -5,7 +5,7 @@ import { z } from "zod";
 import { normalizeWordReading, wordReadingError, samePackWords, WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
 import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary } from "../../shared/types";
-import { createRoomPack, roomPackDetails, updateRoomPack } from "../db/room-packs";
+import { createRoomPack, deleteRoomPack, roomPackDetails, updateRoomPack } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
@@ -609,22 +609,25 @@ roomRoutes.put("/:roomId/packs/:packId", async (c) => {
   return c.json({ ok: true });
 });
 
+const deletePackSchema = z.object({
+  editVersion: z.string().max(64), // Existing packs can have the initial empty version.
+  scoreCount: z.number().int().nonnegative(),
+});
+
 roomRoutes.delete("/:roomId/packs/:packId", async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: "ログインが必要です" }, 401);
 
   const roomId = c.req.param("roomId");
   const packId = c.req.param("packId");
-  const db = drizzle(c.env.DB, { schema });
-
-  const room = await db.query.rooms.findFirst({
-    where: and(eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)),
-  });
-  if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
-
-  await db
-    .delete(schema.wordPacks)
-    .where(and(eq(schema.wordPacks.id, packId), eq(schema.wordPacks.roomId, roomId)));
+  const parsed = deletePackSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "ページを再読み込みしてから削除してください。" }, 409);
+  const result = await deleteRoomPack(c.env.DB, user.id, roomId, packId, parsed.data.editVersion, parsed.data.scoreCount);
+  if (result === "missing") return c.json({ error: "削除できる問題集が見つかりません。" }, 404);
+  if (result === "changed") return c.json({ error: "問題集かスコアが更新されたため削除しませんでした。最新の一覧を確認してください。" }, 409);
+  if (result === "playing") return c.json({
+    error: "練習中またはスコアを再送できる間は削除できません。非公開にして、最後の練習開始から約1時間後にもう一度お試しください。",
+  }, 409);
   return c.json({ ok: true });
 });
 

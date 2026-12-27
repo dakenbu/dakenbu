@@ -44,6 +44,46 @@ async function localResponse(route) {
   catch { throw new Error("ローカルで応答を取得できませんでした"); }
 }
 
+test("別タブで更新後の削除を拒否し、成績と進行中の練習を残す", async t => {
+  const { page, db, origin } = await fixture(t);
+  const now = Date.now();
+  await db.batch([
+    db.prepare("INSERT INTO word_packs(id,room_id,title,created_at) VALUES ('words','room','旧演習',0)"),
+    db.prepare(`INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES
+      ('w1','words','論文','ろんぶん',0),('w2','words','理論','りろん',1),('w3','words','実験','じっけん',2)`),
+    db.prepare(`INSERT INTO room_members(id,room_id,anonymous_token,nickname,created_at)
+      VALUES ('m','room','local-fixture','確認用',0)`),
+    db.prepare(`INSERT INTO play_sessions(id,room_id,member_id,pack_id,started_at,expires_at,consumed)
+      VALUES ('s','room','m','words',?,?,0)`).bind(now, now + 150000),
+    db.prepare(`INSERT INTO scores(id,room_id,member_id,pack_id,score,keys_per_sec,accuracy,
+      correct_keys,miss_keys,completed_words,week_key,created_at)
+      VALUES('sc','room','m','words',1000,1.67,100,100,0,3,'2026-W52',?)`).bind(now - 250000),
+  ]);
+  const tab = await page.context().newPage();
+  for (const p of [page, tab]) {
+    await p.goto(origin + adminPage);
+    await p.getByText("旧演習", { exact: true }).waitFor();
+  }
+  await button(tab, "編集").click();
+  await tab.getByPlaceholder(/例：機械学習研究室/).fill("今学期の演習");
+  await button(tab, "問題集を保存").click();
+  await tab.getByText("今学期の演習", { exact: true }).waitFor();
+  for (const name of ["旧演習", "今学期の演習"]) {
+    let question;
+    page.once("dialog", async dialog => { question = dialog.message(); await dialog.accept(); });
+    const response = page.waitForResponse(r => r.request().method() === "DELETE" && r.url() === origin + detail + "/packs/words");
+    await button(page, "削除").click();
+    assert.equal((await response).status(), 409);
+    assert.ok(question.includes(name) && question.includes("履歴1件"));
+    await page.getByText("今学期の演習", { exact: true }).waitFor();
+    await page.getByRole("alert").first().waitFor();
+    const state = await db.prepare(`SELECT (SELECT COUNT(*) FROM scores) AS scores,
+      (SELECT COUNT(*) FROM play_sessions WHERE consumed=0) AS active,
+      (SELECT COUNT(*) FROM words) AS words, (SELECT title FROM word_packs WHERE id='words') AS title`).first();
+    assert.deepEqual(state, { scores: 1, active: 1, words: 3, title: "今学期の演習" });
+  }
+});
+
 for (const [path, chunk] of [
   ["/open/quantum", "ChallengePage"], ["/live", "TemporaryRoom"], ["/r/lab/live", "RoomLivePage"],
   ["/live/" + "x".repeat(22), "RoomLivePage"],
