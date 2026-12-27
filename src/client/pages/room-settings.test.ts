@@ -135,6 +135,69 @@ it.each(["room", "account", "logout"])("requires an explicit confirmation for %s
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("does not discard a one-time key or repeat a confirmed save when the following read fails", async () => {
+  await click("有効にしてキーを発行");
+  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new ApiError("temporary", 503))
+    .mockResolvedValueOnce(detail("v1", "新名称"));
+  type(nameField(), "新名称");
+  await click("基本設定を保存");
+  expect(keyField()?.closest("[inert]")).toBeTruthy();
+  act(() => { vi.advanceTimersByTime(60_000); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("最新の設定を取得できません");
+  await click("もう一度試す");
+  expect(keyField()?.value).toBe("example");
+  expect(nameField().value).toBe("新名称");
+  expect(api.changeRankingKey).toHaveBeenCalledOnce();
+  expect(api.updateRoom).toHaveBeenCalledOnce();
+});
+
+it.each([401, 403, 404])("hides all previous settings if access is lost on refresh (%i)", async status => {
+  await click("有効にしてキーを発行");
+  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new ApiError("gone", status));
+  await click("基本設定を保存");
+  expect(keyField()).toBeNull();
+  expect(host.textContent).not.toContain("研究室");
+  expect(host.querySelector("a")?.getAttribute("href")).toBe(status === 401 ? "/login" : "/dashboard");
+  expect(host.querySelector('[role="alert"]')).toBeTruthy();
+});
+
+it.each(["settings", "room", "key", "pack"])("clears private controls on a rejected session (%s)", async target => {
+  const expired = new ApiError("セッション切れ", 401);
+  await click("有効にしてキーを発行");
+  expect(keyField()).not.toBeNull();
+  if (target === "settings") {
+    vi.mocked(api.updateRoom).mockRejectedValueOnce(expired);
+    await click("基本設定を保存");
+  } else if (target === "key") {
+    vi.mocked(api.changeRankingKey).mockRejectedValueOnce(expired);
+    await click("キーを再発行");
+  } else if (target === "room") {
+    vi.spyOn(api, "deleteRoom").mockRejectedValueOnce(expired);
+    await click("このルームを削除する");
+  } else {
+    vi.spyOn(api, "createPack").mockRejectedValueOnce(expired);
+    await click("問題集（専用 0 ／ 標準 0）");
+    await click("＋ カスタム問題集を作る");
+    type(nameField(), "研究室");
+    for (const key of ["表示", "読み"]) {
+      host.querySelectorAll<HTMLInputElement>(`input[placeholder^="${key}"]`).forEach((input, i) => type(input, String(i)));
+    }
+    await click("問題集を保存");
+  }
+  expect(keyField()).toBeNull();
+  expect(host.querySelector("form")).toBeNull();
+  expect(host.querySelector('a[href="/login"]')?.textContent).toBe("ログインし直す");
+  expect(api.getRoomDetail).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("distinguishes an incorrect password from an expired session on account deletion (%s)", async wrong => {
+  const submit = await deletionForm("account");
+  vi.spyOn(api, "deleteAccount").mockRejectedValueOnce(new ApiError("確認失敗", 401, wrong ? "incorrect_password" : undefined));
+  await click(submit);
+  expect(!!host.querySelector('a[href="/login"]')).toBe(!wrong);
+  expect(!!button(submit)).toBe(wrong);
+});
+
 it("keeps a newly issued key through renames and passcode changes without a revocation prompt", async () => {
   await click("有効にしてキーを発行");
   vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail("v1", "新名称"));
@@ -248,6 +311,14 @@ it.each(["created", "unavailable"])("preserves a new draft and prevents a blind 
   await click("問題集を保存");
   act(() => { vi.advanceTimersByTime(5000); });
   expect(nameField().value).toBe("研究室");
+  if (state === "unavailable") {
+    expect(nameField().closest("[inert]")).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("再取得するまで操作を停止");
+    await click("もう一度試す");
+    expect(nameField().closest("[inert]")).toBeNull();
+    expect(nameField().value).toBe("研究室");
+    expect(send).toHaveBeenCalledOnce();
+  }
   const alert = host.querySelector('[role="alert"]')!;
   expect(alert.textContent).toContain("作成を確認できませんでした");
   expect(alert.textContent).toContain(state === "created" ? "同じタイトルとお題" : "一覧を取得できませんでした");

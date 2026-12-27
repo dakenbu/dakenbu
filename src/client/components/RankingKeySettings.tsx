@@ -8,7 +8,7 @@ import { siteOrigin } from "../lib/site";
 export function RankingKeySettings({ room, onChange, onRefresh, busy, setBusy }: {
   room: Pick<RoomSummary, "id" | "slug" | "hasPasscode" | "rankingApiEnabled"> & { rankingKeyVersion: string | null };
   onChange: (version: string | null) => void;
-  onRefresh: () => Promise<Pick<RoomSummary, "rankingApiEnabled"> & { rankingKeyVersion: string | null }>;
+  onRefresh: (err: unknown) => Promise<Pick<RoomSummary, "rankingApiEnabled"> & { rankingKeyVersion: string | null }>;
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
@@ -41,7 +41,7 @@ export function RankingKeySettings({ room, onChange, onRefresh, busy, setBusy }:
     } catch (err) {
       // A lost response may follow a successful write. Never replay a key operation.
       try {
-        const latest = await onRefresh();
+        const latest = await onRefresh(err);
         if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
           setMessage(err.message);
         } else if (latest.rankingApiEnabled && latest.rankingKeyVersion !== room.rankingKeyVersion) {

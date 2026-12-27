@@ -1,6 +1,7 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { providerShortName, type AuthUser, type RoomSummary } from "../../shared/types";
 import { RoomLinks } from "../components/RoomLinks";
+import { AdminLoadError } from "../components/AdminLoadError";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
@@ -19,13 +20,15 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const wantsWebhook = params.get("next") === "webhook";
   const integrationError = params.get("integration_error");
 
-  const [rooms, setRooms] = useState<RoomSummary[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rooms, setRooms] = useState<RoomSummary[]>();
+  const [loadError, setLoadError] = useState<number>();
+  const [attempt, setAttempt] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [passcode, setPasscode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const creation = useRef<AbortController | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
@@ -33,51 +36,69 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
-  const loadRooms = async () => {
-    setLoading(true);
+  useLayoutEffect(() => {
+    const request = new AbortController();
+    setRooms(undefined);
+    setLoadError(undefined);
+    setCreating(false);
     if (wantsWebhook) roomAdminPage.hint();
-    try {
-      const res = await api.listRooms();
-      setRooms(res.rooms);
-      if (wantsWebhook) {
-        if (res.rooms[0]) {
-          navigate(`/dashboard/rooms/${res.rooms[0].id}?tab=webhook`);
-          return;
-        }
-        setShowCreate(true);
-      } else if (res.rooms.length === 0) {
-        // Automatically open room creation form for newly registered admins
-        setShowCreate(true);
+    void api.listRooms(request.signal).then(res => {
+      if (request.signal.aborted) return;
+      if (wantsWebhook && res.rooms[0]) {
+        navigate(`/dashboard/rooms/${res.rooms[0].id}?tab=webhook`);
+        return;
       }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  };
+      setRooms(res.rooms);
+      if (!res.rooms.length) setShowCreate(true);
+    }).catch(err => {
+      if (!request.signal.aborted) setLoadError(err instanceof ApiError ? err.status : 0);
+    });
+    return () => {
+      request.abort();
+      creation.current?.abort();
+      creation.current = null;
+    };
+  }, [wantsWebhook, attempt]);
 
-  useEffect(() => {
-    void loadRooms();
-  }, [wantsWebhook]);
+  const cancelCreate = () => {
+    setName("");
+    setPasscode("");
+    setError(null);
+    setShowCreate(false);
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (creation.current || !rooms) return;
+    const request = new AbortController();
+    creation.current = request;
     setError(null);
     setCreating(true);
     roomAdminPage.hint();
     try {
       const res = await api.createRoom({
-        name: name.trim(),
-        passcode: passcode.trim() || undefined,
-      });
-      setName("");
-      setPasscode("");
-      setShowCreate(false);
+        name: name.trim(), passcode: passcode.trim() || undefined,
+      }, request.signal);
+      if (request.signal.aborted) return;
+      cancelCreate();
       navigate(`/dashboard/rooms/${res.room.id}?setup=invite`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "ルーム作成に失敗しました");
+      if (request.signal.aborted) return;
+      if (err instanceof ApiError && err.status < 500 && err.status !== 408) {
+        if (err.status === 401) {
+          cancelCreate();
+          setLoadError(401);
+          return;
+        }
+        setError(err.message);
+      } else {
+        setError("ルームの作成結果を確認できませんでした。ページを再読み込みして、ルーム一覧を確認してください。");
+      }
     } finally {
-      setCreating(false);
+      if (creation.current === request) {
+        creation.current = null;
+        setCreating(false);
+      }
     }
   };
 
@@ -105,11 +126,20 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       onAccountDeleted();
       navigate("/");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && err.code !== "incorrect_password") {
+        setDeletePassword("");
+        setLoadError(401);
+        return;
+      }
       setDeleteError(err instanceof ApiError ? err.message : "アカウントを削除できたか確認できませんでした。画面を更新してください。");
     } finally {
       setDeletingAccount(false);
     }
   };
+
+  if (loadError !== undefined) return <AdminLoadError message="ルーム一覧を読み込めませんでした。"
+    status={loadError === 401 ? loadError : undefined} retry={() => setAttempt(n => n + 1)} />;
+  if (!rooms) return <p role="status" className="py-12 text-center text-sm text-ink-muted">ルーム一覧を読み込み中…</p>;
 
   return (
     <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
@@ -121,10 +151,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
         <button
           type="button"
-          onClick={() => {
-            setShowCreate((s) => !s);
-            setError(null);
-          }}
+          disabled={creating}
+          onClick={() => showCreate ? cancelCreate() : setShowCreate(true)}
           className="btn-keycap px-4 py-2 text-sm font-bold"
         >
           ＋ 新しいルームを作る
@@ -140,7 +168,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       )}
 
       {error && (
-        <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
+        <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-4 py-2.5 text-sm text-[#B83B2A]">
           {error}
         </div>
       )}
@@ -163,6 +191,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                 type="text"
                 required
                 value={name}
+                disabled={creating}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="例：藤本研究室 打鍵部"
                 className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
@@ -175,6 +204,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               <input
                 type="text"
                 value={passcode}
+                disabled={creating}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="例：lab2026"
                 aria-describedby="room-ranking-notice"
@@ -188,7 +218,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
-              onClick={() => setShowCreate(false)}
+              onClick={cancelCreate}
+              disabled={creating}
               className="btn-scissor-light text-xs"
             >
               <span className="px-4 py-2">キャンセル</span>
@@ -205,9 +236,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       )}
 
       <div className="mt-6">
-        {loading ? (
-          <div className="py-12 text-center text-sm text-[#7E857F]">読み込み中…</div>
-        ) : rooms.length === 0 ? (
+        {rooms.length === 0 ? (
           <div className="border-b border-[#D6D3C7] py-14 text-center">
             <p className="text-base font-bold text-[#202622]">まだルームがありません</p>
             <p className="mt-1 text-sm text-[#58605A]">

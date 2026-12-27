@@ -7,7 +7,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const reads = [["demo", () => api.getDemoPacks()]] as const;
+const reads = [
+  ["demo", () => api.getDemoPacks()], ["identity", () => api.getMe()],
+  ["list", () => api.listRooms()], ["detail", () => api.getRoomDetail("lab")],
+] as const;
 
 it.each(reads)("bounds the %s response body even when it ignores abort", async (_, load) => {
   vi.useFakeTimers();
@@ -31,4 +34,29 @@ it.each(reads)("rejects an incomplete %s success instead of showing an empty or 
     user: {}, rooms: [{}], room: { id: "lab" }, packs: [{ id: "a", title: "A", words: [null] }],
   }));
   await expect(load()).rejects.toThrow("unconfirmed");
+});
+
+it("discards a response that arrives after a delayed timer, including a late HTTP refusal", async () => {
+  for (const status of [200, 401]) {
+    const time = vi.spyOn(performance, "now").mockReturnValue(0);
+    vi.stubGlobal("fetch", async () => {
+      time.mockReturnValue(15_000);
+      return Response.json(status === 200 ? { user: null } : { error: "late" }, { status });
+    });
+    await expect(api.getMe()).rejects.toThrow("unconfirmed");
+    time.mockRestore();
+  }
+});
+
+it("cancels a stale list immediately and never starts a request with an expired signal", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", send);
+  const controller = new AbortController();
+  const old = api.listRooms(controller.signal);
+  controller.abort();
+  await expect(old).rejects.toThrow();
+  await expect(api.listRooms(controller.signal)).rejects.toThrow();
+  expect(send).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });

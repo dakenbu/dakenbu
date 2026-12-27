@@ -20,6 +20,7 @@ import type {
   WordPackDetail,
 } from "../../shared/types";
 import { getJstWeekKey } from "../../shared/scoring";
+import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
 import type { ChallengeId } from "../../shared/challenges";
 import { validRanking, validReceipt, validStart } from "./open-result";
 
@@ -129,9 +130,18 @@ function validPack(pack: WordPackDetail) {
       typeof word.display === "string" && typeof word.reading === "string" && !!word.reading);
 }
 
+function validRoom(room: RoomSummary) {
+  return typeof room?.id === "string" && /^[\w-]+$/.test(room.id) && typeof room.slug === "string" &&
+    /^[\w-]+$/.test(room.slug) && typeof room.name === "string" && typeof room.hasPasscode === "boolean" &&
+    Number.isInteger(room.memberCount) && Number.isInteger(room.totalPlays) && typeof room.webhookEnabled === "boolean" &&
+    (Object.keys(DEFAULT_NOTIFY_CONFIG) as (keyof NotifyConfig)[]).every(key => typeof room.notifyConfig?.[key] === "boolean");
+}
+
 export const api = {
   // Auth
-  getMe: () => request<{ user: AuthUser | null; googleEnabled: boolean }>("/api/auth/me"),
+  getMe: (signal?: AbortSignal) => requestChecked<{ user: AuthUser | null; googleEnabled: boolean }>(
+    "/api/auth/me", { signal }, ({ user }) => user === null || (typeof user?.id === "string" && !!user.id &&
+      typeof user.name === "string" && typeof user.email === "string")),
   register: (payload: { email: string; name: string; password: string }) =>
     request<{ pendingVerification: true; email: string } | { user: AuthUser }>(
       "/api/auth/register",
@@ -162,30 +172,36 @@ export const api = {
     "/api/demo/packs", { signal }, data => Array.isArray(data.packs) && data.packs.every(validPack)),
 
   // Admin Rooms
-  listRooms: () => request<{ rooms: RoomSummary[] }>("/api/rooms"),
-  createRoom: (payload: { name: string; passcode?: string }) =>
-    request<{ room: RoomSummary }>("/api/rooms", {
+  listRooms: (signal?: AbortSignal) => requestChecked<{ rooms: RoomSummary[] }>(
+    "/api/rooms", { signal }, data => Array.isArray(data.rooms) && data.rooms.every(validRoom)),
+  createRoom: (payload: { name: string; passcode?: string }, signal?: AbortSignal) =>
+    requestChecked<{ room: RoomSummary }>("/api/rooms", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
+      signal,
+    }, data => validRoom(data.room) && data.room.name === payload.name && data.room.hasPasscode === !!payload.passcode),
   getRoomDetail: (roomId: string, signal?: AbortSignal) =>
-    request<{
+    requestChecked<{
       room: RoomSummary & { rankingKeyVersion: string | null };
       packs: WordPackDetail[];
       integrations: IntegrationAvailability;
-    }>(`/api/rooms/${roomId}`, { signal }),
+    }>(`/api/rooms/${roomId}`, { signal }, data => validRoom(data.room) && data.room.id === roomId &&
+      typeof data.integrations?.slack === "boolean" &&
+      (data.room.rankingKeyVersion === null || typeof data.room.rankingKeyVersion === "string") &&
+      Array.isArray(data.packs) && data.packs.every(validPack)),
   updateRoom: (
     roomId: string,
     payload: { name?: string; passcode?: string | null; notifyConfig?: NotifyConfig },
   ) =>
-    request<{ ok: boolean }>(`/api/rooms/${roomId}`, {
+    requestConfirmation(`/api/rooms/${roomId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
   changeRankingKey: (roomId: string, command: { action: "issue" } | { action: "rotate" | "revoke"; version: string }) =>
-    request<{ key: string | null; version: string | null }>(`/api/rooms/${roomId}/ranking-key`, {
+    requestChecked<{ key: string | null; version: string | null }>(`/api/rooms/${roomId}/ranking-key`, {
       method: "POST", body: JSON.stringify(command),
-    }),
+    }, data => command.action === "revoke" ? data.key === null && data.version === null
+      : typeof data.key === "string" && !!data.key && typeof data.version === "string" && !!data.version),
   deleteRoom: (roomId: string) =>
     requestConfirmation(`/api/rooms/${roomId}`, { method: "DELETE" }),
 

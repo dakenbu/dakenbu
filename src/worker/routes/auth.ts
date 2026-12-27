@@ -374,7 +374,7 @@ authRoutes.delete("/account", async (c) => {
     }
     const ok = await verifyPassword(body.password, row.passwordHash, getWebhookEncryptionKey(c.env));
     if (!ok) {
-      return c.json({ error: "パスワードが正しくありません" }, 401);
+      return c.json({ error: "パスワードが正しくありません", code: "incorrect_password" }, 401);
     }
   }
 

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { matchPage, type PageRoute } from "../shared/page-routes";
 import { trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
 import { Navbar } from "./components/Navbar";
+import { AdminLoadError } from "./components/AdminLoadError";
 import { api } from "./lib/api";
 import { asyncPage } from "./lib/async-page";
 import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
@@ -72,34 +73,50 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
   const [identity, setUser] = useState<AuthUser | null>();
   const user = identity ?? null;
   const [googleEnabled, setGoogleEnabled] = useState(false);
-  const [authLoaded, setAuthLoaded] = useState(false);
+  const [authStatus, setAuthStatus] = useState<"loading" | "refreshing" | "settled">("loading");
+  const authLoaded = authStatus === "settled";
 
+  const authRequest = useRef<AbortController | null>(null);
+  const changeUser = (next: AuthUser | null) => {
+    authRequest.current?.abort();
+    setUser(next);
+    setAuthStatus("settled");
+  };
   const signedOutHere = () => {
-    setUser(null);
+    changeUser(null);
     try { localStorage.setItem("dakenbu_logout", String(Date.now())); } catch { /* Storage may be disabled. */ }
   };
 
+  const refresh = useCallback(() => {
+    authRequest.current?.abort();
+    // Hide the previous owner's controls while another tab changes the session.
+    setAuthStatus(status => status === "loading" ? "loading" : "refreshing");
+    const request = new AbortController();
+    authRequest.current = request;
+    void api.getMe(request.signal).then(res => {
+      if (request.signal.aborted) return;
+      setUser(res.user);
+      setGoogleEnabled(res.googleEnabled);
+    }).catch(() => {
+      if (!request.signal.aborted) setUser(undefined);
+    }).finally(() => {
+      if (!request.signal.aborted) setAuthStatus("settled");
+    });
+  }, []);
+
   useEffect(() => {
-    let current = true;
     const signedOut = (event: StorageEvent) => {
-      if (event.key !== "dakenbu_logout") return;
-      current = false;
-      setUser(null);
+      if (event.key === "dakenbu_logout") changeUser(null);
     };
     window.addEventListener("storage", signedOut);
-    void api
-      .getMe()
-      .then((res) => {
-        if (current) setUser(res.user);
-        setGoogleEnabled(res.googleEnabled);
-      })
-      .catch(() => undefined)
-      .finally(() => setAuthLoaded(true));
+    window.addEventListener("dakenbu-session-changed", refresh);
+    refresh();
     return () => {
-      current = false;
+      authRequest.current?.abort();
       window.removeEventListener("storage", signedOut);
+      window.removeEventListener("dakenbu-session-changed", refresh);
     };
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     if (isHome) {
@@ -152,12 +169,12 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
   useEffect(() => {
     if (!authLoaded) return;
     const isProtected = page === "/dashboard" || page === "settings";
-    if (isProtected && !user) {
+    if (isProtected && identity === null) {
       navigate("/login");
-    } else if (page === "/login" && user) {
+    } else if (page === "/login" && identity) {
       navigate("/dashboard");
     }
-  }, [authLoaded, page, user]);
+  }, [authLoaded, page, identity]);
 
   const renderPage = () => {
     if (isHome) {
@@ -193,25 +210,28 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
 
     if (page === "/login") {
       if (authLoaded && user) return null;
-      return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={(u) => setUser(u)} />;
+      return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={changeUser} />;
     }
 
     if (page === "/verify-email") {
-      return <VerifyEmailPage onAuthSuccess={(u) => setUser(u)} />;
+      return <VerifyEmailPage onAuthSuccess={changeUser} />;
     }
 
-    if (page === "/dashboard") {
-      if (!authLoaded || !user) {
-        return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
+    if (route?.page === "/dashboard" || route?.page === "settings") {
+      if (authLoaded && identity === undefined) {
+        return <AdminLoadError message="ログイン状態を確認できませんでした。" retry={refresh} />;
       }
-      return <DashboardPage user={user} onAccountDeleted={signedOutHere} />;
-    }
-
-    if (route?.page === "settings") {
-      if (!authLoaded || !user) {
-        return <div className="p-12 text-center text-sm text-[#7E857F]">認証確認中…</div>;
-      }
-      return <roomAdminPage.Page key={route.roomId} roomId={route.roomId} />;
+      // During a same-user recheck keep in-memory drafts and operation IDs,
+      // but hide the old controls until confirmed. Logout discards the tree.
+      return <>
+        {(!authLoaded || !identity) &&
+          <div role="status" className="p-12 text-center text-sm text-ink-muted">認証確認中…</div>}
+        {identity && <div hidden={!authLoaded} inert={!authLoaded}>
+          {route.page === "settings"
+            ? <roomAdminPage.Page key={identity.id + ":" + route.roomId} roomId={route.roomId} />
+            : <DashboardPage key={identity.id} user={identity} onAccountDeleted={signedOutHere} />}
+        </div>}
+      </>;
     }
 
     const invite = route?.page === "invite" ? route.invite : undefined;
@@ -250,7 +270,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={user} onLogout={signedOutHere} temporaryRoom={page === "/live" || page === "invite"}
+      <Navbar user={authLoaded ? user : null} onLogout={signedOutHere} temporaryRoom={page === "/live" || page === "invite"}
         home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />
       <main className="flex-1">{renderPage()}</main>
       <Footer />

@@ -1,14 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   isTeamsProvider,
   providerDisplayName,
-  type IntegrationAvailability,
   type NotifyConfig,
-  type RoomSummary,
   type WordPackDetail,
 } from "../../shared/types";
 import { normalizeWordReading, ROOM_PACK_LIMITS, samePackWords, wordReadingError, type WordDraft } from "../../shared/csv-import";
 import { AiImportModal } from "../components/AiImportModal";
+import { AdminLoadError } from "../components/AdminLoadError";
 import { GoogleChatSetupModal } from "../components/GoogleChatSetup";
 import { RankingKeySettings } from "../components/RankingKeySettings";
 import { RoomSetup, setupStep } from "../components/RoomSetup";
@@ -19,6 +18,8 @@ import { copyToClipboard } from "../lib/clipboard";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
 import { RoomGuideLink } from "./room-guide";
+
+type RoomDetail = Awaited<ReturnType<typeof api.getRoomDetail>>;
 
 interface RoomAdminPageProps {
   roomId: string;
@@ -36,14 +37,11 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     return q === "packs" || q === "settings" ? q : "webhook";
   })();
 
-  const [room, setRoom] = useState<(RoomSummary & { rankingKeyVersion: string | null }) | null>(null);
-  const [packs, setPacks] = useState<WordPackDetail[]>([]);
-  const [integrations, setIntegrations] = useState<IntegrationAvailability>({
-    slack: false,
-    discord: false,
-    teamsApp: false,
-    teamsAppInstallUrl: null,
-  });
+  const [detail, setDetail] = useState<RoomDetail>();
+  const room = detail?.room;
+  const detailRequest = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const [loadError, setLoadError] = useState<number>();
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -65,7 +63,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   useEffect(resetDelivery, [resetDelivery, room?.webhookVersion, room?.webhookProvider, room?.webhookUrlHint,
     room?.webhookWorkspaceName, room?.webhookChannelLabel]);
 
-  const [roomName, setRoomName] = useState("");
+  const [nameDraft, setNameDraft] = useState<string>();
+  const roomName = nameDraft ?? room?.name ?? "";
   const [passcode, setPasscode] = useState("");
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState("");
@@ -91,31 +90,61 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const [saveCheck, setSaveCheck] = useState<{ message: string; checked: boolean } | null>(null);
   const needsCheck = editingPack === "new" && saveCheck?.checked === false;
 
+  const toastTimer = useRef<number>(undefined);
   const showMessage = (type: "ok" | "err", text: string) => {
+    if (!active.current) return;
     setToast({ type, text });
-    window.setTimeout(() => setToast(null), 4500);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4500);
   };
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.getRoomDetail(roomId);
-      setRoom(res.room);
-      setPacks(res.packs);
-      setIntegrations(res.integrations);
-      setRoomName(res.room.name);
-      setWebhookEnabled(res.room.webhookEnabled || !res.room.webhookUrlHint);
-      setNotifyConfig(res.room.notifyConfig);
-    } catch (err) {
-      showMessage("err", err instanceof ApiError ? err.message : "読み込みに失敗しました");
-    } finally {
-      setLoading(false);
-    }
-  }, [roomId]);
+  // A pack can disappear or hit its own quota without revoking room access.
+  // For those responses recheck the room, never clear an unrelated draft.
+  const rejectAccess = useCallback((err: unknown, pack = false) => {
+    if (!(err instanceof ApiError) || !(err.status === 401 || (!pack && [403, 404].includes(err.status)))) return false;
+    active.current = false;
+    detailRequest.current?.abort();
+    setDetail(undefined);
+    setWebhookUrl("");
+    setPasscode("");
+    setLoadError(err.status);
+    setLoading(false);
+    return true;
+  }, []);
 
-  useEffect(() => {
+  const loadDetail = useCallback(async () => {
+    if (!active.current) return;
+    detailRequest.current?.abort();
+    const request = new AbortController();
+    detailRequest.current = request;
+    setLoading(true);
+    setLoadError(undefined);
+    try {
+      const latest = await api.getRoomDetail(roomId, request.signal);
+      if (request.signal.aborted) return;
+      setDetail(latest);
+      setWebhookEnabled(latest.room.webhookEnabled || !latest.room.webhookUrlHint);
+      setNotifyConfig(latest.room.notifyConfig);
+      return latest;
+    } catch (err) {
+      if (request.signal.aborted || rejectAccess(err)) return;
+      setLoadError(err instanceof ApiError ? err.status : 0);
+    } finally {
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }, [roomId, rejectAccess]);
+
+  useLayoutEffect(() => {
+    active.current = true;
     void loadDetail();
+    return () => {
+      active.current = false;
+      detailRequest.current?.abort();
+      window.clearTimeout(toastTimer.current);
+    };
   }, [loadDetail]);
+
+  const blocked = loading || loadError !== undefined;
 
   // Surface OAuth callback status messages cleanly
   useEffect(() => {
@@ -227,7 +256,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           : "今週のダイジェストを送信しました。");
       }
     } catch (err) {
-      if (destination !== destinationVersion.current) return;
+      if (destination !== destinationVersion.current || rejectAccess(err)) return;
       // An HTTP 400 may itself carry a missing provider receipt. If its
       // body was lost, the status alone cannot establish a refusal.
       if (isRejection(err) && err.code !== "delivery_unconfirmed" &&
@@ -238,16 +267,15 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  // Refresh just this section. A full loading screen would discard the one-time key display.
-  const refreshBasicSettings = async () => {
-    const latest = await api.getRoomDetail(roomId);
-    setRoom(prev => prev?.id === roomId ? latest.room : prev);
-    setRoomName(latest.room.name);
+  const refreshBasicSettings = async (err: unknown) => {
+    if (rejectAccess(err)) throw err;
+    const latest = await loadDetail();
+    if (!latest) throw new Error("unconfirmed");
     return latest.room;
   };
 
   const saveBasicSettings = async (clearPasscode = false) => {
-    if (!room || settingsBusy) return;
+    if (!room || settingsBusy || blocked) return;
     const nextPasscode = clearPasscode ? null : passcode.trim() || undefined;
     setSettingsBusy(true);
     setSettingsError("");
@@ -257,37 +285,32 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         passcode: nextPasscode,
       });
       setPasscode("");
-      if (nextPasscode !== undefined) {
-        setRoom(prev => prev?.id === room.id ? { ...prev, hasPasscode: Boolean(nextPasscode) } : prev);
-      }
-      await refreshBasicSettings();
+      if (!clearPasscode) setNameDraft(undefined);
       showMessage("ok", clearPasscode ? "合言葉の制限を解除しました" : "基本設定を保存しました");
     } catch (err) {
-      if (err instanceof ApiError && err.status < 500 && err.status !== 409) {
+      if (rejectAccess(err)) return;
+      if (isRejection(err) && err.status !== 409) {
         setSettingsError(err.message);
         return;
       }
-      try {
-        await refreshBasicSettings();
-        setSettingsError(err instanceof ApiError && err.status === 409
-          ? err.message : "通信が中断されたため、設定を再取得しました。保存結果を確認してください。");
-      } catch {
-        setSettingsError("最新の設定を取得できませんでした。画面を再読み込みしてください。");
-      }
+      setSettingsError(err instanceof ApiError && err.status === 409
+        ? err.message : "保存結果を確認できませんでした。ルーム名と合言葉の設定を確認してください。");
     } finally {
       setSettingsBusy(false);
     }
+    await loadDetail();
   };
 
   const handleDeleteRoom = async () => {
-    if (!room || deletingRoom) return;
+    if (!room || blocked || deletingRoom) return;
     if (!window.confirm(`ルーム「${room.name}」と全スコア履歴を削除しますか？`)) return;
     setDeleteError("");
     setDeletingRoom(true);
     try {
       await api.deleteRoom(room.id);
-      navigate("/dashboard");
+      if (active.current) navigate("/dashboard");
     } catch (err) {
+      if (rejectAccess(err)) return;
       setDeleteError(err instanceof ApiError ? err.message : "ルームを削除できたか確認できませんでした。画面を更新してください。");
     } finally {
       setDeletingRoom(false);
@@ -332,7 +355,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
   const handleSavePack = async (e: FormEvent) => {
     e.preventDefault();
-    if (!room || !editingPack || savingPack || needsCheck) return;
+    if (!room || blocked || !editingPack || savingPack || needsCheck) return;
     const original = editingPack === "new" ? undefined : editingPack;
     const metadataOnly = original && samePackWords(original.words, usedRows);
     const validate = !metadataOnly || (!original.isActive && packActive);
@@ -379,14 +402,15 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       setEditingPack(null);
       await loadDetail();
     } catch (err) {
+      if (rejectAccess(err, true)) return;
       if (isRejection(err)) {
         showMessage("err", err.message);
+        if (err.status === 404) await loadDetail();
       } else {
-        // Refresh only the list. Keep the draft and its original edit
-        // version even when the previous write may have gone through.
+        // Keep the draft and original edit version across a guarded refresh.
+        const latest = await loadDetail();
         let message = "一覧を取得できませんでした。";
-        try {
-          const latest = await api.getRoomDetail(room.id, AbortSignal.timeout(15_000));
+        if (latest) {
           if (editingPack === "new") {
             const matches = latest.packs.some(pack => pack.roomId === room.id &&
               pack.title === packTitle.trim() && samePackWords(pack.words, cleanedWords));
@@ -395,11 +419,8 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             const saved = latest.packs.find(pack => pack.id === editingPack.id);
             message = saved ? `一覧のタイトルは「${saved.title}」です。` : "一覧にこの問題集が見つかりません。";
           }
-          setPacks(latest.packs);
-        } catch {
-          // The list may also be unavailable while the connection recovers.
         }
-        setSaveCheck({ message, checked: false });
+        if (active.current) setSaveCheck({ message, checked: false });
       }
     } finally {
       setSavingPack(false);
@@ -418,20 +439,24 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  if (loading || !room || !notifyConfig) {
-    return (
-      <div className="mx-auto max-w-5xl px-5 py-12 text-center text-sm text-[#7E857F]">
-        読み込み中…
-      </div>
-    );
-  }
-
+  const loadNotice = loadError !== undefined
+    ? <AdminLoadError status={loadError} retry={() => void loadDetail()} message={detail
+      ? "最新の設定を取得できませんでした。再取得するまで操作を停止しています。"
+      : "ルーム設定を読み込めませんでした。"} />
+    : loading && <p role="status" className="mx-auto max-w-5xl px-5 py-12 text-center text-sm text-ink-muted">
+      ルーム設定を読み込み中…
+    </p>;
+  if (!detail || !room || !notifyConfig) return loadNotice;
+  const { packs, integrations } = detail;
   const customPacks = packs.filter((p) => p.roomId !== null);
   const presetPacks = packs.filter((p) => p.roomId === null);
   const inviteUrl = `${siteOrigin()}/r/${room.slug}`;
 
   return (
-    <div className={`mx-auto px-5 py-8 sm:px-6 ${setup ? "max-w-2xl" : "max-w-5xl"}`}>
+    <>
+    {loadNotice}
+    <div inert={blocked || savingWebhook} aria-busy={loading || savingWebhook}
+      className={`mx-auto px-5 py-8 sm:px-6 ${setup ? "max-w-2xl" : "max-w-5xl"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <Link to="/dashboard" className="text-xs font-medium text-[#58605A] hover:text-[#202622]">
           ← 管理ルーム一覧へ
@@ -1097,7 +1122,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
                 required
                 disabled={settingsBusy}
                 value={roomName}
-                onChange={(e) => setRoomName(e.target.value)}
+                onChange={(e) => setNameDraft(e.target.value)}
                 className="w-full max-w-md border border-[#B8B4A4] bg-[#FCFBF7] px-3 py-2 text-sm text-[#202622] focus:border-[#176448] focus:outline-none"
               />
             </div>
@@ -1140,8 +1165,9 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
 
           <RankingKeySettings key={room.id} room={room}
             busy={settingsBusy} setBusy={setSettingsBusy} onRefresh={refreshBasicSettings}
-            onChange={rankingKeyVersion => setRoom(prev => prev?.id === room.id
-              ? { ...prev, rankingKeyVersion, rankingApiEnabled: Boolean(rankingKeyVersion) } : prev)} />
+            onChange={rankingKeyVersion => setDetail(prev => prev && { ...prev, room: {
+              ...prev.room, rankingKeyVersion, rankingApiEnabled: Boolean(rankingKeyVersion),
+            } })} />
 
           <div>
             <h3 className="text-sm font-bold text-[#B83B2A]">ルームの削除</h3>
@@ -1178,7 +1204,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           isReplacingTeams={isTeamsProvider(room.webhookProvider)}
           onClose={() => setShowTeamsModal(false)}
           onSaveWebhookUrl={handleSaveTeamsWebhook}
-          onRefresh={loadDetail}
+          onRefresh={async () => { await loadDetail(); }}
         />
       )}
 
@@ -1191,5 +1217,6 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         />
       )}
     </div>
+    </>
   );
 }
