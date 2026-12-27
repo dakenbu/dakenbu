@@ -1,1 +1,1 @@
-export { default as CHALLENGE_WORDS } from "virtual:challenge-words";
+export { default as CHALLENGE_WORDS, revisions as CHALLENGE_REVISIONS } from "virtual:challenge-words";

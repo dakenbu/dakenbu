@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { prepareKanaPack } from "../src/shared/kana-input-engine.ts";
 import { dirname, resolve } from "node:path";
 import { readdirSync, readFileSync } from "node:fs";
 import type { Plugin } from "vite";
@@ -98,8 +100,22 @@ export function challengeWords(): Plugin {
       });
       if (course) {
         for (const [subject, words] of Object.entries(banks)) checkPublicReadings(course, subject, words);
+        return versionExport + "export default " + JSON.stringify(course);
       }
-      return versionExport + "export default " + JSON.stringify(course ?? banks);
+      // Stamp the actual rules as well as the words. An edit to the dictionary,
+      // validation rules or shuffle must invalidate an unsubmitted old run.
+      const shared = ["data/reading-variants.json", "src/shared/reading-variants.ts",
+        "src/shared/typing-engine.ts", "src/shared/typing-queue.ts"].map(read);
+      const roman = ["src/shared/word-typing.ts", "src/shared/number-readings.ts"].map(read);
+      const jis = ["src/shared/kana-layout.ts", "src/shared/kana-input-engine.ts"].map(read);
+      const revisions = mapChallenges(key => {
+        const pack = prepareKanaPack(banks[key]);
+        if (!pack.ok) throw new Error(`${key} 第${pack.wordIndex + 1}問をかな入力で準備できません`);
+        const revision = (rules: string[]) =>
+          createHash("sha256").update(JSON.stringify([key, banks[key], shared, rules])).digest("hex");
+        return { roman: revision(roman), kana: revision(jis) };
+      });
+      return `export const revisions = ${JSON.stringify(revisions)};\nexport default ${JSON.stringify(banks)}`;
     },
   };
 }

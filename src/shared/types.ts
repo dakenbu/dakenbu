@@ -225,6 +225,8 @@ export interface RoomRankingResponse {
   weeklyTotalPlays: number;
 }
 
+export type InputMethod = "roman" | "kana";
+
 export interface OpenRankingResponse {
   topic: string;
   weekKey: string;
