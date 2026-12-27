@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useId, useState } from "react";
 import type { OpenRankingResponse } from "../../shared/types";
+import { methodName } from "../lib/open-result";
 
 interface OpenRankingProps {
   title: string;
@@ -69,6 +70,11 @@ export function OpenRanking({
           )}
         </div>
 
+        <button type="button"
+          className="min-h-11 cursor-pointer text-sm font-bold text-pine underline aria-disabled:cursor-wait aria-disabled:opacity-60"
+          aria-disabled={loading} onClick={loading ? undefined : onRetryFetch}>
+          {error ? "再読み込み" : "番付を更新"}
+        </button>
         <div className="open-ranking-tabs" role="tablist" aria-label="集計期間の切り替え">
           {periods.map(([period, label], index) => (
             <button key={period} type="button" role="tab" id={id + period}
@@ -85,16 +91,7 @@ export function OpenRanking({
         {loading && !ranking ? (
           <div className="open-ranking-empty">番付を集計中…</div>
         ) : error && !ranking ? (
-          <div className="open-ranking-empty">
-            <p>{error}</p>
-            <button
-              type="button"
-              onClick={onRetryFetch}
-              className="mt-3 text-xs font-bold text-[#176448] underline underline-offset-4 cursor-pointer"
-            >
-              再読み込み
-            </button>
-          </div>
+          <p role="alert" className="open-ranking-empty">{error}</p>
         ) : rows.length === 0 ? (
           <div className="open-ranking-empty">
             {scope === "weekly"
@@ -139,6 +136,7 @@ export function OpenRanking({
                         <td className="py-2.5 pr-3 font-bold text-[#202622]">
                           <span className="inline-flex flex-wrap items-center gap-1.5">
                             <span className="break-all">{entry.nickname}</span>
+                            <span className="text-xs font-normal text-ink-muted">{methodName[entry.method]}</span>
                             {isMe && (
                               <span className="border border-[#176448]/35 bg-[#FCFBF7] px-1.5 py-0.5 text-[10px] font-bold text-[#176448]">
                                 あなた

@@ -58,7 +58,7 @@ export function RegistrationNotice({ nickname, disabled, boardOnly, onBoardOnlyC
   const eligible = !nickname.trim() || canAnnounceNickname(nickname.trim());
   return (
     <div id="open-registration-notice" className="mt-2 text-xs leading-relaxed text-[#58605A]">
-      <p>ニックネームと記録をこのページの番付に公開します。</p>
+      <p>ニックネーム、記録、入力方式をこのページの番付に公開します。</p>
       {account && (
         <>
           <p>週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{account}）にもニックネームと得点を掲載することがあります。</p>

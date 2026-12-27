@@ -74,6 +74,11 @@
   .challenge[data-topic=physics] .physics-figure { width: 105px }
 }
 .challenge .stage-title { word-break: keep-all }
+.open-ranking table th { white-space: nowrap }
+.open-ranking td:nth-child(2) { min-width: 5em }
+@media (max-width: 390px) {
+  .open-ranking :is(td, th) { padding-right: 6px }
+}
 .challenge-main:has(.exercise) { padding-top: clamp(18px, 4vh, 40px) }
 .challenge-main:has(.exercise) .challenge-heading { margin-bottom: 20px }
 .challenge-main:has(.exercise) .topic-intro { margin-top: 10px }
