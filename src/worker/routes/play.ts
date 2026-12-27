@@ -238,13 +238,20 @@ playRoutes.post("/r/:slug/join", async (c) => {
     }
   }
 
-  if (existing) {
+  const { joinRequest, nickname } = parsed.data;
+  const userId = authUser?.id ?? null;
+  const requestedId = joinRequest
+    ? await sha256Base64Url(JSON.stringify(["live-entry", room.id, userId, nickname, joinRequest]))
+    : undefined;
+  if (existing && existing.id !== requestedId) {
     // A restore or rename can reach D1 after another tab renamed this
     // participant. Compare and return the actual name in the same update.
     // Older clients and live forms omit the precondition.
-    const { nickname, expectedNickname } = parsed.data;
+    const { expectedNickname } = parsed.data;
     const { nickname: names, nicknameRevision: revision } = schema.roomMembers;
-    const next = expectedNickname === undefined ? nickname
+    // A first entry may find a logged-in member even without a saved
+    // browser token. Recover the actual name instead of undoing a rename.
+    const next = joinRequest && !parsed.data.anonymousToken ? names : expectedNickname === undefined ? nickname
       : sql`case when ${names} = ${expectedNickname} then ${nickname} else ${names} end`;
     // SQLite evaluates both assignments against the same row. Only an
     // actual change advances the revision, even for older clients.
@@ -267,14 +274,10 @@ playRoutes.post("/r/:slug/join", async (c) => {
     });
   }
 
-  // A live form can time out after the INSERT committed. Scope its random
+  // An entry form can time out after the INSERT committed. Scope its random
   // request key to this room and identity. Concurrent retries then contend
   // on the same primary key, without storing or publishing the request key.
-  const { joinRequest, nickname } = parsed.data;
-  const userId = authUser?.id ?? null;
-  const memberId = joinRequest
-    ? await sha256Base64Url(JSON.stringify(["live-entry", room.id, userId, nickname, joinRequest]))
-    : crypto.randomUUID();
+  const memberId = requestedId ?? crypto.randomUUID();
   // Always mint a fresh server-generated token for new memberships.
   let anonymousToken: string = crypto.randomUUID();
   const insert = db.insert(schema.roomMembers).values({

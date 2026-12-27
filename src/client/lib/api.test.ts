@@ -60,3 +60,13 @@ it("cancels a stale list immediately and never starts a request with an expired 
   expect(send).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("requires a usable room, member, or explicit acknowledgement before accepting a write", async () => {
+  const send = vi.fn(async () => Response.json({ room: { id: "a" }, member: { id: "b" }, ok: false }));
+  vi.stubGlobal("fetch", send);
+  await expect(api.createRoom({ name: "Lab", createRequest: "a".repeat(32) })).rejects.toThrow();
+  await expect(api.joinRoom("lab", { nickname: "A", joinRequest: "b".repeat(32) })).rejects.toThrow();
+  await expect(api.saveNotifications("lab", { version: "", enabled: false })).rejects.toThrow();
+  await expect(api.deletePack("lab", "z", "", 0)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(4);
+});

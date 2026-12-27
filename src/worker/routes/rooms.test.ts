@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/d1";
 import { parse } from "jsonc-parser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
+import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS, ROOM_CREATE_RECOVERY_MS } from "../../shared/room-limits";
+import { createRoomOnce, pruneRoomCreationRequests } from "../db/room-creation";
 import { getJstWeekKey } from "../../shared/scoring";
 import type { RoomRankingResponse, RoomSummary, WordPackDetail } from "../../shared/types";
 import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
@@ -151,6 +152,64 @@ async function submitScore(memberId: string, correctKeys: number) {
   expect(response.status).toBe(200);
   return response.json();
 }
+
+it("recovers exactly one room even at the free limit, without reviving deleted rooms", async () => {
+  env.WEBHOOK_ENCRYPTION_KEY = "test-only-webhook-key";
+  const input = { name: "Lab", passcode: "fake pass", createRequest: "a".repeat(32) };
+  const create = (change: Partial<typeof input> = {}) => save("/rooms", "POST", { ...input, ...change });
+  const pair = await Promise.all([create(), create()]);
+  expect(pair.map(r => r.status).sort()).toEqual([200, 201]);
+  const [first, second] = await Promise.all(pair.map(r => r.json() as Promise<{ room: RoomSummary }>));
+  expect(first).toEqual(second);
+  expect(first.room.id).not.toBe("room");
+  expect(first.room.hasPasscode).toBe(true);
+  expect(JSON.stringify(first)).not.toContain(input.createRequest);
+  const receipt = db.sqlite.prepare("SELECT * FROM room_creation_requests").all();
+  expect(receipt).toHaveLength(1);
+  expect(JSON.stringify(receipt)).not.toContain(input.createRequest);
+  expect(JSON.stringify(receipt)).not.toContain(input.passcode);
+  expect((await create({ name: "Different" })).status).toBe(409);
+  expect((await create({ passcode: "" })).status).toBe(409);
+  expect((await create({ passcode: "different" })).status).toBe(409);
+  expect((await create({ createRequest: "bad" })).status).toBe(400);
+  expect((await create({ createRequest: "b".repeat(32) })).status).toBe(201);
+  const different = await Promise.all(["c", "d"].map(key => create({ createRequest: key.repeat(32) })));
+  expect(different.map(r => r.status).sort()).toEqual([201, 403]);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM rooms WHERE owner_id='owner'").get()?.n).toBe(FREE_MAX_ROOMS);
+  expect(await (await create()).json()).toEqual(first);
+  const other = await createRoomOnce(db.d1, "other", true, input.name, null, input.createRequest);
+  expect(other?.created).toBe(true);
+  expect(other?.id).not.toBe(first.room.id);
+  db.sqlite.prepare("DELETE FROM rooms WHERE id=?").run(first.room.id);
+  expect((await create()).status).toBe(409);
+  await pruneRoomCreationRequests(db.d1, now + ROOM_CREATE_RECOVERY_MS);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM room_creation_requests").get()?.n).toBe(4);
+  await pruneRoomCreationRequests(db.d1, now + ROOM_CREATE_RECOVERY_MS + 1);
+  expect(db.sqlite.prepare("SELECT COUNT(*) n FROM room_creation_requests").get()?.n).toBe(0);
+});
+
+it("does not leave a room behind if the creation acknowledgement fails", async () => {
+  db.sqlite.exec(`CREATE TRIGGER fail_receipt BEFORE INSERT ON room_creation_requests
+    BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END;`);
+  await expect(createRoomOnce(db.d1, "owner", false, "New room", null, "e".repeat(32)))
+    .rejects.toThrow("injected receipt failure");
+  expect(db.sqlite.prepare("SELECT id FROM rooms WHERE name='New room'").get()).toBeUndefined();
+});
+
+it("a signed-in entry retry never rolls back a later, explicit rename", async () => {
+  const join = (body: object) => save("/r/lab/join", "POST", body);
+  const original = { nickname: "Old", joinRequest: "d".repeat(32) };
+  const response = await join(original);
+  expect(response.status).toBe(201);
+  const saved = await response.json() as { anonymousToken: string };
+  expect(await (await join(original)).json()).toEqual(saved);
+  expect((await join({ nickname: "New", expectedNickname: "Old", anonymousToken: saved.anonymousToken })).status).toBe(200);
+  expect((await join(original)).status).toBe(409);
+  expect(await (await join({ ...original, joinRequest: "e".repeat(32) })).json()).toMatchObject({
+    member: { nickname: "New", nicknameRevision: 1 },
+  });
+  expect(db.sqlite.prepare("SELECT nickname FROM room_members").all()).toEqual([{ nickname: "New" }]);
+});
 
 const notifications = "/rooms/room/notifications";
 const testUrl = "https://hooks.slack.com/services/T0/B0/" + "mock".repeat(4);

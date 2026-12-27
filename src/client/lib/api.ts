@@ -174,7 +174,7 @@ export const api = {
   // Admin Rooms
   listRooms: (signal?: AbortSignal) => requestChecked<{ rooms: RoomSummary[] }>(
     "/api/rooms", { signal }, data => Array.isArray(data.rooms) && data.rooms.every(validRoom)),
-  createRoom: (payload: { name: string; passcode?: string }, signal?: AbortSignal) =>
+  createRoom: (payload: { name: string; passcode?: string; createRequest: string }, signal?: AbortSignal) =>
     requestChecked<{ room: RoomSummary }>("/api/rooms", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -272,11 +272,13 @@ export const api = {
     payload: { nickname: string; anonymousToken?: string; passcode?: string; joinRequest?: string; expectedNickname?: string },
     signal?: AbortSignal,
   ) =>
-    request<{ member: RoomMemberInfo & { nicknameRevision?: number }; anonymousToken: string }>(`/api/r/${slug}/join`, {
+    requestChecked<{ member: RoomMemberInfo & { nicknameRevision?: number }; anonymousToken: string }>(`/api/r/${slug}/join`, {
       method: "POST",
       body: JSON.stringify(payload),
       signal,
-    }),
+    }, ({ member, anonymousToken }) => typeof anonymousToken === "string" && !!anonymousToken &&
+      typeof member?.id === "string" && !!member.id && typeof member.nickname === "string" && !!member.nickname &&
+      Array.isArray(member.training?.passes)),
   getPackWords: (slug: string, packId: string) =>
     requestChecked<{ pack: { id: string; title: string; description: string }; words: WordItem[] }>(
       `/api/r/${slug}/packs/${packId}/words`, {}, data =>

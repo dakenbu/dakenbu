@@ -1,9 +1,11 @@
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
+import { ROOM_CREATE_RECOVERY_MS } from "../../shared/room-limits";
 import { providerShortName, type AuthUser, type RoomSummary } from "../../shared/types";
 import { RoomLinks } from "../components/RoomLinks";
 import { AdminLoadError } from "../components/AdminLoadError";
 import { ApiError, api } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
+import { randomRequestId } from "../lib/request-id";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
 import { RoomGuideLink } from "./room-guide";
@@ -29,6 +31,9 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const creation = useRef<AbortController | null>(null);
+  // Only the submitted values identify a retry. A user may clear and retype
+  // either field while recovering a lost response. Keep these in memory only.
+  const receipt = useRef<{ key: string; started: number; name: string; passcode: string } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
@@ -61,6 +66,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   }, [wantsWebhook, attempt]);
 
   const cancelCreate = () => {
+    receipt.current = null;
     setName("");
     setPasscode("");
     setError(null);
@@ -70,6 +76,18 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (creation.current || !rooms) return;
+    const values = { name: name.trim(), passcode: passcode.trim() };
+    const previous = receipt.current;
+    if (previous && (previous.name !== values.name || previous.passcode !== values.passcode)) {
+      if (!window.confirm("前回の作成結果を確認できていません。変更した内容で別のルームを作成しますか？")) return;
+      receipt.current = null;
+    }
+    const retrying = receipt.current !== null;
+    const operation = receipt.current ??= { ...values, key: randomRequestId(), started: Date.now() };
+    if (Date.now() - operation.started >= ROOM_CREATE_RECOVERY_MS) {
+      setError("作成結果の確認期限が過ぎました。ページを再読み込みして、ルーム一覧を確認してください。");
+      return;
+    }
     const request = new AbortController();
     creation.current = request;
     setError(null);
@@ -77,7 +95,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     roomAdminPage.hint();
     try {
       const res = await api.createRoom({
-        name: name.trim(), passcode: passcode.trim() || undefined,
+        name: operation.name, passcode: operation.passcode || undefined, createRequest: operation.key,
       }, request.signal);
       if (request.signal.aborted) return;
       cancelCreate();
@@ -90,9 +108,11 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           setLoadError(401);
           return;
         }
+        // A rejection on a retry does not rule out a previous commit.
+        if (!retrying && err.status !== 409) receipt.current = null;
         setError(err.message);
       } else {
-        setError("ルームの作成結果を確認できませんでした。ページを再読み込みして、ルーム一覧を確認してください。");
+        setError("ルームの作成結果を確認できませんでした。同じ内容でもう一度お試しください。");
       }
     } finally {
       if (creation.current === request) {

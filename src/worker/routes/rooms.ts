@@ -4,13 +4,14 @@ import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { normalizeWordReading, wordReadingError, samePackWords, WORD_LIMITS, ROOM_PACK_LIMITS } from "../../shared/csv-import";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS } from "../../shared/room-limits";
-import { DEFAULT_NOTIFY_CONFIG, webhookProvider, type RoomSummary } from "../../shared/types";
+import { webhookProvider, type RoomSummary } from "../../shared/types";
 import { createRoomPack, deleteRoomPack, roomPackDetails, updateRoomPack } from "../db/room-packs";
+import { createRoomOnce } from "../db/room-creation";
 import { saveRoomNotifications, type HookChange } from "../db/room-notifications";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
 import { getAuthenticatedUser } from "../lib/auth";
-import { encryptSecret, generateOpaqueToken, generateRandomSlug, hashPassword, sha256Base64Url } from "../lib/crypto";
+import { encryptSecret, generateOpaqueToken, hashPassword, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
 import { generateTeamsLinkCode } from "../lib/teams-bot";
@@ -24,6 +25,7 @@ const notificationConflict = "通知設定が変更されています。最新�
 const createRoomSchema = z.object({
   name: z.string().trim().min(1, "ルーム名を入力してください").max(50),
   passcode: z.string().trim().max(32).optional(),
+  createRequest: z.string().regex(/^[0-9a-f]{32}$/).optional(),
 });
 
 const updateRoomSchema = z.object({
@@ -116,7 +118,7 @@ async function ownedRooms(db: DrizzleD1Database<typeof schema>, ownerId: string,
       totalPlays: row.totalPlays,
       createdAt: room.createdAt,
     };
-    return { summary, rankingApiKeyHash: room.rankingApiKeyHash, encryptedUrl: row.encryptedUrl,
+    return { summary, passcodeHash: room.passcodeHash, rankingApiKeyHash: room.rankingApiKeyHash, encryptedUrl: row.encryptedUrl,
       notificationVersion: room.notificationVersion };
   });
 }
@@ -142,51 +144,18 @@ roomRoutes.post("/", async (c) => {
   const db = drizzle(c.env.DB, { schema });
   await ensurePresetPacksSeeded(db);
 
-  if (user.plan === "free") {
-    const count = await db.$count(schema.rooms, eq(schema.rooms.ownerId, user.id));
-    if (count >= FREE_MAX_ROOMS) {
-      return c.json(
-        { error: `ルームは最大${FREE_MAX_ROOMS}個まで作成できます` },
-        403,
-      );
-    }
+  const { name, passcode, createRequest } = parsed.data;
+  const passcodeHash = passcode ? await hashPassword(passcode, getWebhookEncryptionKey(c.env)) : null;
+  const result = await createRoomOnce(c.env.DB, user.id, user.plan === "free", name, passcodeHash, createRequest);
+  if (!result) return c.json({ error: `ルームは最大${FREE_MAX_ROOMS}個まで作成できます` }, 403);
+
+  const owned = result.id ? (await ownedRooms(db, user.id, result.id))[0] : undefined;
+  if (!owned || owned.summary.name !== name || Boolean(owned.passcodeHash) !== Boolean(passcode) ||
+      (!result.created && passcode && owned.passcodeHash &&
+        !await verifyPassword(passcode, owned.passcodeHash, getWebhookEncryptionKey(c.env)))) {
+    return c.json({ error: "前回のルーム作成と内容が異なるか、ルームが削除されています。一覧を確認してください。" }, 409);
   }
-
-  const id = crypto.randomUUID();
-  const slug = generateRandomSlug(10);
-  const passcodeHash = parsed.data.passcode
-    ? await hashPassword(parsed.data.passcode, getWebhookEncryptionKey(c.env))
-    : null;
-  const now = Date.now();
-
-  await db.insert(schema.rooms).values({
-    id,
-    ownerId: user.id,
-    slug,
-    name: parsed.data.name,
-    passcodeHash,
-    notifyConfigJson: JSON.stringify(DEFAULT_NOTIFY_CONFIG),
-    createdAt: now,
-  });
-
-  const room: RoomSummary = {
-    id,
-    slug,
-    name: parsed.data.name,
-    hasPasscode: Boolean(passcodeHash),
-    rankingApiEnabled: false,
-    webhookProvider: null,
-    webhookEnabled: false,
-    webhookUrlHint: null,
-    webhookChannelLabel: null,
-    webhookWorkspaceName: null,
-    notifyConfig: { ...DEFAULT_NOTIFY_CONFIG },
-    memberCount: 0,
-    totalPlays: 0,
-    createdAt: now,
-  };
-
-  return c.json({ room }, 201);
+  return c.json({ room: owned.summary }, result.created ? 201 : 200);
 });
 
 roomRoutes.get("/:roomId", async (c) => {

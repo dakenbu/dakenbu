@@ -57,6 +57,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const lifetime = useRef<AbortController | null>(null);
   const anonymousToken = admission?.token ?? "";
   const pendingJoin = useRef<AbortController | null>(null);
+  const entryRequest = useRef<{ nickname: string; key: string } | null>(null);
   const [nickname, setNickname] = useState("");
   const [renaming, setRenaming] = useState(false);
   const entryToken = useRef<string | undefined>(undefined);
@@ -65,6 +66,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
 
   useLayoutEffect(() => {
     const cancel = () => {
+      entryRequest.current = null;
       pendingJoin.current?.abort();
       pendingJoin.current = null;
       setJoining(null);
@@ -85,6 +87,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   }, [slug]);
 
   const rejoin = useCallback(() => {
+    entryRequest.current = null;
     pendingJoin.current?.abort();
     pendingJoin.current = null;
     setJoining(null);
@@ -235,14 +238,22 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
         ? (renaming || requestedName === nickname) && admission.token
         : request.saved?.nickname === requestedName && request.saved.anonymousToken;
       const expectedNickname = returning ? admission?.watch.currentNickname() ?? nickname : undefined;
+      // Play and basic training are two destinations for the same admission.
+      // Keep only the unresolved first entry, never a restore or rename.
+      if (returning) entryRequest.current = null;
+      else if (entryRequest.current?.nickname !== requestedName) {
+        entryRequest.current = { nickname: requestedName, key: randomRequestId() };
+      }
       const res = await api.joinRoom(slug, {
         nickname: requestedName, expectedNickname,
         anonymousToken: returning || undefined,
+        joinRequest: entryRequest.current?.key,
         passcode: String(fields.get("passcode") ?? "").trim() || undefined,
       });
 
       // A late response must not take someone back from a different page.
       if (pending.signal.aborted || window.location.href !== entryUrl) return;
+      entryRequest.current = null;
       const visit = request.confirm(res.member.id, {
         anonymousToken: res.anonymousToken, nickname: res.member.nickname, nicknameRevision: res.member.nicknameRevision,
       });
@@ -274,7 +285,11 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       if (admission && renaming) await withMemberRename(admission.memberId, pending.signal, submit);
       else await submit();
     } catch (err) {
-      if (pendingJoin.current === pending) setError(err instanceof ApiError ? err.message : "参加に失敗しました");
+      if (pendingJoin.current === pending) {
+        if (err instanceof ApiError && err.status === 409) entryRequest.current = null;
+        setError(err instanceof ApiError && err.status < 500 ? err.message :
+          "参加結果を確認できませんでした。参加者を確認するため、同じ名前でもう一度入室してください。");
+      }
     } finally {
       pending.abort();
       if (pendingJoin.current === pending) {

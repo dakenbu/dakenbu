@@ -17,6 +17,7 @@ import { liveRoutes } from "./routes/live";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes, pruneRoomSessions } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
+import { pruneRoomCreationRequests } from "./db/room-creation";
 import { trainingRoutes } from "./routes/training";
 import { pruneVisits, trafficRoutes } from "./routes/traffic";
 
@@ -195,6 +196,7 @@ export default {
         .catch(() => console.error("pending_registration_cleanup_failed"));
       await pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed"));
       await pruneRoomSessions(env.DB).catch(() => console.error("room_session_cleanup_failed"));
+      await pruneRoomCreationRequests(env.DB).catch(() => console.error("room_request_cleanup_failed"));
       await pruneLiveLogins(env.DB).catch(() => console.error("live_login_cleanup_failed"));
       await pruneRateLimits(env.DB).catch(() => console.error("rate_limit_cleanup_failed"));
     })());

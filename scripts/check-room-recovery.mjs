@@ -135,6 +135,54 @@ for (const mode of ["確定後に応答を失う", "保存が失敗する", "別
   });
 }
 
+test("ルーム作成の応答が失われても同じ1室に戻れる", async t => {
+  const { db, page, origin } = await fixture(t, { room: false });
+  await page.goto(origin + "/dashboard");
+  const form = page.locator("form input");
+  await form.first().fill("確認用の部屋");
+  await form.nth(1).fill("確認用");
+  const create = button(page, "作成してメンバーを招待");
+  const writes = await loseResponse(page, origin + "/api/rooms", 201);
+  await create.click();
+  await page.getByRole("alert").filter({ hasText: /作成結果を確認/ }).waitFor();
+  const id = await db.prepare("SELECT id FROM rooms").first("id");
+  assert.equal(writes(), 1);
+  await form.first().clear();
+  await form.nth(1).clear();
+  await form.first().fill("別の部屋");
+  page.once("dialog", dialog => void dialog.dismiss());
+  await create.click();
+  assert.equal(writes(), 1);
+  await form.first().fill("確認用の部屋");
+  await form.nth(1).fill("確認用");
+  const me = page.waitForResponse(origin + "/api/auth/me");
+  await page.evaluate(() => window.dispatchEvent(new Event("dakenbu-session-changed")));
+  await me;
+  await create.click();
+  await page.waitForURL(origin + "/dashboard/rooms/" + id + "?setup=invite");
+  assert.equal(writes(), 2);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM rooms").first("n"), 1);
+});
+
+for (const destination of ["入室する", "基礎練習をする"]) {
+  test("初回入室の再試行で部員を増やさない　" + destination, async t => {
+    const { db, page, origin } = await fixture(t, { admin: false });
+    await page.goto(origin + "/r/lab");
+    await page.locator("[name=nickname]").fill("確認用");
+    const writes = await loseResponse(page, origin + "/api/r/lab/join", 201);
+    await button(page, "入室する").click();
+    await page.getByRole("alert").filter({ hasText: /結果を確認/ }).waitFor();
+    const saved = await db.prepare("SELECT id FROM room_members").first("id");
+    assert.ok(saved);
+    assert.equal(writes(), 1);
+    await button(page, destination).click();
+    if (destination === "入室する") await page.getByText("名前変更").waitFor();
+    else await page.waitForURL(origin + "/r/lab/training");
+    assert.equal(writes(), 2);
+    assert.deepEqual((await db.prepare("SELECT id FROM room_members").all()).results, [{ id: saved }]);
+  });
+}
+
 for (const [path, chunk] of [
   ["/open/quantum", "ChallengePage"], ["/live", "TemporaryRoom"], ["/r/lab/live", "RoomLivePage"],
   ["/live/" + "x".repeat(22), "RoomLivePage"],

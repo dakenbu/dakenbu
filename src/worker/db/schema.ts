@@ -57,6 +57,13 @@ export const rooms = sqliteTable("rooms", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const roomCreationRequests = sqliteTable("room_creation_requests", {
+  ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  requestHash: text("request_hash").notNull(),
+  roomId: text("room_id").references(() => rooms.id, { onDelete: "set null" }),
+  createdAt: integer("created_at").notNull(),
+}, t => [primaryKey({ columns: [t.ownerId, t.requestHash] })]);
+
 export const roomWebhooks = sqliteTable("room_webhooks", {
   id: text("id").primaryKey(),
   roomId: text("room_id")
