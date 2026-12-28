@@ -177,7 +177,7 @@ it.each([["link", 10, 2], ["number", 3, 6], ["number-v2", 4, 5]] as const)(
     expect(view.round).not.toHaveProperty("roster");
   });
 
-it("uses the anchor cutoff for a relay and confines a missed start report to the selected playing page", async () => {
+it("sets the relay anchor cutoff and forwards only well-formed missed-start reports during signup", async () => {
   const { post, numbers, leases } = setup();
   const withdrawals = vi.spyOn(TemporaryLive.prototype, "withdraw");
   const exchange = { mode: "relay", teamSize: 3, signupMinutes: 60 };
@@ -193,7 +193,10 @@ it("uses the anchor cutoff for a relay and confines a missed start report to the
   expect((await post(room.id + "/history", proof)).ok).toBe(true);
   const leave = (missed: unknown) => post(room.id + "/leave", { ...proof, id: view.round.id, missed, seatVersion: 1 });
   for (const missed of [false, "true", 1]) expect((await leave(missed)).status).toBe(400);
-  expect((await leave(true)).status).toBe(409);
+  expect(withdrawals).not.toHaveBeenCalled();
+  const early = await leave(true);
+  expect(early.status).toBe(409);
+  expect(await early.json()).toEqual({ error: "リレーの打鍵は始まっていません。" });
   expect(withdrawals).toHaveBeenCalledExactlyOnceWith({ ...proof, op: "leave", id: view.round.id, missed: true, seatVersion: 1 });
 });
 

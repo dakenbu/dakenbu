@@ -234,6 +234,9 @@ describe("one schedule and one authoritative result", () => {
     leave(state, id, b, end - 1);
     expect(submit(state, id, b, pack, record(1), end)).toEqual({ receipt: "withdrawn" });
     expect(submit(state, id, c, pack, record(1), end)).toMatchObject({ status: 403 });
+    const beforeOtherTab = structuredClone(state);
+    expect(submit(state, id, { ...a, tab: "other" }, pack, record(2), end + 3999)).toMatchObject({ status: 403 });
+    expect(state).toStrictEqual(beforeOtherTab);
     expect(submit(state, id, a, pack, record(2), end + 3999)).toEqual({ receipt: "accepted" });
     expect(game.revealAt).toBe(end + 4999);
     advance(state, end + 4999);
@@ -304,11 +307,22 @@ describe("progress privacy", () => {
     expect(progress.update(game, a, 2, 13, now + 600)).toBe(false);
     expect(progress.update(game, c, 1, 9, now + 1000)).toBe(true);
     expect(progress.total).toBe(40);
+    const published = structuredClone(progress.snapshot(game.id));
     expect(progress.update(game, a, 1, 90, now + 2100)).toBe(false);
-    expect(progress.update(game, a, 2, 2, now + 2100)).toBe(false);
-    expect(progress.update(game, a, 2, 1081, now + 2200)).toBe(false);
-    expect(progress.update(game, a, 2, 20, game.endsAt)).toBe(false);
+    expect(progress.update(game, a, 2, 90, now + 2100)).toBe(false);
+    expect(progress.update(game, a, 3, 2, now + 2100)).toBe(false);
+    expect(progress.update(game, a, 4, 1081, now + 2200)).toBe(false);
+    const beforeEnd = new Progress(published);
+    expect(beforeEnd.update(game, a, 5, 22, game.endsAt - 1)).toBe(true);
+    expect(beforeEnd.total).toBe(50);
+    expect(progress.update(game, a, 5, 22, game.endsAt)).toBe(false);
     expect(progress.total).toBe(40);
+    expect(progress.snapshot(game.id)).toEqual(published);
+
+    const last = new Progress(published);
+    expect(last.update(game, a, 3, 1080, game.endsAt - 1)).toBe(true);
+    expect(last.snapshot(game.id).latest).toContainEqual([a.member!.id, { seq: 3, correct: 1080 }]);
+    expect(last.total).toBe(1100); // 1080 + 19 + 9, rounded down to tens.
   });
 
   it("retains a cumulative update 940ms after the previous one and restores the last broadcast at wake", () => {

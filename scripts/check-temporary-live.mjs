@@ -1,12 +1,60 @@
 // Run after npm run build. This creates no real accounts or public rooms.
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { chromium } from "playwright-core";
-import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 import { checkReturningHost, delayGuestClosure, holdFirstJoin } from "./check-temporary-recovery.mjs";
 import { checkHostSignal, checkLiveStart, lobbyGeometry } from "./check-live-start.mjs";
 
+function dropSuccessfulScores() {
+  const replies = [];
+  const handle = async route => {
+    const response = await route.fetch({ maxRedirects: 0 });
+    const reply = { status: response.status(), dropped: false };
+    replies.push(reply);
+    if (!response.ok()) return route.fulfill({ response });
+    await route.abort("failed");
+    reply.dropped = true;
+  };
+  return { handle, replies };
+}
+
+// Exercise the same Playwright route without submitting extra game results.
+async function checkScoreRoute(browser) {
+  let status;
+  await using server = createServer((request, response) => {
+    if (request.url === "/scores") return response.writeHead(status).end();
+    response.writeHead(200, { "Content-Type": "text/html" }).end("<title>Scores</title>");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  await using page = await browser.newPage();
+  const { handle, replies } = dropSuccessfulScores();
+  await page.route(origin + "/scores", handle);
+  await page.goto(origin);
+  const received = [];
+  for (status of [200, 201, 299, 300, 409, 500]) {
+    received.push(await page.evaluate(() => fetch("/scores", { method: "POST" }).then(r => r.status, () => "failed")));
+  }
+  assert.deepEqual(received, ["failed", "failed", "failed", 300, 409, 500]);
+  assert.deepEqual(replies, [
+    { status: 200, dropped: true }, { status: 201, dropped: true }, { status: 299, dropped: true },
+    { status: 300, dropped: false }, { status: 409, dropped: false }, { status: 500, dropped: false },
+  ]);
+}
+
+// This check can also run before the Worker is built.
+if (process.argv.includes("--score-route-only")) {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try { await checkScoreRoute(browser); }
+  finally { await browser.close(); }
+  process.exit();
+}
+
+const { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase } = await import("./local-worker.mjs");
 assert.ok(config.exports.TemporaryLive);
 assert.ok(config.exports.TemporaryQuota);
 assert.ok(config.exports.TemporaryDirectory);
@@ -29,6 +77,7 @@ const checks = liveHeaderChecks();
 let checkClosure;
 let checkHostHistory;
 try {
+  await checkScoreRoute(browser);
   const db = await mf.getD1Database("DB");
   await migrateTestDatabase(db);
   const { origin } = await mf.ready;
@@ -216,17 +265,12 @@ try {
   }
   await capture(host, "temporary-lobby");
   console.log("Private guest lobby, host reload, duplicate tab, change of pack and seat removal verified.");
-  let lostResponses = 0;
-  await guest.route(url + "scores", async route => {
-    const response = await route.fetch();
-    if (response.ok) {
-      lostResponses++;
-      await route.abort();
-    } else await route.fulfill({ response });
-  });
+  const scores = dropSuccessfulScores();
+  await guest.route(url + "scores", scores.handle);
   const rounds = Number(process.env.LIVE_ROUNDS ?? 2);
   assert.ok([1, 2].includes(rounds));
   for (let n = 1; n <= rounds; n++) {
+    const firstReply = scores.replies.length;
     if (n > 1) await Promise.all(players.map(page => button(page, "次も参加する").click()));
     if (hostOnly && n === 2) await host.setViewportSize({ width: 640, height: 360 });
     await host.getByText(`準備OK ${count}人／${count}人`).waitFor();
@@ -271,7 +315,10 @@ try {
       assert.equal(await cta.getAttribute("rel"), "noopener noreferrer");
     }
     assert.deepEqual((await (await post("history")).json()).results, []);
-    assert.ok(lostResponses >= n);
+    const replies = scores.replies.slice(firstReply);
+    assert.ok(replies.some(({ status, dropped }) => status >= 200 && status < 300 && dropped),
+      "lost score acknowledgement in round " + n);
+    for (const { status, dropped } of replies) assert.equal(dropped, status >= 200 && status < 300);
     assert.doesNotMatch(await guest.locator("main").innerText(), /送信を確認中|記録が届いたか|今回の集計には入りませんでした/);
     assert.equal(await late.locator(".live-ranking").count(), 0);
     assert.equal(await button(late, "このルームの履歴").count(), 0);

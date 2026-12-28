@@ -588,18 +588,27 @@ describe("normal live observation from committed transitions", () => {
     expect(f.events.filter(e => e.type === "quality")).toEqual([]);
   });
 
-  it("excludes a normal close and counts abnormal error and close callbacks only once", async () => {
+  it.each(["error", "close"])("counts one cut for an abnormal %s followed by a close and one return", async first => {
     const f = observed();
     await f.create();
+    const quality = () => f.events.filter(e => e.type === "quality");
     const regular = f.add(member("A"));
     f.disconnect(regular.ws, 1000);
+    await f.flush();
+    expect(quality()).toEqual([]);
     const broken = f.add(member("B"));
+    if (first === "error") f.socketError(broken.ws);
+    else f.disconnect(broken.ws, 1006);
+    await f.flush();
+    expect(quality()).toMatchObject([{ reason: "cut", count: 1 }]);
+
     f.disconnect(broken.ws, 1006);
-    f.disconnect(broken.ws, 1006);
+    await f.wake(base + 10_000); // Flush any duplicate buffered in the same reporting window.
+    expect(quality()).toMatchObject([{ reason: "cut", count: 1 }]);
     const replacement = f.add();
     await f.message(replacement.ws, { type: "auth", ticket: await f.issue(member("B")) });
     await f.flush();
-    expect(f.events.filter(e => e.type === "quality")).toMatchObject([
+    expect(quality()).toMatchObject([
       { reason: "cut", count: 1 }, { reason: "back", count: 1 },
     ]);
   });
@@ -735,25 +744,51 @@ describe("room connection lifecycle", () => {
     expect(f.state().round).toBeUndefined();
   });
 
-  it("requires the pack and three pings before ready, and bounds messages per socket", async () => {
+  it.each(["missing", "stale"])("rejects ready after three pings with a %s pack until the current pack is sent", async previous => {
+    const f = fixture();
+    await f.command({ op: "create", viewer: owner, roomId: "R", version: 0, pack });
+    const id = f.state().round!.id;
+    const viewer = member("A");
+    const original = f.add(viewer);
+    await f.message(original.ws, { type: "join", id });
+    f.disconnect(original.ws);
+
+    // Restore the seated page before its new transport has received this round's pack.
+    const peer = f.add(viewer);
+    const priorPack = previous === "stale" ? crypto.randomUUID() : undefined;
+    if (priorPack) peer.ws.serializeAttachment({ ...peer.ws.deserializeAttachment(), pack: priorPack });
+    for (let sent = 0; sent < 3; sent++) await f.message(peer.ws, { type: "ping", sent });
+    expect(peer.messages.map(m => m.type)).toEqual(["pong", "pong", "pong"]);
+    expect(peer.ws.deserializeAttachment().pack).toBe(priorPack);
+    await f.message(peer.ws, { type: "ready", id });
+    expect(peer.messages.slice(-3)).toMatchObject([
+      { type: "error", op: "ready", id, phase: "lobby" },
+      { type: "pack", id },
+      { type: "state", view: { round: { seat: "here", ready: false } } },
+    ]);
+    await f.message(peer.ws, { type: "ready", id });
+    expect(peer.messages.at(-1)).toMatchObject({ type: "state", view: { round: { ready: true } } });
+  });
+
+  it("requires three pings before ready with the current pack, and bounds messages per socket", async () => {
     const f = fixture();
     await f.command({ op: "create", viewer: owner, roomId: "R", version: 0, pack });
     const peer = f.add();
     const id = f.state().round!.id;
-    f.message(peer.ws, { type: "auth", ticket: await f.issue(member("A")) });
-    f.message(peer.ws, { type: "join", id });
-    expect(peer.messages.some(m => m.type === "pack")).toBe(true);
-    for (let i = 0; i < 2; i++) f.message(peer.ws, { type: "ping", sent: i });
-    f.message(peer.ws, { type: "ready", id });
+    await f.message(peer.ws, { type: "auth", ticket: await f.issue(member("A")) });
+    await f.message(peer.ws, { type: "join", id });
+    expect(peer.messages.some(m => m.type === "pack" && m.id === id)).toBe(true);
+    for (let i = 0; i < 2; i++) await f.message(peer.ws, { type: "ping", sent: i });
+    await f.message(peer.ws, { type: "ready", id });
     expect(peer.messages.at(-2)).toMatchObject({ type: "error", op: "ready", id, phase: "lobby" });
     expect(peer.messages.at(-1)).toMatchObject({ view: { round: { ready: false } } });
-    f.message(peer.ws, { type: "ping", sent: 2 });
-    f.message(peer.ws, { type: "ready", id });
+    await f.message(peer.ws, { type: "ping", sent: 2 });
+    await f.message(peer.ws, { type: "ready", id });
     expect(peer.messages.at(-1)).toMatchObject({ view: { round: { ready: true } } });
     vi.setSystemTime(base + 1000);
-    for (let i = 0; i < 15; i++) f.message(peer.ws, { type: "ping", sent: i });
+    for (let i = 0; i < 15; i++) await f.message(peer.ws, { type: "ping", sent: i });
     expect(peer.close).not.toHaveBeenCalled();
-    f.message(peer.ws, { type: "ping", sent: 16 });
+    await f.message(peer.ws, { type: "ping", sent: 16 });
     expect(peer.close).toHaveBeenCalledWith(1008, "busy");
   });
 

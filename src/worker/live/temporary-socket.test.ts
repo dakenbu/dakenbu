@@ -360,9 +360,11 @@ it("keeps a three-team relay running across a 63.5s retry and the exact 64s cuto
 
 it.each([37_200, 37_999, 38_000, Infinity])("compares only authorised pairs while green lags until %ims", async recovery => {
   const { owner, players, id, director, until, connect, sample, post } = await relaySockets(2, 0, false, 4);
+  const teams = ["white", "blue", "red", "green"] as const;
   const watch = (page = owner) => page.view.relay!.watch!;
   const field = () => watch().board.multi!;
   const focus = (page = owner) => watch(page).board.focus!;
+  const pairsByOpponent = (page = owner) => [...focus(page).pairs].sort((a, b) => a.opponent.localeCompare(b.opponent));
   const send = (second: number) => {
     sample(0, 280 + second, second);
     sample(1, 283 + second, second);
@@ -388,13 +390,30 @@ it.each([37_200, 37_999, 38_000, Infinity])("compares only authorised pairs whil
   await until(37_100);
   send(37);
   expect(field().seconds).toEqual({ white: 36, blue: 36, red: 36, green: 35 });
-  expect(focus(players[5]).pairs.every(pair => pair.second <= 36)).toBe(true);
+  // With no misses, each score is ten times the keys at the pair's shared second.
+  expect(focus(players[5]).team).toBe("blue");
+  expect(pairsByOpponent(players[5])).toEqual([
+    { opponent: "green", second: 35, base: 3180, other: 3020, gap: 160, leader: "blue" },
+    { opponent: "red", second: 36, base: 3190, other: 3170, gap: 20, leader: "blue" },
+    { opponent: "white", second: 36, base: 3190, other: 3160, gap: 30, leader: "blue" },
+  ]);
   await until(Math.min(38_000, recovery));
   if (Number.isFinite(recovery)) sample(3, 304, 36);
   if (recovery < 38_000) {
-    expect(watch().board).toMatchObject({ phase: "live", second: 36,
+    const scores = { white: 3160, blue: 3190, red: 3170, green: 3040 };
+    expect(watch().board).toMatchObject({ phase: "live", second: 36, values: scores,
       multi: { leaders: ["blue"], seconds: { white: 36, blue: 36, red: 36, green: 36 } } });
-    expect(focus().pairs.every(pair => pair.second === 36)).toBe(true);
+    for (const [i, team] of teams.entries()) {
+      const page = players[i + 4];
+      expect(focus(page).team).toBe(team);
+      const expected = teams.filter(opponent => opponent !== team).sort().map(opponent => {
+        const base = scores[team], other = scores[opponent];
+        return { opponent, second: 36, base, other, gap: Math.abs(base - other), leader: base > other ? team : opponent };
+      });
+      expect(pairsByOpponent(page)).toEqual(expected);
+    }
+    expect(focus().team).toBe("white");
+    expect(pairsByOpponent()).toEqual(pairsByOpponent(players[4]));
     return;
   }
   expect(watch().board.phase).toBe("stale");
@@ -404,7 +423,7 @@ it.each([37_200, 37_999, 38_000, Infinity])("compares only authorised pairs whil
   expect(focus()).toMatchObject({ team: "white", output: "screen" });
   expect(focus(players[5]).pairs).toContainEqual(pair);
   expect(focus(players[6]).pairs).toContainEqual({ ...pair, opponent: "blue", base: 3180, other: 3200 });
-  for (const [i, team] of ["white", "blue", "red", "green"].entries()) {
+  for (const [i, team] of teams.entries()) {
     const player = players[i + 4];
     expect(focus(player).team).toBe(team);
     expect(focus(player).target).toBeUndefined();
@@ -884,6 +903,24 @@ it("locks the connected page at the handoff and withholds orders and scores on e
   for (const peer of [visitor, stale, closed, returning]) expect(peer.out.some(m => m.type === "order")).toBe(false);
   expect(JSON.stringify(visitor.out)).not.toMatch(/"relay":|選手|correctKeys|leader|"pack"/);
   expect(visitor.view.result).toBeUndefined();
+});
+
+it("accepts a missed start only from the selected relay page after typing opens", async () => {
+  const { id, owner, players, until, connect, post } = await relaySockets();
+  await until(1000);
+  const selected = players[0];
+  const other = { ...who(1), tab: who(90).tab };
+  const reloaded = await connect(other);
+  expect(selected.view.round).toMatchObject({ id, participant: true, canPlay: true });
+  expect(reloaded.view.round).toMatchObject({ id, participant: true, canPlay: false });
+  const report = { op: "leave", id, seatVersion: selected.view.relay!.me!.seatVersion, missed: true };
+  expect((await post({ ...other, ...report })).status).toBe(409);
+  expect(selected.view.round).toMatchObject({ canPlay: true });
+  const accepted = await post({ ...who(1), ...report });
+  expect(accepted.status).toBe(200);
+  expect(await accepted.json()).toMatchObject({ view: { round: { canPlay: false, receipt: "withdrawn" } } });
+  await until(65_000);
+  expect(owner.view.relay!.watch!.results[0].status).toEqual({ blue: "failed", white: "missing" });
 });
 
 it("treats a missed-start report after a sample as a withdrawal and refuses the reloaded page", async () => {
