@@ -1,7 +1,9 @@
 // Run after npm run build. All pages use a disposable local Worker and D1.
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import { buildCheerFixtures } from "./cheer-fixtures.mjs";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { localWorker, migrateTestDatabase, sessionSecret } from "./local-worker.mjs";
 import { checkStage, practiceToolsPosition, waitingGeometry } from "./typing-stage.mjs";
@@ -29,12 +31,18 @@ after(async () => {
 
 const homeSnapshots = process.env.HOME_LAYOUT_SNAPSHOTS;
 
-async function openHome(t, { touch = false, clock = false } = {}) {
+async function openHome(t, { touch = false, clock = false, assets } = {}) {
   const page = await browser.newPage({ locale: "ja-JP", hasTouch: touch, isMobile: touch });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   if (clock) await page.clock.install();
-  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (assets && route.request().isNavigationRequest()) return route.fulfill({ path: join(assets, "index.html") });
+    if (assets && url.pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, url.pathname) });
+    return route.continue();
+  });
   await page.goto(origin + "/");
   const trial = page.getByRole("button", { name: "日常のことばで試す" });
   const course = page.locator('main a[href="/open/often"]');
@@ -577,7 +585,9 @@ test("使い方の打鍵と試聴も、ミス音なしと打鍵音オフを区�
 });
 
 test("使い方で選んだ応援は指定した練習だけに保存し、進捗と残り時間のお知らせを保つ", async t => {
-  const { page } = await openHome(t, { touch: true });
+  const fixtures = await buildCheerFixtures();
+  t.after(fixtures.dispose);
+  const { page } = await openHome(t, { touch: true, assets: fixtures.assets });
   await resizeHome(page, 320, 568);
   await page.evaluate(() => {
     const progress = { guide: false, completed: [], resume: null, layout: "us", exams: { dan4: ["solo"] } };

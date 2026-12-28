@@ -52,6 +52,21 @@ it("previews without a key or side effects, and requires a key for generation", 
   expect(readdirSync(directory)).toEqual([]);
 });
 
+it("creates the missing audio directory only after the first successful sample", async () => {
+  const root = join(directory, "cheers");
+  const sample = [...args, "--only", "done-5", "--model", "s3-pro-free"];
+  await generateCheers([...sample, "--dry-run"], root);
+  expect(request).not.toHaveBeenCalled();
+  expect(readdirSync(directory)).toEqual([]);
+  request.mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(generateCheers(sample, root)).rejects.toThrow("403");
+  expect(readdirSync(directory)).toEqual([]);
+  await generateCheers(sample, root);
+  expect(request.mock.calls.map(([, init]) => init.headers.model)).toEqual(["s3-pro-free", "s3-pro-free"]);
+  expect(readFileSync(join(root, "aoi/done-5.mp3"))).toEqual(mp3);
+  expect(readFileSync(join(root, "aoi/name.txt"), "utf8")).toBe("あおい\n");
+});
+
 it("generates a single sample with the explicitly selected model, respecting rate limits", async () => {
   request.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "0.001" } }));
   await generateCheers(["--voice", "abc123", "--model", "s3-pro", "--only", "good-0"], directory);

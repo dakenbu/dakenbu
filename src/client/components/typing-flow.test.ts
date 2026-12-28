@@ -10,8 +10,8 @@ import type { KeyCounts } from "../practice/endurance-stats";
 import { clearRecord, readEndurance } from "../practice/endurance-storage";
 import { PassageBoard } from "../practice/PassageBoard";
 import { PassageRun } from "../practice/LongTextPage";
-import { createCheerPlayer, voices } from "../training/cheer-voices";
-import { createCheers } from "../training/cheers";
+import * as audio from "../training/cheer-voices";
+import { createCheers, lines } from "../training/cheers";
 import { begin, result, strike, type Run } from "../training/lessons";
 import { Practice } from "../training/Practice";
 import TrainingPage from "../training/TrainingPage";
@@ -588,7 +588,16 @@ function chooseSetting(dialog: HTMLDialogElement, label: string) {
   });
 }
 
+function mockVoices() {
+  const voices = ["女性A", "女性B"].map((name, i) => ({
+    id: "test-" + i, name, clips: new Map(lines.map(line => [line.id, `/test-${i}/${line.id}.wav`])),
+  }));
+  vi.spyOn(audio, "voices", "get").mockReturnValue(voices);
+  return voices;
+}
+
 it("条件変更で耐久の回が切り替わったら、前のヤジの声と表示を引き継がない", () => {
+  mockVoices();
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
@@ -613,6 +622,7 @@ it("条件変更で耐久の回が切り替わったら、前のヤジの声と�
 });
 
 it.each(["スタイル", "話者"])("耐久の終了直前に25ミリ秒ごとに%sを選び続けても、締切に最新の声で一度だけ完走を告げる", setting => {
+  const voices = mockVoices();
   const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
@@ -1189,7 +1199,7 @@ it.each(["before", "settings", "outside"] as const)("preserves exam accuracy and
     : [...initial.target.slice(0, -1)].reduce((prev, key, i) => strike(prev, key, i), initial);
   const onDone = vi.fn<(run: Run) => void>();
   act(() => root.render(createElement(Practice, {
-    id: "test5", initial: run, cheer: false, layout: "jis", player: createCheerPlayer(), checkVersion: async () => true,
+    id: "test5", initial: run, cheer: false, layout: "jis", player: audio.createCheerPlayer(), checkVersion: async () => true,
     cheers: createCheers(), onGuide: vi.fn(), onCheer: vi.fn(), onLayout: vi.fn(), onExit: vi.fn(), onDone,
   })));
   if (target !== "outside") {

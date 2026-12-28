@@ -24,16 +24,22 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: node scripts/check-cheer-tracking.mjs
       - run: npm ci
       - name: Check published training revisions
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FORCED: ${{ github.event.forced }}
         run: |
-          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ]; then
-            node scripts/check-training-revisions.mjs --against "$BASE"
-          else
-            node scripts/check-training-revisions.mjs --against HEAD
+          # Only the first forced push after removing audio lacks the old history.
+          migrated=faa34d545f4ee98efa362e7c740d7131dc883d9b
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE=HEAD
+          elif [ "$FORCED" = true ] && [ "$(git show -s --format=%P HEAD)" = "$migrated" ] &&
+               [ "$(printf '%s\n' "$BASE" | git cat-file --batch-check)" = "$BASE missing" ]; then
+            BASE="$migrated"
           fi
+          node scripts/check-training-revisions.mjs --against "$BASE"
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

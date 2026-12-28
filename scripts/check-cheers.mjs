@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { collectVoices } from "../src/shared/cheer-voices.ts";
@@ -8,7 +8,9 @@ const { values: { missing } } = parseArgs({ options: { missing: { type: "string"
 const root = join(import.meta.dirname, "../src/client/audio/cheers");
 const csv = readFileSync(join(import.meta.dirname, "../data/training-cheers.csv"), "utf8");
 const lines = compileCheers(csv);
-const folders = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+const folders = lstatSync(root, { throwIfNoEntry: false })
+  ? readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== ".git").map(d => d.name)
+  : [];
 const labels = {};
 const files = {};
 const problems = [];

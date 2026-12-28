@@ -44,12 +44,13 @@ export function challengeWords(): Plugin {
       if (id === "\0" + clips) {
         // Vite can expand Object.keys(glob) at transform time and still watch
         // additions/removals. Avoid thousands of ?url module requests in dev.
-        const pattern = '"/src/client/audio/cheers/*/*-*.{mp3,wav}"';
+        // node_modules is a valid speaker ID. Keep dotfiles and hidden folders out.
+        const pattern = '"/src/client/audio/cheers/[^.]*/[^.]*-*.{mp3,wav}"';
         if (this.environment.config.command === "serve") {
-          return `const paths = Object.keys(import.meta.glob(${pattern}));
+          return `const paths = Object.keys(import.meta.glob(${pattern}, { exhaustive: true }));
             export default Object.fromEntries(paths.map(path => [path, import.meta.env.BASE_URL + path.slice(1)]));`;
         }
-        return `export default import.meta.glob(${pattern}, { eager: true, query: "?url&no-inline", import: "default" });`;
+        return `export default import.meta.glob(${pattern}, { exhaustive: true, eager: true, query: "?url&no-inline", import: "default" });`;
       }
       const read = (path: string) => {
         this.addWatchFile(resolve(path));

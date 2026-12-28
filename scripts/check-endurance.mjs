@@ -1,18 +1,47 @@
-// Run after npm run build with node --test scripts/check-endurance.mjs.
+// Run with node --test scripts/check-endurance.mjs. No prebuilt assets are needed.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
+import { Miniflare } from "miniflare";
 import { chromium } from "playwright-core";
-import { assets, localWorker } from "./local-worker.mjs";
+import { build } from "vite";
+import { challengeWords } from "./challenge-words.ts";
+import { buildCheerFixtures } from "./cheer-fixtures.mjs";
 import { checkStage, stageGeometry } from "./typing-stage.mjs";
+import { config } from "./worker-config.ts";
 
-const worker = localWorker();
-after(() => worker.dispose());
-const index = readFileSync(join(assets, "index.html"));
+let fixtures, worker;
+before(async () => {
+  fixtures = await buildCheerFixtures(undefined, { fullSpeaker: "女性A" });
+});
+after(async () => {
+  try { await worker?.dispose(); } finally { fixtures?.dispose(); }
+});
+
+// Bundle the public Worker in memory, with the same routes and only the fixture assets.
+async function buildWorker() {
+  const { output } = await build({
+    configFile: false, envDir: false, publicDir: false, logLevel: "warn",
+    plugins: [challengeWords()], ssr: { noExternal: true, target: "webworker" },
+    build: { ssr: config.main, write: false, rolldownOptions: { external: ["cloudflare:workers"] } },
+  });
+  return new Miniflare({
+    host: "127.0.0.1", port: 0, cf: false, enableDevRegistry: false, telemetry: { enabled: false },
+    workers: [{ config: {
+      name: "dakenbu-local", compatibilityDate: config.compatibility_date,
+      manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents: output[0].code } } },
+      env: { ASSETS: { type: "assets" } },
+      assets: {
+        directory: fixtures.assets, hasUserWorker: true,
+        runWorkerFirst: config.assets.run_worker_first, notFoundHandling: config.assets.not_found_handling,
+      },
+    } }],
+  });
+}
 
 // Like the SPA fallback, ASSETS returns the entry page even for unknown paths.
-function publicPage(path) {
+async function publicPage(path) {
+  worker ??= await buildWorker();
   return worker.dispatchFetch("http://localhost" + path, { headers: { Accept: "text/html" } });
 }
 
@@ -49,7 +78,7 @@ async function checkKeyboard(t, { height, available, anchor, dismiss = false, ch
       const response = await publicPage(pathname);
       return route.fulfill({ status: response.status, body: await response.text(), contentType: "text/html" });
     }
-    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
+    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(fixtures.assets, pathname) });
     return route.abort();
   });
   await page.addInitScript(({ longPrompt, cheers, available }) => {
@@ -143,8 +172,8 @@ async function openWithClock(t) {
     const { origin, pathname } = new URL(route.request().url());
     if (origin !== "http://localhost") return route.abort();
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
-    if (pathname === "/" || pathname === "/practice/endurance") return route.fulfill({ body: index, contentType: "text/html" });
-    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
+    if (pathname === "/" || pathname === "/practice/endurance") return route.fulfill({ path: join(fixtures.assets, "index.html") });
+    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(fixtures.assets, pathname) });
     return route.abort();
   });
   await page.addInitScript(() => {
@@ -316,7 +345,7 @@ test("使い方で耐久の応援ペースを選び、練習中に連続正解�
   assert.ok(await cue.textContent());
   assert.equal(await page.evaluate(() => window.requested.length), 0, "文字のみ");
 
-  // Use the longest recorded announcement. Its audio runs on the real clock.
+  // The announcement plays on the real clock while game time is frozen.
   await button("練習設定").click();
   assert.equal(await button("まれ").getAttribute("aria-pressed"), "true");
   await button("頻繁").press("Space");

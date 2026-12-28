@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { chromium } from "playwright-core";
+import { buildCheerFixtures } from "./cheer-fixtures.mjs";
 import { practiceToolsPosition } from "./typing-stage.mjs";
 import { trainingVersion } from "./training-revisions.ts";
 import { compileTrainingCourse } from "../src/shared/training-course.ts";
@@ -17,7 +18,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 after(() => browser.close());
 
 // Exercise the built page and its real CSS without a running Worker or external requests.
-async function practiceBrowser(viewport, context) {
+async function practiceBrowser(viewport, context, files = assets) {
   const page = context ? await context.newPage() : await browser.newPage({ viewport, locale: "ja-JP", serviceWorkers: "block" });
   await page.route("**/*", route => {
     const { origin, pathname } = new URL(route.request().url());
@@ -25,8 +26,8 @@ async function practiceBrowser(viewport, context) {
     if (pathname === "/api/training/version") return route.fulfill({ json: { version } });
     if (pathname === "/api/auth/me") return route.fulfill({ json: { user: null } });
     if (pathname === "/api/demo/packs") return route.fulfill({ json: { packs: [] } });
-    if (route.request().isNavigationRequest()) return route.fulfill({ path: join(assets, "index.html") });
-    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(assets, pathname) });
+    if (route.request().isNavigationRequest()) return route.fulfill({ path: join(files, "index.html") });
+    if (pathname.startsWith("/assets/")) return route.fulfill({ path: join(files, pathname) });
     return route.abort();
   });
   return page;
@@ -78,8 +79,15 @@ test("ダーク表示ではトップの挿絵を透過し、手のマスクで�
   assert.equal(await mask(), "none");
 });
 
+let fixtures;
+after(() => fixtures?.dispose());
+async function cheerBrowser(viewport) {
+  fixtures ??= await buildCheerFixtures();
+  return practiceBrowser(viewport, undefined, fixtures.assets);
+}
+
 test("フォントが届く前にトップを開き、基礎練習を一度だけ先読みし、音声は試聴時に取得する", async t => {
-  const page = await practiceBrowser();
+  const page = await cheerBrowser();
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   const requests = [];
@@ -140,7 +148,7 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
 });
 
 test("使い方では「文字のみ」の隣に試聴が現れても、下の男女各3人は動かず特徴を1行ずつ読める", async t => {
-  const page = await practiceBrowser({ width: 320, height: 568 });
+  const page = await cheerBrowser({ width: 320, height: 568 });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   await page.goto("http://localhost/");
@@ -208,7 +216,7 @@ test("使い方では「文字のみ」の隣に試聴が現れても、下の�
 });
 
 test("使い方でヤジの声を選ぶと基礎練習に引き継ぎ、試聴を押すまで音声を取得しない", async t => {
-  const page = await practiceBrowser({ width: 320, height: 568 });
+  const page = await cheerBrowser({ width: 320, height: 568 });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   await page.addInitScript(() => localStorage.setItem("dakenbu_sound_enabled", "false"));
@@ -237,11 +245,11 @@ test("使い方でヤジの声を選ぶと基礎練習に引き継ぎ、試聴�
 });
 
 test("使い方で耐久の声を男性Cに切り替え、通常とヤジの試聴を使い分ける", async t => {
-  const page = await practiceBrowser({ width: 1280, height: 1024 });
+  const page = await cheerBrowser({ width: 1280, height: 1024 });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   const button = name => page.getByRole("button", { name, exact: true });
-  const speaker = "45c5d3723c9c42f598e4776dcfd5f02d";
+  const speaker = "test-2";
   await page.goto("http://localhost/");
   await button("応援機能をオンにする").click();
   await button("耐久練習").click();
@@ -250,11 +258,11 @@ test("使い方で耐久の声を男性Cに切り替え、通常とヤジの試�
   await button("男性C").click();
   for (const [style, id] of [["ふつう", "good-0"], ["ヤジあり", "heckle-0"]]) {
     await button(style).click();
-    const clip = page.waitForResponse(new RegExp(`/${id}-.*\\.mp3$`));
+    const clip = page.waitForResponse(new RegExp(`/${id}-.*\\.wav$`));
     await button("男性Cを試聴").click();
     const response = await clip;
     assert.ok(response.ok());
-    assert.ok((await response.body()).equals(readFileSync(join("src/client/audio/cheers", speaker, id + ".mp3"))), id);
+    assert.ok((await response.body()).equals(readFileSync(join(fixtures.audio, speaker, id + ".wav"))), id);
     await page.locator('.voice-preview[aria-busy="false"]').waitFor();
     assert.equal(await page.getByText("試聴できませんでした。").count(), 0);
   }
@@ -266,7 +274,7 @@ test("使い方で耐久の声を男性Cに切り替え、通常とヤジの試�
 });
 
 test("打鍵音オフでも、試聴のデコードに失敗した後は再クリックで音声要素から再生できる", async t => {
-  const page = await openTraining(true);
+  const page = await openTraining(true, false, cheerBrowser);
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   await page.evaluate(() => {
@@ -602,8 +610,8 @@ for (const title of ["「っ」「ん」「きょ」を含む文", "初段の力
   });
 }
 
-async function openTraining(cheer, firstLine = false) {
-  const page = await practiceBrowser({ width: 320, height: 568 });
+async function openTraining(cheer, firstLine = false, open = practiceBrowser) {
+  const page = await open({ width: 320, height: 568 });
   await page.addInitScript(({ cheer, firstLine }) => {
     if (firstLine) Math.random = () => 0;
     const progress = { guide: true, cheer, completed: [], resume: null, exams: { dan4: ["solo"] } };

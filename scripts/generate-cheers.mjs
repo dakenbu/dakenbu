@@ -112,7 +112,10 @@ export async function generateCheers(args, directory = root) {
   for (const [index, { id, text }] of pending.entries()) {
     try {
       const bytes = await synthesize(text, voice, model, key);
-      if (!info && index === 0) mkdirSync(folder);
+      if (!info && index === 0) {
+        mkdirSync(directory, { recursive: true });
+        mkdirSync(folder);
+      }
       save(join(folder, id + ".mp3"), bytes);
       if (index === 0) ensureLabel();
       console.log(`[${index + 1}/${pending.length}] ${id}.mp3  ${text}`);

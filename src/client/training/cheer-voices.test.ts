@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { collectVoices } from "../../shared/cheer-voices";
 import * as catalog from "./cheers";
-import { createCheerPlayer, previewClip, voices } from "./cheer-voices";
+import { createCheerPlayer, previewClip } from "./cheer-voices";
 
 const { lines } = catalog;
 
@@ -422,7 +422,21 @@ describe("応援の話者と音声", () => {
     ]);
   });
 
-  it.each(["男性A", "男性B", "男性C", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
+  const names = ["男性A", "男性B", "男性C", "女性A", "女性B", "女性C"];
+  const labels: Record<string, string> = {};
+  const files: Record<string, string> = {};
+  names.forEach((name, i) => {
+    const folder = `/src/client/audio/cheers/test-${i}/`;
+    labels[folder + "name.txt"] = name;
+    if (name === "男性C") labels[folder + "description.txt"] = "高めで爽やか";
+    for (const line of lines) {
+      const path = folder + line.id + ".mp3";
+      files[path] = path;
+    }
+  });
+  const voices = collectVoices(lines, labels, files);
+
+  it.each(names)("%sの全台詞を用意すれば専用120本を含む431本を読み込む", name => {
     const voice = voices.find(item => item.name === name);
     expect(voice).toBeDefined();
     expect(lines.filter(line => !voice!.clips.has(line.id)).map(line => line.id)).toEqual([]);
@@ -430,7 +444,7 @@ describe("応援の話者と音声", () => {
   });
 
   it("男性Cの全台詞と通常・ヤジの試聴には指定の話者の音源を使う", () => {
-    const id = "45c5d3723c9c42f598e4776dcfd5f02d";
+    const id = "test-2";
     const voice = voices.find(item => item.name === "男性C")!;
     expect(voice).toMatchObject({ id, description: "高めで爽やか" });
     const folder = `/src/client/audio/cheers/${id}/`;
