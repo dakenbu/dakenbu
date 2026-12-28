@@ -158,7 +158,7 @@ it("rejects noncanonical, invalid and unmatched replies without overriding the c
 
 it.each(["blur", "hidden", "offline", "freeze", "escape", "disconnect", "action", "unmount", "role", "closed", "new", "game", "print"])(
   "immediately forgets the text and invalidates in-flight replies on %s", action => {
-    const cancel = () => {
+    const cancel = (current: LiveLobby) => {
       if (action === "blur" || action === "offline" || action === "print") {
         window.dispatchEvent(new Event(action === "print" ? "beforeprint" : action));
       } else if (action === "freeze") document.dispatchEvent(new Event("freeze"));
@@ -167,16 +167,16 @@ it.each(["blur", "hidden", "offline", "freeze", "escape", "disconnect", "action"
       else if (action === "hidden") hide(true);
       else if (action === "action") host.setBlocked(true);
       else if (action === "unmount") host.attach(null);
-      else if (action === "role") host.observe(state(lobby, { owner: false }), true, "new");
-      else if (action === "closed") host.observe(state(lobby, { temporary: { ...state().view.temporary, closed: true } }), false, "new");
-      else if (action === "new") host.observe(state({ ...lobby, id: "new" }), true, "new");
-      else host.observe(state({ ...lobby, kind: "game", startsAt: start, endsAt: start + 60000, participant: false, canPlay: false }), true, "new");
+      else if (action === "role") host.observe(state(current, { owner: false }), true, "new");
+      else if (action === "closed") host.observe(state(current, { temporary: { ...state().view.temporary, closed: true } }), false, "new");
+      else if (action === "new") host.observe(state({ ...current, id: "new" }), true, "new");
+      else host.observe(state({ ...current, kind: "game", startsAt: start, endsAt: start + 60000, participant: false, canPlay: false }), true, "new");
     };
     auth();
     host.act();
     answer();
     expect(host.snapshot()).toBe("shown");
-    cancel();
+    cancel(lobby);
     expect(word.textContent === "").toBe(true);
     expect(host.snapshot()).not.toBe("shown");
     vi.advanceTimersByTime(1000);
@@ -186,12 +186,18 @@ it.each(["blur", "hidden", "offline", "freeze", "escape", "disconnect", "action"
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("online"));
     hide(false);
-    auth(state({ ...lobby, id: "two" }));
+    const second = { ...lobby, id: "two" };
+    auth(state(second));
     host.act();
     expect(host.snapshot()).toBe("waiting");
-    cancel();
-    answer();
+    const pending = requests.at(-1)!;
+    expect(pending.id).toBe(second.id);
+    cancel(second);
+    expect(host.snapshot()).not.toBe("waiting");
+    if (["role", "closed", "new", "game"].includes(action)) expect(host.snapshot()).toBe("none");
+    answer(pending);
     expect(word.textContent === "").toBe(true);
+    expect(host.snapshot()).not.toBe("shown");
     expect(requests).toHaveLength(2);
   });
 

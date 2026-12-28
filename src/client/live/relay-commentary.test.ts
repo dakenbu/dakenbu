@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { relayTiming, type RelayNotice, type RelayScoreboard } from "../../shared/relay";
-import type { LiveView } from "../../shared/room-live";
+import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
+import { relayTiming, type RelayCue, type RelayNotice, type RelayScoreboard } from "../../shared/relay";
+import {
+  LIVE_LEAD, TEMP_LIFETIME, TEMP_PACKS, type LiveClientMessage, type LiveServerMessage, type LiveView,
+} from "../../shared/room-live";
+import type { WordItem, WordPlayLog } from "../../shared/types";
+import { wordKeystrokeRanges } from "../../shared/word-typing";
 import { RelayObservation, relayWatchAllowed } from "./relay-commentary";
 
 // Four legs, 4:09 from the first keystroke to the last. No wall-clock delays.
@@ -156,23 +161,181 @@ describe("relay spectator clock", () => {
     }
   });
 
-  it.each(["here", "elsewhere"] as const)("blocks all pages of a playing host at the cutoff (%s)", seat => {
+  it.each(["here", "elsewhere"] as const)("resumes a playing host only after both the turn and a current snapshot (%s)", seat => {
     const screen = new RelayObservation();
     const view = frame(59);
-    view.relay!.me = { seat, seatVersion: 1, ready: false, team: "blue", leg: 2 };
+    view.relay!.me = { seat, seatVersion: 1, ready: true, team: "blue", leg: 2 };
+    const current = frame(59, 2);
+    current.relay!.me = view.relay!.me;
     expect(screen.update(view, 59_999)).toBeDefined();
     expect(screen.update(view, 60_000)).toBeUndefined();
     expect(screen.update(view, 122_999)).toBeUndefined();
+    expect(relayWatchAllowed(current, 122_999)).toBe(false);
     expect(relayWatchAllowed(view, 123_000)).toBe(false);
     expect(screen.update(view, 123_000)).toBeUndefined();
-    expect(screen.update(frame(0, 2, "collecting"), 123_000)).toBeDefined();
+    expect(screen.update(current, 123_000)).toMatchObject({ leg: 2, phase: "collecting" });
     const absent = frame(0, 3, "waiting");
-    absent.relay!.me = { ...view.relay!.me, leg: 3, absent: true };
+    absent.relay!.me = { ...view.relay!.me, leg: 3, ready: false, absent: true };
     expect(screen.update(absent, 123_500)?.phase).toBe("waiting");
   });
 });
 
+// Load the real room and sender at test time without adding Worker globals to the browser type environment.
+type Viewer = { tab: string; owner: boolean };
+type RelayRoom = {
+  state: { round: { id: string; order: number[] } };
+  pack: { words: WordItem[] };
+  viewer(guest: string, tab: string, owner: boolean): Viewer;
+  connect(player: Viewer, now: number): void;
+  join(player: Viewer, id: string, name: string, now: number, team: ExchangeTeam, leg: number): string | undefined;
+  act(player: Viewer, id: string, op: "ready", now: number): string | undefined;
+  confirm(player: Viewer, id: string, revision: number): string | undefined;
+  start(id: string, now: number, revision: number): string | undefined;
+  advance(now: number): boolean;
+  relay?: {
+    sample(player: Viewer, message: Extract<LiveClientMessage, { type: "relay-progress" }>, now: number): void;
+    submit(player: Viewer, id: string, logs: WordPlayLog[], now: number): unknown;
+  };
+  view(player: Viewer): LiveView;
+};
+
 describe("relay mock commentary", () => {
+  it.for([
+    { outcome: "void", blue: 0, white: 0 },
+    { outcome: "blue", blue: 2, white: 1 },
+    { outcome: "white", blue: 1, white: 2 },
+    { outcome: "draw", blue: 1, white: 1 },
+  ] as const)("keeps player names and inputs out of the sent, displayed and replayed lead ($outcome)", async ({ outcome, blue, white }) => {
+    const { TemporaryPractice } = await vi.importActual<{
+      TemporaryPractice: new (pack: string, now: number, end: number, meter: undefined, code: undefined, config: ExchangeConfig) => RelayRoom;
+    }>("../../worker/live/temporary-practice");
+    const room = new TemporaryPractice(TEMP_PACKS[0].id, 0, TEMP_LIFETIME, undefined, undefined,
+      { mode: "relay", teamSize: 2, signupMinutes: 60 });
+    const id = room.state.round.id;
+    const players = [1, 2, 3, 4].map(i => room.viewer("guest-" + i, "tab-" + i, i === 2));
+    const host = players[1];
+    const marker = "非公開名";
+    for (const [i, player] of players.entries()) {
+      room.connect(player, 0);
+      expect(room.join(player, id, marker + i, 0, i < 2 ? "blue" : "white", i % 2 + 1)).toBeUndefined();
+      expect(room.act(player, id, "ready", 0)).toBeUndefined();
+    }
+    const lobby = room.view(host).round;
+    if (lobby?.kind !== "lobby" || !lobby.exchange) throw new Error("expected a relay lobby");
+    const { revision } = lobby.exchange;
+    for (const player of players) expect(room.confirm(player, id, revision)).toBeUndefined();
+    expect(room.start(id, 0, revision)).toBeUndefined();
+    const first = relayTiming(LIVE_LEAD, 1), last = relayTiming(LIVE_LEAD, 2);
+    const socket = { readyState: WebSocket.OPEN, send: vi.fn<(data: string) => void>() };
+    const { send } = await vi.importActual<{
+      send(ws: typeof socket, message: LiveServerMessage): void;
+    }>("../../worker/live/connections");
+
+    const finalBoard = { phase: "final", outcome, values: { blue: blue * 10, white: white * 10 } };
+    function check(cue: RelayCue, now = cue.at) {
+      const viewer = now < last.countdownAt ? host : players[0];
+      const view = room.view(viewer);
+      // Finishing the room increments its version once more after the final cue.
+      const version = cue.kind === "result" ? view.version - 1 : view.version;
+      const expected: RelayNotice = { ...cue, output: "common", id: `${id}.${version}`, version };
+      if (cue.kind === "result") expect(view.relay?.watch?.board).toMatchObject(finalBoard);
+      expect(view.relay?.watch?.notice, cue.kind).toStrictEqual(expected);
+      socket.send.mockClear();
+      send(socket, { type: "state", view, now });
+      expect(socket.send).toHaveBeenCalledOnce();
+      const received: LiveView = JSON.parse(socket.send.mock.calls[0][0]).view;
+      expect(received.version).toBe(view.version);
+      expect(received.nickname).toBe(marker + players.indexOf(viewer));
+      expect(received.relay?.lineup.blue).toEqual([marker + 0, marker + 1]);
+      expect(received.relay?.watch?.notice).toStrictEqual(expected);
+
+      const stop = vi.fn();
+      const played: unknown[][] = [];
+      const play = vi.fn((...args: unknown[]) => {
+        played.push(structuredClone(args));
+        return stop;
+      });
+      const screen = new RelayObservation(play);
+      try {
+        const board = screen.update(received, now);
+        if (cue.kind === "result") expect(board).toMatchObject(finalBoard);
+        if (cue.kind === "lead") expect(board).toMatchObject({ values: { blue: 63, white: 50 }, gap: 13 });
+        expect(screen.notice).toStrictEqual(expected);
+        expect(play.mock.calls).toStrictEqual([[expected]]);
+        expect(played).toStrictEqual([[expected]]);
+        for (const output of [view.relay?.watch?.notice, received.relay?.watch?.notice, screen.notice, played]) {
+          expect(JSON.stringify(output)).not.toContain(marker);
+        }
+      } finally {
+        screen.clear();
+      }
+      expect(stop).toHaveBeenCalledOnce();
+    }
+
+    function compare(second: number, kind: "lead" | "resume") {
+      const at = first.startsAt + second * 1000;
+      const sample = { type: "relay-progress", id, second } as const;
+      room.relay!.sample(players[0], { ...sample, correctKeys: 8, missKeys: 1 }, at);
+      const before = room.view(host);
+      if (kind === "lead") {
+        expect(before.relay?.watch?.board.phase).toBe("waiting");
+        expect(before.relay?.watch?.notice).toBeUndefined();
+      }
+      room.relay!.sample(players[2], { ...sample, correctKeys: 5, missKeys: 0 }, at);
+      expect(room.view(host).version).toBe(before.version + 1);
+      check({ kind, leg: 1, second, leader: "blue", gap: 13, at, expiresAt: at + 3000 });
+    }
+
+    room.advance(first.countdownAt);
+    check({ kind: "start", leg: 1, at: first.countdownAt, expiresAt: first.startsAt });
+    expect(room.advance(first.startsAt + 1000)).toBe(true);
+    compare(1, "lead");
+    const pause = first.startsAt + 4000;
+    room.advance(pause);
+    expect(room.view(host).relay?.watch?.notice).toBeUndefined();
+    room.advance(pause + 1);
+    check({ kind: "pause", leg: 1, at: pause, expiresAt: pause + 3000 }, pause + 1);
+    compare(5, "resume");
+
+    room.advance(first.endsAt - 5000);
+    check({ kind: "next", leg: 1, at: first.endsAt - 5000, expiresAt: first.endsAt });
+    room.advance(last.countdownAt);
+    check({ kind: "handoff", leg: 2, at: last.countdownAt, expiresAt: last.startsAt });
+    room.advance(last.startsAt);
+    const confirmed = first.deadline + 1000;
+    room.advance(first.deadline);
+    room.advance(confirmed);
+    check({ kind: "confirmed", leg: 1, at: confirmed, expiresAt: confirmed + 3000 });
+    room.advance(last.endsAt);
+    const result = outcome === "void" ? last.deadline + 1000 : last.endsAt + 2000;
+    if (outcome === "void") {
+      room.advance(last.deadline);
+    } else {
+      const at = last.endsAt + 600;
+      room.advance(at);
+      const round = room.state.round;
+      const submit = (player: Viewer, remaining: number) => {
+        const logs: WordPlayLog[] = [];
+        for (const index of round.order) {
+          const word = room.pack.words[index];
+          const length = wordKeystrokeRanges(word)[0].min;
+          const correctKeys = Math.min(remaining, length);
+          logs.push({ wordId: word.id, correctKeys, missKeys: 0, completedAtMs: 60000, completed: correctKeys === length });
+          remaining -= correctKeys;
+          if (!remaining) break;
+        }
+        expect(remaining).toBe(0);
+        expect(room.relay!.submit(player, round.id, logs, at)).toEqual({ receipt: "accepted" });
+      };
+      submit(players[1], blue);
+      submit(players[3], white);
+    }
+    room.advance(result - 1);
+    expect(room.view(players[0]).relay?.watch?.board.phase).toBe("finalizing");
+    room.advance(result);
+    check({ kind: "result", leg: 2, at: result, expiresAt: result + 5000, outcome });
+  });
+
   it("schedules cancellation at the original sample or handoff boundary even for an overlong cue", () => {
     const screen = new RelayObservation();
     const live = frame(30);
@@ -199,7 +362,7 @@ describe("relay mock commentary", () => {
     screen.update(structuredClone(lead), 33_200);
     expect(play).toHaveBeenCalledTimes(1);
     expect(play.mock.calls[0]).toEqual([cue]);
-    expect(JSON.stringify(cue)).not.toMatch(/い|ろ|は|に|lineup|name|correctKeys|missKeys/);
+    expect(JSON.stringify(play.mock.calls[0])).not.toMatch(/い|ろ|は|に|lineup|name|correctKeys|missKeys/);
     const reverse = frame(34);
     Object.assign(reverse.relay!.watch!.board, { leader: "blue", values: { blue: 2020, white: 2010 } });
     reverse.relay!.watch!.notice = cue;
@@ -223,6 +386,18 @@ describe("relay mock commentary", () => {
     const preview = frame(55);
     const cue = announce(preview, 1, "next");
     cue.expiresAt = 62_000; // a late transport must not extend the handoff
+    // The host can still watch after 60s, so losing spectator access cannot stop this cue.
+    const stop = vi.fn();
+    const host = new RelayObservation(() => stop);
+    host.update(preview, 55_000);
+    const last = frame(59);
+    last.relay!.watch!.notice = cue;
+    expect(host.update(last, 59_999)?.phase).toBe("live");
+    expect(host.notice).toBe(cue);
+    expect(stop).not.toHaveBeenCalled();
+    expect(host.update(last, 60_000)?.phase).toBe("collecting");
+    expect(host.notice).toBeUndefined();
+    expect(stop).toHaveBeenCalledOnce();
     preview.relay!.me = { team: "white", leg: 2, ready: true, seat: "elsewhere", seatVersion: 2 };
     next.update(preview, 55_000);
     expect(next.notice).toBe(cue);

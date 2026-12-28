@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { LiveClientMessage, LiveGame, LiveLobby, LiveServerMessage, LiveView } from "../../shared/room-live";
 import { api, ApiError } from "../lib/api";
+import { readStoredMember } from "../lib/room-member";
 import { Lobby } from "./Lobby";
 import { Outcome, Results, RoundView } from "./RoundView";
 import { LiveSession } from "./session";
@@ -396,16 +397,58 @@ it("reuses the entry request after an eight-second timeout and discards a stale 
   expect(join.mock.calls[2][1].joinRequest).not.toBe(key);
 });
 
-it("bounds entry and HTTP cancellation requests, ignoring a late entry after timeout", async () => {
-  const join = vi.spyOn(api, "joinRoom").mockImplementationOnce(() => new Promise(() => {}));
+it("ignores a successful entry after timeout until the user retries", async ({ onTestFinished }) => {
+  onTestFinished(() => localStorage.removeItem("dakenbu_member_lab"));
+  vi.mocked(api.live).mockRejectedValueOnce(new ApiError("入室してください", 401));
+  session.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.snapshot().status).toBe("entry");
+  vi.mocked(api.live).mockClear();
+  const member = { id: "member", nickname: "佐藤", linkedUserId: null,
+    training: { bestGrade: null, passes: [], notification: null } };
+  let resolve!: (reply: Awaited<ReturnType<typeof api.joinRoom>>) => void;
+  const join = vi.spyOn(api, "joinRoom").mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+    .mockResolvedValueOnce({ member, anonymousToken: "current" });
   const pending = session.enter("佐藤");
-  await vi.advanceTimersByTimeAsync(8000);
+  await vi.advanceTimersByTimeAsync(7999);
+  expect(session.snapshot().busy).toBe(true);
+  expect(join.mock.calls[0][2]?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
   await pending;
   expect(join.mock.calls[0][2]?.aborted).toBe(true);
-  expect(session.snapshot().busy).toBe(false);
+  const timedOut = structuredClone(session.snapshot());
+  expect(timedOut).toMatchObject({ status: "entry", busy: false, view: undefined, issue: expect.stringContaining("通信に失敗") });
+  const expectAwaitingRetry = () => {
+    expect(join).toHaveBeenCalledOnce();
+    expect(api.live).not.toHaveBeenCalled();
+    expect(FakeSocket.current).toBe(socket);
+    expect(session.snapshot()).toEqual(timedOut);
+    expect(readStoredMember("lab")).toBeUndefined();
+  };
+  expectAwaitingRetry();
+
+  resolve({ member, anonymousToken: "late" });
+  await vi.advanceTimersByTimeAsync(0);
+  expectAwaitingRetry();
+  // Run any deferred reconnect without draining the session's repeating tick.
+  await vi.runOnlyPendingTimersAsync();
+  expectAwaitingRetry();
+
+  await session.enter("佐藤");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(join).toHaveBeenCalledTimes(2);
+  expect(join.mock.calls[1][1].joinRequest).toBe(join.mock.calls[0][1].joinRequest);
+  expect(api.live).toHaveBeenCalledOnce();
+  expect(api.live).toHaveBeenCalledWith("lab", "ticket", expect.objectContaining({ anonymousToken: "current" }), expect.any(AbortSignal));
+  expect(FakeSocket.current).not.toBe(socket);
+  expect(readStoredMember("lab")).toMatchObject({ nickname: "佐藤", anonymousToken: "current" });
+});
+
+it("bounds the HTTP cancellation request after a disconnect", async () => {
   socket.onclose?.({ code: 1006 });
   vi.mocked(api.live).mockImplementation(() => new Promise(() => {}));
   session.leave();
+  expect(vi.mocked(api.live).mock.calls.at(-1)?.[1]).toBe("leave");
   const signal = vi.mocked(api.live).mock.calls.at(-1)![3];
   await vi.advanceTimersByTimeAsync(8000);
   expect(signal?.aborted).toBe(true);

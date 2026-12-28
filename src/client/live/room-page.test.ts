@@ -1226,26 +1226,54 @@ it("waits for an explicit retry in a copied host tab, including when restored fr
   expect(button("一時ルームを終了")).toBeDefined();
 });
 
-it.each(["reload", "navigate", "back_forward", "expired"] as const)("allows only one retry for a departed host on %s", async type => {
+it.each([
+  { type: "reload", elapsed: 0, refusalDelay: 0, retry: true },
+  { type: "reload", elapsed: 0, refusalDelay: 1000, retry: true },
+  { type: "reload", elapsed: 10999, refusalDelay: 0, retry: true },
+  { type: "reload", elapsed: 11000, refusalDelay: 0, retry: false },
+  { type: "navigate", elapsed: 0, refusalDelay: 0, retry: false },
+  { type: "back_forward", elapsed: 0, refusalDelay: 0, retry: false },
+])("allows only one retry for a departed host on $type after $elapsed ms (first refusal after $refusalDelay ms)", async scenario => {
+  const { type, elapsed, refusalDelay, retry } = scenario;
   const slug = "k".repeat(22);
+  const storageKey = "dakenbu_temporary_" + slug;
   const access = new TemporaryAccess(slug, "original");
+  const retryAt = Date.now() + 11000;
   access.leavingPage();
-  if (type === "expired") vi.advanceTimersByTime(15000);
-  const navigation = vi.fn(() => [{ type: type === "expired" ? "reload" : type }]);
+  // A fresh document inherits the tab's storage, but not its in-memory permission.
+  access.requireHostConfirmation();
+  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toMatchObject({ host: "original", retryAt });
+  vi.advanceTimersByTime(elapsed);
+  const navigation = vi.fn(() => [{ type }]);
   Object.defineProperty(performance, "getEntriesByType", { configurable: true, value: navigation });
-  const calls = vi.spyOn(api, "temporary").mockRejectedValue(new ApiError("別タブ", 429, "tabs"));
+  const refusal = new ApiError("別タブ", 429, "tabs");
+  const calls = vi.spyOn(api, "temporary").mockRejectedValue(refusal);
+  if (refusalDelay) {
+    calls.mockImplementationOnce(() => new Promise((_, reject) => {
+      setTimeout(() => reject(refusal), refusalDelay);
+    }));
+  }
   await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
-  expect(calls).toHaveBeenCalledOnce();
-  if (type === "reload") {
+  expect(calls).toHaveBeenCalledTimes(retry ? 1 : 0);
+  if (retry) {
+    expect(calls).toHaveBeenCalledWith(slug + "/ticket", expect.objectContaining({ host: "original" }), expect.any(AbortSignal));
+    if (refusalDelay) {
+      expect(host.textContent).not.toContain("再接続しています");
+      await act(() => vi.advanceTimersByTimeAsync(refusalDelay));
+    }
     expect(host.textContent).toContain("再接続しています");
-    await act(() => vi.advanceTimersByTimeAsync(10999));
+    await act(() => vi.advanceTimersByTimeAsync(retryAt - Date.now() - 1));
     expect(calls).toHaveBeenCalledOnce();
     await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(calls).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveBeenLastCalledWith(slug + "/ticket", expect.objectContaining({ host: "original" }), expect.any(AbortSignal));
   }
   expect(host.textContent).toContain("元のタブで続けてください");
   await act(() => vi.advanceTimersByTimeAsync(30000));
-  expect(calls).toHaveBeenCalledTimes(type === "reload" ? 2 : 1);
-  expect(sessionStorage.getItem("dakenbu_temporary_" + slug)).not.toContain("retryAt");
+  expect(calls).toHaveBeenCalledTimes(retry ? 2 : 0);
+  const saved = JSON.parse(sessionStorage.getItem(storageKey)!);
+  expect(saved).toMatchObject({ guest: access.proof.guest, host: "original" });
+  expect(saved).not.toHaveProperty("retryAt");
   expect(new TemporaryAccess(slug).reloadRetryDelay()).toBeUndefined();
 });
 

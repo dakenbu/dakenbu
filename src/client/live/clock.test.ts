@@ -50,14 +50,42 @@ it("covers both rates even when a one-way delay is exactly zero", () => {
   expect(clock.lowerBound(fast)).toBeLessThanOrEqual(base + 63_000);
 });
 
-it("retires stale bounds from an hour-old state and authentication", () => {
+it.each([-500, -170, 170, 500])("retires stale bounds from an hour-old state and authentication (drift %i ms)", drift => {
   const base = 1_800_000_000_000;
-  for (const drift of [-170, 170]) {
+  const clock = new RoomClock();
+  clock.reset({ sentMs: 0, serverMs: base + 10 });
+  clock.estimate(base + 10, 20);
+  // One pong cannot fill the window. Only the larger drifts exceed the old 100 ppm allowance.
+  clock.measure(3_400_000 + drift, base + 3_400_010, 3_400_020 + drift);
+  expect(clock.latestLocal(base + 3_400_010)).toBe(3_400_020 + drift);
+  expect(clock.upperBound(3_400_000 + drift)).toBe(base + 3_400_010);
+  expect(clock.latestLocal(base + 3_403_000)).toBeGreaterThanOrEqual(3_403_000 + drift);
+  expect(clock.upperBound(3_403_000 + drift)).toBeGreaterThanOrEqual(base + 3_403_000);
+});
+
+it("expires each bound only after two heartbeats", () => {
+  const base = 1_800_000_000_000;
+  function sample(sent: number) {
     const clock = new RoomClock();
-    clock.reset({ sentMs: 0, serverMs: base + 10 });
-    clock.estimate(base + 10, 20);
-    for (let i = 0; i < 6; i++) clock.measure(3_400_000 + drift, base + 3_400_010, 3_400_020 + drift);
-    expect(clock.latestLocal(base + 3_403_000)).toBeGreaterThanOrEqual(3_403_000 + drift);
-    expect(clock.upperBound(3_403_000 + drift)).toBeGreaterThanOrEqual(base + 3_403_000);
+    clock.measure(0, base, 0);
+    clock.measure(sent, base + sent + 10, sent + 20);
+    return clock;
   }
+  // The upper bound ages from send, the lower bound from receipt, 20 ms later.
+  expect(sample(10_000).upperBound(10_000)).toBeCloseTo(base + 10_001, 0);
+  expect(sample(10_001).upperBound(10_001)).toBe(base + 10_011);
+  expect(sample(9_980).lowerBound(10_000)).toBeCloseTo(base + 9_999, 0);
+  expect(sample(9_981).lowerBound(10_001)).toBe(base + 9_991);
+});
+
+it("keeps a tight bound through six recent samples and evicts it on the seventh", () => {
+  const base = 1_800_000_000_000;
+  const clock = new RoomClock();
+  clock.measure(0, base, 0);
+  for (let t = 100; t <= 500; t += 100) clock.measure(t, base + t + 10, t + 20);
+  expect(clock.upperBound(1000)).toBeCloseTo(base + 1000, 0);
+  expect(clock.latestLocal(base + 1000)).toBeCloseTo(1000, 0);
+  clock.measure(600, base + 610, 620);
+  expect(clock.upperBound(600)).toBe(base + 610);
+  expect(clock.latestLocal(base + 610)).toBe(620);
 });

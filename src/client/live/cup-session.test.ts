@@ -79,6 +79,20 @@ it("selects the matching accessible name before readiness", async () => {
   expect(await loadExchangePrompt()).toBe(ExchangePrompt);
 });
 
+it.each([3, 4])("requires a full draw for a seated player's confirmation (%i of 4)", async count => {
+  const room: LiveView = { version: 1, owner: false, nickname: slots[0],
+    temporary: { expiresAt: Date.now() + 3720000, hasHistory: false },
+    round: { ...lobby(), readyCount: 3, count } };
+  const session = await visit(room);
+  expect(session.snapshot()).toMatchObject({ status: "online", view: { owner: false, version: 1,
+    round: { count, seat: "here", seatVersion: 1, cup: { revision: 5 } } } });
+  expect(api.temporary).toHaveBeenCalledOnce();
+  vi.mocked(api.temporary).mockResolvedValueOnce({ view: { ...room, version: 2 }, now: Date.now() });
+  await session.cup("confirm", "first", 5);
+  const paths = vi.mocked(api.temporary).mock.calls.map(([path]) => path);
+  expect(paths).toEqual(count === 4 ? [slug + "/ticket", slug + "/confirm"] : [slug + "/ticket"]);
+});
+
 it("binds confirmation to the full, current roster and drops clicks after a switch to practice", async () => {
   const room = { ...waiting(), round: lobby(), cup: undefined, result: undefined };
   const session = await visit(room);
@@ -90,7 +104,7 @@ it("binds confirmation to the full, current roster and drops clicks after a swit
   expect(api.temporary).toHaveBeenLastCalledWith(slug + "/confirm", expect.objectContaining({
     version: 1, id: "first", revision: 5,
   }), expect.any(AbortSignal));
-  socket.state({ ...room, version: 3, round: { ...lobby(), seat: null, count: 3 } });
+  socket.state({ ...room, version: 3, round: { ...lobby(), seat: null, seatVersion: undefined, ready: false } });
   await session.cup("confirm", "first", 5);
   socket.state({ ...room, version: 4, round: { ...lobby(), id: "practice", seat: null, count: 0, cup: undefined } });
   await session.cup("start", "first", 5);

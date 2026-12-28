@@ -111,6 +111,16 @@ it("limits practice fallback to the host of an incomplete draw and asks first", 
   expect(button("全体練習に切り替える")).toBeUndefined();
   view.owner = true;
   recruit(round);
+  expect(button("全体練習に切り替える")?.disabled).toBe(false);
+  round.roster = slots.map(name => ({ name, me: false, ready: false }));
+  round.count = round.roster.length;
+  recruit(round);
+  expect(host.textContent).toContain("名簿の確認");
+  expect(button("全体練習に切り替える")).toBeUndefined();
+  round.roster.pop();
+  round.count = round.roster.length;
+  recruit(round);
+  expect(button("全体練習に切り替える")?.disabled).toBe(false);
   click("全体練習に切り替える");
   expect(cup).not.toHaveBeenCalled();
   click("打鍵杯を取りやめて募集する");

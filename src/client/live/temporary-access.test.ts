@@ -124,7 +124,7 @@ it("clips host credentials at creation, rotation and an earlier read-only deadli
   expect(new TemporaryAccess("director").proof.host).toBeUndefined();
 });
 
-it("refreshes a cached host's staged credentials without extending the deadline", () => {
+it.each([[30000, 30000], [90000, 50000]])("refreshes cached host credentials at the earlier deadline (stored %i ms)", (stored, cutoff) => {
   vi.useFakeTimers();
   const now = Date.now();
   const first = new TemporaryAccess("cached", "first", { now, expiresAt: now + 50000 });
@@ -132,16 +132,66 @@ it("refreshes a cached host's staged credentials without extending the deadline"
   latest.stage({ ticket: "t", nextHost: "second" });
   latest.confirm(true);
   latest.stage({ ticket: "t2", nextHost: "pending" });
+  const key = "dakenbu_temporary_cached";
+  const saved = JSON.parse(sessionStorage.getItem(key)!);
+  expect(saved).toMatchObject({ guest: first.proof.guest, until: now + 50000 });
+  sessionStorage.setItem(key, JSON.stringify({ ...saved, until: now + stored }));
   expect(first.proof.host).toBe("first");
   expect(first.restorePage()).toBe(true);
   expect(first.proof).toEqual(latest.proof);
   first.confirm(true);
   expect(new TemporaryAccess("cached").proof.host).toBe("pending");
-  vi.advanceTimersByTime(50000);
+  vi.advanceTimersByTime(cutoff - 1);
+  expect(first.restorePage()).toBe(true);
+  vi.advanceTimersByTime(1);
   expect(first.restorePage()).toBe(false);
 });
 
-it("never resumes a discarded draft or another participant's page over a newer admission", () => {
+function verifiedDraft(id: string) {
+  const now = Date.now();
+  const access = new TemporaryAccess(id);
+  access.grant({ id, guest: "a".repeat(32), now, expiresAt: now + 60000 }, "number", now);
+  return access;
+}
+
+it.each([false, true])("discards only an unsubmitted draft (applied %s)", applied => {
+  const id = "draft";
+  const key = "dakenbu_temporary_" + id;
+  const draft = verifiedDraft(id);
+  const proof = { ...draft.proof };
+  draft.recordApplication(applied);
+  expect(draft.route).toBe("number");
+  expect(draft.restorePage()).toBe(true);
+  expect(draft.proof).toEqual(proof);
+  const saved = JSON.parse(sessionStorage.getItem(key)!);
+  expect(saved).toMatchObject({ guest: proof.guest, route: "number" });
+  draft.discardDraft();
+  if (applied) {
+    expect(draft.proof).toEqual(proof);
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(saved);
+  } else expect(sessionStorage.getItem(key)).toBeNull();
+  expect(draft.restorePage()).toBe(applied);
+  expect(TemporaryAccess.hasAdmission(id)).toBe(applied);
+  if (applied) {
+    expect(draft.proof).toEqual(proof);
+    expect(new TemporaryAccess(id).proof).toEqual(proof);
+  } else expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it.each([false, true])("rejects a cached page if only the same guest's application changed (was %s)", applied => {
+  const id = "application";
+  const cached = verifiedDraft(id);
+  cached.recordApplication(applied);
+  const current = new TemporaryAccess(id);
+  expect(cached.restorePage()).toBe(true);
+  current.recordApplication(!applied);
+  expect(current.proof).toEqual(cached.proof);
+  expect(TemporaryAccess.hasAdmission(id)).toBe(!applied);
+  expect(cached.restorePage()).toBe(false);
+  expect(current.restorePage()).toBe(true);
+});
+
+it("never resumes another participant's page over a newer admission", () => {
   const cached = new TemporaryAccess("changed", "old");
   const guest = cached.proof.guest;
   const other = new TemporaryAccess("changed");
