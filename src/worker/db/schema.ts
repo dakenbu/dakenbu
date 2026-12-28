@@ -1,5 +1,5 @@
 import { VISIT_PAGES } from "../../shared/traffic";
-import { integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, real, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 
 export const visitCampaigns = sqliteTable("visit_campaigns", {
   code: text("code").primaryKey(),
@@ -240,3 +240,123 @@ export const openScores = sqliteTable("open_scores", {
   weekKey: text("week_key").notNull(),
   createdAt: integer("created_at").notNull(),
 });
+
+// A guarded withdrawal deletes this row by FK in the same transaction.
+export const accountWithdrawalGuard = sqliteTable("account_withdrawal_guard", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  operationId: text("operation_id").notNull(),
+});
+
+export const tournamentOrganizers = sqliteTable("tournament_organizers", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  applicationId: text("application_id").notNull().unique(),
+  status: text("status", { enum: ["pending", "approved", "rejected", "withdrawn", "revoked"] }).notNull(),
+  purpose: text("purpose"),
+  requestedAt: integer("requested_at").notNull(),
+  decidedAt: integer("decided_at"),
+});
+
+// Tournament records share a single official result per match. Operational
+// login links live only while a room is open, apart from pending revocations.
+export const tournaments = sqliteTable("tournaments", {
+  id: text("id").primaryKey(),
+  ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  recoveryKey: text("recovery_key").notNull().unique(),
+  name: text("name").notNull(),
+  organizerName: text("organizer_name").notNull(),
+  scheduledAt: integer("scheduled_at"),
+  loginRequired: integer("login_required").notNull(),
+  version: integer("version").notNull().default(1),
+  listVersion: integer("list_version").notNull().default(1),
+  generation: integer("generation").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  openedAt: integer("opened_at"),
+  endedAt: integer("ended_at"),
+  expiresAt: integer("expires_at").notNull(),
+});
+
+export const tournamentOpenOperations = sqliteTable("tournament_open_operations", {
+  tournamentId: text("tournament_id").notNull().references(() => tournaments.id, { onDelete: "cascade" }),
+  operationId: text("operation_id").notNull(),
+}, table => [primaryKey({ columns: [table.tournamentId, table.operationId] })]);
+
+export const tournamentMatches = sqliteTable("tournament_matches", {
+  id: text("id").primaryKey(),
+  tournamentId: text("tournament_id").notNull().references(() => tournaments.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  settingsJson: text("settings_json").notNull(),
+  signupMs: integer("signup_ms").notNull(),
+  playerCount: integer("player_count").notNull(),
+  version: integer("version").notNull().default(1),
+  generation: integer("generation"),
+  openedAt: integer("opened_at"),
+  startDeadline: integer("start_deadline"),
+  publishedAt: integer("published_at"),
+  closedAt: integer("closed_at"),
+  outcome: text("outcome", { enum: ["unplayed", "expired", "cancelled", "void", "completed"] }),
+  reason: text("reason"),
+  resultJson: text("result_json"),
+  closeOperation: text("close_operation"),
+}, table => [unique().on(table.tournamentId, table.generation)]);
+
+export const tournamentRooms = sqliteTable("tournament_rooms", {
+  tournamentId: text("tournament_id").primaryKey().references(() => tournaments.id, { onDelete: "cascade" }),
+  matchId: text("match_id").notNull().unique().references(() => tournamentMatches.id, { onDelete: "no action" }),
+  generation: integer("generation").notNull(),
+  version: integer("version").notNull(),
+  matchVersion: integer("match_version").notNull(),
+  openOperation: text("open_operation").notNull().unique(),
+  reservedUntil: integer("reserved_until").notNull(),
+  phase: text("phase", { enum: ["opening", "lobby", "playing", "break", "saving", "failed", "published"] }).notNull(),
+  controlGeneration: integer("control_generation").notNull().default(1),
+  controlOperation: text("control_operation"),
+  loginKey: text("login_key"),
+  proofHash: text("proof_hash"),
+  loginExpires: integer("login_expires"),
+  presenceSeq: integer("presence_seq").notNull().default(0),
+  absentAt: integer("absent_at"),
+  roomDeadline: integer("room_deadline"),
+  startedAt: integer("started_at"),
+  ownerPlays: integer("owner_plays"),
+  rosterVersion: integer("roster_version"),
+  connectionVersion: integer("connection_version"),
+  progressSeq: integer("progress_seq").notNull().default(0),
+  progressOperation: text("progress_operation"),
+  attempt: integer("attempt").notNull().default(0),
+  checkAt: integer("check_at"),
+  choice: integer("choice").notNull().default(0),
+});
+
+export const tournamentConnections = sqliteTable("tournament_connections", {
+  tournamentId: text("tournament_id").notNull().references(() => tournamentRooms.tournamentId, { onDelete: "cascade" }),
+  generation: integer("generation").notNull(),
+  loginKey: text("login_key").notNull().references(() => roomLiveLogins.loginKey, { onDelete: "cascade" }),
+  expiresAt: integer("expires_at").notNull(),
+}, table => [primaryKey({ columns: [table.tournamentId, table.generation, table.loginKey] })]);
+
+export const tournamentRevocations = sqliteTable("tournament_revocations", {
+  tournamentId: text("tournament_id").notNull().references(() => tournamentRooms.tournamentId, { onDelete: "cascade" }),
+  generation: integer("generation").notNull(),
+  loginKey: text("login_key").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+}, table => [primaryKey({ columns: [table.tournamentId, table.generation, table.loginKey] })]);
+
+export const tournamentErasures = sqliteTable("tournament_erasures", {
+  tournamentId: text("tournament_id").primaryKey(),
+  generation: integer("generation").notNull(),
+  eraseBy: integer("erase_by").notNull(),
+});
+
+export const tournamentRecoveryCursor = sqliteTable("tournament_recovery_cursor", {
+  id: integer("id").primaryKey(),
+  seq: integer("seq").notNull(),
+});
+
+export const tournamentRecoveryOutbox = sqliteTable("tournament_recovery_outbox", {
+  seq: integer("seq").primaryKey(),
+  kind: text("kind", { enum: ["open", "delete", "withdraw", "gap"] }).notNull(),
+  recoveryKey: text("recovery_key"),
+  at: integer("at").notNull(),
+  expiresAt: integer("expires_at"),
+  eraseBy: integer("erase_by"),
+}, table => [unique().on(table.recoveryKey, table.kind)]);

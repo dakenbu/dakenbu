@@ -6,7 +6,8 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["RoomLive"] },
     { "tag": "v2", "new_sqlite_classes": ["TemporaryLive", "TemporaryQuota"] },
-    { "tag": "v3", "new_sqlite_classes": ["TemporaryDirectory"] }
+    { "tag": "v3", "new_sqlite_classes": ["TemporaryDirectory"] },
+    { "tag": "v4", "new_sqlite_classes": ["TournamentLive", "TournamentLedger"] }
   ],
   "observability": {
     "enabled": true,
@@ -39,7 +40,7 @@
     }
   ],
   "triggers": {
-    "crons": ["0 3 * * FRI", "0 9 * * *"]
+    "crons": ["0 3 * * FRI", "0 9 * * *", "* * * * *"]
   },
   "vars": {
     "APP_URL": "",

@@ -1,14 +1,16 @@
 import { and, eq, gte, lt, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
+import type { AuthUser } from "../../shared/types";
 import * as schema from "../db/schema";
 import {
   clearAdminSessionCookie,
   createAdminSessionCookie,
-  getAuthenticatedUser,
+  getSignedSession,
+  getAuthenticatedSession,
 } from "../lib/auth";
 import {
   generateOpaqueToken,
@@ -20,7 +22,9 @@ import {
 } from "../lib/crypto";
 import { sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
-import { deleteAccountAndRooms } from "../live/logins";
+import { NOW } from "../tournament/sql";
+import { queueTournamentNotices } from "../lib/tournament-maintenance";
+import { deleteAccountAndRooms, isLiveLoginRevoked } from "../live/logins";
 import { deleteWithLiveRooms, notifyRevoked, revokeLiveSession } from "./live";
 import {
   checkSharedRateLimit,
@@ -55,8 +59,32 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+// Both pages must agree on a revoked cookie. A lost logout response
+// must not redirect the login tab away from the sign-in form. Test the
+// session and fetch the display fields together without registering a guest.
+async function displayLogin(c: Context<{ Bindings: AppBindings }>) {
+  c.header("Cache-Control", "no-store");
+  const identity = await getSignedSession(c);
+  if (!identity) return null;
+  const { userId, session } = identity;
+  const user = await c.env.DB.prepare(`SELECT id,email,name,
+      CASE WHEN plan='pro' THEN 'pro' ELSE 'free' END AS plan
+    FROM users WHERE id=?1 AND ?2>${NOW} AND NOT EXISTS (
+      SELECT 1 FROM room_live_logins WHERE login_key=?3 AND (user_id IS NOT ?1 OR expires_at<>?2))`)
+    .bind(userId, session.expires, session.key).first<AuthUser>();
+  return user && { user, session };
+}
+
+// A tab waiting for authentication only needs to detect a change of identity.
+authRoutes.get("/tournament-session", async c => {
+  const login = await displayLogin(c);
+  if (!login) return c.json({ userId: null, sessionId: null });
+  const sessionId = await sha256Base64Url("tournament-session/" + login.session.key);
+  return c.json({ userId: login.user.id, sessionId });
+});
+
 authRoutes.get("/me", async (c) => {
-  const user = await getAuthenticatedUser(c);
+  const user = (await displayLogin(c))?.user ?? null;
   const googleEnabled = Boolean(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_CLIENT_SECRET);
   return c.json({ user, googleEnabled });
 });
@@ -353,11 +381,13 @@ authRoutes.post("/logout", async (c) => {
 });
 
 authRoutes.delete("/account", async (c) => {
-  const authUser = await getAuthenticatedUser(c);
-  if (!authUser) {
+  const auth = await getAuthenticatedSession(c);
+  const login = auth && await auth.liveSession();
+  if (!auth || !login || await isLiveLoginRevoked(c.env.DB, login)) {
     return c.json({ error: "ログインが必要です" }, 401);
   }
 
+  const authUser = auth.user;
   const body = (await c.req.json().catch(() => ({}))) as { password?: string };
   const db = drizzle(c.env.DB, { schema });
   const row = await db.query.users.findFirst({
@@ -382,7 +412,8 @@ authRoutes.delete("/account", async (c) => {
   const owned = await db.select({ id: schema.rooms.id }).from(schema.rooms).where(eq(schema.rooms.ownerId, authUser.id));
   const roomIds = owned.map(room => room.id);
   const deletion = await deleteWithLiveRooms(c.executionCtx, roomIds,
-    () => deleteAccountAndRooms(c.env.DB, authUser.id, roomIds));
+    () => deleteAccountAndRooms(c.env.DB, authUser.id, roomIds, login)
+      .finally(() => queueTournamentNotices(c)));
   if (!deletion.ok) return c.json({ error: deletion.error }, deletion.status);
   await notifyRevoked(c, deletion.value);
   clearAdminSessionCookie(c);

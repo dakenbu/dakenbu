@@ -578,16 +578,30 @@ it.each([
 it("sends a weekly digest only to opted-in rooms on the configured Friday noon JST trigger", async () => {
   const crons: string[] = parse(readFileSync("wrangler.jsonc", "utf8")).triggers.crons;
   const fridayNoon = "0 3 * * FRI";
-  expect(crons.sort()).toEqual([fridayNoon, "0 9 * * *"]);
+  const recovery = "* * * * *";
+  const daily = "0 9 * * *";
+  expect(crons.sort()).toEqual([recovery, fridayNoon, daily]);
   const send = watchLeaderNotifications();
   db.sqlite.exec(`UPDATE rooms SET notify_config_json='{"onWeeklyDigest":true}' WHERE id='room'`);
 
   for (const cron of crons) {
     const pending: Promise<unknown>[] = [];
-    const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); } } as ExecutionContext;
+    // Insert new expired rows on each pass so that running the wrong
+    // cleanup at either interval is visible independently of trigger order.
+    db.sqlite.exec(`
+      INSERT OR REPLACE INTO room_live_logins(login_key,user_id,expires_at) VALUES('stale','owner',1);
+      INSERT OR REPLACE INTO tournaments(id,owner_id,recovery_key,name,organizer_name,login_required,created_at,expires_at)
+        VALUES('expired','owner','discard','大会','運営',0,0,1);
+    `);
+    const ctx = {
+      waitUntil(p: Promise<unknown>) { pending.push(p); },
+      exports: { TournamentLedger: { getByName: () => ({ append: vi.fn() }) } },
+    } as unknown as ExecutionContext;
     const scheduledTime = Date.parse(cron === fridayNoon ? "2026-12-25T12:00:00+09:00" : "2026-12-25T18:00:00+09:00");
     await worker.scheduled({ cron, scheduledTime } as ScheduledController, env, ctx);
     await Promise.all(pending);
+    expect(!!db.sqlite.prepare("SELECT 1 FROM room_live_logins WHERE login_key='stale'").get()).toBe(cron !== daily);
+    expect(!!db.sqlite.prepare("SELECT 1 FROM tournaments WHERE id='expired'").get()).toBe(cron !== recovery);
     expect(send).toHaveBeenCalledTimes(cron === fridayNoon ? 1 : 0);
     if (cron === fridayNoon) {
       expect(send.mock.calls[0][0]).toMatchObject({ roomId: "room", event: { type: "weekly_digest" } });

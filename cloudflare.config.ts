@@ -25,6 +25,8 @@ export default defineConfig(({ mode }) => {
         TemporaryLive: workerExports.durableObject({ storage: "sqlite" }),
         TemporaryQuota: workerExports.durableObject({ storage: "sqlite" }),
         TemporaryDirectory: workerExports.durableObject({ storage: "sqlite" }),
+        TournamentLive: workerExports.durableObject({ storage: "sqlite" }),
+        TournamentLedger: workerExports.durableObject({ storage: "sqlite" }),
       },
       compatibilityDate: config.compatibility_date,
       observability: { ...config.observability, ...local.observability },

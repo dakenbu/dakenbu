@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { LIVE_BUSY } from "../../shared/room-live";
+import { queueTournamentNotices } from "../lib/tournament-maintenance";
 import { getAuthenticatedSession } from "../lib/auth";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit } from "../lib/rate-limit";
@@ -75,7 +76,8 @@ function liveRequest(ctx: Context<Bindings>["executionCtx"], roomId: string, com
 export async function revokeLiveSession(c: Context<Bindings>) {
   const auth = await getAuthenticatedSession(c);
   if (!auth) return;
-  const affected = await retireLiveLogin(c.env.DB, await auth.liveSession());
+  const affected = await retireLiveLogin(c.env.DB, await auth.liveSession())
+    .finally(() => queueTournamentNotices(c));
   await notifyRevoked(c, affected);
 }
 
@@ -134,7 +136,8 @@ export async function deleteWithLiveRooms<T>(ctx: Context<Bindings>["executionCt
         error: "削除の完了を確認できませんでした。画面を更新し、削除されていなければやり直してください。" } as const;
     }
     if (value === null) {
-      return { ok: false, status: 409, error: "管理しているルームが変わりました。もう一度確認してから削除してください。" } as const;
+      return { ok: false, status: 409,
+        error: "削除できませんでした。ログイン状態と管理しているルームを確認してから、もう一度お試しください。" } as const;
     }
     committed = true;
     return { ok: true, value } as const;

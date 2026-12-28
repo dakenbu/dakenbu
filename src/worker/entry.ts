@@ -4,3 +4,5 @@ export { RoomLive } from "./live/object";
 export { TemporaryLive } from "./live/temporary";
 export { TemporaryQuota } from "./live/quota";
 export { TemporaryDirectory } from "./live/directory";
+export { TournamentLive } from "./live/tournament";
+export { TournamentLedger } from "./live/tournament-ledger";

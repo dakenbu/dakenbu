@@ -1,3 +1,5 @@
+import { logoutStatements, withdrawalApproved, withdrawalStatements } from "../tournament/lifecycle";
+import { NOW, statement } from "../tournament/sql";
 import type { Viewer } from "./round";
 
 type Login = NonNullable<Viewer["session"]>;
@@ -49,34 +51,41 @@ export async function isLiveLoginActive(db: D1Database, key: string): Promise<bo
 // Only rooms actually opened with this cookie need a message. Retain the
 // invalidated key until expiry but discard its account and room associations.
 export async function retireLiveLogin(db: D1Database, login: Login) {
-  const [, affected] = await db.batch<{ roomId: string }>([
+  const results = await db.batch<{ roomId: string }>([
+    ...logoutStatements(db, login.key),
     db.prepare(`INSERT INTO room_live_logins(login_key, user_id, expires_at) VALUES(?1, NULL, ?2)
       ON CONFLICT(login_key) DO UPDATE SET user_id=NULL`).bind(login.key, login.expires),
     db.prepare("DELETE FROM room_live_connections WHERE login_key=?1 RETURNING room_id AS roomId").bind(login.key),
   ]);
-  return affected.results.map(({ roomId }) => ({ roomId, ...login }));
+  return results.at(-1)!.results.map(({ roomId }) => ({ roomId, ...login }));
 }
 
-// The read and both deletes must commit together. A rolled-back deletion
-// invalidates neither a room nor a login in somebody else's room.
-export async function deleteAccountAndRooms(db: D1Database, userId: string, pausedRooms: string[]) {
-  // A new room may have been created while the Worker waited for the pauses.
-  // Check inside the same transaction as every mutation, so the whole batch
-  // becomes a no-op if any owned room was not paused by this operation.
-  const rooms = JSON.stringify(pausedRooms);
-  const guard = `AND NOT EXISTS (SELECT 1 FROM rooms WHERE owner_id=?1
-    AND id NOT IN (SELECT value FROM json_each(?2)))`;
-  const [affected, , , , removed] = await db.batch<RevokedLogin>([
-    db.prepare(`SELECT l.login_key AS key, l.expires_at AS expires, c.room_id AS roomId
+// Evaluate the entire guard at one D1 instant after the ordinary rooms
+// have paused. Testing the clock in each DELETE could commit half a
+// withdrawal if the cookie expired between two statements. The guard is
+// removed by the users FK on success, or by rollback on any failure.
+export async function deleteAccountAndRooms(db: D1Database, userId: string, pausedRooms: string[], caller: Login) {
+  const operation = crypto.randomUUID();
+  const fields = { userId, pausedRooms, operation, ...caller };
+  const sql = (query: string) => statement(db, query, fields);
+  const results = await db.batch<RevokedLogin>([
+    sql(`INSERT INTO account_withdrawal_guard(user_id,operation_id)
+      SELECT id,:operation FROM users WHERE id=:userId AND :expires>${NOW}
+        AND NOT EXISTS (SELECT 1 FROM rooms WHERE owner_id=:userId
+          AND id NOT IN (SELECT value FROM json_each(:pausedRooms)))
+        AND NOT EXISTS (SELECT 1 FROM room_live_logins WHERE login_key=:key
+          AND (user_id IS NOT :userId OR expires_at<>:expires))`),
+    sql(`SELECT l.login_key AS key, l.expires_at AS expires, c.room_id AS roomId
       FROM room_live_logins l JOIN room_live_connections c USING(login_key)
-      JOIN rooms r ON r.id=c.room_id WHERE l.user_id=?1 AND r.owner_id<>?1`).bind(userId),
-    db.prepare(`DELETE FROM room_live_connections WHERE login_key IN
-      (SELECT login_key FROM room_live_logins WHERE user_id=?1) ${guard}`).bind(userId, rooms),
-    db.prepare(`UPDATE room_live_logins SET user_id=NULL WHERE user_id=?1 ${guard}`).bind(userId, rooms),
-    db.prepare(`DELETE FROM rooms WHERE owner_id=?1 ${guard}`).bind(userId, rooms),
-    db.prepare(`DELETE FROM users WHERE id=?1 ${guard} RETURNING id`).bind(userId, rooms),
+      JOIN rooms r ON r.id=c.room_id WHERE l.user_id=:userId AND r.owner_id<>:userId AND ${withdrawalApproved}`),
+    sql(`DELETE FROM room_live_connections WHERE login_key IN
+      (SELECT login_key FROM room_live_logins WHERE user_id=:userId) AND ${withdrawalApproved}`),
+    ...withdrawalStatements(db, fields),
+    sql(`DELETE FROM rooms WHERE owner_id=:userId AND ${withdrawalApproved}`),
+    // The FK also revokes the account's live logins by setting user_id to NULL.
+    sql(`DELETE FROM users WHERE id=:userId AND ${withdrawalApproved} RETURNING id`),
   ]);
-  return removed.results.length ? affected.results : null;
+  return results.at(-1)!.results.length ? results[1].results : null;
 }
 
 export async function pruneLiveLogins(db: D1Database) {

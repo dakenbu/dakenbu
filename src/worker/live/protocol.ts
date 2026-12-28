@@ -14,8 +14,14 @@ export const liveWordLogs = z.array(z.object({
 // Lost in-memory rooms stop renewing. Never let a stale lease tie up a
 // creation slot for the entire lifetime of the invitation.
 export const TEMP_LEASE_TTL = 5 * 60_000;
+export type TournamentQuotaCommand =
+  | { tournament: "reserve"; bucket: string }
+  | { tournament: "confirm" | "status" | "renew" }
+  | { tournament: "release"; pendingReservation?: boolean }
+  | { tournament: "cap"; remainingMs: number };
+
 export function quotaRequest(exports: Cloudflare.Exports, id: string, action?:
-  { bucket: string; resolve?: true } | { confirm: true } | { renew: true } | { cancel: true }) {
+  { bucket: string; resolve?: true } | { confirm: true } | { renew: true } | { cancel: true } | TournamentQuotaCommand) {
   return exports.TemporaryQuota.getByName("global").fetch("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id, ...action }),
   });

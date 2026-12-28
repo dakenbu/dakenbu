@@ -199,7 +199,7 @@ export function action(state: RoomState, id: string, viewer: Viewer, op: LiveAct
   }
 }
 
-function labels(seats: Seat[]) {
+export function labels(seats: { name: string }[]) {
   // Reserve literal nicknames first. Keep the final waiting-list labels even
   // when someone with the same name misses the ready cut-off.
   const reserved = new Set(seats.map(s => s.name));
@@ -245,15 +245,27 @@ export function startRound(state: RoomState, id: string, pack: LivePack, now: nu
   state.version++;
 }
 
+// Shared by ordinary rounds and tournament games. An unresolved
+// authorization must be settled before the tournament calls this function.
+export function roundRevealAt(endsAt: number, receipts: (LiveReceipt | undefined)[], now: number) {
+  if (now < endsAt) return;
+  const deadline = endsAt + LIVE_GRACE;
+  if (receipts.every(Boolean) || now >= deadline) {
+    // A full roster of withdrawals can settle before the keyboard closes.
+    const end = receipts.every(receipt => receipt === "withdrawn") ? endsAt : Math.min(now, deadline);
+    return Math.max(endsAt + MIN_REVEAL_DELAY, end + AFTER_COLLECTION);
+  }
+}
+
 function settle(game: Game, now: number) {
   if (game.revealAt || now < game.endsAt) return;
-  const deadline = game.endsAt + LIVE_GRACE;
-  if (game.players.every(p => p.receipt) || now >= deadline) {
-    // Previously accepted scores already settled the game. The only case where
-    // everybody finished before E is a full roster of withdrawals.
-    const end = game.players.every(p => p.receipt === "withdrawn") ? game.endsAt : Math.min(now, deadline);
-    game.revealAt = Math.max(game.endsAt + MIN_REVEAL_DELAY, end + AFTER_COLLECTION);
-  }
+  game.revealAt = roundRevealAt(game.endsAt, game.players.map(p => p.receipt), now);
+}
+
+export function scoreSubmission(pack: LivePack, order: number[], logs: WordPlayLog[]) {
+  const score = scoreRound(pack, order, logs);
+  if (!score) return null;
+  return score.correctKeys > 0 ? { receipt: "accepted" as const, score } : { receipt: "empty" as const };
 }
 
 export function submit(state: RoomState, id: string, viewer: Viewer, pack: LivePack | undefined,
@@ -265,10 +277,10 @@ export function submit(state: RoomState, id: string, viewer: Viewer, pack: LiveP
   if (player.receipt) return { receipt: player.receipt };
   if (!game || !pack || now >= game.endsAt + LIVE_GRACE) return { error: "集計を締め切りました。", status: 410 };
   if (now < game.endsAt) return { error: "まだ練習中です。", status: 425 };
-  const score = scoreRound(pack, game.order, logs);
-  if (!score) return { error: "お題と打鍵の記録が一致しません。", status: 400 };
-  player.receipt = score.correctKeys > 0 ? "accepted" : "empty";
-  if (score.correctKeys > 0) player.score = score;
+  const validated = scoreSubmission(pack, game.order, logs);
+  if (!validated) return { error: "お題と打鍵の記録が一致しません。", status: 400 };
+  player.receipt = validated.receipt;
+  if (validated.score) player.score = validated.score;
   settle(game, now);
   state.version++;
   return { receipt: player.receipt };

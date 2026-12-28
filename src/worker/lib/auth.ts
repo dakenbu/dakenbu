@@ -43,16 +43,33 @@ export async function getAuthenticatedUser(
   return (await getAuthenticatedSession(c))?.user ?? null;
 }
 
-export async function getAuthenticatedSession(c: Context<{ Bindings: AppBindings }>) {
+async function signedCookie(c: Context<{ Bindings: AppBindings }>) {
   const token = getCookie(c, SESSION_COOKIE_NAME);
   if (!token) return null;
 
   const payload = await verifySessionToken<SessionPayload>(token, getSessionSecret(c.env));
   if (!payload?.uid || !Number.isFinite(payload.exp) || payload.exp <= Date.now()) return null;
 
+  // Keep the same key for cookies issued before the session ID was added.
+  return { userId: payload.uid, liveSession: async () => ({
+    key: await sha256Base64Url(token.split(".")[0]), expires: payload.exp,
+  }) };
+}
+
+// Signature only. Capture arrival at the room before waiting on D1.
+// This identity must never authorize a score, room change or delivery on
+// its own. The room checks the user and login in D1 before admitting it.
+export async function getSignedSession(c: Context<{ Bindings: AppBindings }>) {
+  const signed = await signedCookie(c);
+  return signed && { userId: signed.userId, session: await signed.liveSession() };
+}
+
+export async function getAuthenticatedSession(c: Context<{ Bindings: AppBindings }>) {
+  const signed = await signedCookie(c);
+  if (!signed) return null;
   const db = drizzle(c.env.DB, { schema });
   const row = await db.query.users.findFirst({
-    where: eq(schema.users.id, payload.uid),
+    where: eq(schema.users.id, signed.userId),
   });
   if (!row) return null;
 
@@ -62,9 +79,5 @@ export async function getAuthenticatedSession(c: Context<{ Bindings: AppBindings
     name: row.name,
     plan: (row.plan === "pro" ? "pro" : "free") as UserPlan,
   };
-  // Use the verified payload as the identity, including for older cookies
-  // issued without a session ID. Never forward a cookie or signature to a room.
-  return { user, liveSession: async () => ({
-    key: await sha256Base64Url(token.split(".")[0]), expires: payload.exp,
-  }) };
+  return { user, liveSession: signed.liveSession };
 }

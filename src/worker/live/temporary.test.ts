@@ -312,7 +312,7 @@ describe("temporary creation limits", () => {
       expect(await recover("failed")).toEqual({ absent: true });
       vi.setSystemTime(base + 600000);
       quota.alarm();
-      expect(rows()).toEqual([{ id: "closed", active: 0, created: base, ended: 1, valid_until: null, bucket: null }]);
+      expect(rows()).toEqual([{ id: "closed", active: 0, created: base, ended: 1, valid_until: null, bucket: null, ceiling: null }]);
       expect(setAlarm).toHaveBeenLastCalledWith(base + TEMP_LIFETIME);
       vi.setSystemTime(base + 11 * 60000);
       expect(await recover("closed")).toEqual({ ended: true });

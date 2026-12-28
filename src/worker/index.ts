@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { legacyChallengeRedirect } from "../shared/challenges";
 import { fixedPages } from "../shared/page-routes";
 import { isTrainingPath } from "../shared/training-page";
+import { maintainTournaments, TOURNAMENT_CRON } from "./lib/tournament-maintenance";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
@@ -18,6 +19,8 @@ import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes, pruneRoomSessions } from "./routes/play";
 import { roomRoutes } from "./routes/rooms";
 import { pruneRoomCreationRequests } from "./db/room-creation";
+import { tournamentLiveRoutes } from "./routes/tournament-live";
+import { tournamentRoutes } from "./routes/tournaments";
 import { trainingRoutes } from "./routes/training";
 import { pruneVisits, trafficRoutes } from "./routes/traffic";
 
@@ -29,6 +32,7 @@ const CSRF_EXEMPT_PATHS = new Set(["/api/integrations/teams/messages"]);
 function maxApiBodyBytes(path: string): number | null {
   // /api/visits enforces its own stricter 256-byte limit with empty 413 response.
   if (path === "/api/visits" || path === "/api/visits/") return null;
+  if (path === "/api/tournaments/live" || path === "/api/tournaments/live/") return 256 * 1024;
   if (path.startsWith("/api/auth/")) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/(?:join|sessions|training\/passes)$/.test(path)) return 16 * 1024;
   if (/^\/api\/r\/[^/]+\/(?:live\/)?scores$/.test(path)) return 256 * 1024;
@@ -39,6 +43,14 @@ function maxApiBodyBytes(path: string): number | null {
   return 32 * 1024;
 }
 
+function tournamentApi(path: string) {
+  return path === "/api/tournaments" || path.startsWith("/api/tournaments/") || path.startsWith("/api/auth/tournament-session");
+}
+
+function tournamentPage(path: string) {
+  return /^\/(dashboard\/tournaments|tournaments\/join)(\/|$)/.test(path);
+}
+
 app.use("/api/*", async (c, next) => {
   // Raw Durable Object responses replace Hono's prepared headers. Apply
   // the policy to the final HTTP response, leaving socket upgrades intact.
@@ -46,7 +58,9 @@ app.use("/api/*", async (c, next) => {
   if (c.res.status === 101) return;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
-  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  const tournament = tournamentApi(c.req.path);
+  if (tournament) c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", tournament ? "no-referrer" : "strict-origin-when-cross-origin");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   if (new URL(c.req.url).protocol === "https:") {
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -54,6 +68,16 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.use("/api/*", async (c, next) => {
+  if (tournamentApi(c.req.path)) {
+    const origin = c.req.header("Origin");
+    const url = new URL(c.req.url);
+    const from = c.req.header("Sec-Fetch-Site");
+    if ((origin && origin !== url.origin) || (from && from !== "same-origin" && from !== "none") ||
+        (STATE_CHANGING_METHODS.has(c.req.method) && !origin)) {
+      return c.json({ error: "同じサイトから操作してください。" }, 403);
+    }
+    if (url.search) return c.json({ error: "リクエストを確認してください。" }, 400);
+  }
   if (STATE_CHANGING_METHODS.has(c.req.method) && !CSRF_EXEMPT_PATHS.has(c.req.path)) {
     const secFetchSite = c.req.header("Sec-Fetch-Site");
     if (secFetchSite && secFetchSite !== "same-origin") {
@@ -92,13 +116,19 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.onError((err, c) => {
+  const isTournament = tournamentApi(c.req.path) || tournamentPage(c.req.path);
+  if (isTournament) {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("X-Robots-Tag", "noindex");
+  }
   console.error(
     JSON.stringify({
       level: "error",
       msg: "unhandled_worker_error",
-      path: c.req.path.startsWith("/api/live/") ? "/api/live" : c.req.path,
+      path: isTournament ? "/api/tournaments" : c.req.path.startsWith("/api/live/") ? "/api/live" : c.req.path,
       method: c.req.method,
-      error: c.req.path.startsWith("/api/live/") ? "temporary_room_error" : err.message,
+      error: isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error" : err.message,
     }),
   );
   return c.json({ error: "サーバー内部エラーが発生しました" }, 500);
@@ -109,6 +139,8 @@ app.get("/api/health", (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api/tournaments/live", tournamentLiveRoutes);
+app.route("/api/tournaments", tournamentRoutes);
 app.route("/api/integrations", integrationRoutes);
 app.route("/api/rooms", roomRoutes);
 app.route("/api/visits", trafficRoutes);
@@ -183,11 +215,16 @@ for (const route of [
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: AppBindings, ctx: ExecutionContext) {
+    if (controller.cron === TOURNAMENT_CRON) {
+      ctx.waitUntil(maintainTournaments(env.DB, ctx.exports));
+      return;
+    }
     // Friday 12:00 JST is 03:00 UTC. Cloudflare numbers weekdays from Sunday = 1.
     if (controller.cron === "0 3 * * FRI") {
       ctx.waitUntil(runWeeklyDigestCron(env));
       return;
     }
+    if (controller.cron !== "0 9 * * *") return;
     ctx.waitUntil((async () => {
       await ensurePresetPacksSeeded(drizzle(env.DB, { schema }))
         .catch(() => console.error("preset_seed_failed"));

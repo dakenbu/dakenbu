@@ -1,0 +1,313 @@
+import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD, TEMP_FINISH_WINDOW } from "../../../shared/room-live";
+import { teamsWithoutRecords, type TotalResult } from "../../../shared/tournament";
+import type { LiveReply, TournamentView } from "../../../shared/tournament/live";
+import type { Progress, Snapshot } from "../../tournament/ports";
+import { SAVE_CHECK_MS } from "../../tournament/progress";
+import { within } from "./lease";
+import { connected, directorOf, type Actor, type Holder } from "./lobby";
+import { closed, deny, ok, pending, type Command } from "./protocol";
+import type { Room } from "./room";
+import { TotalRound } from "./total";
+
+type Manual = Extract<Command, { action: "start" | "close" | "abort" | "retry" | "operation-status" }>;
+type Decision = { step: Progress; controlGeneration: number; action: Exclude<Manual["action"], "operation-status">;
+  choice?: number; revision?: number; phase?: "lobby" | "playing" | "published";
+  uncertain?: boolean; resolving?: Promise<LiveReply> };
+type History = { decision: Decision; reply: LiveReply };
+function matches(cmd: Manual, decision: Decision) {
+  return cmd.controlGeneration === decision.controlGeneration &&
+    (cmd.action === "operation-status" ? cmd.operation : cmd.action) === decision.action &&
+    (!("choice" in cmd) || cmd.choice === decision.choice) &&
+    (!("revision" in cmd) || decision.revision === undefined || cmd.revision === decision.revision) &&
+    (!("phase" in cmd) || cmd.phase === decision.phase);
+}
+type Attempt = { attempt: number; step: Progress; checkAt: number };
+const REQUIRED = LIVE_LEAD + LIVE_DURATION + LIVE_GRACE + LIVE_AFTER_COLLECTION;
+
+// The room owns the anonymous roster, input screens and one unpublished
+// candidate. D1 alone decides progress, publication and official cutoffs.
+export class TournamentProgress {
+  round?: TotalRound;
+  private state: TournamentView["phase"] = "lobby";
+  private decision?: Decision;
+  private outcomes = new Map<string, History>();
+  private collecting?: Progress;
+  private collected = false;
+  private candidate?: TotalResult | null;
+  private saving?: Attempt;
+  private timer?: ReturnType<typeof setTimeout>;
+  private working = false;
+  private again = false;
+
+  constructor(private room: Room) {}
+
+  get lobby() { return this.state === "lobby"; }
+  get signup() { return this.lobby && this.decision?.action !== "start"; }
+
+  // Deliberately outside the manual command queue: the connection update
+  // must race the start write in D1, not wait behind its response.
+  async disconnected(connectionVersion: number) {
+    const decision = this.decision;
+    if (this.room.stopped || !this.lobby || decision?.action !== "start") return;
+    const sent = Date.now();
+    const status = await within(this.room.records.disconnected({ ...this.room.scope, connectionVersion }));
+    if (this.room.stopped || this.decision !== decision) return;
+    if (status?.status === "ok") {
+      this.decided(decision, status, sent);
+      return;
+    }
+    decision.uncertain = true;
+    await this.resolve();
+  }
+
+  view(actor: Actor, view: TournamentView) {
+    if (this.state === "lobby") {
+      if (this.decision) view.canStart = false;
+      return view;
+    }
+    view.phase = this.state;
+    view.canStart = false;
+    delete view.invite;
+    if (this.round) view.game = this.round.view(actor);
+    if (this.state === "failed" && actor.kind === "director") view.choice = this.room.snapshot.choice;
+    if (this.state === "published") {
+      const result = this.candidate;
+      const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
+      view.result = !result ? { outcome: "void" } :
+        dual ? { outcome: result.outcome, values: result.values, noRecord: teamsWithoutRecords(result) } : result;
+    }
+    return view;
+  }
+
+  private step(operationId: string): Progress {
+    return { ...this.room.scope, sequence: this.room.snapshot.progressSeq + 1, operationId };
+  }
+
+  private setState(state: TournamentView["phase"]) {
+    this.state = state;
+    this.room.changed();
+  }
+
+  async manual(cmd: Manual, holder: Holder): Promise<LiveReply> {
+    const { room } = this;
+    const { lobby, records } = room;
+    if (room.stopped) return closed;
+    const unavailable = lobby.directorUnavailable(holder);
+    if (unavailable) return unavailable;
+    if (!room.available) return pending();
+    const known = this.outcomes.get(cmd.operationId);
+    if (known) return matches(cmd, known.decision) ? known.reply : deny("conflict");
+    if (this.decision) {
+      if (cmd.operationId !== this.decision.step.operationId) {
+        return cmd.action === "operation-status" ? pending() : deny("conflict");
+      }
+      return matches(cmd, this.decision) ? this.resolve() : deny("conflict");
+    }
+    if (cmd.action === "operation-status") {
+      const missing: Decision = { step: this.step(cmd.operationId), action: cmd.operation,
+        controlGeneration: cmd.controlGeneration,
+        ...("phase" in cmd && { phase: cmd.phase }), ...("choice" in cmd && { choice: cmd.choice }) };
+      // There is no outstanding command in this serial queue. A late start
+      // or close cannot survive loss of this room. Remember the negative
+      // result for the entire generation, without issuing either operation.
+      if (!("choice" in cmd) || this.state !== "failed" || cmd.choice !== room.snapshot.choice) {
+        return this.rejected(missing);
+      }
+      // Retry and abort also invalidate the shared choice in D1 so that
+      // a handoff cannot revive either of the old competing requests.
+      this.decision = { ...missing, uncertain: true };
+      return this.resolve();
+    }
+    if (cmd.action === "start" && (!this.signup || !lobby.ready || cmd.revision !== lobby.revision ||
+      lobby.players.some(player => !player.inputProof))) return deny("changed");
+    if (cmd.action === "close" && (cmd.phase !== this.state ||
+      cmd.phase === "playing" && (!this.round || Date.now() >= this.round.endsAt))) return deny("changed");
+    if ("choice" in cmd && (this.state !== "failed" || this.candidate === undefined ||
+      cmd.choice !== room.snapshot.choice || !cmd.confirmed)) return deny("changed");
+
+    const step = this.step(cmd.operationId);
+    const decision: Decision = { action: cmd.action, step, controlGeneration: cmd.controlGeneration,
+      ...("choice" in cmd && { choice: cmd.choice }),
+      ...("revision" in cmd && { revision: cmd.revision }), ...("phase" in cmd && { phase: cmd.phase }) };
+    this.decision = decision;
+    const progress = { ...step, ...directorOf(holder) };
+    const sent = Date.now();
+    const task = cmd.action === "start" ? records.start({
+      ...progress, rosterVersion: lobby.revision, connectionVersion: lobby.connectionVersion,
+      playerKeys: lobby.players.flatMap(player => player.login ? [player.login.session.key] : []),
+      ownerPlays: lobby.players.some(player => player.login?.userId === lobby.ownerId), closeAfterMs: TEMP_FINISH_WINDOW,
+    }) : cmd.action === "close" ? records.close({ ...progress, reason: "manual", phase: cmd.phase })
+      : cmd.action === "retry" ? records.retry({ ...progress, choice: cmd.choice })
+        : records.close({ ...progress, reason: "abort", choice: cmd.choice });
+    const outcome = await within(task);
+    if (room.stopped) return closed;
+    if (this.decision !== decision) return this.outcomes.get(cmd.operationId)?.reply ?? deny("changed");
+    if (outcome?.status === "ok") return this.decided(decision, outcome, sent);
+    if (outcome?.status === "denied") return this.rejected(decision);
+    decision.uncertain = true;
+    return this.resolve();
+  }
+
+  private rejected(decision: Decision) {
+    if (this.decision === decision) {
+      this.decision = undefined;
+      if (decision.action === "start") {
+        for (const actor of this.room.lobby.actors()) if (!connected(actor)) this.room.sockets.drop(actor);
+        this.room.sockets.expire();
+      }
+    }
+    const response = deny("changed");
+    this.outcomes.set(decision.step.operationId, { decision, reply: response });
+    this.room.changed();
+    return response;
+  }
+
+  private decided(decision: Decision, result: Snapshot, sent: number): LiveReply {
+    if (this.room.stopped || result.phase === "closed") {
+      this.room.stop();
+      return closed;
+    }
+    if (this.decision !== decision) return this.outcomes.get(decision.step.operationId)?.reply ?? deny("changed");
+    this.room.update(result, sent);
+    if (result.progressOperation !== decision.step.operationId) return this.rejected(decision);
+    if (decision.action === "start" && result.phase === "playing") {
+      const signal = Date.now();
+      if (!this.room.available) {
+        decision.uncertain = true;
+        this.room.schedule(0);
+        return pending();
+      }
+      if (result.remainingMs - (signal - sent) <= REQUIRED) {
+        this.room.stop("lost");
+        return closed;
+      }
+      for (const player of this.room.lobby.players) player.releaseAt = undefined;
+      this.round = new TotalRound(this.room, signal, this.room.now(), () => this.wake());
+      this.setState("playing");
+      this.wake();
+    } else if (decision.action === "retry" && result.phase === "saving") {
+      this.saving = undefined;
+      this.setState("saving");
+      this.wake();
+    } else return this.rejected(decision);
+    this.decision = undefined;
+    this.outcomes.set(decision.step.operationId, { decision, reply: ok });
+    return ok;
+  }
+
+  // A missing write response cannot be treated as failure. The compare-and-
+  // set fence either returns the winning operation or invalidates the old one.
+  resolve() {
+    const decision = this.decision;
+    if (!decision) return Promise.resolve(deny());
+    if (!decision.resolving) {
+      const sent = Date.now();
+      decision.resolving = within(this.room.records.fence({ ...decision.step,
+        ...(decision.choice !== undefined && { choice: decision.choice }) }))
+        .then(info => info?.status === "ok" ? this.decided(decision, info, sent) : pending())
+        .finally(() => { decision.resolving = undefined; });
+    }
+    return decision.resolving;
+  }
+
+  recover() {
+    if (this.decision?.uncertain && !this.decision.resolving) {
+      void this.resolve();
+    }
+    if (this.state === "checking" || this.state === "saving") this.wake();
+  }
+
+  private wake(delay = 0) {
+    if (this.room.stopped || !this.round) return;
+    if (this.working) { this.again = true; return; }
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.working = true;
+      void this.advance().then(wait => {
+        this.working = false;
+        if (this.again || wait !== undefined && Number.isFinite(wait)) this.wake(this.again ? 0 : wait);
+        this.again = false;
+      }).catch(() => this.room.stop("lost"));
+    }, Math.max(0, delay));
+  }
+
+  private async advance(): Promise<number | undefined> {
+    const { room, round } = this;
+    if (room.stopped || !round || this.state === "published" || this.state === "failed") return;
+    if (this.state === "playing") {
+      if (Date.now() < round.endsAt) return round.endsAt - Date.now();
+      this.setState("saving");
+    }
+    if (!room.available) return 1000;
+    if (!this.collected) {
+      const step = this.collecting ??= this.step(crypto.randomUUID());
+      const sent = Date.now();
+      const confirmed = room.snapshot.phase === "saving" && room.snapshot.progressOperation === step.operationId;
+      const info = confirmed ? { ...room.snapshot, status: "ok" as const } : await within(room.records.collecting(step));
+      if (room.stopped) return;
+      if (info?.status !== "ok") {
+        if (info?.status === "denied" && room.snapshot.progressSeq >= step.sequence) this.collecting = undefined;
+        return SAVE_CHECK_MS;
+      }
+      if (!confirmed) room.update(info, sent);
+      this.collected = true;
+    }
+    if (this.candidate === undefined) {
+      const now = Date.now();
+      const revealAt = round.revealAt(now);
+      if (revealAt > now) return revealAt - now;
+      this.candidate = round.result();
+    }
+    if (!room.available) return 1000;
+    if (!this.saving) {
+      const step = this.step(crypto.randomUUID());
+      const sent = Date.now();
+      const attempt = room.snapshot.attempt;
+      this.saving = { step, attempt, checkAt: sent + SAVE_CHECK_MS };
+      const result = await within(room.records.publish({ ...step, attempt, result: this.candidate }), SAVE_CHECK_MS);
+      if (room.stopped) return;
+      if (result?.status === "ok" && this.outcome(result, sent)) return;
+      this.setState("checking");
+    }
+    const { saving } = this;
+    const checked = Date.now();
+    const status = await within(room.records.inspect(room.scope));
+    if (room.stopped) return;
+    if (status?.status === "denied") { room.stop(); return; }
+    if (status?.status !== "ok") return SAVE_CHECK_MS;
+    if (this.outcome(status, checked)) return;
+    // Do not fence a pending submission: only an actual publication attempt
+    // starts this five-second wait, even when collection was unusually slow.
+    const remaining = Math.max(saving.checkAt - Date.now(), (status.checkAt ?? status.now) - status.now);
+    if (remaining > 0) return remaining;
+    const sent = Date.now();
+    const failed = await within(room.records.fail({ ...room.scope, attempt: saving.attempt }));
+    if (failed?.status === "ok" && this.outcome(failed, sent)) return;
+    return SAVE_CHECK_MS;
+  }
+
+  private outcome(info: Snapshot, sent: number) {
+    if (this.room.stopped || info.phase === "closed") {
+      this.room.stop();
+      return true;
+    }
+    if (!this.saving || info.attempt !== this.saving.attempt) return false;
+    if (info.phase === "published" && info.progressOperation === this.saving.step.operationId) {
+      this.room.update(info, sent);
+      this.setState("published");
+      return true;
+    }
+    if (info.phase === "failed") {
+      this.room.update(info, sent);
+      this.setState("failed");
+      return true;
+    }
+    return false;
+  }
+
+  dispose() {
+    clearTimeout(this.timer);
+    this.round?.dispose();
+    this.candidate = undefined;
+  }
+}
