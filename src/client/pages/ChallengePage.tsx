@@ -4,7 +4,7 @@ import { Suspense, type FormEvent, useCallback, useEffect, useLayoutEffect, useM
 import { GAME_DURATION_SEC, OPEN_SESSION_MS, SCORE_RECOVERY_MS } from "../../shared/scoring";
 import { firstAt } from "../../shared/typing-queue";
 import type { InputMethod, OpenBest, OpenReceipt, OpenSubmission } from "../../shared/types";
-import { readWorld, savePlace, worldFirst } from "../lib/world";
+import { completeWorldPlace, readWorld, refreshWorld, syncWorldPlace, worldFirst, worldPrefix } from "../lib/world";
 import { ChallengeBoard, WorldMap, WorldProgress } from "../components/ChallengeBoard";
 import { OpenRanking } from "../components/OpenRanking";
 import { PhysicsFigure } from "../components/PhysicsFigure";
@@ -150,23 +150,37 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   }, [deadline, expire]);
   const [rankingScope, setRankingScope] = useState<"weekly" | "all">("weekly");
 
-  const [places, setPlaces] = useState(() => topic === "world" ? readWorld(CHALLENGE_WORDS.world) : null);
+  const [record, setRecord] = useState(() => topic === "world" ? readWorld(CHALLENGE_WORDS.world) : null);
+  const currentRecord = useRef(record);
+  const places = record?.completed;
   const [first, setFirst] = useState(() => places ? worldFirst(CHALLENGE_WORDS.world, places) : 0);
   const completePlace = useCallback(({ display }: { display: string }) => {
-    savePlace(display);
-    setPlaces(current => current && !current.has(display) ? new Set(current).add(display) : current);
+    if (!currentRecord.current) return;
+    currentRecord.current = completeWorldPlace(currentRecord.current, display);
+    setRecord(currentRecord.current);
   }, []);
   useEffect(() => {
     if (topic !== "world") return;
+    const names = new Set(CHALLENGE_WORDS.world.map(word => word.display));
     function refresh() {
-      const saved = readWorld(CHALLENGE_WORDS.world);
-      setPlaces(current => new Set([...(current ?? []), ...saved]));
+      if (!currentRecord.current) return;
+      currentRecord.current = refreshWorld(CHALLENGE_WORDS.world, currentRecord.current);
+      setRecord(currentRecord.current);
     }
-    window.addEventListener("storage", refresh);
+    function sync({ key, newValue }: StorageEvent) {
+      if (key === null) return refresh();
+      if (!currentRecord.current || !key.startsWith(worldPrefix)) return;
+      const name = key.slice(worldPrefix.length);
+      if (!names.has(name)) return;
+      if (newValue !== "1") return refresh();
+      currentRecord.current = syncWorldPlace(currentRecord.current, name);
+      setRecord(currentRecord.current);
+    }
+    window.addEventListener("storage", sync);
     refresh(); // Include writes between the initial read and subscription.
     window.addEventListener("pageshow", refresh);
     return () => {
-      window.removeEventListener("storage", refresh);
+      window.removeEventListener("storage", sync);
       window.removeEventListener("pageshow", refresh);
     };
   }, [topic]);
@@ -442,10 +456,10 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
           <PhysicsFigure topic={topic} />
         </div>
         <Suspense fallback={<p role="status">地図を読み込み中…</p>}>
-          <WorldProgress value={places}>
+          <WorldProgress value={record}>
             {result && displayResult ? (
               <div className="challenge-result">
-                {places && <WorldMap completed={places} />}
+                {record && <WorldMap {...record} />}
                 <ScoreResult
                   result={displayResult}
                   maxCombo={result.maxCombo}

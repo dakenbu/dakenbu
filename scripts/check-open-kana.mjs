@@ -414,3 +414,59 @@ for (const height of [568, 880]) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
 }
+
+test("世界編は実際の容量超過で最後の1問をタブに残し、空き容量が戻ると再読み込みで達成する", async t => {
+  const completed = Object.keys(places).filter(name => name !== "グアム");
+  const { page } = await visit(t, "world", { width: 320, hasTouch: true });
+  // Seed once so reloads cannot silently replace lost records.
+  await page.evaluate(names => {
+    for (const name of names) localStorage.setItem("dakenbu_world_v1:" + name, "1");
+  }, completed);
+  await page.reload();
+  await button(page, names.kana).click();
+  await start(page).click();
+  await countdown(page, true);
+  assert.equal(await page.locator(".prompt-japanese").textContent(), "グアム");
+  const key = "dakenbu_world_v1:グアム";
+  const error = await page.evaluate(key => {
+    // Fill this isolated browser context to within one character of its quota.
+    let size = 0;
+    for (let step = 2 ** 23; step >= 1; step /= 2) {
+      try {
+        localStorage.setItem("quota-test", "x".repeat(size + step));
+        size += step;
+      } catch (error) {
+        if (error.name !== "QuotaExceededError") throw error;
+      }
+    }
+    try {
+      localStorage.setItem(key, "1");
+    } catch (error) {
+      return error.name;
+    }
+  }, key);
+  assert.equal(error, "QuotaExceededError");
+  const strokes = [...await page.locator(".prompt-reading").innerText()].flatMap(letter => kanaKeys(letter));
+  await send(page, strokes);
+  const caption = page.locator(".world-map figcaption");
+  const stored = () => page.evaluate(key => [localStorage.getItem(key), sessionStorage.getItem(key)], key);
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload();
+      await start(page).waitFor();
+      assert.ok((await page.locator(".world-records summary").boundingBox()).height >= 44);
+    }
+    const text = await caption.innerText();
+    assert.doesNotMatch(text, /世界一周達成|件/);
+    assert.ok(text.includes("打ち終えた地名 218 / 218問"));
+    assert.match(text, /1問はこのタブだけに仮保存/);
+    assert.deepEqual(await stored(), [null, "1"]);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.evaluate(() => localStorage.removeItem("quota-test"));
+  await page.reload();
+  await caption.filter({ hasText: "世界一周達成" }).waitFor();
+  assert.deepEqual(await stored(), ["1", null]);
+  await page.reload();
+  assert.match(await caption.innerText(), /世界一周達成/);
+});

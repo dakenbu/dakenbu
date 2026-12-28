@@ -12,7 +12,7 @@ import paths56 from "../../data/world-paths-56.json";
 import paths7x from "../../data/world-paths-7x.json";
 import places from "../../data/world-places.json";
 import WorldMap from "../client/components/WorldMap";
-import { readWorld, savePlace, worldFirst } from "../client/lib/world";
+import { completeWorldPlace, readWorld, refreshWorld, savePlace, syncWorldPlace, worldFirst } from "../client/lib/world";
 import ChallengePage from "../client/pages/ChallengePage";
 import { CHALLENGE_WORDS } from "./physics-words";
 import { firstAt, typingQueue } from "./typing-queue";
@@ -25,6 +25,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 it("preserves the original atlas and SVG paint order across four disjoint files", () => {
@@ -84,8 +85,42 @@ it.each([
 it("keeps storage errors out of the typing loop", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error(); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error(); });
-  expect(readWorld(words).size).toBe(0);
-  expect(() => savePlace("日本")).not.toThrow();
+  expect(readWorld(words).completed.size).toBe(0);
+  expect(savePlace("日本")).toBe("memory");
+});
+
+it("loads only official records and confirms a retry before dropping the backup", () => {
+  const key = "dakenbu_world_v1:グアム";
+  sessionStorage.setItem(key, "1");
+  sessionStorage.setItem("dakenbu_world_v1:unknown", "1");
+  localStorage.setItem("dakenbu_world_v1:日本", "0");
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
+  const loaded = readWorld(words);
+  expect(loaded.completed).toEqual(new Set(["グアム"]));
+  expect(writes).not.toHaveBeenCalled();
+  const full = refreshWorld(words, loaded);
+  expect(full.pending.get("グアム")).toBe("session");
+  expect(sessionStorage.getItem(key)).toBe("1");
+  writes.mockRestore();
+  expect(refreshWorld(words, readWorld(words)).pending.size).toBe(0);
+  expect(localStorage.getItem(key)).toBe("1");
+  expect(sessionStorage.getItem(key)).toBeNull();
+  expect(localStorage.getItem("dakenbu_world_v1:日本")).toBe("0");
+});
+
+it("keeps both tabs' writes without rewriting saved keys or scanning the bank", () => {
+  const first = readWorld(words);
+  const second = readWorld(words);
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  const reads = vi.spyOn(Storage.prototype, "getItem");
+  const japan = completeWorldPlace(first, "日本");
+  completeWorldPlace(second, "グアム");
+  const both = syncWorldPlace(japan, "グアム");
+  expect(completeWorldPlace(both, "日本")).toBe(both);
+  expect(writes).toHaveBeenCalledTimes(2);
+  expect(reads.mock.calls.length).toBeLessThan(15);
+  expect(both.completed).toEqual(new Set(["日本", "グアム"]));
+  expect(readWorld(words).completed).toEqual(both.completed);
 });
 
 it("shows the next problem only on the two original courses when switching courses", async () => {
@@ -128,12 +163,26 @@ it("shows the next problem only on the two original courses when switching cours
   }
 });
 
-it.each([false, true])("finishes on the last key after countdown (217th save just before subscription: %s)", async lateSave => {
+it("仮保存と未保存が混在しても全問を数え、内訳を行ごとに知らせる", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(WorldMap, {
+    completed: new Set(words.map(word => word.display)),
+    pending: new Map([["日本", "session"], ["グアム", "memory"]] as const),
+  }));
+  const caption = host.querySelector("figcaption")!;
+  expect(caption.textContent).toContain("打ち終えた地名 218 / 218問");
+  expect(caption.textContent).not.toMatch(/世界一周達成|件/);
+  expect([...caption.querySelectorAll('[role="status"] > div')].map(line => line.textContent))
+    .toEqual(["1問はこのタブだけに仮保存", "1問は未保存。再読み込みで消えます"]);
+});
+
+it.each(["normal", "late", "quota", "blocked"])("finishes on the last key after countdown (%s)", async mode => {
+  const lateSave = mode === "late";
   const last = words.findIndex(word => word.display === "グアム");
   for (const [i, word] of words.entries()) {
     if (i !== last && !(lateSave && word.display === "日本")) savePlace(word.display);
   }
-  expect(readWorld(words).size).toBe(lateSave ? 216 : 217);
+  expect(readWorld(words).completed.size).toBe(lateSave ? 216 : 217);
   if (lateSave) {
     vi.spyOn(Math, "random").mockReturnValue(0.75); // Plan Guam with Japan still missing.
     const listen = window.addEventListener.bind(window);
@@ -145,7 +194,7 @@ it.each([false, true])("finishes on the last key after countdown (217th save jus
       listen(type, listener, options);
     });
   }
-  expect(worldFirst(words, readWorld(words))).toBe(last);
+  expect(worldFirst(words, readWorld(words).completed)).toBe(last);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const host = document.body.appendChild(document.createElement("div"));
@@ -163,20 +212,53 @@ it.each([false, true])("finishes on the last key after countdown (217th save jus
     expect(host.querySelector(".next-prompt")).toBeNull();
     expect(host.querySelector(".world-map g[fill] path")?.getAttribute("d")).toBe(paths["316"]);
     expect(host.querySelector(".world-map g[fill] circle")).toBeTruthy();
+    const keyName = "dakenbu_world_v1:グアム";
+    const write = Storage.prototype.setItem;
+    const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
+      if (key === keyName && (mode === "blocked" || (mode === "quota" && this === localStorage))) {
+        throw new DOMException("full", "QuotaExceededError");
+      }
+      write.call(this, key, value);
+    });
     const beforeCompletion = host.querySelector(".exercise")!.textContent!;
     for (const key of host.querySelector(".prompt-guide")!.textContent!) {
-      expect(readWorld(words).size).toBe(217);
+      expect(readWorld(words).completed.size).toBe(217);
       act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); });
     }
-    expect(readWorld(words).size).toBe(218);
+    if (mode === "quota" || mode === "blocked") {
+      const caption = host.querySelector("figcaption")!.textContent!;
+      expect(caption).not.toMatch(/世界一周達成|件/);
+      expect(caption).toContain("打ち終えた地名 218 / 218問");
+      expect(caption).toContain(mode === "quota" ? "1問はこのタブだけに仮保存" : "1問は未保存。再読み込みで消えます");
+      expect(localStorage.getItem(keyName)).toBeNull();
+      expect(sessionStorage.getItem(keyName)).toBe(mode === "quota" ? "1" : null);
+      if (mode === "blocked") {
+        const key = host.querySelector(".prompt-guide")!.textContent![0];
+        act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        const result = host.querySelector(".challenge-result")!;
+        expect(result.querySelector("figcaption")?.textContent).toContain("1問は未保存。再読み込みで消えます");
+        expect(result.textContent).not.toContain("世界一周達成");
+        expect(result.querySelectorAll('.world-map path[fill="#176448"]')).toHaveLength(218);
+        expect(result.textContent).toContain("60pt"); // guamu + one more correct key
+        return;
+      }
+      writes.mockRestore();
+      for (const key of host.querySelector(".prompt-guide")!.textContent!) {
+        act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); });
+      }
+      expect(localStorage.getItem(keyName)).toBe("1");
+      expect(sessionStorage.getItem(keyName)).toBeNull();
+    }
+    expect(readWorld(words).completed.size).toBe(218);
     const nextName = host.querySelector(".prompt-japanese")!.textContent!;
     expect(nextName).not.toBe("グアム");
     expect(beforeCompletion).not.toContain(nextName);
     expect(host.querySelector(".next-prompt")).toBeNull();
-    expect(host.querySelector("figcaption")?.textContent).toContain("世界一周達成");
+    expect(host.querySelector("figcaption")?.textContent).toContain("世界一周達成！ 218 / 218問");
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(host.querySelector(".world-records")).toBeNull();
-    expect(host.querySelector(".challenge-result figcaption")?.textContent).toContain("世界一周達成");
+    expect(host.querySelector(".challenge-result figcaption")?.textContent).toContain("世界一周達成！ 218 / 218問");
     expect(host.querySelectorAll('.world-map path[fill="#176448"]')).toHaveLength(218);
   } finally {
     act(() => root.unmount());

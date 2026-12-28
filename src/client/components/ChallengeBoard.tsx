@@ -1,9 +1,10 @@
+import type { WorldRecord } from "../lib/world";
 import { createContext, lazy, useContext } from "react";
 import { Timer } from "lucide-react";
 import { TypingExercise } from "./TypingExercise";
 import { LiveAccuracy, type GameBoardProps } from "./TypingGame";
 
-export const WorldProgress = createContext<ReadonlySet<string> | null>(null);
+export const WorldProgress = createContext<WorldRecord | null>(null);
 export const WorldMap = lazy(() => import("./WorldMap"));
 
 export function ChallengeBoard(props: GameBoardProps) {
@@ -22,7 +23,7 @@ export function ChallengeBoard(props: GameBoardProps) {
           <span className="inline-block">{name.slice(split + 2)}</span>
         </span>
       ) : undefined}
-      illustration={places && <WorldMap completed={places} showRecords={props.phase === "ready"} target={props.phase === "playing" ? props.word?.display : undefined} />}
+      illustration={places && <WorldMap {...places} showRecords={props.phase === "ready"} target={props.phase === "playing" ? props.word?.display : undefined} />}
       settings={{ label: "音の設定" }}
       readyOptions={props.personal && <p className="mt-2 text-center text-[0.8125rem] text-ink-muted">
         番付は両方式共通です。正しく打ったキーの数と正確率で得点が決まります。

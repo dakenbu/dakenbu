@@ -1,3 +1,4 @@
+import type { WorldRecord } from "../lib/world";
 import { memo } from "react";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import atlas from "../../../data/world-map.json";
@@ -57,11 +58,14 @@ const Land = memo(function Land({ completed }: { completed: ReadonlySet<string> 
   </>;
 });
 
-export default memo(function WorldMap({ completed, target, showRecords }: {
+export default memo(function WorldMap({ completed, pending, target, showRecords }: {
+  pending?: WorldRecord["pending"];
   completed: ReadonlySet<string>;
   target?: string;
   showRecords?: boolean;
 }) {
+  const unsaved = pending?.size ?? 0;
+  const temporary = pending ? [...pending.values()].filter(value => value === "session").length : 0;
   const id = target && ids[target];
   const [x, y, size] = id ? locations[id] : [];
   return (
@@ -75,7 +79,11 @@ export default memo(function WorldMap({ completed, target, showRecords }: {
         </g>}
       </svg>
       <figcaption>
-        {completed.size === total ? "世界一周達成！" : "打ち終えた地名"} {completed.size} / {total}問
+        {completed.size === total && !unsaved ? "世界一周達成！" : "打ち終えた地名"} {completed.size} / {total}問
+        <div role="status" aria-atomic="true">
+          {temporary > 0 && <div>{temporary}問はこのタブだけに仮保存</div>}
+          {unsaved > temporary && <div>{unsaved - temporary}問は未保存。再読み込みで消えます</div>}
+        </div>
         {showRecords && <PlaceRecords completed={completed} />}
       </figcaption>
     </figure>
