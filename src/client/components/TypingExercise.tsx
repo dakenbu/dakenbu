@@ -18,17 +18,19 @@ function ignoreControlGap(event: TouchEvent<HTMLDivElement>) {
   if (hit && event.currentTarget.contains(hit) && !hit.closest("button, dialog")) event.preventDefault();
 }
 
-export function TypingExercise({ board, overtime = false, number, status, announcement, settings, readyOptions, title, promptFeedback, nextLabel, abortLabel = "中断" }: {
+export function TypingExercise({ board, overtime = false, number, status, announcement, settings, readyOptions, illustration, title, promptDisplay, promptFeedback, nextLabel, abortLabel = "中断" }: {
   board: TypingBoardProps;
   overtime?: boolean;
   number: ReactNode;
   status: ReactNode;
   announcement?: ReactNode;
+  illustration?: ReactNode;
   readyOptions?: ReactNode;
   title?: ReactNode;
+  promptDisplay?: ReactNode;
   promptFeedback?: ReactNode;
   settings?: Pick<ComponentProps<typeof PracticeSettings>, "label" | "children" | "stopVoice" | "storageError" | "onDismiss">;
-  nextLabel: string;
+  nextLabel?: string;
   abortLabel?: string;
 }) {
   const {
@@ -73,8 +75,9 @@ export function TypingExercise({ board, overtime = false, number, status, announ
         {!active && readyOptions}
         {active && !statusBelow && status}
       </div>
+      {illustration}
       <div className="prompt" {...kanaBoardProps(kanaBoard)}>
-        {word && <div className={stage ? "prompt-japanese stage-cue" : "prompt-japanese"} data-long={word.display.length >= 10}>{word.display}</div>}
+        {word && <div className={stage ? "prompt-japanese stage-cue" : "prompt-japanese"} data-long={word.display.length >= 10}>{promptDisplay ?? word.display}</div>}
         {word && <div className="prompt-reading" id={readingId}>
           {!kana && imeWarning ? <>
             <span className="invisible" aria-hidden>{reading}</span>
@@ -101,7 +104,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
               <Keyboard size={16} aria-hidden />タップしてキーボードを開く
             </button>
           )}
-          {nextWord && <p className="next-prompt"><span>{nextLabel}</span>{nextWord.display}</p>}
+          {nextLabel && nextWord && <p className="next-prompt"><span>{nextLabel}</span>{nextWord.display}</p>}
         </div>
       ) : (
         <div className="exercise-ready">

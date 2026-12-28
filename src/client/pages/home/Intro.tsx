@@ -53,9 +53,9 @@ export function PublicCourses() {
         <span className="text-xs font-bold text-pine sm:text-sm">登録不要・スマホ対応</span>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-ink-muted sm:text-sm">
-        画面に出る言葉を{GAME_DURATION_SEC}秒間、ローマ字で打ちます。
+        画面に出る言葉を{GAME_DURATION_SEC}秒間、ローマ字またはJISかなで打ちます。
       </p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-2 sm:gap-4">
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 sm:gap-4">
         {courses.map(id => {
           const course = CHALLENGES[id];
           return (

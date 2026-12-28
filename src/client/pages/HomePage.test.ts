@@ -37,11 +37,12 @@ describe("home practice navigation", () => {
     expect(page.querySelector("h2:not(.home-heading)")).toBeNull();
     const courses = page.querySelector('[aria-labelledby="special-typing"]')!;
     expect(courses.textContent).toContain("登録不要・スマホ対応");
-    expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字で打ちます`);
+    expect(courses.textContent).toContain(`${GAME_DURATION_SEC}秒間、ローマ字またはJISかなで打ちます`);
     expect(courses.textContent).toContain("挑戦後、希望者はニックネームで公開ランキングに参加できます。");
     expect(courses.querySelector("a")?.pathname).toBe("/open/often");
     expect(courses.querySelector('a[href="/open/often"]')?.textContent).toContain("講義やゼミで耳にするひと言");
     expect(courses.querySelector('a[href="/open/quantum"]')?.textContent).toContain("打った用語を解説でおさらい");
+    expect(courses.querySelector('a[href="/open/world"]')?.textContent).toContain("世界の国と地域全218問");
     for (const id of CHALLENGE_IDS) {
       const { path, label, sample, wordCount } = CHALLENGES[id];
       const links = page.querySelectorAll(`a[href="${path}"]`);

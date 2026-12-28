@@ -123,7 +123,7 @@ it.each(CHALLENGE_IDS)("starts and scores both methods independently on %s", asy
 
 it("checks the revision before looking up a retired first word and rejects mixed session formats", async () => {
   const start = begin("kana");
-  expect(new Set(Object.values(CHALLENGE_REVISIONS).flatMap(Object.values)).size).toBe(4);
+  expect(new Set(Object.values(CHALLENGE_REVISIONS).flatMap(Object.values)).size).toBe(CHALLENGE_IDS.length * methods.length);
   const stale = await request("v2/sessions", { ...start, firstWordId: "retired", revision: "old" });
   expect(stale.status).toBe(409);
   expect(await stale.json()).toMatchObject({ code: "revision_mismatch" });

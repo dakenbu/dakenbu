@@ -1,10 +1,11 @@
 import { Timer } from "lucide-react";
 import { useVisit } from "../lib/useVisit";
-import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GAME_DURATION_SEC, OPEN_SESSION_MS, SCORE_RECOVERY_MS } from "../../shared/scoring";
 import { firstAt } from "../../shared/typing-queue";
 import type { InputMethod, OpenBest, OpenReceipt, OpenSubmission } from "../../shared/types";
-import { ChallengeBoard } from "../components/ChallengeBoard";
+import { readWorld, savePlace, worldFirst } from "../lib/world";
+import { ChallengeBoard, WorldMap, WorldProgress } from "../components/ChallengeBoard";
 import { OpenRanking } from "../components/OpenRanking";
 import { PhysicsFigure } from "../components/PhysicsFigure";
 import { ScoreResult } from "../components/ScoreResult";
@@ -149,7 +150,33 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   }, [deadline, expire]);
   const [rankingScope, setRankingScope] = useState<"weekly" | "all">("weekly");
 
-  const [first, setFirst] = useState(0);
+  const [places, setPlaces] = useState(() => topic === "world" ? readWorld(CHALLENGE_WORDS.world) : null);
+  const [first, setFirst] = useState(() => places ? worldFirst(CHALLENGE_WORDS.world, places) : 0);
+  const completePlace = useCallback(({ display }: { display: string }) => {
+    savePlace(display);
+    setPlaces(current => current && !current.has(display) ? new Set(current).add(display) : current);
+  }, []);
+  useEffect(() => {
+    if (topic !== "world") return;
+    function refresh() {
+      const saved = readWorld(CHALLENGE_WORDS.world);
+      setPlaces(current => new Set([...(current ?? []), ...saved]));
+    }
+    window.addEventListener("storage", refresh);
+    refresh(); // Include writes between the initial read and subscription.
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [topic]);
+  // Another tab may have finished our planned first prompt while we were idle.
+  useEffect(() => {
+    const bank = CHALLENGE_WORDS.world;
+    if (!playing && !result && places && places.size < bank.length && places.has(bank[first].display)) {
+      setFirst(worldFirst(bank, places));
+    }
+  }, [first, places, playing, result]);
   const words = useMemo(() => firstAt(CHALLENGE_WORDS[topic], first), [topic, first]);
 
   useLayoutEffect(() => {
@@ -274,6 +301,10 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   };
 
   const changeFirst = () => {
+    if (places) {
+      setFirst(worldFirst(CHALLENGE_WORDS.world, places));
+      return;
+    }
     const step = 1 + Math.floor(Math.random() * (words.length - 1));
     setFirst((first + step) % words.length);
   };
@@ -403,43 +434,52 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
         <div className="challenge-heading">
           <div className="topic-copy">
             <p className="topic-index">
-              物理の特別問題 <span>{challengeNumber(topic)}</span>
+              公開タイピング <span>{challengeNumber(topic)}</span>
             </p>
             {(result || playing) && <h1 className={playing ? "sr-only" : "topic-title"}>{title}</h1>}
             <p className="topic-intro">{challenge.intro}</p>
           </div>
           <PhysicsFigure topic={topic} />
         </div>
-        {result && displayResult ? (
-          <div className="challenge-result">
-            <ScoreResult
-              result={displayResult}
-              maxCombo={result.maxCombo}
-              missKeyCounts={result.missKeyCounts}
-              completedHints={result.completedHints}
-              packTitle={challenge.title}
-              scoreLabel={attempt ? `今回の記録（${methodName[attempt.method]}）` : undefined}
-              isDemo
-              rankingPanel={rankingPanel}
-              notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
-              practiceAction={<CopyResult text={shareText} online={online} />}
-              onRetry={submitting || pending ? undefined : retry}
-            />
-          </div>
-        ) : (!online || choice) && <>
-          {startError && <p className="mb-2 text-center text-sm text-shu" role="alert">{startError}</p>}
-          {playing && attempt?.reason && <p className="mb-2 text-center text-sm text-shu" role="status">{attempt.reason}</p>}
-          <TypingGame
-            board={ChallengeBoard}
-            packTitle={title}
-            words={words}
-            openChallenge={choice && { choice, start: () => start(choice.method) }}
-            onAbort={online ? changeFirst : undefined}
-            onFocusModeChange={setPlaying}
-            onPlayingChange={active => { if (active) visit("start"); }}
-            onComplete={handleComplete}
-          />
-        </>}
+        <Suspense fallback={<p role="status">地図を読み込み中…</p>}>
+          <WorldProgress value={places}>
+            {result && displayResult ? (
+              <div className="challenge-result">
+                {places && <WorldMap completed={places} />}
+                <ScoreResult
+                  result={displayResult}
+                  maxCombo={result.maxCombo}
+                  missKeyCounts={result.missKeyCounts}
+                  completedHints={result.completedHints}
+                  packTitle={challenge.title}
+                  scoreLabel={attempt ? `今回の記録（${methodName[attempt.method]}）` : undefined}
+                  isDemo
+                  rankingPanel={rankingPanel}
+                  notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
+                  practiceAction={<CopyResult text={shareText} online={online} />}
+                  onRetry={submitting || pending ? undefined : retry}
+                />
+              </div>
+            ) : (!online || choice) && <>
+              {startError && <p className="mb-2 text-center text-sm text-shu" role="alert">{startError}</p>}
+              {playing && attempt?.reason && <p className="mb-2 text-center text-sm text-shu" role="status">{attempt.reason}</p>}
+              <TypingGame
+                board={ChallengeBoard}
+                packTitle={title}
+                words={words}
+                openChallenge={choice && { choice, start: () => start(choice.method) }}
+                onAbort={online || places ? changeFirst : undefined}
+                onFocusModeChange={setPlaying}
+                onPlayingChange={active => { if (active) visit("start"); }}
+                onWordComplete={places ? completePlace : undefined}
+                onComplete={handleComplete}
+              />
+            </>}
+          </WorldProgress>
+        </Suspense>
+        {places && !playing && <p className="mt-2 text-center text-xs text-ink-muted">
+          地図は概略です。出典 Natural Earth / <a className="underline" href="/world-atlas-license.txt">world-atlas</a>
+        </p>}
         {/* Keep the scroll range when a player starts after reading the rankings. */}
         <div className={`challenge-extras${playing ? " invisible" : ""}`} inert={playing}>
           <div className="challenge-caption">

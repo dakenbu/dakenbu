@@ -148,8 +148,10 @@
   .home-definition span { display: block }
   .home-question { font-size: clamp(1.35rem, 6.5vw, 1.85rem); margin: 0 }
   .home-question span { display: block }
-  .home-picture { margin-block: .6rem 1rem }
-  .home-course { padding: .6rem .8rem }
+  .home-picture { margin-block: .375rem .5rem }
+  .home-courses { padding-block: .625rem }
+  .home-courses > .grid { margin-top: .5rem; gap: .5rem }
+  .home-course { padding: .375rem .8rem }
   .home-steps {
     --picture-size: min(25vw, 6rem);
     grid-template-columns: 1fr;

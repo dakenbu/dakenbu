@@ -194,3 +194,26 @@
   font-size: 13px;
   color: var(--mute);
 }
+
+.challenge[data-topic=world] { --map-height: clamp(105px, 24svh, 216px) }
+.challenge[data-topic=world] .typing-stage .start-countdown {
+  scroll-margin-top: min(calc(var(--stage-head) + var(--map-height) + 30px), 60svh);
+}
+/* When the input is centered on reveal or resize, reserve space above it
+   for the map as well as the two lines of reading. */
+.challenge[data-topic=world] .typing-stage .prompt-roman input { scroll-margin-top: var(--map-height) }
+.world-map { margin: 0 auto 6px; text-align: center; color: var(--pine); font-size: 13px; font-weight: 700 }
+.world-map svg { display: block; width: 100%; height: var(--map-height); margin: auto }
+.challenge[data-topic=world] :is(.topic-title, .stage-title) { word-break: normal; overflow-wrap: anywhere }
+.challenge[data-topic=world] .prompt-japanese[data-long=true] { font-size: clamp(19px, 3.8vw, 34px); line-height: 1.25 }
+.challenge[data-topic=world] .prompt-guide { line-break: anywhere; letter-spacing: .01em }
+.challenge[data-topic=world] .exercise-stats { flex-wrap: wrap }
+.challenge[data-topic=world] .exercise[data-compact=true] .world-map svg { height: 68px }
+.challenge[data-topic=world] .exercise[data-compact=true] .world-map { margin: 0; font-size: 11px }
+.challenge[data-topic=world] .exercise[data-compact=true] .prompt-japanese[data-long=true] { font-size: 17px }
+@media (max-width: 480px), (max-height: 640px) {
+  .challenge[data-topic=world] .exercise { --map-height: 116px }
+  .challenge[data-topic=world] .prompt-guide { font-size: 16px; line-height: 1.3 }
+  .challenge[data-topic=world] .prompt-reading { letter-spacing: 0 }
+  .challenge[data-topic=world] .exercise-stats { column-gap: 8px }
+}

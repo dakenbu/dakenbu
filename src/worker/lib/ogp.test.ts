@@ -107,6 +107,15 @@ describe("Open challenge OGP / X share cards", () => {
       expect(readFileSync("public" + OPEN_CHALLENGE_OGP[id].imagePath.split("?")[0]).length).toBeGreaterThan(0);
     }
 
+    for (const path of ["/open/world", "/open/world/"]) {
+      const response = await worker.fetch(new Request("https://typing.example.org" + path + "?test=1"), env, ctx);
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      const [title, , image] = expectShareCard(html, "https://typing.example.org", "/open/world");
+      expect(title).toBe("世界の国と地域（全218問・公開番付）| 打鍵部");
+      expect(image).toBe("https://typing.example.org/og-world.png");
+    }
+
     const legacyQ = await worker.fetch(new Request("https://typing.example.org/quantum"), env, ctx);
     expect(legacyQ.status).toBe(301);
     expect(legacyQ.headers.get("Location")).toBe("/open/quantum");

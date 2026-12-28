@@ -363,6 +363,7 @@ function renderHtml(card, iconDataUrl) {
     color: #176448;
     margin-right: 10px;
   }
+  .rank-cta:only-child { margin-left: auto; }
   .rank-cta {
     padding: 7px 14px;
     background: #176448;
@@ -430,7 +431,7 @@ function renderHtml(card, iconDataUrl) {
           <div class="note-text">${card.noteText}</div>
         </div>
         <div class="board-foot">
-          <div class="next-word"><span class="next-tag">次の問題</span>${card.nextWord}</div>
+          ${card.nextWord ? `<div class="next-word"><span class="next-tag">次の問題</span>${card.nextWord}</div>` : ""}
           <div class="rank-cta">公開番付に挑戦 →</div>
         </div>
       </div>
@@ -528,6 +529,32 @@ const CARDS = [
     noteText: "次の式までに、ノートを二ページ使った。",
     nextWord: "摩擦は無視する",
   },
+  {
+    output: "public/og-world.png",
+    index: "03",
+    titleSize: 56,
+    titleHtml: "<span>世界の国と地域</span>",
+    subtitle: "地図を塗りながら世界一周。<br>60秒で何問打てる？",
+    pills: ["全218問", "公開番付あり", "スマホ対応"],
+    urlText: "/open/world",
+    motifSvg: `<svg class="motif" width="114" viewBox="0 0 120 100" fill="none" stroke="currentColor" stroke-width="3">
+      <circle cx="60" cy="50" r="46"/><ellipse cx="60" cy="50" rx="22" ry="46"/>
+      <path d="M14 50h92M21 26q39 12 78 0M21 74q39-12 78 0"/></svg>`,
+    qNum: "Q.08",
+    timeLeft: "39.6",
+    kps: "3.28",
+    acc: "98.5",
+    progressPct: 66,
+    promptSize: 52,
+    promptJp: "ブラジル",
+    promptRead: "ぶらじる",
+    romanSize: 28,
+    romanDone: "bura",
+    romanCur: "j",
+    romanRest: "iru",
+    noteLabel: "ブラジル",
+    noteText: "シュラスコは大串で焼いた肉を、目の前でそぎ切りにする。",
+  },
 ];
 
 const iconBase64 = (await readFile("public/icon-512.png")).toString("base64");
@@ -537,6 +564,7 @@ const workDir = await mkdtemp(join(tmpdir(), "dakenbu-og-"));
 
 try {
   for (const card of CARDS) {
+    if (process.argv.includes("--world-only") && card.urlText !== "/open/world") continue;
     if (process.argv.includes("--pages-only") && !card.page) continue;
     const htmlPath = join(workDir, `${card.index}.html`);
     const outPath = resolve(card.output);

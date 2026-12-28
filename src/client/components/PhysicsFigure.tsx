@@ -66,6 +66,13 @@ export function PhysicsFigure({
   className?: string;
 }) {
   const figure = CHALLENGES[topic].figure;
+  if (topic === "world") return compact ? (
+    <svg className={className} viewBox="0 0 72 54" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="36" cy="27" r="22" />
+      <ellipse cx="36" cy="27" rx="10" ry="22" />
+      <path d="M14 27h44M18 15q18 6 36 0M18 39q18-6 36 0" />
+    </svg>
+  ) : null;
   if (!figure) return null;
   // At icon size the axis labels and intermediate pendulum positions are illegible.
   if (compact) {

@@ -171,6 +171,7 @@ type TypingGameProps = {
   personal?: PersonalMethod;
   packTitle: ReactNode;
   words: WordItem[];
+  onWordComplete?: (word: WordItem) => void;
   onStartSession?: () => Promise<void>;
   openChallenge?: { choice: PersonalMethod; start: () => Promise<number | undefined> };
   onFocusModeChange?: (active: boolean) => void;
@@ -213,6 +214,7 @@ export function TypingGame({
   board: Board,
   words,
   openingWord,
+  onWordComplete,
   onStartSession,
   openChallenge,
   onFocusModeChange,
@@ -710,6 +712,7 @@ export function TypingGame({
       if (res.wordCompleted) {
         completedWordsRef.current += 1;
         if (currentWordRef.current) {
+          onWordComplete?.(currentWordRef.current);
           if (currentWordRef.current.hint) {
             completedHintsRef.current.set(
               currentWordRef.current.display,
@@ -738,7 +741,7 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, scheduled, timeBonus, timedOut, usesCountdown]);
+  }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, onWordComplete, scheduled, timeBonus, timedOut, usesCountdown]);
 
   const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
     judge(key, code, eventMs, source, performance.now());

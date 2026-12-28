@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, firefox, webkit } from "playwright-core";
+import places from "../data/world-places.json" with { type: "json" };
 import { kanaKeys } from "../src/shared/kana-layout.ts";
 import { localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
@@ -33,8 +34,8 @@ const screenshot = async (page, name) => {
   }
 };
 
-async function visit(t, course, { blocked = false, width = 1160 } = {}) {
-  const page = await browser.newPage({ locale: "ja-JP", viewport: { width, height: 880 }, serviceWorkers: "block" });
+async function visit(t, course, { blocked = false, width = 1160, height = 880, completed = [] } = {}) {
+  const page = await browser.newPage({ locale: "ja-JP", viewport: { width, height }, serviceWorkers: "block" });
   page.setDefaultTimeout(6500);
   const errors = [], posts = [], visits = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -55,7 +56,8 @@ async function visit(t, course, { blocked = false, width = 1160 } = {}) {
     await route.continue();
   });
   await page.clock.install();
-  await page.addInitScript(({ blocked, methodKey }) => {
+  await page.addInitScript(({ blocked, methodKey, completed }) => {
+    for (const name of completed) localStorage.setItem("dakenbu_world_v1:" + name, "1");
     window.testTime = 100.25;
     performance.now = () => window.testTime;
     localStorage.setItem("dakenbu_sound_enabled", "false");
@@ -66,7 +68,7 @@ async function visit(t, course, { blocked = false, width = 1160 } = {}) {
         original.call(this, key, value);
       };
     }
-  }, { blocked, methodKey });
+  }, { blocked, methodKey, completed });
   await page.goto(origin + "/open/" + course);
   await start(page).waitFor();
   return { page, posts };
@@ -152,6 +154,7 @@ for (const [course, topic] of [["quantum", "quantum"], ["often", "physics"]]) {
     const strokes = [...await page.locator(".prompt-reading").innerText()].flatMap(letter => kanaKeys(letter));
     const word = await page.locator(".prompt-japanese").innerText();
     const next = await page.locator(".next-prompt").innerText();
+    assert.match(next, /^次の問題/);
     assert.ok(await board(page).evaluate(el => el === document.activeElement));
     await board(page).dispatchEvent("compositionstart");
     await send(page, strokes);
@@ -192,6 +195,7 @@ for (const [course, topic] of [["quantum", "quantum"], ["often", "physics"]]) {
     await start(page).click();
     await countdown(page, false);
     assert.equal(await page.locator(".prompt input").isEnabled(), true);
+    assert.match(await page.locator(".next-prompt").textContent(), /^次の問題.+/);
     const guide = await page.locator(".prompt-guide").textContent();
     await page.keyboard.press(guide[0]);
     await advance(page, 60000);
@@ -261,3 +265,71 @@ test("盤外・IME・Shift単独を採点せず、濁点待ちのまま60秒を�
     wordId: posts[0][1].firstWordId, completedAtMs: 60000, correctKeys: 2, missKeys: 0, completed: false,
   }]);
 });
+
+async function assertNoWorldPreview(page) {
+  assert.equal(await page.locator(".next-prompt").count(), 0);
+  assert.doesNotMatch(await page.locator(".exercise").textContent(), /次の問題/);
+  const footer = await page.locator(".exercise-bottom").textContent();
+  assert.ok(!Object.keys(places).some(name => footer.includes(name)));
+}
+
+test("世界の国と地域はJISかなで最後の地名を打った後もローマ字で再挑戦しても予告しない", async t => {
+  const completed = Object.keys(places).filter(name => name !== "グアム");
+  const { page } = await visit(t, "world", { completed });
+  await button(page, names.kana).click();
+  await start(page).click();
+  await countdown(page, true);
+  assert.equal(await page.locator(".prompt-japanese").textContent(), "グアム");
+  await assertNoWorldPreview(page);
+  const strokes = [...await page.locator(".prompt-reading").innerText()].flatMap(letter => kanaKeys(letter));
+  await send(page, strokes);
+  assert.match(await page.locator(".world-map figcaption").innerText(), /世界一周達成/);
+  await assertNoWorldPreview(page);
+  await advance(page, 60000);
+  await button(page, "もう一度打つ").click();
+  await button(page, names.roman).click();
+  await start(page).click();
+  await countdown(page, false);
+  assert.equal(await page.locator(".prompt input").isEnabled(), true);
+  await assertNoWorldPreview(page);
+});
+
+for (const height of [568, 880]) {
+  test(`世界の国と地域 320×${height}開始、568px高で最長名・地図・入力欄が見える`, async t => {
+    const name = "セントビンセント及びグレナディーン諸島";
+    const completed = Object.keys(places).filter(place => place !== name);
+    assert.equal(completed.length, 217);
+    const { page } = await visit(t, "world", { width: 320, height, completed });
+    await start(page).click();
+    await countdown(page, false);
+    await assertNoWorldPreview(page);
+    if (height !== 568) await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.clock.runFor(100);
+    assert.match(await page.locator(".world-map figcaption").innerText(), /217 \/ 218/);
+    const prompt = page.locator(".prompt-japanese");
+    assert.equal(await prompt.textContent(), name);
+    const lines = await prompt.evaluate(el => {
+      const rows = new Map();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        for (let i = 0; i < node.length; i++) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const y = Math.round(range.getBoundingClientRect().top);
+          rows.set(y, (rows.get(y) ?? "") + node.data[i]);
+        }
+      }
+      return [...rows.values()];
+    });
+    assert.deepEqual(lines, ["セントビンセント及び", "グレナディーン諸島"]);
+    for (const selector of [".world-map svg", ".prompt-japanese", ".prompt-reading", ".prompt-guide", ".prompt-roman input"]) {
+      const box = await page.locator(selector).boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 0 &&
+        box.x + box.width <= 320 && box.y + box.height <= 568, selector + " " + JSON.stringify(box));
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  });
+}

@@ -53,6 +53,22 @@ const catalog = {
       imageAlt: "物理学者なら打てるタイピング — 「あとは自明である」など物理あるあるを60秒で打つ公開タイピング（打鍵部）",
     },
   },
+  world: {
+    title: "世界の国と地域",
+    label: "世界の国と地域",
+    homeDescription: "地図を塗りながら世界一周",
+    intro: "地図で示した地名を60秒間で何問打てる？　このブラウザで全218問を打ち切ると世界一周です。",
+    path: "/open/world",
+    sample: "ブラジル",
+    wordCount: 218,
+    nickname: "旅する猫",
+    notesTitle: "今回打った国と地域",
+    og: {
+      description: "地図に示された国や地域の名前を60秒で打とう。全218問で世界一周。ログイン不要で公開番付にも参加できます。",
+      imagePath: "/og-world.png",
+      imageAlt: "世界の国と地域 — 地図を塗りながら全218問で世界一周を目指す公開タイピング（打鍵部）",
+    },
+  },
 } satisfies Record<string, Challenge>;
 
 export type ChallengeId = keyof typeof catalog;
