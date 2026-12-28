@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { modes } from "../live/exchange";
+import { modes, startLimit } from "../live/exchange";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { roomPhrase, validPhrase, INVALID_PHRASE } from "../../shared/temporary-entry";
 import { enabledForTournament, DRAFT_LIFETIME, type MatchInput, type TournamentDetail, type TournamentInput, type TournamentMatch } from "../../shared/tournament";
@@ -53,7 +53,14 @@ export function TournamentForm({ original, now, busy, onSave, onCancel }: FormPr
 }
 
 export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
-  const [mode, setMode] = useState<"total" | "wins">(original?.config.mode === "wins" ? "wins" : "total");
+  const initial = original?.config;
+  const [mode, setMode] = useState<"total" | "wins" | "relay">(
+    initial?.mode === "wins" || initial?.mode === "relay" ? initial.mode : "total");
+  const [teamCount, setCount] = useState(initial?.mode === "relay" ? initial.teamCount ?? 2 : 2);
+  const [size, setSize] = useState(initial && initial.mode !== "cup" ? initial.teamSize : 2);
+  const count = mode === "relay" ? teamCount : 2;
+  const max = Math.floor(20 / count);
+  const teamSize = Math.min(size, max);
   const [minutes, setMinutes] = useState(String(original?.config.signupMinutes ?? 10));
   const [error, setError] = useState("");
   const signupMinutes = Number(minutes);
@@ -65,22 +72,28 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
     if (!name || !valid) return setError("試合名と開始期限を確認してください。");
     setError("");
     onSave({ name, passcodeRequired: form.has("passcodeRequired"), packId: String(form.get("packId")),
-      config: { mode, teamSize: Number(form.get("teamSize")), signupMinutes } });
+      config: { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
     <h3 className="text-lg font-bold">{original ? "試合を編集" : "試合を追加"}</h3>
     <label className="block font-bold">試合方式
-      <select name="mode" className={field} value={mode} onChange={e => setMode(e.target.value === "wins" ? "wins" : "total")}>
+      <select name="mode" className={field} value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
         <option value="total">チーム総得点</option>
         <option value="wins">1対1の勝ち数</option>
+        <option value="relay">打鍵リレー</option>
       </select>
     </label>
+    {mode === "relay" ? <p>各チームから1人ずつ60秒打ち、3秒で交代します。合計20人までです。申込時に打順を選びます。</p> :
     <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
-      "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>
+      "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>}
     <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
       <label>試合名<input name="name" required maxLength={80} className={field} defaultValue={original?.name} placeholder="第1試合"/></label>
-      <label>1チームの人数<select name="teamSize" className={field} defaultValue={original && original.config.mode !== "cup" ? original.config.teamSize : 2}>
-        {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
+      {mode === "relay" && <label>チーム数<select name="teamCount" className={field} value={count}
+        onChange={e => setCount(Number(e.target.value))}>
+        {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}チーム</option>)}
+      </select></label>}
+      <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => setSize(Number(e.target.value))}>
+        {Array.from({length:max-1}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
       </select></label>
       <label>問題集<select className={field} name="packId" defaultValue={original?.packId}>
         {TEMP_PACKS.map(pack => <option key={pack.id} value={pack.id}>{pack.title}</option>)}
@@ -91,7 +104,7 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
       <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" defaultChecked={original?.passcodeRequired}/>
       招待リンクに加えて合言葉を使う
     </label>
-    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{signupMinutes}分後までです。</>}</p>
+    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
       <Key type="submit" primary disabled={busy}>{original ? "試合の変更を保存" : "試合を保存"}</Key>
@@ -102,8 +115,8 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
 
 export function description(match: MatchInput) {
   if (match.config.mode === "cup" || !enabledForTournament(match.config)) return "この方式は準備中です";
-  return modes[match.config.mode] + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
-    " ／ 開室から" + match.config.signupMinutes + "分以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
+  return modes[match.config.mode] + (match.config.mode === "relay" ? "・" + (match.config.teamCount ?? 2) + "チーム" : "") + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
+    " ／ 開室から" + startLimit(match.config) + "以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
 }
 
 export function OpenForm({ tournament, match, now, busy, onSave, onCancel }: FormProps<string | undefined> & {

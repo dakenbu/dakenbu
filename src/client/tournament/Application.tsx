@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { exchangeTeamNames, exchangeTeams } from "../../shared/exchange";
 import { TEMP_LIFETIME } from "../../shared/room-live";
 import { INVALID_PHRASE, roomPhrase, validLiveName, validPhrase } from "../../shared/temporary-entry";
 import { enabledForTournament, TOURNAMENT_NOTICE_VERSION, type TournamentSession } from "../../shared/tournament";
@@ -95,16 +96,18 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
   const {info, login} = details;
   const { tournament, match } = info;
   const required = organizer || tournament.loginRequired;
+  const race = match.config.mode === "relay" ? match.config : undefined;
+  const teams = exchangeTeams(race?.teamCount);
   const apply = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!consent || applying.current || request.busy) return;
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
-    const team = form.get("team");
+    const team = teams.find(t => form.get("team") === t);
     const affiliation = String(form.get("affiliation") ?? "").trim();
     const passcode = roomPhrase(String(form.get("passcode") ?? ""));
     if (!validLiveName(name)) return request.setError("表示名は1〜24文字で入力してください。");
-    if (team !== "blue" && team !== "white") return request.setError("チームを選んでください。");
+    if (!team) return request.setError("チームを選んでください。");
     if ([...affiliation].length > 80 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(affiliation)) {
       return request.setError("所属は80文字以内で入力してください。");
     }
@@ -116,7 +119,7 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     setWarning(!access.canReload);
     const command = {
       ...proof, action:"apply" as const, operationId:crypto.randomUUID(), returnProof:access.applicationProof!,
-      noticeVersion:info.noticeVersion, accepted:true as const, name, team: team as "blue" | "white",
+      noticeVersion:info.noticeVersion, accepted:true as const, name, team, ...(race && {leg:Number(form.get("leg"))}),
       ...(affiliation && { affiliation }), ...(match.passcodeRequired && { passcode }),
     };
     void request.run(command, reply => {
@@ -159,8 +162,14 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     <div className="space-y-2 border-y border-rule py-4">
       <h3 className="font-bold">申し込む前にご確認ください</h3>
       <p>表示名とチームは運営者と申込中の選手に見えます。{required && "重複した申込を防ぎ、同じ席に戻れるように、ログインしたアカウントと席を照合します。"}所属の申告は運営者が確認し、閉室時に破棄します。参加資格は運営者にご確認ください。</p>
+      {race ? <>
+        <p>打順と表示名を選手と運営者に知らせます。出番以外はチームの速報から個人得点を推測できます。出場中は速報を表示しません。</p>
+        <p>完了後は試合内の番号、表示名、チーム、打順、各区間の得点と提出状況、累計、勝敗や順位を保存します。中止・不成立では選手記録は残りません。</p>
+        <p>個人得点表を見られるのは進行専任の運営者とその区間の出場者です。運営者も出場する場合、閉室まで管理画面の保存結果はチームの集計と勝敗・順位に限ります。閉室後は運営者だけが閲覧できます。</p>
+      </> : <>
       <p>試合が完了すると、表示名、試合内の番号とチーム、得点、提出状況、{match.config.mode === "wins" ? "対戦表、各組の判定、チームの勝ち数と勝敗" : "チームの合計得点と勝敗"}を保存します。中止・不成立では選手の記録を残しません。</p>
       <p>チームの結果と個人番付を運営者と出場者に発表します。運営者が出場する場合、閉室まで進行画面と大会ページには{match.config.mode === "wins" ? "対戦表と各組の判定、チームの勝ち数と勝敗" : "チームの結果"}だけを表示し、個人番付は選手席に表示します。閉室後に閲覧できるのは運営者だけです。</p>
+      </>}
       <p>閲覧は<strong>{formatJst(info.viewUntil)}</strong>まで、消去は{formatJst(info.eraseBy)}までです（日本時間）。運営者の削除や退会で早く終了する場合があります。選手が退会しても表示名と成績は残ります。</p>
       <p>削除のご相談は運営者の{tournament.organizerName}さんへ、招待を受けたときと同じ方法でご連絡ください。削除は大会単位です。</p>
     </div>
@@ -172,8 +181,12 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
       <fieldset disabled={!consent || request.busy} className="grid min-w-0 grid-cols-1 gap-4 font-bold sm:grid-cols-2">
         <label>表示名（1〜24文字）<input className={field} name="name" required/></label>
         <label>チーム<select className={field} name="team" required defaultValue="">
-          <option value="" disabled>選択してください</option><option value="blue">青</option><option value="white">白</option>
+          <option value="" disabled>選択してください</option>{teams.map(t => <option value={t} key={t}>{exchangeTeamNames[t]}</option>)}
         </select></label>
+        {race && <label>打順<select className={field} name="leg" required defaultValue="">
+          <option value="" disabled>選択してください</option>
+          {Array.from({length:race.teamSize}, (_,i) => <option key={i} value={i+1}>第{i+1}区</option>)}
+        </select></label>}
         <label>所属（任意・80文字以内）<input className={field} name="affiliation"/></label>
         {match.passcodeRequired && <label>合言葉<input className={field} name="passcode" type="text" required autoComplete="off"/></label>}
       </fieldset>

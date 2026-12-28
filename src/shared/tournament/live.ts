@@ -1,8 +1,9 @@
 // POST /api/tournaments/live with JSON body only. All proofs + operationId:
 // crypto.randomUUID(). invite and exchange are opaque to the browser. The
 // room routes them by a tournamentId prefix, never put them in an API URL.
-import type { MatchInput, TotalResult, TournamentInput } from "./index";
-import type { ExchangePair } from "../exchange";
+import type { MatchInput, MatchResult, TournamentInput } from "./index";
+import type { RaceView, RelayMessage } from "./relay";
+import type { ExchangePair, ExchangeTeam } from "../exchange";
 import type { LiveReceipt } from "../room-live";
 import type { WordItem, WordPlayLog } from "../types";
 
@@ -27,7 +28,7 @@ export type LiveCommand =
   | (Control & { action: "self"; screenProof: string })
   | (Reception & { action: "info" })
   | (Reception & { action: "apply"; operationId: string; returnProof: string; noticeVersion: number;
-      accepted: true; name: string; team: "blue" | "white"; affiliation?: string; passcode?: string })
+      accepted: true; name: string; team: ExchangeTeam; leg?: number; affiliation?: string; passcode?: string })
   | (Reception & { action: "apply-status"; operationId: string; returnProof: string })
   | (LiveScope & { action: "return" | "return-status"; operationId: string; returnProof: string;
       nextReturnProof: string; screenProof: string; inputProof?: string })
@@ -64,7 +65,7 @@ export interface TournamentView extends RoomInfo {
   closesAt: number;
   hostConfirmed: boolean;
   canStart: boolean;
-  roster: Array<{ seatNumber: number; name: string; team: "blue" | "white";
+  roster: Array<{ seatNumber: number; name: string; team: ExchangeTeam; leg?: number;
     connected: boolean; confirmed: boolean; self: boolean; organizer: boolean;
     affiliation?: string }>; // Only director sees the declaration.
   pairs?: ExchangePair[]; // The confirmed draw. Never include input or account identifiers.
@@ -72,13 +73,14 @@ export interface TournamentView extends RoomInfo {
   choice?: number; // director only, when failed
   game?: { roundId: string; startsAt: number; endsAt: number; receipt?: LiveReceipt;
     words?: WordItem[]; order?: number[] }; // only on authenticated original input page
-  result?: TotalResult | { outcome: "void" }; // only after publication
+  race?: RaceView;
+  result?: MatchResult | { outcome: "void" }; // only after publication
 }
 
 // GET /api/tournaments/live/:tournamentId/socket, then auth within 5s.
 // One socket per role. Confirming a player binds a fresh memory-only
 // inputProof. Pings continue every 5s, resync emits current state only.
-export type LiveUp =
+export type LiveUp = RelayMessage
   | { type: "auth"; ticket: string }
   | { type: "ping"; sent: number }
   | { type: "sync" };

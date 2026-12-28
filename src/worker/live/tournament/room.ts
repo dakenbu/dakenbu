@@ -328,7 +328,14 @@ export class Room implements Permission {
         return pending();
       }
       if ("operationId" in cmd) return ok;
-      if (!this.beforeStart) return deny("expired");
+      if (!this.beforeStart) {
+        if (cmd.action === "confirm" && actor.kind === "player" && this.progress.race?.waiting(actor)) {
+          const response = this.lobby.confirm(actor, cmd);
+          this.changed();
+          return response;
+        }
+        return deny("expired");
+      }
       if (cmd.action === "confirm") {
         const response = this.lobby.confirm(actor, cmd);
         this.changed();

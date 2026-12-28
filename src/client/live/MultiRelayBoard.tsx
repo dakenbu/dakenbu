@@ -2,7 +2,15 @@ import { exchangeTeams, type ExchangeTeam } from "../../shared/exchange";
 import type { RelayFocus, RelayNotice, RelayScoreboard, RelayStatus, RelayView } from "../../shared/relay";
 import { TeamLabel } from "./TeamLabel";
 import { teamNames } from "./exchange";
-import type { LiveSession } from "./session";
+export interface RelayMonitor {
+  now(): number;
+  focusRelay(team: ExchangeTeam): void;
+  snapshot(): {
+    view?: {owner:boolean; temporary?:{hostingElsewhere?:boolean}};
+    relaySwitch?: {team: ExchangeTeam};
+    relayNotice?: RelayNotice;
+  };
+}
 import "./multi-relay.css";
 
 interface Props {
@@ -10,7 +18,7 @@ interface Props {
   board: RelayScoreboard;
   /** The clock can advance before the preceding leg's scores are confirmed. */
   leg: number;
-  session: LiveSession;
+  session: RelayMonitor;
   reasons: Record<Exclude<RelayStatus, "accepted">, string>;
 }
 

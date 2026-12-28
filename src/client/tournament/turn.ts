@@ -1,3 +1,4 @@
+import type { ExchangeTeam } from "../../shared/exchange";
 import { LIVE_DURATION, LIVE_GRACE, type LiveReceipt } from "../../shared/room-live";
 import type { LiveCommand, Seat } from "../../shared/tournament/live";
 import type { WordItem } from "../../shared/types";
@@ -7,7 +8,7 @@ import { disconnectReason, live, pause } from "./transport";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
 type Run = {
-  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team: "blue" | "white";
+  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team: ExchangeTeam; leg?:number;
 };
 type Screen = {
   run?: Run;
@@ -34,6 +35,25 @@ export class Turn {
   private deadline?: number;
   private reported?: (cause: Disconnect) => void;
   private finished = false;
+  private sample?: Link["race"];
+  private sent = 0;
+  private correct = 0;
+  private misses = 0;
+
+  // Freeze each completed second before counting the next keystroke.
+  // The animation also invokes this while the player is idle.
+  sampleAt = (elapsedMs: number) => {
+    const second = Math.floor(elapsedMs / 1000);
+    if (!this.state.run?.leg || !this.round || !this.sample || this.state.suspended ||
+        second <= this.sent || second >= 60) return;
+    this.sent = second;
+    this.sample({type:"sample", roundId:this.round.id, second, correctKeys:this.correct, missKeys:this.misses});
+  };
+  judge = (_key: string, result:{accepted:boolean}, elapsedMs:number) => {
+    this.sampleAt(elapsedMs);
+    if (result.accepted) this.correct++;
+    else this.misses++;
+  };
 
   subscribe = (fn: () => void) => {
     this.subscribers.add(fn);
@@ -76,6 +96,8 @@ export class Turn {
       return;
     }
     if (view.phase === "lobby") return;
+    this.sample = link.race;
+    if (view.race && view.phase === "playing" && !view.game && !this.round) return;
     // The room enters saving at time-up, before clients necessarily
     // receive their last tick. Accept only the attempt already in progress.
     const collecting = this.round && (view.phase === "saving" || view.phase === "checking");
@@ -134,7 +156,8 @@ export class Turn {
     this.round = {id:game.roundId, inputProof:seat.inputProof, screenProof:seat.screenProof, submitBy};
     this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
       Math.max(0, Math.ceil(submitBy - performance.now())));
-    this.show({run:{startMs, count:view.roster.length, words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team}});
+    this.show({run:{startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
+      words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg}});
   }
 
   missed = () => this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");

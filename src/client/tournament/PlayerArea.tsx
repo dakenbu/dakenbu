@@ -3,6 +3,7 @@ import type { LiveReply, LiveScope, Seat } from "../../shared/tournament/live";
 import { soundEngine } from "../lib/sound";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, LoginInNewTab, panel } from "./parts";
+import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
 import { SeatAccess } from "./seat-access";
@@ -131,7 +132,7 @@ function PlayingSeat({ access, seat, onDisconnect, onLeave, combined, retrying }
   const self = view.roster.find(player => player.seatNumber === seat.seatNumber);
   // On a combined screen only the director's roster is visible. The
   // player must confirm that exact revision, even across reconnections.
-  const shown = !combined || combined.shownRevision === view.revision;
+  const shown = !combined || view.phase !== "lobby" || combined.shownRevision === view.revision;
   const canPrepare = shown && link.clock.ready && !request.busy && fullRoster(view) && !!self && !self.confirmed;
   const handleEnd = (reply: LiveReply) => {
     const cause = disconnectReason(reply);
@@ -168,6 +169,15 @@ function PlayingSeat({ access, seat, onDisconnect, onLeave, combined, retrying }
           }
         }}>参加を取り消す</Key>
       </div>
+    </>}
+    {view.race && self && <>
+      {self.leg! > view.race.leg && <>
+        <p className="font-bold text-pine">第{self.leg}区　{self.leg === view.race.leg+1 ? "次はあなたの番です。" : "出番をお待ちください。"}
+          {self.confirmed && "準備OK"}</p>
+        {!self.confirmed && <Key primary disabled={request.busy || !link.clock.ready} onClick={prepare}>この画面で準備する</Key>}
+      </>}
+      {view.race.absent && <p role="status">第{self.leg}区は欠場です。</p>}
+      <RunningRelay link={link} rowsOnly={!!combined}/>
     </>}
     {view.phase === "playing" && notice && <p role="status">{notice}</p>}
     {(!combined || view.phase === "published") && <Publication view={view} individualsOnly={!!combined}/>}

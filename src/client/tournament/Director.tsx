@@ -5,6 +5,7 @@ import { siteOrigin } from "../lib/site";
 import { Application } from "./Application";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, panel } from "./parts";
+import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
 import { sameRoom, type SeatAccess } from "./seat-access";
@@ -115,7 +116,8 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         </>}
       </>}
       {view.phase === "playing" && <>
-        <p role="status">競技中です。全員が60秒間打ったあと、提出された記録を確認します。</p>
+        {view.race ? <RunningRelay link={link}/> :
+          <p role="status">競技中です。全員が60秒間打ったあと、提出された記録を確認します。</p>}
         <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
       </>}
       <Publication view={view}/>

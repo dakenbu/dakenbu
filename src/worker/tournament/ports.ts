@@ -1,5 +1,5 @@
 // Internal Worker/DO contract only. Never forward a RoomSnapshot to the client.
-import type { MatchInput, MatchOutcome, TotalResult, TournamentInput } from "../../shared/tournament";
+import type { MatchInput, MatchOutcome, MatchResult, TournamentInput } from "../../shared/tournament";
 
 export type LiveSession = { key: string; expires: number };
 export type Identity = { userId: string; session: LiveSession };
@@ -55,7 +55,7 @@ export interface TournamentRecords {
   fence(request: Progress & { choice?: number }): Promise<Reply>;
   start(request: FirstStart): Promise<Reply>;
   collecting(request: Progress): Promise<Reply>;
-  publish(request: Progress & { attempt: number; result: TotalResult | null }): Promise<Reply>; // null = void
+  publish(request: Progress & { attempt: number; result: MatchResult | null }): Promise<Reply>; // null = void
   fail(request: Scope & { attempt: number }): Promise<Reply>; // fence an unacknowledged attempt after checkAt
   retry(request: Progress & Director & { choice: number }): Promise<Reply>;
   close(request: Close): Promise<Reply>;

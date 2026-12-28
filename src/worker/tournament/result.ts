@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { raceResult } from "./relay-result";
 import { exchangeOutcome } from "../../shared/exchange-rules";
 import { HOST_GRACE } from "../../shared/tournament";
 import { active, scope } from "./conditions";
@@ -49,7 +50,7 @@ const result = z.strictObject({
 export async function publish(
   db: D1Database, request: Parameters<TournamentRecords["publish"]>[0],
 ): ReturnType<TournamentRecords["publish"]> {
-  const parsed = result.nullable().safeParse(request.result);
+  const parsed = z.union([result, raceResult]).nullable().safeParse(request.result);
   if (!parsed.success) return { status: "denied" };
   const fields = { ...request, result: parsed.data };
   return readState(db, fields, [
@@ -58,9 +59,12 @@ export async function publish(
       FROM tournaments t JOIN tournament_rooms r ON r.tournament_id=t.id AND r.generation=t.generation
       WHERE ${scope} AND m.id=r.match_id AND m.tournament_id=t.id AND ${active}
         AND r.phase='saving' AND r.attempt=:attempt AND r.progress_seq+1=:sequence AND m.outcome IS NULL AND ${unusedOperation}
-        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins')
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay')
         AND (:result IS NULL OR json_extract(m.settings_json,'$.config.mode')=
-          CASE WHEN json_type(:result,'$.pairs')='array' THEN 'wins' ELSE 'total' END)
+          CASE WHEN json_extract(:result,'$.mode')='relay' THEN 'relay'
+            WHEN json_type(:result,'$.pairs')='array' THEN 'wins' ELSE 'total' END)
+        AND (json_extract(:result,'$.mode') IS NOT 'relay' OR
+          json_extract(m.settings_json,'$.config.teamSize')=(SELECT max(json_extract(value,'$.leg')) FROM json_each(:result,'$.players')))
         AND (:result IS NULL OR json_array_length(:result,'$.players')=m.player_count)`,
     rememberLiveOperation,
     `UPDATE tournament_rooms AS r SET phase='published',check_at=NULL,

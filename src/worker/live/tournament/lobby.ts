@@ -1,4 +1,4 @@
-import type { ExchangePair } from "../../../shared/exchange";
+import { exchangeTeams, type ExchangePair, type ExchangeTeam } from "../../../shared/exchange";
 import { exchangeRules } from "../../../shared/exchange-rules";
 import { permutation } from "../exchange-match";
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../../shared/room-live";
@@ -33,7 +33,10 @@ export type Player = Connection & {
   number: number;
   version: number;
   name: string;
-  team: "blue" | "white";
+  team: ExchangeTeam;
+  leg?: number;
+  connectedAt?: number;
+  preparedAt?: number;
   affiliation?: string;
   screenProof: string;
   returnProof: string;
@@ -129,10 +132,15 @@ export class Lobby {
 
   private get teamSize() {
     const config = this.info.match.config;
-    return config.mode === "total" || config.mode === "wins" ? config.teamSize : 0;
+    return config.mode !== "cup" ? config.teamSize : 0;
   }
 
-  get full() { return this.players.length === 2 * this.teamSize; }
+  get teams() {
+    const { config } = this.info.match;
+    return exchangeTeams(config.mode === "relay" ? config.teamCount : 2);
+  }
+
+  get full() { return this.players.length === this.teams.length * this.teamSize; }
 
   get ready() {
     return this.full && this.actors().every(actor => connected(actor) && actor.confirmed &&
@@ -168,10 +176,15 @@ export class Lobby {
     if (this.missingProofs.has(cmd.returnProof)) return deny();
     if (this.players.some(player => (login && player.login?.userId === login.userId) ||
       player.returnProof === cmd.returnProof || player.screenProof === cmd.screenProof)) return deny("conflict");
+    if (!this.teams.includes(cmd.team)) return deny();
+    if (this.info.match.config.mode === "relay") {
+      if (!cmd.leg || !Number.isInteger(cmd.leg) || cmd.leg < 1 || cmd.leg > this.teamSize) return deny();
+      if (this.players.some(p => p.team === cmd.team && p.leg === cmd.leg)) return deny("occupied");
+    } else if (cmd.leg !== undefined) return deny();
     if (this.players.filter(player => player.team === cmd.team).length >= this.teamSize) return deny("full");
     const player: Player = {
       kind: "player", login, number: this.nextNumber++, version: 1, seenUntil: 0, confirmed: false,
-      name: cmd.name, affiliation: cmd.affiliation, team: cmd.team,
+      name: cmd.name, affiliation: cmd.affiliation, team: cmd.team, leg: cmd.leg,
       screenProof: cmd.screenProof, returnProof: cmd.returnProof, releaseAt: Date.now() + FIRST_CONNECTION_MS,
     };
     this.players.push(player);
@@ -191,6 +204,7 @@ export class Lobby {
     if (!this.full || this.revision !== cmd.revision) return deny("changed");
     if (actor.kind === "player" && cmd.role === "player") {
       if (actor.confirmed && actor.inputProof !== cmd.inputProof) return deny("changed");
+      if (!actor.confirmed) actor.preparedAt = Date.now();
       actor.inputProof = cmd.inputProof;
     }
     actor.confirmed = true;
@@ -256,7 +270,7 @@ export class Lobby {
       ...(director && { invite: this.invite }),
       ...(this.pairs && this.ready && { pairs: this.pairs }),
       roster: this.players.map((player, i) => ({
-        seatNumber: player.number, name: names[i], team: player.team, connected: connected(player),
+        seatNumber: player.number, name: names[i], team: player.team, ...(player.leg && {leg:player.leg}), connected: connected(player),
         confirmed: player.confirmed, self: player === actor, organizer: player.login?.userId === this.ownerId,
         ...(director && player.affiliation && { affiliation: player.affiliation }),
       })),

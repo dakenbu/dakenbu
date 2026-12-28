@@ -1,19 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { ScoreBands } from "./ExchangeBoard";
-import { MultiRelayBoard } from "./MultiRelayBoard";
+import { MultiRelayBoard, type RelayMonitor } from "./MultiRelayBoard";
 import { useTarget } from "./TemporaryName";
 import { TeamLabel, Verdict } from "./TeamLabel";
 import { teamNames, teams } from "./exchange";
 import type { LiveSession } from "./session";
 
-type RelayProps = { relay: RelayView; session: LiveSession };
+type RelayProps = { relay: RelayView; session: LiveSession | RelayMonitor };
 const reasons = {
   absent: "欠場のため加点なし", withdrawn: "棄権のため加点なし", missing: "未提出のため加点なし",
   empty: "正打なしのため加点なし", failed: "開始できず加点なし", invalid: "有効な記録がないため加点なし",
 };
 
-function RelaySeat({ relay, session, leg = relay.leg }: RelayProps & { leg?: number }) {
+function RelaySeat({ relay, session, leg = relay.leg }: { relay: RelayView; leg?: number; session:LiveSession }) {
   const { me, id } = relay;
   const { attempt, paused, joining, view } = session.snapshot();
   const target = useTarget({ id, version: me?.seatVersion });
@@ -164,7 +164,7 @@ function LegResults({ relay }: { relay: RelayView }) {
 export function RelayBoard({ relay, session, board }: RelayProps & { board: RelayScoreboard }) {
   const final = board.phase === "final";
   const field = (leg: number) => <>
-    {!final && <div className="text-center"><RelaySeat relay={relay} session={session} leg={leg} /></div>}
+    {!final && "transfer" in session && <div className="text-center"><RelaySeat relay={relay} session={session} leg={leg} /></div>}
     <MultiRelayBoard relay={relay} board={board} leg={leg} session={session} reasons={reasons} />
   </>;
   return <section className={final ? "relay-board live-sheet my-5 p-4 sm:p-7" : "relay-board live-sheet live-stage"}
@@ -179,7 +179,7 @@ export function RelayBoard({ relay, session, board }: RelayProps & { board: Rela
       <Status relay={relay} board={board} />
       <ScoreBands values={board.values} outcome={final ? board.outcome : undefined} noRecord={final ? board.noRecord : undefined} />
       <Difference board={board} />
-      {!final && <RelaySeat relay={relay} session={session} />}
+      {!final && "transfer" in session && <RelaySeat relay={relay} session={session} />}
     </div>
     <LegResults relay={relay} />
     </>}

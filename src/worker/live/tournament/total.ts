@@ -34,6 +34,7 @@ type Claim = {
   denied?: boolean;
 };
 
+// A single simultaneous typing window, also used by each leg of a relay.
 export class TotalRound {
   readonly id = crypto.randomUUID();
   readonly startsAt: number;
@@ -46,15 +47,15 @@ export class TotalRound {
   private frozen = false;
 
   constructor(private room: Room, signal: number, private serverSignal: number,
-    private wake: () => void) {
+    private wake: () => void, participants = room.lobby.players, seed?: number) {
     this.startsAt = signal + LIVE_LEAD;
     this.endsAt = this.startsAt + LIVE_DURATION;
     const { lobby } = room;
-    this.pack = preset(lobby.info.match.packId, lobby.expiresAt - TEMP_LIFETIME);
+    this.pack = preset(lobby.info.match.packId, seed ?? lobby.expiresAt - TEMP_LIFETIME);
     this.order = drawOrder(this.pack);
     const names = labels(lobby.players);
-    this.entries = lobby.players.map((player, i) => ({
-      player, name: names[i], input: player.inputProof, screen: player.screenProof, queue: [], revoked: new Set<string>(),
+    this.entries = participants.map(player => ({
+      player, name: names[lobby.players.indexOf(player)], input: player.inputProof, screen: player.screenProof, queue: [], revoked: new Set<string>(),
     }));
   }
 
@@ -193,16 +194,29 @@ export class TotalRound {
     return roundRevealAt(this.endsAt, receipts, settled) ?? this.endsAt + LIVE_GRACE;
   }
 
+  has(player: Player) { return this.entries.some(entry => entry.player === player); }
+
+  canSample(player: Player) {
+    return !this.frozen && this.entries.some(entry =>
+      entry.player === player && !entry.evidence && this.original(entry));
+  }
+
+  record(player: Player): ExchangeRecord {
+    const evidence = this.entries.find(entry => entry.player === player)?.evidence;
+    return evidence?.receipt === "accepted" ? { status: "accepted", score: evidence.score! } :
+      { status: evidence?.receipt ?? "missing" };
+  }
+
   result(): TotalResult | null {
     this.frozen = true;
     const config = this.room.lobby.info.match.config;
     if (config.mode !== "total" && config.mode !== "wins") throw new Error("Unsupported tournament match");
     const records = new Map<string, ExchangeRecord>();
-    const lineup = this.entries.map(({ evidence, name, player }) => {
+    const lineup = this.entries.map(({ name, player }) => {
       const memberId = name;
-      records.set(memberId, evidence?.receipt === "accepted" ? { status: "accepted", score: evidence.score! } :
-        { status: evidence?.receipt ?? "missing" });
-      return { memberId, name, team: player.team };
+      records.set(memberId, this.record(player));
+      if (player.team !== "blue" && player.team !== "white") throw new Error("Unexpected team");
+      return { memberId, name, team: player.team as "blue" | "white" };
     });
     // The draw contains the unique, frozen labels produced by labels().
     const { outcome, values, pairs } = exchangeRules.score(config, lineup, records, this.room.lobby.pairs);

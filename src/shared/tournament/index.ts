@@ -1,3 +1,4 @@
+import type { RaceResult } from "./relay";
 import type { CupConfig } from "../cup";
 import type { ExchangeConfig, ExchangeRecord, ExchangeScore } from "../exchange";
 import { TEMP_LIFETIME } from "../room-live";
@@ -30,7 +31,10 @@ export type MatchOutcome = "unplayed" | "expired" | "cancelled" | "void" | "comp
 export type MatchStatus = "pending" | "opening" | "open" | "closed";
 export type TournamentStatus = "draft" | "active" | "ended";
 export type TotalPlayer = { number: number; name: string; team: "blue" | "white" } & ExchangeRecord;
+export type MatchResult = TotalResult | RaceResult;
+
 export interface TotalResult {
+  mode?: "total" | "wins";
   outcome: "blue" | "white" | "draw";
   values: { blue: number; white: number };
   // A restricted view carries only the absence of a team total. A
@@ -63,7 +67,7 @@ export const matchOutcomeLabel: Record<MatchOutcome, string> = {
 };
 
 export function enabledForTournament(config: MatchConfig): boolean {
-  return config.mode === "total" || config.mode === "wins";
+  return config.mode === "total" || config.mode === "wins" || config.mode === "relay";
 }
 
 export interface TournamentSummary extends TournamentInput {
@@ -92,7 +96,7 @@ export interface TournamentMatch extends MatchInput {
   outcome: MatchOutcome | null;
   reason: string | null;
   publishedAt: number | null;
-  result: TotalResult | null;
+  result: MatchResult | null;
   controlGeneration: number | null;
   phase: "lobby" | "playing" | "saving" | "checking" | "failed" | "published" | null;
 }

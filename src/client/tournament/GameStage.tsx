@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { TypingGame } from "../components/TypingGame";
 import { ExchangePrompt } from "../live/ExchangePrompt";
 import { TeamLabel } from "../live/TeamLabel";
@@ -23,17 +23,22 @@ export function GameStage({turn}: {turn:Turn}) {
     if (box.top < 70 || box.bottom > innerHeight) node.scrollIntoView?.({behavior:"instant", block:"start"});
   }, [run, suspended]);
   useLayoutEffect(() => () => turn.suspend(), [turn]);
+  useEffect(() => {
+    if (!run?.leg || suspended) return;
+    const timer = window.setInterval(() => turn.sampleAt(performance.now() - run.startMs), 100);
+    return () => window.clearInterval(timer);
+  }, [run, suspended, turn]);
   if (!run || !signal) return null;
   const title = packTitle(run.packId);
   return <div className="live-page mx-auto max-w-4xl" hidden={suspended}>
     <section ref={board} className="live-sheet typing-stage live-stage" aria-label="交流戦の打鍵画面">
       {!suspended && <div className="live-round-heading">
-        <h2>{run.wins ? "1対1の勝ち数" : "チーム総得点"}　{title}</h2>
+        <h2>{run.leg ? "打鍵リレー 第"+run.leg+"区" : run.wins ? "1対1の勝ち数" : "チーム総得点"}　{title}</h2>
         {reconnecting ? <p role="status" className="text-sm text-shu">接続を確認中です。そのまま打ち続けてください。</p> :
           <p><TeamLabel team={run.team}/></p>}
       </div>}
       <TypingGame words={run.words} scheduled={signal} packTitle={title} scheduledPrompt={ExchangePrompt}
-        onComplete={turn.complete} onAbort={turn.abort}/>
+        onKeyJudged={run.leg ? turn.judge : undefined} onComplete={turn.complete} onAbort={turn.abort}/>
     </section>
   </div>;
 }

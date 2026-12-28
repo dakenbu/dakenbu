@@ -5,13 +5,13 @@ import { matchStartDeadline } from "./settings";
 import { matchInput, tournamentCommand, tournamentInput } from "./validation";
 
 describe("大会と試合の契約", () => {
-  it("keeps all six start rules, enabling only the single-round formats in organizer commands", () => {
+  it("keeps all six start rules, enabling the single-round and relay formats in organizer commands", () => {
     const openedAt = 1_800_000_000_123;
     for (const [config, expected] of deadlineExamples) {
       const input = { ...matchExample, config };
       expect(matchInput.parse(input)).toEqual(input);
       expect(matchStartDeadline(openedAt, config)).toBe(openedAt + expected);
-      expect(tournamentCommand.safeParse({ op: "add", listVersion: 1, input }).success).toBe(config.mode === "total" || config.mode === "wins");
+      expect(tournamentCommand.safeParse({ op: "add", listVersion: 1, input }).success).toBe(config.mode === "total" || config.mode === "wins" || config.mode === "relay");
       for (const signupMinutes of [0, 1.5, 61]) {
         expect(matchInput.safeParse({ ...input, config: { ...config, signupMinutes } }).success).toBe(false);
       }

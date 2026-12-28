@@ -80,7 +80,10 @@ export class Connections {
           if (found.socket) this.drop(found, "replaced");
           actor = found;
           found.socket = socket;
-          if (found.kind === "player") found.releaseAt = undefined;
+          if (found.kind === "player") {
+            found.connectedAt = Date.now();
+            found.releaseAt = undefined;
+          }
           found.seenUntil = Date.now() + RECONNECT_MS;
           this.room.lobby.connectionVersion++;
           this.changed();
@@ -95,6 +98,15 @@ export class Connections {
       }
       if (!actor || actor.socket !== socket || !connected(actor)) return;
       if (message.type === "sync") this.changed();
+      if (message.type === "sample" || message.type === "focus") {
+        const sender = actor;
+        void this.room.authorize(target(sender), () => {
+          if (sender.socket === socket && this.room.lobby.accepts(sender) && connected(sender)) {
+            this.room.progress.race?.update(sender, message, now);
+          }
+          return ok;
+        });
+      }
       if (message.type === "ping") this.room.ping(actor, socket, message.sent, now);
     });
     return new Response(null, { status: 101, webSocket: client });

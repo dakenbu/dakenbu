@@ -1,4 +1,5 @@
-import { LIVE_AFTER_COLLECTION, LIVE_GRACE, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_START_WINDOW } from "../../shared/room-live";
+import { RELAY_HANDOFF } from "../../shared/relay";
+import { LIVE_DURATION, LIVE_LEAD, LIVE_AFTER_COLLECTION, LIVE_GRACE, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_START_WINDOW } from "../../shared/room-live";
 import { HOST_GRACE } from "../../shared/tournament";
 import { active, director, holder, scope } from "./conditions";
 import { rememberLiveOperation, unusedOperation } from "./operations";
@@ -41,6 +42,9 @@ const authenticatedRoster = `
        JOIN tournament_connections c ON c.login_key=l.login_key AND c.tournament_id=t.id
         AND c.generation=r.generation AND c.expires_at>${NOW})`;
 
+const startDuration = `:closeAfterMs=${TEMP_FINISH_WINDOW}+CASE WHEN json_extract(m.settings_json,'$.config.mode')='relay'
+  THEN ${LIVE_LEAD}+(json_extract(m.settings_json,'$.config.teamSize')-1)*${LIVE_DURATION+RELAY_HANDOFF} ELSE 0 END`;
+
 export function start(db: D1Database, request: FirstStart) {
   const fields = { ...request, ...request.session };
   return readState(db, fields, [
@@ -55,12 +59,14 @@ export function start(db: D1Database, request: FirstStart) {
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+:closeAfterMs)),
         owner_plays=:ownerPlays,progress_seq=:sequence,progress_operation=:operationId
       ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND r.phase='lobby'
-        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins')
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
-        AND :closeAfterMs=${TEMP_FINISH_WINDOW} AND ${NOW}<=m.start_deadline AND ${authenticatedRoster}`,
+        AND ${startDuration}
+        AND ${NOW}<=m.start_deadline AND ${authenticatedRoster}`,
       replay: `${active} AND ${organizer} AND ${authenticatedRoster}` },
     rememberLiveOperation,
-  ], `${holder} AND ${decided} AND r.phase='playing' AND :closeAfterMs=${TEMP_FINISH_WINDOW}
+  ], `${holder} AND ${decided} AND r.phase='playing' AND ${startDuration} AND r.room_deadline=min(m.opened_at+${TEMP_LIFETIME},
+      max(m.opened_at+${TEMP_START_WINDOW},r.started_at+:closeAfterMs))
     AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion AND r.owner_plays=:ownerPlays`);
 }
 

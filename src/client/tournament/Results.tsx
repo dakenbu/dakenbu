@@ -1,4 +1,5 @@
-import { teamsWithoutRecords, type TotalPlayer, type TotalResult } from "../../shared/tournament";
+import { RelayResults } from "./Relay";
+import { teamsWithoutRecords, type TotalPlayer, type MatchResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
 import { Matchups } from "../live/ExchangeBoard";
 import { ScoreBands, TeamLabel, Verdict } from "../live/TeamLabel";
@@ -19,10 +20,11 @@ export function ranking(players: TotalPlayer[]) {
 // Consume only official results. The server omits player rows for the
 // director who is also competing. Never reconstruct them from a roster.
 export function Results({ result, individualsOnly, self }: {
-  result: TotalResult | {outcome:"void"}; individualsOnly?: boolean; self?: number;
+  result: MatchResult | {outcome:"void"}; individualsOnly?: boolean; self?: number;
 }) {
   if (result.outcome === "void") return individualsOnly ? null :
-    <p className="text-base font-bold">不成立（競技終了）　両チームとも有効な記録がありません。</p>;
+    <p className="text-base font-bold">不成立（競技終了）　有効な記録がありません。</p>;
+  if (result.mode === "relay") return <RelayResults result={result} individualsOnly={individualsOnly} self={self}/>;
   const {values, outcome, players, pairs} = result;
   const noRecord = teamsWithoutRecords(result);
   return <div className="space-y-4">

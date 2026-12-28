@@ -1,3 +1,5 @@
+import { EXCHANGE_TEAMS } from "../../../shared/exchange";
+import { LIVE_MAX_KEYS } from "../../../shared/room-live";
 import { z } from "zod";
 import { liveWordLogs } from "../protocol";
 import type { LiveCommand, LiveReply, LiveUp } from "../../../shared/tournament/live";
@@ -35,7 +37,7 @@ export const liveCommand = z.union([
   z.strictObject({ action: z.literal("info"), ...admission }),
   z.strictObject({ action: z.literal("apply"), ...admission, ...operation, returnProof: id,
     noticeVersion: positive, accepted: z.literal(true), name: z.string().trim().refine(value => validLiveName(value) && !/\p{Cc}/u.test(value)),
-    team: z.enum(["blue", "white"]), passcode,
+    team: z.enum(EXCHANGE_TEAMS), leg: positive.max(10).optional(), passcode,
     affiliation: z.string().trim().refine(value => [...value].length <= 80 &&
       !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)).optional() }),
   z.strictObject({ action: z.literal("apply-status"), ...admission, ...operation, returnProof: id }),
@@ -77,6 +79,9 @@ export const liveUp = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("auth"), ticket: id }),
   z.strictObject({ type: z.literal("ping"), sent: z.number().finite() }),
   z.strictObject({ type: z.literal("sync") }),
+  z.strictObject({ type: z.literal("sample"), roundId:id, second:positive.max(59),
+    correctKeys:z.int().min(0).max(LIVE_MAX_KEYS), missKeys:z.int().min(0).max(3000) }),
+  z.strictObject({ type:z.literal("focus"), team:z.enum(EXCHANGE_TEAMS) }),
 ]) satisfies z.ZodType<LiveUp>;
 
 export const deny = (reason = "invalid"): LiveReply => ({ status: "denied", reason });

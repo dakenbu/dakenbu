@@ -1,3 +1,5 @@
+import { exchangeTeams } from "../../shared/exchange";
+import { TeamLabel } from "../live/TeamLabel";
 import type { TournamentView } from "../../shared/tournament/live";
 import { Matchups } from "../live/ExchangeBoard";
 import { Key } from "./parts";
@@ -5,7 +7,7 @@ import { Key } from "./parts";
 type Entry = TournamentView["roster"][number];
 
 export const fullRoster = (view: TournamentView) =>
-  view.match.config.mode !== "cup" && view.roster.length === 2 * view.match.config.teamSize;
+  view.match.config.mode !== "cup" && view.roster.length === (view.match.config.teamCount ?? 2) * view.match.config.teamSize;
 
 export function Roster({view, busy, remove}: {
   view: TournamentView; busy: boolean; remove?: (entry: Entry) => void;
@@ -17,17 +19,17 @@ export function Roster({view, busy, remove}: {
       <p>運営者の確認　{view.hostConfirmed ? "済み" : "未確認"}</p>
     </div>
     <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-      {(["blue", "white"] as const).map(team => {
-        const rows = view.roster.filter(row => row.team === team);
+      {exchangeTeams(view.match.config.mode === "relay" ? view.match.config.teamCount : 2).map(team => {
+        const rows = view.roster.filter(row => row.team === team).sort((a,b) => (a.leg ?? 0) - (b.leg ?? 0));
         return <div key={team} className="min-w-0">
           <h4 className="border-y border-ink py-2 font-bold">
-            {team === "blue" ? "青チーム" : "白チーム"}　<span className="font-mono">{rows.length} / {count}</span> 人
+            <TeamLabel team={team}/>チーム　<span className="font-mono">{rows.length} / {count}</span> 人
           </h4>
           {!rows.length && <p className="py-3 text-ink-muted">申込待ち</p>}
           <ul className="divide-y divide-rule">
             {rows.map(row => <li key={row.seatNumber} className="flex flex-wrap items-center justify-between gap-2 py-3">
               <div className="min-w-0">
-                <p className="font-bold">{row.name}{row.self && "（自分）"}{row.organizer && "（運営者）"}</p>
+                <p className="font-bold">{row.leg && "第"+row.leg+"区　"}{row.name}{row.self && "（自分）"}{row.organizer && "（運営者）"}</p>
                 {view.role === "director" && row.affiliation && <p className="text-ink-muted">所属　{row.affiliation}</p>}
                 <p className={row.connected && row.confirmed ? "font-bold text-pine" : "text-ink-muted"}>
                   {!row.connected ? "未接続" : row.confirmed ? "準備OK" : "確認待ち"}

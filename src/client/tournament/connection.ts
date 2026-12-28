@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { relayTiming } from "../../shared/relay";
+import type { RelayMessage } from "../../shared/tournament/relay";
 import { LIVE_GRACE, LIVE_HEARTBEAT } from "../../shared/room-live";
 import { enabledForTournament } from "../../shared/tournament";
 import type { Control, LiveDown, LiveUp, Seat, TournamentView } from "../../shared/tournament/live";
@@ -7,7 +9,7 @@ import { sameRoom } from "./seat-access";
 import { type Disconnect, disconnectReason, live } from "./transport";
 
 export type { Disconnect } from "./transport";
-export type Link = { view?: TournamentView; clock: RoomClock; reconnecting: boolean; refresh?: () => void };
+export type Link = { view?: TournamentView; clock: RoomClock; reconnecting: boolean; refresh?: () => void; race?: (msg: RelayMessage) => void };
 type Credential = Control | Seat;
 
 export function validState(access: Credential, data: TournamentView) {
@@ -121,6 +123,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         failures = 0;
         window.clearTimeout(expected);
         const transition = view.phase === "lobby" ? view.startBy :
+          view.phase === "playing" && view.race ? relayTiming(view.race.firstStartsAt, view.race.leg).endsAt :
           view.phase === "playing" ? view.game?.endsAt :
           view.phase === "saving" && view.game ? view.game.endsAt + LIVE_GRACE + 1000 : undefined;
         const remaining = (transition ?? Infinity) - clock.now();
@@ -131,7 +134,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         // The director can confirm the roster or start as soon as the
         // lobby is visible. Its clock is independent of any playing seat.
         if (access.role === "director" && view.phase === "lobby" && !clock.ready) return;
-        emit({clock, view, reconnecting:false, refresh:() => { if (view === latest) resync(); }});
+        emit({clock, view, reconnecting:false, race:send, refresh:() => { if (view === latest) resync(); }});
       };
       timer = window.setTimeout(reconnect, LIVE_HEARTBEAT * 2);
       ws.onopen = () => {

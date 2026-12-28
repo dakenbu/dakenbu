@@ -172,9 +172,10 @@ export class TournamentLive extends DurableObject<AppBindings> {
     if (path !== "/command") return new Response(null, { status: 404 });
     const arrival = request.headers.get(ARRIVAL);
     if (arrival) {
-      const round = this.room?.progress.round;
+      const marker = JSON.parse(arrival) as Arrival;
+      const round = this.room?.progress.inputRound(marker.roundId);
       if (!round) return reply(this.room ? deny("changed") : closed);
-      const claim = round.pin(JSON.parse(arrival) as Arrival, arrived);
+      const claim = round.pin(marker, arrived);
       const body = await request.json<RequestData>().catch(() => null);
       if (!body || (body.command.action !== "scores" && body.command.action !== "withdraw")) {
         if (claim) round.discard(claim);
