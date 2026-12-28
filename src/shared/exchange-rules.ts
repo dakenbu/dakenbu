@@ -12,7 +12,7 @@ function validSize(size: number) {
 }
 
 function validConfig(config: ExchangeConfig) {
-  return (config?.mode === "total" || config?.mode === "wins") && validSize(config.teamSize) &&
+  return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay") && validSize(config.teamSize) &&
     Number.isInteger(config.signupMinutes) && config.signupMinutes >= 1 && config.signupMinutes <= 60;
 }
 
@@ -76,8 +76,11 @@ function outcome(blue?: number, white?: number): ExchangeOutcome {
   return blue === white ? "draw" : blue > white ? "blue" : "white";
 }
 
+export { outcome as exchangeOutcome };
+
 function score(config: ExchangeConfig, entries: readonly ExchangeEntry[],
   records: ReadonlyMap<string, ExchangeRecord>, pairs?: readonly ExchangePair[]): ExchangeScore {
+  if (config.mode === "relay") throw new Error("Relay results require confirmed legs");
   if (!complete(config, entries)) throw new Error("Invalid exchange roster");
   const points = new Map<string, number>();
   const totals: Partial<TeamNumbers> = {};

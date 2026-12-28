@@ -14,6 +14,7 @@ import { History } from "./History";
 import { HostPhraseControl } from "./HostPhraseControl";
 import { FinishRoom, Registration, temporaryFallback } from "./TemporaryRoom";
 import { Outcome, Results, RoundView } from "./RoundView";
+import { RelayBoard } from "./RelayBoard";
 import { LiveSession } from "./session";
 import "./live.css";
 
@@ -28,9 +29,10 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const { status, view, run, result, issue, joinIssue, cancellingSeat, attempt, previous, hidden, checkDelayed,
-    missedStart, missedExchange, exchangeNotice, moved, joining: pending, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
+    missedStart, missedExchange, exchangeNotice, relayBoard, moved, joining: pending, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
   const record = attempt?.score !== undefined ? attempt : previous;
-  const round = view?.round;
+  const round = run?.relayGame ?? view?.round;
+  const relay = view?.relay;
   const [playAlong, setPlayAlong] = useState(false);
   const hostLobby = temporary && !!view?.owner && round?.kind === "lobby" && !round.seat;
   const steps = view?.owner ? (round?.kind === "lobby" && round.seat === "here" ? 1 : 3) : stepCount(session);
@@ -54,7 +56,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   }, [hostRematch, pending, hidden, status, round]);
   // An unfinished host application gets the same final-round notice as a
   // guest, alongside the director's live board.
-  const hostEntry = temporary && !!view?.owner && playAlong && round && !hostRematch &&
+  const hostEntry = temporary && !!view?.owner && playAlong && round && !relay && !hostRematch &&
     (round.kind === "lobby" ? !round.seat : !round.participant);
   const expiredHostSeat = hostLobby && (view.temporary?.seatNotice === "expired" || view.temporary?.seatNotice === "disconnected");
   const hadExpiredSeat = useRef(false);
@@ -67,7 +69,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   }, [round?.kind, round?.kind === "lobby" && round.seat, expiredHostSeat, hostRematch]);
   // Keep the same form mounted across full/available, pack changes, lost
   // connections and other people's games, including during IME composition.
-  const nameStep = temporary && !!view && !view.owner && round &&
+  const nameStep = temporary && !!view && !view.owner && !relay && round &&
     (round.kind === "game" ? !round.participant : !round.seat || view.temporary?.hostingElsewhere);
   const staged = !nameStep && (round?.kind === "game" || (round?.kind === "lobby" && waitingAtBoard(round, !!view?.owner)));
   useLayoutEffect(() => {
@@ -104,7 +106,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     const start = round?.kind === "game" && hostStart.current?.id === round.id ? hostStart.current : null;
     // The first thing a non-playing host needs to see is the invitation.
     if (temporary && !joining && view?.owner && round?.kind === "lobby") return;
-    if (!start && (resultsFirst || (!joining && !view?.owner))) return;
+    if (!start && (resultsFirst || (!joining && !view?.owner && !relay))) return;
     const root = page.current;
     const board = root?.querySelector(".live-stage");
     if (!root || !board) return;
@@ -155,7 +157,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     if (box.top < top || box.bottom > window.innerHeight) {
       board.scrollIntoView?.({ block: box.height > window.innerHeight - top ? "start" : "nearest", behavior: "instant" });
     }
-  }, [resultsFirst, joining, view?.owner, round?.kind, round?.id, run?.id, temporary]);
+  }, [resultsFirst, joining, view?.owner, round?.kind, round?.id, run?.id, temporary, relay?.id]);
   const recruiting = view?.owner && !round && !view.reopening ? view.version : 0;
   // Fetch entry details after the ticket response. A delayed 401 must not
   // open a form using a snapshot from before the room was deleted.
@@ -218,7 +220,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   // anyone whose turn here is over. A delayed order must still hide them.
   const watchingFinal = confirmed && !!view.temporary?.closed && round?.kind === "game" &&
     (!round.canPlay || attempt?.id === round.id);
-  const showHistory = (showResults || watchingFinal) && (!temporary || !!view?.temporary?.hasHistory);
+  const showHistory = (relay ? confirmed && !!relayBoard : showResults || watchingFinal) &&
+    (!temporary || !!view?.temporary?.hasHistory);
   // The live snapshot already supplies the lobby, game and results. A
   // failure to load the room name or pack list must not hide them.
   const memberIdle = !temporary && status === "online" && view && !view.owner && !round;
@@ -241,8 +244,10 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
             {round.exchange && "開始期限を過ぎると不成立となり、この部屋は終了します。試合を始めた場合、"}
           </>}
           一時ルームの終了予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
-          {round?.kind === "lobby" && "残り2分を切って開始すると、その開始から2分後まで延長します。"}
-          {result?.exchange && "結果発表後に主催者との通信が2分間途絶えると、予定より早く終了することがあります。"}
+          {round?.kind === "lobby" && (round.exchange?.mode === "relay"
+            ? "アンカーの開始時に残り2分を切っていれば、その開始から2分後まで延長します。"
+            : "残り2分を切って開始すると、その開始から2分後まで延長します。")}
+          {(result?.exchange || relay) && "結果発表後に主催者との通信が2分間途絶えると、予定より早く終了することがあります。"}
           一時ルームが終了すると全員の成績が消えます。
         </p>
       </div>
@@ -276,7 +281,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
           {room && !gone && <p className="mb-1 break-all text-sm font-bold text-pine">{room.name}</p>}
           {temporary && <p className="mb-1 text-sm font-bold text-pine">一時ルーム{view?.owner && " · 主催者"}</p>}
           <h1 className="flex items-center gap-2.5 text-3xl font-bold"><Keyboard size={32} strokeWidth={1.7} aria-hidden />
-            {round?.exchange || result?.exchange ? "交流戦" : "全体練習"}</h1>
+            {relay || round?.exchange?.mode === "relay" ? "打鍵リレー" : round?.exchange || result?.exchange ? "交流戦" : "全体練習"}</h1>
         </div>
         {view?.owner && !temporary && <div className={round?.kind === "game" ? "invisible" : ""}>
           <Invite path={`/r/${slug}/live`} />
@@ -354,7 +359,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {resultsFirst && previousResults}
       {(nameStep || hostEntry) && view &&
         <TemporaryName view={view} session={session} editing={editingName} stopPlaying={() => setPlayAlong(false)} applicationError={applicationError} />}
-      {!nameStep && round?.kind === "game" && <RoundView key={round.id} game={round} session={session} />}
+      {relay && relayBoard && confirmed ? <RelayBoard relay={relay} board={relayBoard} session={session} /> :
+        !nameStep && round?.kind === "game" && <RoundView key={round.id} game={round} session={session} />}
       {(room || memberIdle) && view && !round && (view.reopening ?
         <p role="status" className="text-center text-sm text-ink-muted">次の募集を準備中…</p> :
         <Recruit room={room} session={session} />)}
@@ -371,12 +377,12 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       </p>}
       {view?.temporary && !round && !away && !hidden && <section className="live-sheet p-5">
         <h2 ref={endNotice} tabIndex={-1} role="status" className="font-bold">
-          {result?.exchange ? "交流戦は終了しました。" : missedStart ? "開始されないまま受付を終了しました。" : "今回の募集は終了しました。"}
-          {showHistory ? "一時ルームが終了するまで履歴を見られます。" : "このルームの参加受付は終了しました。"}
+          {relay ? "打鍵リレーは終了しました。" : result?.exchange ? "交流戦は終了しました。" : missedStart ? "開始されないまま受付を終了しました。" : "今回の募集は終了しました。"}
+          {showHistory ? "一時ルームが終了するまで" + (relay ? "個人得点表" : "履歴") + "を見られます。" : "このルームの参加受付は終了しました。"}
         </h2>
         <Link to="/live" className="mt-4 inline-block text-sm font-bold text-pine underline">全体練習に戻る</Link>
       </section>}
-      {showHistory && !result?.exchange && view?.temporary?.best !== undefined && <p className="mt-5 text-sm font-bold text-pine">
+      {showHistory && !relay && !result?.exchange && view?.temporary?.best !== undefined && <p className="mt-5 text-sm font-bold text-pine">
         このルームでの自己ベスト　<span className="font-mono text-lg">{view.temporary.best.toLocaleString()}</span>点
       </p>}
       {view && <History key={String(view.owner)} session={session} temporary={temporary} visible={showHistory} />}

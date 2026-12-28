@@ -49,7 +49,8 @@ function setup(flag?: string) {
       TemporaryDirectory: { getByName: () => dispatch(directory) },
       TemporaryLive: { getByName: (key: string) => {
         if (!rooms.has(key)) rooms.set(key, new TemporaryLive(ctx as unknown as DurableObjectState, env));
-        return dispatch(rooms.get(key)!);
+        const room = rooms.get(key)!;
+        return { ...dispatch(room), withdraw: room.withdraw.bind(room) };
       } },
     },
   };
@@ -102,12 +103,33 @@ it("requires explicit link-only creation and never falls back to it on a bad pas
 it("rejects malformed or unsupported exchange settings before allocating a room or number", async () => {
   const { post, numbers, leases, rooms } = setup();
   const valid = { mode: "total", teamSize: 2, signupMinutes: 5 };
-  for (const exchange of [null, {}, "wins", { ...valid, draw: [] }, { ...valid, mode: "relay" },
+  for (const exchange of [null, {}, "wins", { ...valid, draw: [] }, { ...valid, mode: "cup" },
+    { ...valid, mode: "relay", teamSize: 1 }, { ...valid, mode: "relay", lineup: [] },
     ...[1, 2.5, 11, "3"].map(teamSize => ({ ...valid, teamSize })),
     ...[0, 61, 1.5, "60"].map(signupMinutes => ({ ...valid, signupMinutes }))]) {
     expect((await post("create", { ...input, exchange })).status).toBe(400);
   }
   expect(numbers().length + leases().length + rooms.size).toBe(0);
+});
+
+it("uses the anchor cutoff for a relay and confines a missed start report to the selected playing page", async () => {
+  const { post, numbers, leases } = setup();
+  const withdrawals = vi.spyOn(TemporaryLive.prototype, "withdraw");
+  const exchange = { mode: "relay", teamSize: 3, signupMinutes: 60 };
+  const response = await post("create", { ...input, exchange });
+  expect(response.status).toBe(201);
+  const room = await response.json<Creation>();
+  expect(JSON.stringify([numbers(), leases()])).not.toMatch(/relay|teamSize|signupMinutes/);
+  const proof = { guest: room.guest, tab: id(99) };
+  const status = await post(room.id + "/status", proof);
+  const { view } = await status.json<{ view: { round: { id: string } } }>();
+  expect(view.round).toMatchObject({ expiresAt: base + 3_470_000, exchange: { ...exchange, occupied: { blue: [], white: [] } } });
+  expect(view.round).not.toHaveProperty("roster");
+  expect((await post(room.id + "/history", proof)).ok).toBe(true);
+  const leave = (missed: unknown) => post(room.id + "/leave", { ...proof, id: view.round.id, missed, seatVersion: 1 });
+  for (const missed of [false, "true", 1]) expect((await leave(missed)).status).toBe(400);
+  expect((await leave(true)).status).toBe(409);
+  expect(withdrawals).toHaveBeenCalledExactlyOnceWith({ ...proof, op: "leave", id: view.round.id, missed: true, seatVersion: 1 });
 });
 
 it.each(["link", "number", "number-v2"])("carries only the fixed exchange settings through %s creation and recovery", async method => {

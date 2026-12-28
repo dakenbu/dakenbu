@@ -1,8 +1,10 @@
 import { PRESET_PACKS } from "../../shared/presets";
 import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
+import { relayDeadline } from "../../shared/relay-rules";
 import { LOBBY_BLOCKERS } from "../../shared/temporary-entry";
 import { TEMP_FINISH_WINDOW, TEMP_LIFETIME, type LiveAction, type LiveHistory, type LiveView, type SeatNotice } from "../../shared/room-live";
 import { ExchangeMatch } from "./exchange-match";
+import { RelayMatch, type RelayConnected } from "./relay-match";
 import type { LiveMeter } from "./metrics";
 import { freezePack } from "./pack";
 import { Progress } from "./progress";
@@ -24,6 +26,7 @@ export class TemporaryPractice {
   readonly state: RoomState = { version: 0 };
   readonly expiresAt: number;
   private exchange?: ExchangeMatch;
+  relay?: RelayMatch;
   pack: ReturnType<typeof preset>;
   progress = new Progress();
   private history: FinishedRound[] = [];
@@ -52,11 +55,15 @@ export class TemporaryPractice {
   }
 
   get lastStart() {
-    return this.exchange ? this.expiresAt - TEMP_LIFETIME + this.exchange.config.signupMinutes * 60_000
-      : this.expiresAt - TEMP_FINISH_WINDOW;
+    if (!this.exchange) return this.expiresAt - TEMP_FINISH_WINDOW;
+    const { mode, teamSize, signupMinutes } = this.exchange.config;
+    const createdAt = this.expiresAt - TEMP_LIFETIME;
+    const signup = createdAt + signupMinutes * 60_000;
+    return mode === "relay" ? Math.min(signup, relayDeadline(createdAt, teamSize)) : signup;
   }
 
   get isExchange() { return !!this.exchange; }
+  get isRelay() { return this.exchange?.config.mode === "relay"; }
   get exchangeFull() { return this.exchange?.filled; }
 
   checkReady(now: number) {
@@ -82,7 +89,7 @@ export class TemporaryPractice {
   // A suspended Worker may handle the host's last heartbeat timeout and
   // reveal in one event. Start the grace period from the later actual instant.
   private get hostDeadline() {
-    const reveal = this.exchange?.result?.notice.at;
+    const reveal = this.relay?.revealedAt ?? this.exchange?.result?.notice.at;
     return reveal === undefined ? Infinity : Math.max(reveal, this.director?.activeUntil ?? reveal) + TEMP_FINISH_WINDOW;
   }
 
@@ -95,6 +102,7 @@ export class TemporaryPractice {
 
   get deadline() {
     const { state } = this;
+    if (this.relay) return Math.min(this.closeDeadline, this.relay.deadline);
     return Math.min(this.closeDeadline, nextDeadline(state),
       state.round?.kind === "game" && !state.round.revealAt && !this.closedForEntry ? this.lastStart - AFTER_COLLECTION : Infinity,
       state.round?.kind === "lobby" ? this.lastStart + 1 : Infinity, ...this.away.values());
@@ -102,9 +110,14 @@ export class TemporaryPractice {
 
   // False means the invite is dead. Its caller must release all connections
   // and drop this object, including the standings and the guest identities.
-  advance(now: number) {
+  advance(now: number, connected?: RelayConnected) {
     const { state } = this;
     if (now >= this.closeDeadline) return false;
+    if (this.relay) {
+      const finished = this.relay.advance(now, connected);
+      if (finished) this.meter?.reveal(finished);
+      return now < this.hostDeadline;
+    }
     const before = state.round?.kind === "lobby" ? state.round.seats : undefined;
     advance(state, now, (result, game) => {
       this.notices.clear();
@@ -189,6 +202,7 @@ export class TemporaryPractice {
 
   connect(viewer: Viewer, now: number, activeUntil = Infinity) {
     this.setPlayerOffline(viewer, false);
+    this.relay?.unready(viewer);
     if (viewer.owner && viewer.member) {
       if (!this.director?.online || this.director.tab !== viewer.tab) this.state.version++;
       this.director = { id: viewer.member.id, tab: viewer.tab, online: true, activeUntil };
@@ -223,6 +237,7 @@ export class TemporaryPractice {
 
   disconnect(viewer: Viewer, now: number) {
     this.setPlayerOffline(viewer, true);
+    this.relay?.unready(viewer);
     if (viewer.owner && this.director?.online && this.director.tab === viewer.tab) {
       this.director.online = false;
       this.director.activeUntil = Math.min(this.director.activeUntil, now);
@@ -251,7 +266,12 @@ export class TemporaryPractice {
     return !!host && round?.kind === "lobby" && round.seats.some(s => s.memberId === host.id && s.tab !== host.tab);
   }
 
-  act(viewer: Viewer, id: string, op: Exclude<LiveAction, "join">, now: number, seatVersion?: number) {
+  act(viewer: Viewer, id: string, op: Exclude<LiveAction, "join">, now: number, seatVersion?: number, missed?: true) {
+    if (this.relay) {
+      if (op === "transfer" && this.hostingElsewhere(viewer)) return "別のタブで進行中です。";
+      return this.relay.act(viewer, id, op, now, seatVersion, missed);
+    }
+    if (missed) return "リレーの打鍵は始まっていません。";
     const round = this.state.round;
     // Moving the host controls never moves the right to play a game that
     // has already started. In the lobby only the new host tab may act.
@@ -269,25 +289,25 @@ export class TemporaryPractice {
     return problem;
   }
 
-  join(viewer: Viewer, id: string, nickname: string | undefined, now: number, team?: ExchangeTeam) {
+  join(viewer: Viewer, id: string, nickname: string | undefined, now: number, team?: ExchangeTeam, leg?: number) {
     if (this.hostingElsewhere(viewer)) return "別のタブで進行中です。";
     const member = viewer.member!;
     if (this.exchange && (this.state.round?.kind !== "lobby" || this.state.round.id !== id)) {
       return "この交流戦の募集は終了しました。";
     }
-    const rejected = this.exchange?.checkJoin(member.id, team);
+    const rejected = this.exchange?.checkJoin(member.id, team, leg);
     if (rejected) {
       if (rejected.full) this.meter?.count("full", now);
       return rejected.message;
     }
-    if (!this.exchange && team) return "現在は全体練習の参加を受け付けています。";
+    if (!this.exchange && (team || leg !== undefined)) return "現在は全体練習の参加を受け付けています。";
     const name = this.names.get(member.id) ?? nickname;
     if (!name) return "ニックネームを入力してください。";
     if (nickname && name !== nickname) return "このルームではすでに名前が決まっています。表示された名前で参加してください。";
     const candidate = { ...viewer, member: { ...member, nickname: name } };
     const problem = action(this.state, id, candidate, "join", now);
     if (problem) return problem;
-    this.exchange?.setTeam(member.id, team);
+    this.exchange?.setTeam(member.id, team, leg);
     if (!viewer.owner && !this.names.has(member.id)) this.meter?.invited(now);
     member.nickname = name;
     this.names.set(member.id, name);
@@ -335,8 +355,13 @@ export class TemporaryPractice {
       }
       this.meter?.start(this.state, now);
       if (this.exchange) this.readOnly = true;
-      // Only an accepted start can extend closing. It cannot move lastStart.
-      this.closesAt = Math.max(this.closesAt, now + TEMP_FINISH_WINDOW);
+      // Reserve through the anchor's turn once, never at each handoff.
+      if (this.exchange && this.isRelay) {
+        this.relay = new RelayMatch(this.state, this.state.round as Game, this.pack, this.exchange, now,
+          this.expiresAt - TEMP_LIFETIME);
+        this.closesAt = this.relay.closesAt;
+        this.notices.clear();
+      } else this.closesAt = Math.max(this.closesAt, now + TEMP_FINISH_WINDOW);
       this.away.clear();
     }
     return problem;
@@ -412,13 +437,15 @@ export class TemporaryPractice {
       hostAway: !this.director?.online,
       hostingElsewhere: this.hostingElsewhere(viewer),
       seatNotice: me ? this.notices.get(me) : undefined,
-      hasHistory: viewer.owner ? this.history.length > 0 : !!me && this.best.has(me),
+      hasHistory: this.relay ? this.relay.hasHistory(viewer) : viewer.owner ? this.history.length > 0 : !!me && this.best.has(me),
       best: me ? this.best.get(me) : undefined,
     };
+    this.relay?.project(viewer, view);
     return view;
   }
 
   read(viewer: Viewer): LiveHistory {
+    if (this.relay) return this.relay.read(viewer);
     const results = this.history.flatMap(result => {
       const visible = standings(result, viewer);
       if (visible && this.exchange?.result) visible.exchange = this.exchange.resultFor(viewer);

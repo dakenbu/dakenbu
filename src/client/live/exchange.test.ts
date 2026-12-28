@@ -55,7 +55,7 @@ function match(participant = true): LiveGame {
       notice: { id: info.id + ".start", kind: "start", at: startsAt, expiresAt: endsAt, output: "screen" } },
   };
 }
-function standings(mode: ExchangeMode, revealedAt = Date.now()): LiveResult {
+function standings(mode: Exclude<ExchangeMode, "relay">, revealedAt = Date.now()): LiveResult {
   const players = sixPlayers.map(({ memberId, name, team }) => ({ name, team, ...sixRecords.get(memberId)! }));
   const exchange: ExchangeResult = {
     ...sixConfig, mode, ...sixExpected[mode], players,
@@ -111,7 +111,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(["total", "wins"] as const)("keeps %s settings through invitation selection and validates the deadline", async mode => {
+it.each(["total", "wins", "relay"] as const)("keeps %s settings through invitation selection and validates the deadline", async mode => {
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
   await act(async () => find('[aria-label="交流戦を開く"]').click());
   await act(async () => find('[name=mode][value=' + mode + ']').click());
@@ -135,6 +135,10 @@ it.each(["total", "wins"] as const)("keeps %s settings through invitation select
   await click("招待方法へ");
   expect(host.textContent).toContain("各2人");
   expect(host.textContent).toContain("20分後");
+  if (mode === "relay") {
+    expect(host.textContent).toContain("打鍵リレー・各2人・2分3秒");
+    expect(host.textContent).toContain("累計の変化から個人の得点も分かります");
+  }
   expect(host.textContent).toContain("募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了");
   await act(async () => find("[name=method][value=link]").click());
   await click("交流戦を作る");
@@ -142,6 +146,62 @@ it.each(["total", "wins"] as const)("keeps %s settings through invitation select
     method: "link", packId: info.packId, exchange: { mode, teamSize: 2, signupMinutes: 20 },
   }), expect.any(AbortSignal));
   expect(location.search).toBe("");
+});
+
+it("keeps the relay choice on reload and discloses the anchor limit", async () => {
+  history.replaceState({ liveStep: "exchange", liveParent: "choice",
+    liveExchange: { mode: "relay", teamSize: 3, signupMinutes: 60 } }, "");
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  expect(find("[name=mode]:checked").value).toBe("relay");
+  expect(host.textContent).toContain("全3区間を3分6秒");
+  expect(host.textContent).toContain("作成から57分50秒");
+  await click("招待方法へ");
+  expect(host.textContent).toContain("57分50秒後まで");
+});
+
+it("requires an available, explicitly chosen leg and never changes it for a player", async () => {
+  const initial = lobby();
+  const vacant = { ...initial, roster: undefined, seat: null, count: 2,
+    exchange: { ...initial.exchange!, mode: "relay" as const, counts: { blue: 1, white: 1 },
+      occupied: { blue: [2], white: [3] } } };
+  await visit(snapshot(vacant));
+  expect(host.querySelector("#exchange-roster, bdi")).toBeNull();
+  expect(host.textContent).toContain("カウントダウンが始まるまでに準備が済んでいなければ欠場");
+  expect(host.textContent).toContain("速報の得点はミスで下がります");
+  expect(find("[name=leg]").disabled).toBe(true);
+  find("[name=nickname]").value = "すみれ";
+  await act(async () => find("[name=team][value=blue]").click());
+  expect(button("参加して待機")!.disabled).toBe(true);
+  expect(find('[name=leg] option[value="2"]').disabled).toBe(true);
+  const choose = (leg: string) => act(async () => {
+    find("[name=leg]").value = leg;
+    find("[name=leg]").dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await choose("1");
+  expect(button("参加して待機")!.disabled).toBe(false);
+  await deliver(snapshot({ ...vacant, count: 3, exchange: { ...vacant.exchange, counts: { blue: 2, white: 1 },
+    occupied: { blue: [2, 1], white: [3] } } }, false, 2));
+  expect(host.textContent).toContain("この区間は埋まりました");
+  expect(button("参加して待機")!.disabled).toBe(true);
+  await act(async () => find("[name=team][value=white]").click());
+  expect(find("[name=leg]").value).toBe("");
+  expect(button("参加して待機")!.disabled).toBe(true);
+  await choose("2");
+  await click("参加して待機");
+  expect(Socket.current.packets.at(-1)).toEqual({ type: "join", id: info.id, nickname: "すみれ", team: "white", leg: 2 });
+});
+
+it("shows the relay in running order and confirms the same roster revision", async () => {
+  const seats = lobby(false, 17);
+  seats.exchange!.mode = "relay";
+  seats.roster!.forEach((row, i) => { row.leg = [3, 1, 2][i % 3]; });
+  await visit(snapshot(seats));
+  const list = find('[aria-labelledby="exchange-roster"]');
+  expect(list.textContent).toContain("第1区青2");
+  expect(Array.from(list.querySelectorAll("bdi"), el => el.textContent)).toEqual(["青2", "青3", "青1", "白2", "白3", "白1"]);
+  expect(host.textContent).toContain("自分　青 第3区");
+  await click("名簿を確認");
+  expect(api.temporary).toHaveBeenCalledWith(slug + "/confirm", expect.objectContaining({ revision: 17 }), expect.any(AbortSignal));
 });
 
 it("returns an unresolved creation to its exchange settings without saving the passphrase or creating a practice", async () => {

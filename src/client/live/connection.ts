@@ -134,12 +134,14 @@ export class LiveConnection {
       this.access?.stage(info, requestedAt);
       const url = new URL(this.access ? `/api/live/${this.slug}/socket` : `/api/r/${this.slug}/live/socket`, location.origin);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      let authSent = performance.now();
       const socket = this.socket = new WebSocket(url);
       let authenticated = false;
       const ping = () => this.send({ type: "ping", sent: performance.now() });
       socket.onopen = () => {
         if (this.socket !== socket) return;
         this.phrase?.auth();
+        authSent = performance.now();
         this.send({ type: "auth", ticket: info.ticket });
       };
       socket.onmessage = event => {
@@ -159,7 +161,7 @@ export class LiveConnection {
           authenticated = true;
           this.wasOnline = true;
           this.retries = this.initialFailures = 0;
-          this.clock.reset();
+          this.clock.reset({ sentMs: authSent, serverMs: msg.now });
           this.lastPong = now;
           this.onStatus("online");
           ping();

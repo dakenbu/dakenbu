@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Play, Trophy } from "lucide-react";
-import type { ExchangeLobby, ExchangePair, ExchangeOutcome, ExchangeResult } from "../../shared/exchange";
+import type { ExchangeLobby, ExchangePair, ExchangeOutcome, ExchangeResult, ExchangeTeam, TeamNumbers } from "../../shared/exchange";
 import type { LiveLobby } from "../../shared/room-live";
 import { HostSeat, useTarget } from "./TemporaryName";
 import { lobbyCapacity, modes, outcomes, teamNames, teams } from "./exchange";
@@ -28,13 +28,13 @@ export function ExchangeStart({ lobby, exchange, session, disabled, beforeStart 
     paused ? "離席中です。「待機に戻る」を押してください。" :
     view?.temporary?.hostAway ? "主催者の再接続を待っています。" :
     missing > 0 ? `あと${missing}人で名簿を確認できます。` :
-    needsConfirmation ? "下の名簿で所属と名前を確認してください。" :
+    needsConfirmation ? exchange.mode === "relay" ? "下の名簿で所属・打順・名前を確認してください。" : "下の名簿で所属と名前を確認してください。" :
     !allConfirmed ? "全員が名簿を確認するまでお待ちください。" :
     lobby.readyCount < lobby.count ? "全員の準備を待っています。" :
     view?.owner ? "全員の確認と準備が終わりました。" : "この画面のまま主催者の合図を待ってください。";
   return <>
     <p className="mb-1 text-xs font-bold text-ink-muted">
-      {mine?.team && <span className="mr-3">自分　<TeamLabel team={mine.team} /></span>}
+      {mine?.team && <span className="mr-3">自分　<TeamLabel team={mine.team} />{mine.leg && ` 第${mine.leg}区`}</span>}
       開始期限　<time className="font-mono">{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}</time>
     </p>
     <p className="text-sm leading-6" role="status">{message}</p>
@@ -100,6 +100,26 @@ function Matchups({ pairs, mine, players }: {
   </div>;
 }
 
+// Scores stay in equal columns until the room announces a winner.
+export function ScoreBands({ values, outcome, wins = false, noRecord = [] }: {
+  values: TeamNumbers; outcome?: ExchangeOutcome; wins?: boolean; noRecord?: ExchangeTeam[];
+}) {
+  return <div className="exchange-score mt-4 flex" data-long={Math.max(values.blue, values.white) >= 10000}>
+    {teams.map(team => <div key={team} data-exchange-team={team} data-winner={outcome === team}
+      className="exchange-band grid min-w-0 flex-1 content-center gap-1.5 py-4">
+      <p className="exchange-score-name flex items-center justify-center gap-1.5 font-bold">
+        {outcome === team && <Trophy size="1.1em" aria-hidden />}
+        {teamNames[team]}
+      </p>
+      {(!noRecord.includes(team) || wins) && <p className="text-sm sm:text-base">
+        <strong className="mr-1 font-mono leading-none">{values[team].toLocaleString()}</strong>
+        {wins ? "勝" : "点"}
+      </p>}
+      {noRecord.includes(team) && <p className="text-sm">記録なし</p>}
+    </div>)}
+  </div>;
+}
+
 export function ExchangeSummary({ exchange, mine, announce }: {
   exchange: ExchangeResult; mine?: string; announce: boolean;
 }) {
@@ -109,23 +129,8 @@ export function ExchangeSummary({ exchange, mine, announce }: {
     <div aria-live={announce ? "polite" : "off"} className="my-5 text-center">
       <p className="text-sm font-bold text-ink-muted">{modes[mode]}</p>
       <p className="mt-2 text-3xl font-bold"><Verdict outcome={outcome} headline /></p>
-      <div className="exchange-score mt-4 flex" data-long={Math.max(values.blue, values.white) >= 10000}>
-        {teams.map(team => {
-          const hasRecord = players.some(row => row.team === team && row.status === "accepted");
-          return <div key={team} data-exchange-team={team} data-winner={outcome === team}
-            className="exchange-band grid min-w-0 flex-1 content-center gap-1.5 py-4">
-            <p className="exchange-score-name flex items-center justify-center gap-1.5 font-bold">
-              {outcome === team && <Trophy size="1.1em" aria-hidden />}
-              {teamNames[team]}
-            </p>
-            {(hasRecord || mode === "wins") && <p className="text-sm sm:text-base">
-              <strong className="mr-1 font-mono leading-none">{values[team].toLocaleString()}</strong>
-              {mode === "wins" ? "勝" : "点"}
-            </p>}
-            {!hasRecord && <p className="text-sm">記録なし</p>}
-          </div>;
-        })}
-      </div>
+      <ScoreBands values={values} outcome={outcome} wins={mode === "wins"}
+        noRecord={teams.filter(team => !players.some(row => row.team === team && row.status === "accepted"))} />
       {outcome === "void" && <p className="mt-2 text-sm">両チームとも有効な記録がありません。</p>}
     </div>
     {pairs && <Matchups pairs={pairs} mine={mine} players={players} />}
@@ -170,14 +175,18 @@ export function ExchangeRoster(props: BoardProps) {
       <h2 className="text-lg font-bold" id="exchange-roster">交流戦の名簿</h2>
       <p className="text-sm font-bold text-pine">{modes[exchange.mode]}・各{exchange.teamSize}人</p>
     </div>
+    {exchange.mode === "relay" && <p className="mt-2 text-sm">
+      1人60秒、交代は3秒です。打順を確認し、自分の出番が来るまでこの画面を開いておいてください。
+    </p>}
     <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-6">
       {teams.map(team => <div key={team} className="min-w-0">
         <h3 data-exchange-team={team} className="exchange-band flex items-baseline justify-between px-3 py-2 font-bold">
           {teamNames[team]}<span className="font-mono text-sm">{exchange.counts[team]} / {exchange.teamSize}人</span>
         </h3>
         <ol className="divide-y divide-rule">
-          {lobby.roster?.filter(row => row.team === team).map(row =>
+          {lobby.roster?.filter(row => row.team === team).sort((a, b) => (a.leg ?? 0) - (b.leg ?? 0)).map(row =>
             <li key={row.name} className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm ${row.me ? "bg-pine-tint text-pine" : ""}`}>
+              {row.leg && <span className="text-xs font-bold">第{row.leg}区</span>}
               <span className="min-w-0 grow basis-24 break-all font-bold">
                 <bdi>{row.name}</bdi>{row.me && <small className="ml-2">自分</small>}
               </span>
@@ -199,7 +208,7 @@ export function ExchangeRoster(props: BoardProps) {
             {...target.bind} onClick={() => void session.manage({ op: "confirm", ...target.consume() })}>名簿を確認</button>)}
       </>}
       {exchange.mode === "wins" && !exchange.pairs && <p>全員の確認後に、くじで対戦相手を決めます。</p>}
-      {lobby.seat === "here" && <p className="mt-2 text-xs leading-5 text-ink-muted">所属を直すには「待機をやめる」を押し、申し込み直してください。名簿が変わると全員の再確認が必要です。</p>}
+      {lobby.seat === "here" && <p className="mt-2 text-xs leading-5 text-ink-muted">所属{exchange.mode === "relay" && "や打順"}を直すには「待機をやめる」を押し、申し込み直してください。名簿が変わると全員の再確認が必要です。</p>}
     </div>
     {exchange.pairs && <Matchups pairs={exchange.pairs} mine={mine?.name} />}
     {view?.owner && !full && <CancelExchange key={exchange.revision} {...props} />}

@@ -5,7 +5,7 @@ import { validLiveName } from "../../shared/temporary-entry";
 import { navigate } from "../lib/router";
 import { Back, entryField, entrySubmit, guardComposition, roomCheckState, StepBar, StepTitle } from "./EntrySteps";
 import { guestNotice } from "./TemporaryRoom";
-import { ExchangePolicy, TeamChoice } from "./ExchangeSetup";
+import { ExchangePolicy, LegChoice, TeamChoice } from "./ExchangeSetup";
 import { lobbyCapacity, modes } from "./exchange";
 import type { LiveSession } from "./session";
 
@@ -110,7 +110,9 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
   const lobby = round?.kind === "lobby" ? round : null;
   const exchange = lobby?.exchange;
   const [team, setTeam] = useState<ExchangeTeam>();
-  const target = useTarget({ id: round?.id ?? "", team });
+  const [leg, setLeg] = useState<number>();
+  const relay = exchange?.mode === "relay";
+  const target = useTarget({ id: round?.id ?? "", team, leg });
   const online = status === "online" && !hidden;
   const full = !!lobby && lobby.count >= lobbyCapacity(lobby);
   const open = online && !!lobby && !lobby.seat && !full;
@@ -175,7 +177,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
     setError("");
     setFeedback(undefined);
     setLeaving(false);
-    session.requestSeat(chosen.id, nickname ? undefined : name, undefined, chosen.team);
+    session.requestSeat(chosen.id, nickname ? undefined : name, undefined, chosen.team, relay ? chosen.leg : undefined);
   }
   const directorOnly = <button className="mt-3 min-h-11 cursor-pointer text-sm font-bold text-pine underline" type="button"
     disabled={!!joining} onClick={back}>進行だけに戻る</button>;
@@ -213,7 +215,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         {online && lobby && <p>待機 {lobby.count} / {lobbyCapacity(lobby)}人</p>}
       </div>}
       {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
-        各{exchange.teamSize}人・60秒・1回限り　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
+        各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : "60秒・1回限り"}　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
       </p>}
       <div aria-live="polite" className="space-y-1 text-sm leading-6">
         {online && !owner && lobby && temporary?.hostAway && <p>主催者の再接続を待っています。</p>}
@@ -235,16 +237,21 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
               readOnly={!!joining} onKeyDown={target.cancel} onInput={() => setError("")} aria-describedby="live-notice" />
           </label>}
         {exchange && <TeamChoice exchange={exchange} selected={team} disabled={!open || !!joining || busy}
-          choose={next => { target.cancel(); setTeam(next); }} />}
+          choose={next => { target.cancel(); setTeam(next); setLeg(undefined); }} />}
+        {relay && <LegChoice exchange={exchange} team={team} leg={leg} disabled={!open || !!joining || busy}
+          choose={next => { target.cancel(); setLeg(next); }} />}
         <p id="live-notice" className="mt-3 text-xs leading-5 text-ink-muted">
           {!nickname && "受付後は名前を変更できません。"}{exchange ? <ExchangePolicy mode={exchange.mode} /> : guestNotice}
         </p>
         {(error || applicationError) && <p role="alert" className="mt-2 text-sm text-shu">{error || applicationError}</p>}
-        <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange && (!team || exchange.counts[team] >= exchange.teamSize)}
+        <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange &&
+          (!team || exchange.counts[team] >= exchange.teamSize || relay && (!leg || !exchange.occupied || exchange.occupied[team].includes(leg)))}
           aria-describedby="live-notice" {...target.bind}>
           {joining ? "確認中…" : actionLabel}
         </button>
-        <p className="mt-3 text-xs leading-5 text-ink-muted">{exchange
+        <p className="mt-3 text-xs leading-5 text-ink-muted">{relay
+          ? "参加は1人1区間です。打順と所属を確認してお申し込みください。試合が始まると変更できません。"
+          : exchange
           ? "参加は1人1チームです。全員がそろったら名簿を確認してください。主催者の合図で一斉に始まります。"
           : "受付後に席が決まります。スタート時に準備OKの人が参加できます。"}</p>
       </>}

@@ -3,15 +3,23 @@ import { validLiveName } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { RoomState, Viewer } from "./round";
 
-export const socketInput = z.discriminatedUnion("type", [
+const signals = [
   z.object({ type: z.literal("auth"), ticket: z.uuid() }),
   z.object({ type: z.literal("ping"), sent: z.number().nonnegative(), check: z.string().regex(/^[a-f0-9]{32}$/).optional() }),
   z.object({ type: z.literal("progress"), id: z.uuid(), seq: z.number().int(), correctKeys: z.number().int() }),
-  z.object({ type: z.enum(["join", "transfer", "away", "ready"]), id: z.uuid(),
-    team: z.enum(["blue", "white"]).optional(),
-    seatVersion: z.number().int().positive().optional(),
-    nickname: z.string().trim().refine(validLiveName).optional() }),
-  z.object({ type: z.literal("leave"), id: z.uuid(), seatVersion: z.number().int().positive() }),
+] as const;
+const seating = z.object({ type: z.enum(["join", "transfer", "away", "ready"]), id: z.uuid(),
+  team: z.enum(["blue", "white"]).optional(),
+  seatVersion: z.number().int().positive().optional(),
+  nickname: z.string().trim().refine(validLiveName).optional() });
+const leave = z.object({ type: z.literal("leave"), id: z.uuid(), seatVersion: z.number().int().positive() });
+export const socketInput = z.discriminatedUnion("type", [
+  ...signals, seating.extend({ leg: z.never().optional() }), leave.extend({ missed: z.never().optional() }),
+]);
+export const temporarySocketInput = z.discriminatedUnion("type", [
+  ...signals, seating.extend({ leg: z.number().int().optional() }), leave.extend({ missed: z.literal(true).optional() }),
+  z.object({ type: z.literal("relay-progress"), id: z.uuid(), second: z.number().int(),
+    correctKeys: z.number().int(), missKeys: z.number().int() }),
 ]);
 
 export interface Ticket { key: string; viewer: Viewer; expires: number }
@@ -39,15 +47,19 @@ export function send(ws: WebSocket, message: LiveServerMessage) {
 }
 
 export function sendPack(ws: WebSocket, data: Connection, view: LiveView, state: RoomState, pack?: LivePack) {
-  const { round, version } = view;
+  const { round, version, relay } = view;
   let changed = false;
-  if (pack && round && (round.kind === "lobby" ? round.seat === "here" : round.canPlay)) {
-    if (data.pack !== round.id) {
-      send(ws, { type: "pack", id: round.id, version, words: pack.words });
-      data.pack = round.id;
+  // A waiting player's pack belongs to the whole relay. Send the shuffled
+  // order only to the page selected for the leg currently counting down.
+  const waiting = relay?.me?.seat === "here" && relay.me.leg > relay.leg;
+  if (pack && round && (round.kind === "lobby" ? round.seat === "here" : round.canPlay || waiting)) {
+    const id = waiting ? relay.id : round.id;
+    if (data.pack !== id) {
+      send(ws, { type: "pack", id, version, words: pack.words });
+      data.pack = id;
       changed = true;
     }
-    if (round.kind === "game" && data.order !== round.id && state.round?.kind === "game") {
+    if (round.kind === "game" && round.canPlay && data.order !== round.id && state.round?.kind === "game") {
       send(ws, { type: "order", id: round.id, version, order: state.round.order });
       data.order = round.id;
       changed = true;
@@ -82,11 +94,11 @@ export function samePage(a: Viewer, b: Viewer) {
   return a.tab === b.tab && a.member?.id === b.member?.id && a.owner === b.owner;
 }
 
-export function connectionLimit(state: RoomState, viewer: Viewer, others: Viewer[], capacity: number) {
+export function connectionLimit(state: RoomState, viewer: Viewer, others: Viewer[], capacity: number, relaySeat = false) {
   // Spectators cannot fill the slots needed by a full roster and its host.
   const round = state.round;
   const seats = round?.kind === "lobby" ? round.seats : round?.players;
-  const priority = viewer.owner || seats?.some(s => s.memberId === viewer.member?.id && s.tab === viewer.tab);
+  const priority = relaySeat || viewer.owner || seats?.some(s => s.memberId === viewer.member?.id && s.tab === viewer.tab);
   if (others.length >= (priority ? capacity : capacity - LIVE_CAPACITY - 1)) return "busy";
   const same = others.filter(other => viewer.owner ? other.owner : other.member?.id === viewer.member?.id);
   return same.length >= (priority ? 5 : 4) ? "tabs" : null;

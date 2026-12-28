@@ -1,6 +1,6 @@
-/** An exchange is one simultaneous round in a temporary room. */
+/** One competition in a temporary room. A relay has one round per leg. */
 export type ExchangeTeam = "blue" | "white";
-export type ExchangeMode = "total" | "wins";
+export type ExchangeMode = "total" | "wins" | "relay";
 export interface ExchangeConfig {
   mode: ExchangeMode;
   teamSize: number;
@@ -17,6 +17,8 @@ export type TeamNumbers = Record<ExchangeTeam, number>;
 
 export interface ExchangeLobby extends ExchangeConfig {
   counts: TeamNumbers;
+  /** Taken relay slots only, without revealing names on the join screen. */
+  occupied?: Record<ExchangeTeam, number[]>;
   /** Changes whenever the roster changes, independently of pings and confirmations. */
   revision: number;
   hostConfirmed: boolean;
@@ -66,6 +68,7 @@ export interface ExchangeEntry {
   memberId: string;
   name: string;
   team: ExchangeTeam;
+  leg?: number;
 }
 
 export interface ExchangeRules {

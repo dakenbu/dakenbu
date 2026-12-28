@@ -102,7 +102,9 @@ function Participate({ lobby, session, ownerName }: { lobby: LiveLobby; session:
       <button className="ml-1 cursor-pointer underline" onClick={session.reconnect}>やり直す</button>}</p>}
     <button type="button" className="mt-4 cursor-pointer text-xs font-bold text-ink-muted underline underline-offset-4"
       disabled={cancellingSeat} onClick={session.leave}>待機をやめる</button>
-    {view?.temporary && <p className="mt-1 text-xs leading-5 text-ink-muted">開始が決まった後、打鍵終了までに取り消しが届くと棄権になります。</p>}
+    {view?.temporary && <p className="mt-1 text-xs leading-5 text-ink-muted">{lobby.exchange?.mode === "relay"
+      ? "試合開始後は打順を変更できません。"
+      : "開始が決まった後、打鍵終了までに取り消しが届くと棄権になります。"}</p>}
   </div>;
   if (view?.temporary && lobby.seat === "elsewhere" && view.owner) return null;
   if (lobby.seat === "elsewhere") return <div>
@@ -183,7 +185,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
     <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>;
   const details = <span className="text-sm font-bold">
     {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}
-    60秒・待機 {lobby.count}{exchange && ` / ${lobbyCapacity(lobby)}`}人
+    {exchange?.mode === "relay" && "1人"}60秒・待機 {lobby.count}{exchange && ` / ${lobbyCapacity(lobby)}`}人
   </span>;
   const again = rematch &&
     <button type="button" className="btn-keycap mb-1 px-5 py-2.5 text-sm font-bold" disabled={disable || lobby.count >= LIVE_CAPACITY}

@@ -12,8 +12,8 @@ const wins: ExchangeConfig = { ...total, mode: "wins" };
 const accepted = (score: number): ExchangeRecord => ({ status: "accepted", score });
 
 describe("exchange registration", () => {
-  it("requires an integer team size and signup window and only accepts the two available modes", () => {
-    for (const mode of ["total", "wins"] as const) {
+  it("requires an integer team size and signup window and only accepts available modes", () => {
+    for (const mode of ["total", "wins", "relay"] as const) {
       for (const signupMinutes of [1, 5, 30, 60]) expect(rules.validConfig({ ...total, mode, signupMinutes })).toBe(true);
     }
     for (const signupMinutes of [0, 1.5, 61, NaN, Infinity]) {
@@ -22,7 +22,14 @@ describe("exchange registration", () => {
     for (const teamSize of [0, 1, 2.5, 11, NaN, Infinity]) {
       expect(rules.validConfig({ ...total, teamSize })).toBe(false);
     }
-    expect(rules.validConfig({ ...total, mode: "relay" } as unknown as ExchangeConfig)).toBe(false);
+    expect(rules.validConfig({ ...total, mode: "cup" } as unknown as ExchangeConfig)).toBe(false);
+  });
+
+  it("checks relay team membership without treating a relay as a single round", () => {
+    const relay = { ...sixConfig, mode: "relay" } as const;
+    expect(rules.complete(relay, sixPlayers)).toBe(true);
+    expect(rules.complete(relay, four)).toBe(false);
+    expect(() => rules.score(relay, sixPlayers, sixRecords, sixDraw)).toThrow(/confirmed legs/);
   });
 
   it.each([2, 3, 4, 5, 6, 7, 8, 9, 10])("requires exactly %i distinct participants on each side", teamSize => {

@@ -1,6 +1,6 @@
 // Run after npm run build. Use only the local Worker, ephemeral rooms and test names.
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { button, capture, checkWinningSide, close, typeKeys } from "./exchange-browser.mjs";
 import { chromium, webkit } from "playwright-core";
 import { localWorker, migrateTestDatabase, liveHeaderChecks } from "./local-worker.mjs";
 import { checkStage, waitingGeometry } from "./typing-stage.mjs";
@@ -8,7 +8,6 @@ import { checkStage, waitingGeometry } from "./typing-stage.mjs";
 const players = Number(process.env.LIVE_PLAYERS ?? 6);
 assert.ok(Number.isInteger(players) && players >= 6 && players <= 20 && players % 2 === 0);
 const size = players / 2;
-const button = (page, name) => page.getByRole("button", { name, exact: true });
 const phrase = page => page.getByLabel(/^合言葉(?:を決める)?$/);
 const testPhrase = crypto.randomUUID().slice(0, 12);
 const mf = localWorker();
@@ -18,13 +17,6 @@ const useWebKit = process.env.LIVE_ENTRY_BROWSER === "webkit";
 const browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
 console.log(useWebKit ? "Playwright WebKit" : "Chrome", browser.version());
 const { origin } = await mf.ready;
-
-async function capture(page, name) {
-  if (process.env.LIVE_SCREENSHOTS) {
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await page.screenshot({ path: resolve(process.env.LIVE_SCREENSHOTS, name + ".png"), fullPage: true });
-  }
-}
 
 async function visit(path, width = 1080, { visitor = false, interrupt = false } = {}) {
   const page = await browser.newPage({
@@ -121,13 +113,6 @@ async function join({ page }, name, team, returning = false) {
   await button(page, "待機をやめる").waitFor();
 }
 
-async function close(page) {
-  await button(page, "一時ルームを終了").click();
-  await page.getByRole("group", { name: "一時ルームを終了しますか？" })
-    .getByRole("button", { name: "一時ルームを終了" }).click();
-  await page.getByText("この一時ルームは終了しました").waitFor();
-}
-
 async function practiceFallback() {
   const host = await open("total", 2, true);
   const oldId = host.view.round.id;
@@ -156,20 +141,6 @@ async function practiceFallback() {
   console.log("Number and passphrase: the playing host cancelled an incomplete match, then directed a fresh empty practice.");
 }
 
-// Read the actual guide at the start of each word. Use the drawn pairs,
-// rather than a fixed RNG, to reproduce the hand-calculated match.
-async function typeKeys(page, count) {
-  const guide = page.locator(".live-stage .tracking-wider");
-  while (count > 0) {
-    const next = await guide.evaluate(el => Array.from(el.children).slice(1)
-      .map(span => span.textContent).join("").replaceAll("␣", " "));
-    assert.ok(next.length > 0);
-    const text = next.slice(0, count);
-    await page.keyboard.type(text, { delay: 24 });
-    count -= text.length;
-  }
-}
-
 // Compare the actual painted colours, including on a player's highlighted row.
 async function teamColors(root) {
   const marks = await root.locator(".exchange-band").evaluateAll(elements => elements.map(el => {
@@ -183,25 +154,6 @@ async function teamColors(root) {
     colors[team] = palette;
   }
   return colors;
-}
-
-async function checkWinningSide(root, winner) {
-  const sides = await root.locator(".exchange-score > [data-exchange-team]").evaluateAll(cells => cells.map(cell => {
-    const { width, top, bottom } = cell.getBoundingClientRect();
-    return {
-      team: cell.dataset.exchangeTeam, width, top, bottom,
-      name: parseFloat(getComputedStyle(cell.querySelector(".exchange-score-name")).fontSize),
-      value: parseFloat(getComputedStyle(cell.querySelector("strong")).fontSize),
-      trophy: !!cell.querySelector("svg"),
-      overflow: cell.scrollWidth > cell.clientWidth,
-    };
-  }));
-  assert.deepEqual(sides.map(s => s.team), ["blue", "white"]);
-  assert.ok(sides.every(s => !s.overflow && s.trophy === (s.team === winner)));
-  const [won, lost] = winner === "blue" ? sides : [sides[1], sides[0]];
-  assert.ok(won.width > lost.width && won.top < lost.top, JSON.stringify(sides));
-  assert.equal(won.bottom, lost.bottom, JSON.stringify(sides));
-  assert.ok(won.name > lost.name && won.value > lost.value, JSON.stringify(sides));
 }
 
 async function checkMatchups(root, pairs, scores) {

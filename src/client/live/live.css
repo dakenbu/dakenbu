@@ -221,3 +221,7 @@
     padding-inline: .75rem;
   }
 }
+
+.relay-board.live-stage { padding-top: 1rem }
+.relay-board.live-stage .exchange-score { margin-top: .5rem }
+.relay-board.live-stage .exchange-band[data-winner] { --score-size: 3rem }

@@ -7,7 +7,7 @@ import { getSessionSecret, getWebhookEncryptionKey, type AppBindings } from "../
 import { getClientIp } from "../lib/rate-limit";
 import { observeHttp } from "../live/metrics";
 import {
-  directoryRequest, presetChoice, quotaRequest, statusOnly, temporaryCommand, temporarySecret,
+  directoryRequest, presetChoice, quotaRequest, SCORE_PAGE, scorePage, statusOnly, temporaryCommand, temporarySecret,
   type NumberedEntry, type TempAdmit, type TempCancel, type TempCommand, type TempConfirmed, type TempCreate, type TempRecover,
 } from "../live/protocol";
 
@@ -34,16 +34,20 @@ export function networkBucket(address: string) {
   } catch { return "unknown"; }
 }
 
-function send(exports: Cloudflare.Exports, id: string, command: TempCommand | TempCreate | TempCancel | TempConfirmed | TempAdmit | TempRecover) {
-  return exports.TemporaryLive.getByName(id).fetch("https://temporary.internal/command", {
+function send(exports: Cloudflare.Exports, id: string,
+  command: TempCommand | TempCreate | TempCancel | TempConfirmed | TempAdmit | TempRecover): Promise<Response> {
+  const room = exports.TemporaryLive.getByName(id);
+  if (command.op === "leave") return room.withdraw(command);
+  return room.fetch("https://temporary.internal/command", {
     method: "POST", body: JSON.stringify(command),
+    headers: command.op === "scores" ? { [SCORE_PAGE]: scorePage(command) } : undefined,
   });
 }
 
 const phrase = z.string().transform(roomPhrase).refine(validPhrase);
 const intent = z.object({ key: temporarySecret });
 const exchange = z.strictObject({
-  mode: z.enum(["total", "wins"]), teamSize: z.number(), signupMinutes: z.number(),
+  mode: z.enum(["total", "wins", "relay"]), teamSize: z.number(), signupMinutes: z.number(),
 }).refine(exchangeRules.validConfig).optional();
 const createInput = z.discriminatedUnion("method", [
   presetChoice.extend({ ...intent.shape, exchange, method: z.enum(["number", "number-v2"]), passcode: phrase }),

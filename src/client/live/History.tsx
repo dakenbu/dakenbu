@@ -17,6 +17,8 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
   const [data, setData] = useState<LiveHistory>();
   const [page, setPage] = useState<{ before?: number }>({});
   const [status, setStatus] = useState<"loading" | "error" | "done">("loading");
+  const { view } = session.snapshot();
+  const relay = view?.relay;
 
   useEffect(() => {
     const control = new AbortController();
@@ -51,6 +53,8 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
       : "管理者が保存を選んだ回の番付です。管理者は全回、参加者は自分が参加した回を見られます。"}</p>
     {status === "done" && !data?.results.length && <p role="status" className="py-3">まだ見られる履歴はありません。</p>}
     {data?.results.map(round => {
+      if (relay && (!relay.watch?.results.some(item => item.leg === round.number) ||
+          (!view?.owner && (relay.me?.leg !== round.number || relay.me.absent)))) return null;
       const me = round.rows.find(r => r.me);
       const open = selected === round.id;
       return <div key={round.id} className="border-t border-rule">
@@ -58,14 +62,15 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
           aria-expanded={open} type="button" onClick={() => select(open ? undefined : round.id)}>
           <span className="min-w-0 grow">
             <span className="block text-xs text-ink-muted">{stamp.format(round.revealedAt)}</span>
-            <strong className="break-all">{round.exchange ? "交流戦" : `第${round.number}回`}　{round.title}</strong>
+            <strong className="break-all">{relay ? `第${round.number}区` : round.exchange ? "交流戦" : `第${round.number}回`}　{round.title}</strong>
           </span>
           <span className="shrink-0 text-right font-bold tabular-nums text-pine">
-            {round.exchange ? <Verdict outcome={round.exchange.outcome} /> : me ? `自分 ${me.rank}位 · ${me.score.toLocaleString()}点` : `${round.total.toLocaleString()}打`}
+            {round.exchange ? <Verdict outcome={round.exchange.outcome} /> : me ? `自分 ${me.rank}位 · ${me.score.toLocaleString()}点` :
+              relay ? "有効記録 " + round.rows.length + "人" : `${round.total.toLocaleString()}打`}
           </span>
           <ChevronDown size={17} className={open ? "rotate-180" : ""} aria-hidden />
         </button>
-        {open && <div className="mb-4"><Results result={round} past /></div>}
+        {open && <div className="mb-4"><Results result={round} relay={relay} past /></div>}
       </div>;
     })}
     {status === "loading" && <p role="status">履歴を読み込み中…</p>}
@@ -85,8 +90,8 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
   const [selected, setSelected] = useState<string>();
   const oldest = useRef<number>(undefined);
   if (!visible) return null;
-  const { result, historyRevision } = session.snapshot();
-  return <section className="live-sheet mt-6" aria-label={result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
+  const { result, historyRevision, view } = session.snapshot();
+  return <section className="live-sheet mt-6" aria-label={view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
     <button type="button" className="flex w-full cursor-pointer items-center gap-2 px-5 py-4 text-sm font-bold hover:text-pine"
       aria-expanded={open} onClick={() => {
         setOpen(!open);
@@ -94,7 +99,7 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
         oldest.current = undefined;
       }}>
       <HistoryIcon size={18} aria-hidden />
-      {temporary ? "このルームの履歴" : "全体練習の履歴"}
+      {view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
       <ChevronDown size={18} className={open ? "ml-auto rotate-180" : "ml-auto"} aria-hidden />
     </button>
     {open && <HistoryPage key={historyRevision} session={session} temporary={temporary}

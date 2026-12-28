@@ -52,16 +52,27 @@ const guest = z.object({
 });
 const round = guest.extend({ id: z.uuid() });
 const revision = z.number().int().positive();
+export const temporaryLeave = round.extend({
+  op: z.literal("leave"), seatVersion: z.number().int().positive(), missed: z.literal(true).optional(),
+});
+export type TempLeave = z.infer<typeof temporaryLeave>;
 export const temporaryCommand = z.discriminatedUnion("op", [
   guest.extend({ op: z.enum(["ticket", "status", "history"]) }),
   guest.extend({ op: z.literal("close"), id: z.uuid().optional() }),
   round.extend({ op: z.literal("start"), revision: revision.optional() }),
   round.extend({ op: z.enum(["confirm", "practice"]), revision }),
   round.extend({ op: z.literal("pack"), ...presetChoice.shape }),
-  round.extend({ op: z.enum(["leave", "remove"]), seatVersion: z.number().int().positive() }),
+  temporaryLeave,
+  round.extend({ op: z.literal("remove"), seatVersion: z.number().int().positive() }),
   round.extend({ op: z.literal("scores"), wordLogs: liveWordLogs }),
 ]);
 export type TempCommand = z.infer<typeof temporaryCommand>;
+// Only the Worker sets this on the DO request, after validating the body.
+// The room can pin a pending leg before reading the rest of a score submission.
+export const SCORE_PAGE = "X-Temporary-Score-Page";
+export function scorePage({ id, tab }: { id: string; tab: string }) {
+  return id + "/" + tab;
+}
 export type NumberedEntry = { code: string; assignment: string; verifier: string };
 // Keep the one-time handoff separate from the retained entry/verifier.
 export type TempCreate = {

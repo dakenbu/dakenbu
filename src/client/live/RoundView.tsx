@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
+import type { RelayView } from "../../shared/relay";
 import { GroupStartCue, preventCountdownScroll, TypingGame } from "../components/TypingGame";
 import { ExchangeSummary } from "./ExchangeBoard";
 import { TeamLabel } from "./TeamLabel";
+import { teams } from "./exchange";
 import type { Attempt, LiveSession } from "./session";
 
 function Total({ game }: { game: LiveGame }) {
@@ -34,8 +36,8 @@ export function Outcome({ attempt, previous = false, missedHint = "" }: {
   </p>;
 }
 
-export function Results({ result, attempt, past = false, temporary = false, announce = false }: {
-  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean;
+export function Results({ result, attempt, past = false, temporary = false, announce = false, relay }: {
+  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView;
 }) {
   const unique = useId();
   const id = past ? unique : "live-results";
@@ -45,7 +47,8 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   const [expanded, setExpanded] = useState(false);
   const mine = result.rows.find(row => row.me);
   const exchange = result.exchange;
-  const teamOf = (name: string) => exchange?.players.find(player => player.name === name)?.team;
+  const teamOf = (name: string) => relay ? teams.find(team => relay.lineup[team][result.number - 1] === name) :
+    exchange?.players.find(player => player.name === name)?.team;
   const myTeam = mine && teamOf(mine.name);
   const outcome = own ?? (result.receipt ? { id: result.id, outcome: result.receipt } : undefined);
   const showOutcome = result.participant && outcome?.outcome !== "accepted";
@@ -53,11 +56,12 @@ export function Results({ result, attempt, past = false, temporary = false, anno
     !result.receipt ? "今回の集計には入りませんでした。" : "";
   return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id}>
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-      <h2 id={id} className="text-lg font-bold">{exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
-      <span className="break-all text-sm text-ink-muted">{exchange ? `各${exchange.teamSize}人` : `第${result.number}回`}　{result.title}</span>
+      <h2 id={id} className="text-lg font-bold">{relay ? "個人得点表" : exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
+      <span className="break-all text-sm text-ink-muted">{exchange ? `各${exchange.teamSize}人` : `第${result.number}${relay ? "区" : "回"}`}　{result.title}</span>
     </div>
     {exchange && <ExchangeSummary exchange={exchange} mine={mine?.name ?? exchange.unrankedName} announce={!past && announce} />}
-    {(!exchange || showOutcome) && <div className="my-5 text-center" role="status">
+    {relay && <p className="mb-4 text-sm">{!received && "有効な記録はありません。"}</p>}
+    {!relay && (!exchange || showOutcome) && <div className="my-5 text-center" role="status">
       {exchange ? null : received ? <>
         <p className="text-2xl font-bold text-pine sm:text-3xl">{received}人で
           <strong className="mx-1.5 font-mono text-4xl sm:text-5xl">{result.total.toLocaleString()}</strong>打
@@ -104,6 +108,7 @@ export function Results({ result, attempt, past = false, temporary = false, anno
 
 function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   const { view, attempt, exchangeNotice } = session.snapshot();
+  const relay = game.exchange?.mode === "relay";
   const [now, setNow] = useState(session.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(session.now()), 100);
@@ -125,17 +130,17 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   }, [awaitingOrder]);
   return <section className="live-sheet typing-stage live-stage live-watch text-center" data-long={game.title.length > 14}>
     <div className="live-round-heading">
-      <p>{game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
+      <p>{relay ? `第${game.number}区` : game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
       <span>{game.exchange?.team && <TeamLabel team={game.exchange.team} />}{game.count}人</span>
     </div>
     {ended ? <div role="status">
       <div className="stage-head" />
-      <h2 className="stage-cue text-3xl font-bold text-pine">{involved ? "そこまで！" : "練習が終わりました"}</h2>
-      <p className="mt-4 text-xl font-bold">集計中{involved && !game.exchange && `　${game.received ?? 0}人／${game.count}人`}</p>
+      <h2 className="stage-cue text-3xl font-bold text-pine">{relay ? "打鍵リレー" : involved ? "そこまで！" : "練習が終わりました"}</h2>
+      <p className="mt-4 text-xl font-bold">{relay ? "現在の区間を確認しています…" : "集計中"}{involved && !game.exchange && `　${game.received ?? 0}人／${game.count}人`}</p>
     </div> : <>
       <div className="stage-head">
         {countdown <= 0 && <h2 className="text-xl font-bold">{exchangeNotice?.kind === "start" ? "交流戦・対戦中" :
-          game.exchange ? "交流戦" : "練習中"}</h2>}
+          relay ? "打鍵リレー" : game.exchange ? "交流戦" : "練習中"}</h2>}
       </div>
       <div className="stage-cue">
         {countdown > 0 ? <GroupStartCue seconds={countdown} count={game.count} /> :
@@ -148,7 +153,8 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
         <div className="h-full bg-pine" style={{ width: `${100 * (1 - seconds * 1000 / (game.endsAt - game.startsAt))}%` }} />
       </div>
     </>}
-    {!involved ? <p className="mt-5 text-sm text-ink-muted">{game.exchange
+    {relay && !game.participant ? <p className="mt-5 text-sm text-ink-muted">打順と接続を確認しています…</p> :
+      !involved ? <p className="mt-5 text-sm text-ink-muted">{game.exchange
       ? "このルームの参加受付は終了しました。" : "次の回をお待ちください。"}</p> :
       own ? <Outcome attempt={own} missedHint={view?.temporary?.closed ? "結果発表をお待ちください。" : "次の回をお待ちください。"} /> :
       guidePlayer && game.participant && !game.canPlay && !game.receipt &&
@@ -160,10 +166,11 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
 export function RoundView({ game, session }: { game: LiveGame; session: LiveSession }) {
   const { run, status, exchangeNotice } = session.snapshot();
   if (!run) return <Watch game={game} session={session} />;
+  const relay = game.exchange?.mode === "relay";
   return <section className="live-sheet typing-stage live-stage" data-long={run.title.length > 14}
-    aria-label={game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
+    aria-label={relay ? "打鍵リレーの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
     <div className="live-round-heading">
-      <h2 className={status === "online" ? undefined : "sr-only"}>{game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
+      <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
       {status === "online" ? <p className="text-pine">{game.exchange
         ? <>{game.exchange.team && <TeamLabel team={game.exchange.team} />}{exchangeNotice?.kind === "start" && "・対戦中"}</>
         : <Total game={game} />}</p> :

@@ -4,10 +4,11 @@ import { exchangeRules } from "../../shared/exchange-rules";
 import { PHRASE_INTERVAL, roomPhrase, validPhrase, type PhraseReply, type RevealPhrase } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
-import { connectionLimit, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
+import { connectionLimit, samePage, send, sendPack, temporarySocketInput, type Connection, type Ticket } from "./connections";
 import { constantTimeEqual } from "../lib/crypto";
 import {
-  directoryRequest, quotaRequest, statusOnly, TEMP_LEASE_TTL, temporarySecret, type NumberedEntry, type TempAdmit,
+  directoryRequest, quotaRequest, SCORE_PAGE, scorePage, statusOnly, TEMP_LEASE_TTL, temporaryLeave, temporarySecret,
+  type NumberedEntry, type TempAdmit, type TempLeave,
   type TempCancel, type TempCommand, type TempConfirmed, type TempCreate, type TempRecover,
 } from "./protocol";
 import { LiveMeter } from "./metrics";
@@ -73,17 +74,37 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private published = -1;
   private missedUntil = 0;
 
-  async fetch(request: Request): Promise<Response> {
+  // The Worker sends this small, validated command as a single RPC. Apply
+  // it in arrival order with socket messages, before another event can
+  // freeze the leg. There is no request stream or network wait in the DO.
+  withdraw(input: TempLeave): Response {
     const now = Date.now();
-    this.expirePhrase(now);
+    const command = temporaryLeave.safeParse(input);
+    if (!command.success) return problem("送信内容を確認してください。", 400);
+    return this.event(now, room => this.command(room, command.data, now));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const arrivedAt = Date.now();
+    this.expirePhrase(arrivedAt);
     if (request.headers.get("Upgrade") === "websocket") {
-      return this.event(now, () => this.open(), false);
+      return this.event(arrivedAt, () => this.open(), false);
     }
-    // The Worker has already validated the entire body. As in RoomLive,
-    // process an on-time submission before a later deadline event.
-    return this.ctx.blockConcurrencyWhile(async () => {
+    const score = request.headers.get(SCORE_PAGE);
+    if (score && this.room?.relay) return this.relayScore(request, score, arrivedAt);
+    // Include recruitment: start is accepted only after reading the
+    // command and checking every connection at that actual instant.
+    const relayRoom = this.room?.isRelay ? this.room : undefined;
+    const receive = async () => {
       const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand | TempAdmit | TempRecover>();
+      const now = relayRoom ? Date.now() : arrivedAt;
       this.expirePhrase(Date.now());
+      if (relayRoom && relayRoom !== this.room) return ended(now < this.missedUntil);
+      if (relayRoom && (command.op === "scores" || command.op === "leave")) {
+        // Relay submissions must reserve their leg and withdrawals must
+        // arrive by RPC. Neither can be replayed on this deferred path.
+        return problem("送信内容を確認してください。", 400);
+      }
       if (command.op === "confirmed") {
         if (!this.room || command.lease !== this.lease) return ended();
         this.confirmed = true;
@@ -106,7 +127,29 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       }, false);
       if (command.op === "admit") return this.event(now, room => this.admit(room, command, now), false);
       return this.event(now, room => this.command(room, command, now));
-    });
+    };
+    // Keep creation and the existing non-relay protocol serialized. A
+    // relay's timer, sockets and next order never wait for a command body.
+    return relayRoom ? receive() : this.ctx.blockConcurrencyWhile(receive);
+  }
+
+  private async relayScore(request: Request, page: string, arrivedAt: number) {
+    // Pin this leg's publication, keeping the room free to change batters
+    // and receive their progress while an earlier submission is being read.
+    const pending = this.event(arrivedAt, room => room.relay!.reserveSubmission(page, arrivedAt), false);
+    if (pending instanceof Response) return pending;
+    const command = await request.json<TempCommand>().catch(() => undefined);
+    await pending?.previous;
+    try {
+      if (command?.op !== "scores" || scorePage(command) !== page) return problem("送信内容を確認してください。", 400);
+      return this.event(Date.now(), room => this.command(room, command, arrivedAt));
+    } finally {
+      if (pending?.finish) {
+        const verifiedAt = Date.now();
+        pending.finish(verifiedAt);
+        this.event(verifiedAt, () => {}, false);
+      }
+    }
   }
 
   private async create({ packId, lease, expiresAt, entry, guest, displayPhrase, exchange }: TempCreate) {
@@ -162,7 +205,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private command(room: TemporaryPractice, cmd: TempCommand, now: number) {
     if (this.entry && !this.admitted.has(cmd.guest)) return problem("合言葉を入力してください。", 401, "passcode");
     const proof = this.creator === cmd.guest && !!this.host && (cmd.host === this.host || cmd.pending === this.host);
-    const owner = [...this.peers.values()].find(peer => peer.viewer?.owner)?.viewer;
+    const owner = [...this.peers].find(([ws, peer]) => ws.readyState === WebSocket.OPEN && peer.viewer?.owner)?.[1].viewer;
     const ownPage = proof && owner?.tab === cmd.tab && owner.member?.id === cmd.guest;
     if (cmd.op === "ticket" && proof && owner && !ownPage) {
       this.meter?.count("tabs", now);
@@ -172,7 +215,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const snapshot = () => Response.json({ view: room.view(viewer), now });
     if (cmd.op === "ticket") {
       const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
-      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100);
+      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100, room.relay?.hasSeat(viewer));
       if (limit) this.meter?.count(limit === "tabs" ? "tabs" : "ticket", now);
       if (limit === "tabs") return problem("タブの上限に達しました。", 429, "tabs");
       if (limit) return busy();
@@ -191,11 +234,12 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       return Response.json(room.read(viewer));
     }
     if (cmd.op === "scores") {
-      const result = submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, now);
+      const result = room.relay ? room.relay.submit(viewer, cmd.id, cmd.wordLogs, now)
+        : submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, now);
       return "error" in result ? problem(result.error, result.status) : Response.json(result);
     }
     if (cmd.op === "leave") {
-      const error = room.act(viewer, cmd.id, "leave", now, cmd.seatVersion);
+      const error = room.act(viewer, cmd.id, "leave", now, cmd.seatVersion, cmd.missed);
       return error ? problem(error) : snapshot();
     }
     // A socket can already be closed while its close event is still queued.
@@ -279,7 +323,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     // Replacing the transport of this exact page does not take another spot.
     // Keep the old socket until all checks on the replacement have succeeded.
-    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80);
+    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80, room.relay?.hasSeat(viewer));
     if (limit) return this.drop(ws, LIVE_BUSY, limit);
     for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
     if (viewer.owner) {
@@ -313,7 +357,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       if (!request.success || !data.viewer) return invalid();
       return this.reveal(room, ws, data.viewer, request.data);
     }
-    const parsed = socketInput.safeParse(input);
+    const parsed = temporarySocketInput.safeParse(input);
     if (!parsed.success) return invalid();
     const msg = parsed.data;
     const viewer = data.viewer;
@@ -331,6 +375,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     const { state } = room;
     const { round, version } = state;
+    if (msg.type === "relay-progress") {
+      room.relay?.sample(viewer, msg, now);
+      return;
+    }
     if (msg.type === "progress") {
       if (!room.isExchange && round?.kind === "game" && round.id === msg.id &&
           room.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) {
@@ -342,7 +390,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       }
       return;
     }
-    if (!round || round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave")) {
+    const preparing = room.relay && msg.id === room.relay.id &&
+      (msg.type === "transfer" || msg.type === "ready" || msg.type === "away");
+    if (!round || (!preparing && (round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave")))) {
       this.push(room, ws, data, now);
       // A pack change replaces the lobby id. Scope this notice to the
       // current lobby so the client can offer a retry on the new pack.
@@ -354,8 +404,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     const error = msg.type === "ready" && (data.pack !== msg.id || data.pings < 3)
       ? "お題を読み込んで時計を合わせてください。"
-      : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now, msg.team)
-      : room.act(viewer, msg.id, msg.type, now, msg.seatVersion);
+      : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now, msg.team, msg.leg)
+      : room.act(viewer, msg.id, msg.type, now, msg.seatVersion, msg.type === "leave" ? msg.missed : undefined);
     if (error === FULL) this.meter?.count("full", now);
     if (error) send(ws, { type: "error", message: error, id: msg.id, phase: round.kind, op: msg.type, version });
     if (state.version === version) this.push(room, ws, data, now);
@@ -467,11 +517,18 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }).catch(() => { this.expirePhrase(Date.now()); }));
   }
 
+  private readonly connected = (member: string, tab: string, at: number) => {
+    for (const [ws, { expires, viewer }] of this.peers) {
+      if (expires > at && ws.readyState === WebSocket.OPEN && viewer?.member?.id === member && viewer.tab === tab) return true;
+    }
+    return false;
+  };
+
   private event<T>(now: number, apply: (room: TemporaryPractice) => T, sample: boolean | (() => boolean) = true): T | Response {
     const room = this.room;
     if (!room) return ended(now < this.missedUntil);
     this.expirePhrase(now);
-    if (now >= this.validUntil || !room.advance(now)) {
+    if (now >= this.validUntil || !room.advance(now, this.connected)) {
       this.finish();
       return ended(now < this.missedUntil);
     }
@@ -486,8 +543,12 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.expirePhrase(Date.now());
     if (this.room && now >= this.renewAt) this.renew(now);
     if (this.room && this.published !== room.state.version) {
+      const previous = this.published;
       this.published = room.state.version;
-      for (const [ws, data] of this.peers) this.push(room, ws, data, now);
+      for (const [ws, data] of this.peers) {
+        if (room.relay && data.viewer && !room.relay.shouldPush(data.viewer, previous)) continue;
+        this.push(room, ws, data, now);
+      }
     }
     this.schedule();
     if (this.room && this.meter) {

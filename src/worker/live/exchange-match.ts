@@ -1,7 +1,8 @@
 import type {
-  ExchangeConfig, ExchangePair, ExchangeRecord, ExchangeResult, ExchangeTeam, TeamNumbers,
+  ExchangeConfig, ExchangeEntry, ExchangePair, ExchangeRecord, ExchangeResult, ExchangeTeam, TeamNumbers,
 } from "../../shared/exchange";
 import { exchangeRules } from "../../shared/exchange-rules";
+import { relayOrder } from "../../shared/relay-rules";
 import type { LiveGame, LiveLobby } from "../../shared/room-live";
 import type { FinishedRound, Game, RoomState, Viewer } from "./round";
 
@@ -24,6 +25,7 @@ function permutation(size: number) {
 // authoritative for seats, typing pages, clocks, submissions and visibility.
 export class ExchangeMatch {
   private teams = new Map<string, ExchangeTeam>();
+  private legs = new Map<string, number>();
   private confirmations = new Set<string>();
   private hostConfirmed = false;
   private draws = new Map<string, ExchangePair[]>();
@@ -42,20 +44,34 @@ export class ExchangeMatch {
     return counts;
   }
 
-  checkJoin(id: string, team?: ExchangeTeam) {
+  checkJoin(id: string, team?: ExchangeTeam, leg?: number) {
     if (!team) return { message: "青か白を選んでください。" };
+    if (this.config.mode === "relay") {
+      if (!leg || !Number.isInteger(leg) || leg < 1 || leg > this.config.teamSize) return { message: "打順を選んでください。" };
+    } else if (leg !== undefined) return { message: "この交流戦には打順がありません。" };
     const current = this.teams.get(id);
-    if (current) return current === team ? undefined : { message: "所属を変えるには、いったん参加を取り消してください。" };
+    if (current) return current === team && this.legs.get(id) === leg ? undefined :
+      { message: this.config.mode === "relay" ? "所属や打順を変えるには、いったん参加を取り消してください。" :
+        "所属を変えるには、いったん参加を取り消してください。" };
     if (this.counts()[team] >= this.config.teamSize) {
       return { full: true, message: team === "blue" ? "青は満員です。" : "白は満員です。" };
+    }
+    if (leg !== undefined) {
+      for (const [other, position] of this.legs) {
+        if (this.teams.get(other) === team && position === leg) {
+          return { message: "その打順にはすでに選手がいます。別の打順を選んでください。" };
+        }
+      }
     }
   }
 
   // A tab transfer or temporary disconnect does not change the roster.
-  setTeam(id: string, team?: ExchangeTeam) {
-    if (this.teams.get(id) === team) return;
+  setTeam(id: string, team?: ExchangeTeam, leg?: number) {
+    if (this.teams.get(id) === team && this.legs.get(id) === leg) return;
     if (team) this.teams.set(id, team);
     else this.teams.delete(id);
+    if (leg !== undefined) this.legs.set(id, leg);
+    else this.legs.delete(id);
     this.revision++;
     this.confirmations.clear();
     this.hostConfirmed = false;
@@ -63,7 +79,17 @@ export class ExchangeMatch {
   }
 
   private entries(seats: { memberId: string; name: string }[]) {
-    return seats.map(({ memberId, name }) => ({ memberId, name, team: this.teams.get(memberId)! }));
+    return seats.map(({ memberId, name }) => ({
+      memberId, name, team: this.teams.get(memberId)!, ...(this.config.mode === "relay" && { leg: this.legs.get(memberId) }),
+    }));
+  }
+
+  relayLineup(players: Game["players"]) {
+    return relayOrder(this.entries(players), this.config.teamSize);
+  }
+
+  private complete(entries: ExchangeEntry[]) {
+    return this.config.mode === "relay" ? !!relayOrder(entries, this.config.teamSize) : exchangeRules.complete(this.config, entries);
   }
 
   private get confirmed() {
@@ -78,7 +104,7 @@ export class ExchangeMatch {
     // A retried HTTP confirmation needs its snapshot, not another broadcast.
     if ((!seat || this.confirmations.has(me)) && (!viewer.owner || this.hostConfirmed)) return;
     const entries = this.entries(lobby.seats);
-    if (!exchangeRules.complete(this.config, entries)) return changed;
+    if (!this.complete(entries)) return changed;
     if (seat) this.confirmations.add(me);
     if (viewer.owner) this.hostConfirmed = true;
     if (this.config.mode === "wins" && this.confirmed && !this.draw) {
@@ -97,7 +123,7 @@ export class ExchangeMatch {
   startError(lobby: Lobby, revision?: number) {
     if (revision !== this.revision) return changed;
     if (!this.confirmed || (this.config.mode === "wins" && !this.draw)) return "全員の名簿確認を待ってください。";
-    if (!exchangeRules.complete(this.config, this.entries(lobby.seats))) return changed;
+    if (!this.complete(this.entries(lobby.seats))) return changed;
     if (lobby.seats.some(s => s.unreadySince !== null)) return "全員の準備が整うまでお待ちください。";
   }
 
@@ -107,12 +133,19 @@ export class ExchangeMatch {
     view.exchange = {
       ...this.config, counts: this.counts(), revision: this.revision, hostConfirmed: !!roster && this.hostConfirmed,
     };
+    if (this.config.mode === "relay") {
+      const occupied: Record<ExchangeTeam, number[]> = { blue: [], white: [] };
+      for (const [id, leg] of this.legs) occupied[this.teams.get(id)!].push(leg);
+      for (const legs of Object.values(occupied)) legs.sort((a, b) => a - b);
+      view.exchange.occupied = occupied;
+    }
     if (!roster) return;
     const entries = this.entries(lobby.seats);
     for (const [i, row] of roster.entries()) {
       const entry = entries[i];
       entry.name = row.name; // Use the round's disambiguated labels in all outbound data.
       row.team = entry.team;
+      if (entry.leg) row.leg = entry.leg;
       row.confirmed = this.confirmations.has(entry.memberId);
     }
     if (this.draw) view.exchange.pairs = exchangeRules.displayPairs(entries, this.draw);
@@ -124,7 +157,7 @@ export class ExchangeMatch {
     view.exchange = { ...this.config };
     if (!viewer.owner && !view.participant) return;
     if (game.collecting) view.exchange.collecting = true;
-    else {
+    else if (this.config.mode !== "relay") {
       view.exchange.notice = {
         id: game.id + ".start", kind: "start", at: game.startsAt, expiresAt: game.endsAt, output: "screen",
       };

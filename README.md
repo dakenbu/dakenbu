@@ -148,6 +148,7 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 |---|---|---|
 | [チーム総得点](docs/room-live-exchange.md) | 2チーム | 全員が一斉に60秒打ち、チームの合計点を競います。 |
 | [1対1の勝ち数](docs/room-live-exchange.md) | 2チーム | 抽選で決まった相手と60秒打ち、チームの勝ち数を競います。 |
+| [打鍵リレー](docs/room-live-relay.md) | 2チーム | 1人60秒ずつ打ち、3秒で交代します。出番を待つ間は累計得点と点差を確認できます。 |
 
 ### ルームで基礎練習をする
 
@@ -264,6 +265,11 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 npm run test:exchange   # 各3人、同じ得点で勝者が変わる2方式と、人数不足時の切り替えを確認
 LIVE_PLAYERS=20 npm run test:exchange  # 各10人で両方式を確認
 LIVE_RECOVERY=1 npm run test:exchange  # 切り替え後の全体練習2回と、再接続・別タブ・提出の再試行を確認
+npm run test:relay      # 各3人で3区間。3秒交代、観戦、結果、区間別の履歴を確認
+LIVE_PLAYERS=20 npm run test:relay  # 選手20人＋進行専任の主催者で10区間
+LIVE_RECOVERY=1 npm run test:relay  # 主催者も打つ6人戦で通信の遅れ、交代後の再送、アンカーの未提出を確認
+LIVE_WITHDRAW=1 npm run test:relay  # 各2人で、棄権した打者の速報の取り消しと観戦制限を確認
+LIVE_ENTRY_BROWSER=mixed npm run test:relay  # 青はChrome、白はPlaywright用WebKitで対戦
 ```
 
 </details>

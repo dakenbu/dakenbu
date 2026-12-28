@@ -207,8 +207,13 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("各チーム2〜10人の同人数");
     expect(live).toContain("チーム総得点");
     expect(live).toContain("1対1の勝ち数");
+    expect(live).toContain("「打鍵リレー」");
+    expect(live).toContain("3秒で次の打者に交代");
+    expect(live).toContain("申込時に打順も選びます");
+    expect(live).toContain("点差は同じ秒の記録を比べ");
+    expect(live).toContain("主催者とその区間の出場者だけ");
     expect(live).toContain("主催者と選手がそれぞれ名簿を確認");
-    expect(live).toContain("結果を見られるのは主催者と出場した選手だけ");
+    expect(live).toContain("結果を見られるのは主催者と名簿の選手だけ");
     expect(live).toContain("結果発表後に主催者との通信が2分間途絶えると");
     expect(article.querySelector('#live a[href="/live"]')).toBeTruthy();
     expect(live).toContain("初回も再戦も、作成から60分後までスタートできます");

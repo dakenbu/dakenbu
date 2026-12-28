@@ -2,6 +2,7 @@ import {
   LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
 import type { ExchangeCommand, ExchangeNotice, ExchangeTeam } from "../../shared/exchange";
+import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { LOBBY_BLOCKERS, type Admission } from "../../shared/temporary-entry";
 import type { KeyInputResult } from "../../shared/typing-engine";
@@ -12,12 +13,14 @@ import { storeMember } from "../lib/room-member";
 import { soundEngine } from "../lib/sound";
 import { LiveConnection, randomLiveId, type LinkState, type Snapshot } from "./connection";
 import { currentExchangeNotice, loadExchangePrompt, lobbyCapacity } from "./exchange";
+import { RelayObservation } from "./relay-commentary";
 
 interface Run extends ScheduledStart {
   id: string;
   words: WordItem[];
   title: string;
   prompt?: Awaited<ReturnType<typeof loadExchangePrompt>>;
+  relayGame?: LiveGame;
 }
 
 export interface Attempt {
@@ -38,7 +41,14 @@ function needsDeadlineCheck(view: LiveView, now: number) {
 }
 
 function withoutStandings(view: LiveView): LiveView {
-  return { ...view, result: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false } };
+  return { ...view, result: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
+    ...(view.relay && { relay: { ...view.relay, watch: undefined } }) };
+}
+
+// The waiting seat belongs to the relay. Once the countdown starts only
+// the locked game seat can send a withdrawal, samples and a submission.
+function waitingSeat(relay?: RelayView) {
+  if (relay?.me && relay.me.leg > relay.leg && !relay.me.absent) return relay.me;
 }
 
 function resolvedHostIssue(view: LiveView | undefined, issue: string) {
@@ -56,7 +66,7 @@ function resolvedHostIssue(view: LiveView | undefined, issue: string) {
 // A receipt alone is not proof that the player saw the standings. Once the
 // result arrives, remember its deadline even if a countdown hides it. Never
 // redisplay that confirmed record under a different round's standings.
-function updateRecord(record: Attempt | undefined, { round, result }: LiveView): Attempt | undefined {
+function updateRecord(record: Attempt | undefined, { round, result, relay }: LiveView): Attempt | undefined {
   // A temporary submission has no local score, but its receipt can still
   // arrive through the live state after the HTTP response was lost.
   if (!record || record.outcome === "missed" || record.outcome === "withdrawn") return record;
@@ -69,6 +79,9 @@ function updateRecord(record: Attempt | undefined, { round, result }: LiveView):
   if (round?.kind === "game" && round.id === record.id) {
     return round.receipt ? { ...record, outcome: round.receipt } : record;
   }
+  // The three-second handoff is shorter than the submission window.
+  // A changed game id does not settle an upload from the previous leg.
+  if (relay?.me && record.number === relay.me.leg && record.outcome === "checking") return record;
   // If the reveal is hidden on reconnect, its own receipt will be
   // displayed when the page is validated. Never carry a pending leave.
   if (record.outcome === "withdrawing") return undefined;
@@ -94,6 +107,7 @@ interface Screen {
   missedStart?: boolean;
   missedExchange?: boolean;
   exchangeNotice?: ExchangeNotice;
+  relayBoard?: RelayScoreboard;
   moved?: boolean;
   issue?: string;
   attempt?: Attempt;
@@ -115,7 +129,7 @@ export class LiveSession {
   private checkJoin = false;
   private seatDeadline = Infinity;
   private transferring = false;
-  private leaving?: { id: string; seatVersion: number };
+  private leaving?: { id: string; seatVersion: number; missed?: true };
   private leaveSent = false;
   private readySent = false;
   private loadingPrompt = false;
@@ -128,12 +142,16 @@ export class LiveSession {
   private misses = 0;
   private started = false;
   private nextProgress = 0;
+  private samples: { second: number; correctKeys: number; missKeys: number }[] = [];
   private nextStatus = 0;
   private refreshing?: AbortController;
   private needsValidation = false;
   private resumeCheck?: string;
   private visibilityEpoch = 0;
   private identity = 0;
+  private observation = new RelayObservation();
+  private watchTimer?: number;
+  private watchTime = 0;
 
   constructor(slug: string, temporary = false) {
     this.link = new LiveConnection(slug, (status, missedStart) => {
@@ -212,10 +230,14 @@ export class LiveSession {
     return () => { this.listeners.delete(fn); };
   };
   snapshot = () => this.screen;
-  now = () => this.link.clock.now();
+  now = () => {
+    const clock = this.link.clock;
+    return this.screen.view?.relay ? Math.max(clock.now(), clock.lowerBound()) : clock.now();
+  };
 
   private patch(changes: Partial<Screen>) {
     this.screen = { ...this.screen, ...changes };
+    this.observeRelay();
     this.screen.exchangeNotice = this.exchangeNotice();
     // Hosts can operate the room and apply at the same time. Keep each
     // message beside the action that produced it, including after a retry.
@@ -232,6 +254,47 @@ export class LiveSession {
       this.link.access?.recordApplication(!!this.screen.view.nickname || !!this.screen.joining);
     }
     this.listeners.forEach(notify => notify());
+  }
+
+  private relaySnapshot() {
+    const { view, status, hidden } = this.screen;
+    if (status !== "online" || hidden || document.hidden) {
+      this.observation.clear();
+      return;
+    }
+    if (view?.relay) {
+      // Expire comparisons, commentary and viewing rights together. Keep
+      // this conservative time separate from the typing and room clocks.
+      // A better ping must never revive an expired comparison or old seat.
+      this.watchTime = Math.max(this.watchTime, this.retentionTime, this.link.clock.upperBound());
+    }
+    return this.observation.update(view, this.watchTime, !!this.screen.run?.relayGame);
+  }
+
+  private observeRelay() {
+    window.clearTimeout(this.watchTimer);
+    const { view } = this.screen;
+    const board = this.screen.relayBoard = this.relaySnapshot();
+    if (!view?.relay || !view.temporary) return;
+    if (!board) {
+      this.screen.view = withoutStandings(view);
+      this.screen.historyRevision = undefined;
+      return;
+    }
+    this.screen.historyRevision = view.relay.id + "/" + view.relay.watch!.results.length;
+    const seat = waitingSeat(view.relay);
+    const cutoff = seat ? relayTiming(view.relay.firstStartsAt, seat.leg).countdownAt : Infinity;
+    const deadline = Math.min(cutoff, this.observation.deadline(view.relay),
+      view.temporary.closesAt ?? Infinity, view.temporary.expiresAt);
+    if (Number.isFinite(deadline) && deadline > this.watchTime) {
+      // Never wait for another message or the next periodic tick.
+      // Round towards safety at the timer's millisecond resolution.
+      const remaining = this.link.clock.earliestLocal(deadline) - performance.now();
+      this.watchTimer = window.setTimeout(() => {
+        this.watchTime = Math.max(this.watchTime, deadline);
+        this.patch({});
+      }, Math.max(0, Math.floor(remaining)));
+    }
   }
 
   private exchangeNotice() {
@@ -272,6 +335,8 @@ export class LiveSession {
       unmountPhrase?.();
       this.cancelRefresh();
       window.clearInterval(timer);
+      window.clearTimeout(this.watchTimer);
+      this.observation.clear();
       document.removeEventListener("visibilitychange", this.visibility);
       window.removeEventListener("pagehide", pagehide);
       window.removeEventListener("pageshow", pageshow);
@@ -300,11 +365,19 @@ export class LiveSession {
       if (document.hidden) this.hideTemporaryResults(true);
       else if (this.screen.hidden && this.screen.view) void this.refresh();
     }
-    const round = this.screen.view?.round;
-    if (document.hidden && !this.screen.paused && round?.kind === "lobby" && round.seat === "here") {
+    const { round, relay } = this.screen.view ?? {};
+    const seat = waitingSeat(relay);
+    if (!document.hidden || this.screen.paused) return;
+    if (round?.kind === "lobby" && round.seat === "here") {
       this.readySent = false;
       this.patch({ paused: true });
-      this.link.send({ type: "away", id: round.id });
+      // A relay can start while this packet is in flight. The same
+      // selected waiting seat must still become unavailable then.
+      this.link.send({ type: "away", id: round.id, ...(round.exchange?.mode === "relay" && { seatVersion: round.seatVersion }) });
+    } else if (relay && seat?.seat === "here") {
+      this.readySent = false;
+      this.patch({ paused: true });
+      this.link.send({ type: "away", id: relay.id, seatVersion: seat.seatVersion });
     }
   };
 
@@ -317,14 +390,19 @@ export class LiveSession {
   private prepare() {
     const { view, status, paused } = this.screen;
     const lobby = view?.round;
-    if (status !== "online" || paused || view?.temporary?.hostingElsewhere || lobby?.kind !== "lobby" || lobby.seat !== "here" || this.leaving?.id === lobby.id ||
-        this.readySent || lobby.ready || this.pack?.id !== lobby.id || !this.link.clock.ready) return;
+    const seat = waitingSeat(view?.relay);
+    const id = seat ? view?.relay?.id : lobby?.kind === "lobby" && !view?.temporary?.hostingElsewhere ? lobby.id : undefined;
+    const target = seat ?? (lobby?.kind === "lobby" ? lobby : undefined);
+    if (!id || status !== "online" || paused || target?.seat !== "here" || this.leaving?.id === id ||
+        this.readySent || this.pack?.id !== id || !this.link.clock.ready) return;
     if (document.hidden) return this.visibility();
-    if (lobby.exchange && !this.exchangePrompt) {
-      if (!this.loadingPrompt) void this.prepareExchange(lobby.id);
+    if (seat && (!this.screen.relayBoard || this.screen.hidden)) return;
+    if ((seat || lobby?.exchange) && !this.exchangePrompt) {
+      if (!this.loadingPrompt) void this.prepareExchange(id);
       return;
     }
-    this.readySent = this.link.send({ type: "ready", id: lobby.id });
+    if (!target.ready) this.readySent = this.link.send({ type: "ready", id,
+      ...((seat || lobby?.exchange?.mode === "relay") && { seatVersion: target.seatVersion }) });
   }
 
   // Load before reporting ready. Never suspend or replace the native input
@@ -334,8 +412,9 @@ export class LiveSession {
     try {
       this.exchangePrompt = await loadExchangePrompt();
     } catch {
-      const lobby = this.screen.view?.round;
-      if (!this.stopped && lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && lobby.exchange) {
+      const { round: lobby, relay } = this.screen.view ?? {};
+      if (!this.stopped && ((lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && lobby.exchange) ||
+          (relay?.id === id && waitingSeat(relay)?.seat === "here"))) {
         this.patch({ paused: true, issue: "入力欄を読み込めませんでした。「待機に戻る」で再試行し、直らない場合は開始前にページを再読み込みしてください。" });
       }
       return;
@@ -349,7 +428,7 @@ export class LiveSession {
   // or order. Recheck immediately on each independent prerequisite.
   private synchronize() {
     const round = this.screen.view?.round;
-    if (round?.kind === "game") this.lock(round);
+    if (round?.kind === "game" && round.canPlay) this.lock(round);
     else this.prepare();
   }
 
@@ -358,17 +437,33 @@ export class LiveSession {
       case "pack":
       case "order": {
         const view = this.screen.view;
-        if (view && view.round?.id !== msg.id && msg.version <= view.version) return;
+        const preparation = msg.type === "pack" && view?.relay?.id === msg.id && waitingSeat(view.relay)?.seat === "here";
+        if (view && view.round?.id !== msg.id && !preparation && msg.version <= view.version) return;
         if (msg.type === "pack") this.pack = msg;
         else this.order = msg;
         this.synchronize();
         break;
       }
       case "state": this.receive(msg, "socket"); break;
-      case "pong": this.synchronize(); break;
+      case "pong":
+        // Reschedule the local audience cutoff when the room clock moves.
+        if (this.screen.view?.relay?.watch) this.patch({});
+        this.synchronize();
+        break;
       case "error": {
         const view = this.screen.view;
         const round = view?.round;
+        const seat = waitingSeat(view?.relay);
+        if (view?.relay && seat && (msg.op === "ready" || msg.op === "transfer") &&
+            (msg.id === view.relay.id || msg.id === round?.id) && msg.phase === "game") {
+          if (msg.op === "ready" && seat.seat === "here" && !seat.ready) {
+            this.readySent = false;
+            this.patch({ paused: true, issue: msg.message });
+          } else if (msg.op === "transfer" && this.screen.joining === view.relay.id && seat.seat === "elsewhere") {
+            this.patch({ issue: msg.message, joining: undefined });
+          }
+          return;
+        }
         if (!view || !round || msg.id !== round.id || msg.phase !== round.kind) return;
         // A state for the new pack already settled the old request. Keep
         // the change notice, and never cancel a retry on the new pack.
@@ -435,7 +530,12 @@ export class LiveSession {
     // newer version, even if a clock recalibration moved slightly backwards.
     this.retentionTime = Math.max(this.retentionTime, now, this.now());
     if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view.result?.exchange) {
+    if (view.relay || view.round?.exchange?.mode === "relay") {
+      // Relay standings and personal tables have separate audiences.
+      view = { ...view, result: undefined };
+      if (!view.temporary || (!view.owner && !view.relay?.me)) view.relay = undefined;
+      if (view.temporary && !view.relay) view = withoutStandings(view);
+    } else if (view.result?.exchange) {
       if (!view.temporary || (!view.owner && !view.result.participant) || view.round || now < view.result.revealedAt) {
         view = view.temporary ? withoutStandings(view) : { ...view, result: undefined };
       }
@@ -457,13 +557,23 @@ export class LiveSession {
       changes.result = undefined;
       if (changes.hidden) view = withoutStandings(view);
     }
-    const { round, result } = view;
+    const { round, result, relay } = view;
+    const waiting = waitingSeat(relay);
+    const oldSeat = waitingSeat(old?.relay);
+    const waitingHere = waiting?.seat === "here";
+    const moving = !!waiting && this.transferring && this.screen.joining === relay?.id;
     if (view.temporary) {
       changes.missedStart = view.temporary.missedStart;
       changes.moved = round?.kind === "lobby" && round.seat === "elsewhere" &&
         old?.round?.kind === "lobby" && old.round.id === round.id && (old.round.seat === "here" || this.screen.moved);
     }
-    if (this.screen.joining && (round?.kind !== "lobby" || round.id !== this.screen.joining ||
+    if (moving && this.screen.joining) {
+      if (waitingHere || (this.checkJoin && source === "socket")) {
+        this.checkJoin = false;
+        changes.joining = undefined;
+        if (!waitingHere) changes.issue = "このタブには移せませんでした。もう一度お試しください。";
+      }
+    } else if (this.screen.joining && (round?.kind !== "lobby" || round.id !== this.screen.joining ||
         round.seat === "here" || (round.seat === "elsewhere" && !this.transferring) || (this.checkJoin && source === "socket"))) {
       // A state without our seat can predate the send. Only a fresh
       // handshake (which replaces the old socket) proves non-delivery.
@@ -487,6 +597,8 @@ export class LiveSession {
     // Closing recruitment or expiring the public reveal does not change
     // the saved rounds, nor should it reset the reader's current page.
     if (result && (result.saveHistory || view.temporary)) changes.historyRevision = result.id;
+    const cancellingBeforeStart = relay && waitingHere && this.leaving?.id === relay.id &&
+      old?.round?.kind === "lobby" && this.leaving.seatVersion === waiting.seatVersion;
     if (!round || round.id !== this.leaving?.id || round.seatVersion !== this.leaving.seatVersion ||
         (round.kind === "lobby" ? round.seat !== "here" : !round.canPlay)) {
       if (this.leaving) changes.issue = undefined;
@@ -499,8 +611,14 @@ export class LiveSession {
     }
     if (round?.id !== old?.round?.id || round?.kind !== old?.round?.kind) {
       changes.issue = undefined;
-      changes.paused = false;
+      if (!waitingHere) changes.paused = false;
       this.nextStatus = 0;
+    }
+    if (waiting) {
+      if (!waitingHere || waiting.ready || waiting.seatVersion !== oldSeat?.seatVersion) this.readySent = false;
+      if (!waitingHere || oldSeat?.seat === "elsewhere") changes.paused = false;
+      if (waitingHere && (waiting.ready || !oldSeat || oldSeat.seat !== "here")) changes.issue = undefined;
+      if (cancellingBeforeStart) changes.paused = true;
     }
     if (view.temporary && old?.owner && !view.owner) {
       changes.issue = "進行は別のタブに移りました。";
@@ -519,11 +637,16 @@ export class LiveSession {
         (old?.round?.kind !== "lobby" || old.round.seat !== "here" || (!old.round.ready && round.ready))) changes.issue = undefined;
     const keep = (data: { id: string; version: number }) => data.version > view.version ||
       (data.id === round?.id && (round.kind === "lobby" ? round.seat === "here" : round.canPlay));
-    if (this.pack && !keep(this.pack)) this.pack = undefined;
+    if (this.pack && !keep(this.pack) && !(waitingHere && this.pack.id === relay?.id)) this.pack = undefined;
     if (this.order && !keep(this.order)) this.order = undefined;
     const run = this.screen.run;
     let attempt = this.screen.attempt;
-    if (round?.kind !== "game" || !round.canPlay || run?.id !== round.id) {
+    // A room state can advance the baton before TypingGame's last timer
+    // callback. Keep exactly that keyboard and schedule through its finish.
+    const finishing = run?.relayGame && this.started && relay?.me?.seat === "here" && !relay.me.absent &&
+      relay.me.leg === run.relayGame.number && this.retentionTime >= run.relayGame.endsAt &&
+      this.retentionTime < run.relayGame.endsAt + LIVE_GRACE;
+    if (!finishing && (round?.kind !== "game" || !round.canPlay || run?.id !== round.id)) {
       changes.run = undefined;
       // A suspended page can receive the reveal before the game timer gets
       // another turn. Preserve the typed counts locally, never submit late.
@@ -556,6 +679,9 @@ export class LiveSession {
         this.requestedSeat = undefined;
       }
       this.prepare();
+    } else if (relay && waitingHere) {
+      if (cancellingBeforeStart) this.link.send({ type: "away", id: relay.id, seatVersion: waiting.seatVersion });
+      else this.prepare();
     } else if (round) {
       if (this.leaving?.id === round.id && round.canPlay) {
         // Start won the race with a cancellation. Do not arm the keyboard,
@@ -568,15 +694,19 @@ export class LiveSession {
   private lock(game: LiveGame) {
     if (!game.canPlay || this.leaving?.id === game.id || this.screen.run?.id === game.id || this.screen.attempt?.id === game.id ||
         !this.link.clock.ready || this.pack?.id !== game.id || this.order?.id !== game.id) return;
-    const startMs = this.link.clock.local(game.startsAt);
+    const startMs = game.exchange?.mode === "relay"
+      ? this.link.clock.latestLocal(game.startsAt)
+      : this.link.clock.local(game.startsAt);
     if (performance.now() >= startMs || (game.exchange && !this.exchangePrompt)) return this.skip(game.id);
     const prompts = this.pack.words;
     const words = this.order.order.map(index => prompts[index]);
     this.seq = this.correct = this.misses = 0;
+    this.samples = [];
     this.started = false;
     this.nextProgress = startMs + 1000;
     this.patch({
       run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id),
+        ...(game.exchange?.mode === "relay" && { relayGame: game }),
         prompt: game.exchange ? this.exchangePrompt : undefined },
       previous: this.lastRecord(game.id), attempt: undefined, result: undefined, paused: false,
     });
@@ -618,6 +748,7 @@ export class LiveSession {
     const expired = result && !result.exchange && this.retentionTime >= result.revealedAt + LIVE_RETENTION;
     const removeAttempt = expiredRecord(attempt, this.retentionTime, local);
     const removePrevious = expiredRecord(previous, this.retentionTime, local);
+    if (view?.relay && this.relaySnapshot() !== this.screen.relayBoard) this.patch({});
     if (expired || removeAttempt || removePrevious || this.exchangeNotice()?.id !== this.screen.exchangeNotice?.id) {
       this.patch({
         attempt: removeAttempt ? undefined : attempt,
@@ -627,14 +758,36 @@ export class LiveSession {
     }
     const game = view?.round;
     if (game?.kind !== "game") return;
+    const relay = game.exchange?.mode === "relay";
+    // Use the same bound for opening and closing the sample window.
+    // A fast midpoint must not discard a deliverable final second.
+    const relayNow = relay ? this.link.clock.lowerBound(local) : now;
+    if (relay && game.canPlay && !run && attempt?.id !== game.id &&
+        local >= this.link.clock.latestLocal(game.startsAt) && relayNow < game.endsAt) {
+      // A missing pack or order must never start a shortened leg, nor
+      // generate idle samples for a game which never actually started.
+      this.skip(game.id);
+    }
+    if (run?.relayGame && this.started && run.id === game.id && relayNow < game.endsAt) {
+      this.captureSample(local - run.startMs);
+      // The playing clock is locked for the entire leg. A skewed estimate
+      // can finish a second before the server will accept its packet. Keep
+      // that frozen sample until the server has reached the same second.
+      const elapsed = relayNow - game.startsAt;
+      let due = this.samples.length - 1;
+      while (due >= 0 && this.samples[due].second * 1000 > elapsed) due--;
+      if (due >= 0 && status === "online" &&
+          this.link.send({ type: "relay-progress", id: game.id, ...this.samples[due] })) this.samples.splice(0, due + 1);
+    }
     if (run && !game.exchange && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
       this.nextProgress = local + 1000;
       this.link.send({ type: "progress", id: game.id, seq: ++this.seq, correctKeys: this.correct });
     }
     // Repair lost collection/reveal notifications over the authenticated HTTP
     // path. No alternate timer, play session or submission window is created.
-    const watching = !game.participant && !view?.owner;
-    const collecting = game.received !== undefined || game.exchange?.collecting;
+    const watching = !game.participant && !view?.owner && !view?.relay;
+    const collecting = game.received !== undefined || game.exchange?.collecting ||
+      view?.relay?.watch?.board.phase === "finalizing";
     const expected = watching && status === "online" ? game.endsAt + LIVE_GRACE + 1000 :
       game.revealAt ?? (collecting ? game.endsAt + LIVE_GRACE : game.endsAt);
     if (now >= expected + 100 && now >= this.nextStatus && !this.refreshing) {
@@ -798,10 +951,24 @@ export class LiveSession {
   });
 
   transfer = ({ id, version }: { id: string; version?: number }) => {
+    const { view, status, hidden, joining, busy, relayBoard } = this.screen;
+    const seat = waitingSeat(view?.relay);
+    if (view?.relay) {
+      if (!seat || seat.seat !== "elsewhere" || seat.seatVersion !== version || id !== view.relay.id ||
+          status !== "online" || hidden || busy || joining || !relayBoard || document.hidden ||
+          view.temporary?.hostingElsewhere || this.now() >= relayTiming(view.relay.firstStartsAt, seat.leg).countdownAt) return;
+      void soundEngine.prepare();
+      this.checkJoin = false;
+      this.transferring = true;
+      this.seatDeadline = performance.now() + 8000;
+      this.patch({ joining: id, paused: false, issue: undefined });
+      if (!this.link.send({ type: "transfer", id, seatVersion: version })) this.reconnect();
+      return;
+    }
     if (version !== undefined) this.requestSeat(id, undefined, version);
   };
 
-  requestSeat = (id: string, nickname?: string, seatVersion?: number, team?: ExchangeTeam) => {
+  requestSeat = (id: string, nickname?: string, seatVersion?: number, team?: ExchangeTeam, leg?: number) => {
     const { view, status, hidden, joining, busy } = this.screen;
     const lobby = view?.round;
     const transfer = seatVersion !== undefined;
@@ -819,13 +986,19 @@ export class LiveSession {
       this.patch({ issue: "空きのあるチームを選んでください。", joinIssue: true });
       return;
     }
+    if (!transfer && lobby.exchange?.mode === "relay" &&
+        (!team || !leg || !Number.isInteger(leg) || leg < 1 || leg > lobby.exchange.teamSize ||
+         !lobby.exchange.occupied || lobby.exchange.occupied[team].includes(leg))) {
+      this.patch({ issue: "空いている区間を選んでください。", joinIssue: true });
+      return;
+    }
     void soundEngine.prepare();
     this.checkJoin = false;
     this.transferring = transfer;
     this.seatDeadline = performance.now() + 8000;
     this.patch({ joining: id, paused: false, issue: undefined });
     if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion,
-      ...(!transfer && lobby.exchange && { team }) })) this.reconnect();
+      ...(!transfer && lobby.exchange && { team, ...(lobby.exchange.mode === "relay" && { leg }) }) })) this.reconnect();
   };
 
   join = () => {
@@ -858,22 +1031,47 @@ export class LiveSession {
   private skip(id: string, outcome: "missed" | "withdrawn" = "missed") {
     const game = this.screen.view?.round;
     if (game?.kind !== "game" || game.id !== id) return;
+    this.samples = [];
     // Stop typing immediately. A temporary room only counts withdrawal
     // when it receives the cancellation before the end of the game.
     const pending = outcome === "withdrawn" && this.screen.view?.temporary;
     this.patch({ run: undefined, previous: this.lastRecord(id), attempt: { id, outcome: pending ? "withdrawing" : outcome } });
-    if (game.seatVersion === undefined || this.now() >= game.endsAt || this.leaveSent) return;
-    this.leaving = { id, seatVersion: game.seatVersion };
+    // A slow uplink on earlier pings can put the displayed time ahead.
+    // While the leg might still be open, let the room decide on arrival.
+    const relay = game.exchange?.mode === "relay";
+    const now = relay ? this.link.clock.lowerBound() : this.now();
+    if (game.seatVersion === undefined || now >= game.endsAt || this.leaveSent) return;
+    this.leaving = { id, seatVersion: game.seatVersion,
+      ...(relay && outcome === "missed" && { missed: true }) };
     this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...this.leaving });
     if (!this.leaveSent) void this.link.post("leave", this.leaving, AbortSignal.timeout(8000)).catch(() => {});
   }
 
   abort = () => {
-    const run = this.screen.run;
-    if (run) this.skip(run.id, "withdrawn");
+    const { run, view } = this.screen;
+    if (!run) return;
+    const leg = run.relayGame;
+    if (leg && (view?.round?.id !== leg.id || this.lastSnapshotAt >= leg.endsAt)) {
+      // A handoff or collection frame can precede the keyboard's final
+      // tick. Escape closes that keyboard without cancelling another leg.
+      this.samples = [];
+      this.patch({ run: undefined, attempt: { id: leg.id, number: leg.number, outcome: "late" } });
+      return;
+    }
+    this.skip(run.id, "withdrawn");
   };
 
-  judge = (_key: string, result: KeyInputResult) => {
+  private captureSample(elapsedMs: number) {
+    const second = Math.floor(elapsedMs / 1000);
+    if (second <= this.seq || second >= 60) return;
+    this.seq = second;
+    this.samples.push({ second, correctKeys: this.correct, missKeys: this.misses });
+  }
+
+  judge = (_key: string, result: KeyInputResult, elapsedMs?: number) => {
+    // Freeze the completed second before applying its successor's first
+    // keystroke. The timer also takes snapshots during idle seconds.
+    if (elapsedMs !== undefined && this.screen.run?.relayGame) this.captureSample(elapsedMs);
     if (result.accepted) this.correct++;
     else this.misses++;
   };
@@ -881,10 +1079,11 @@ export class LiveSession {
   finish = (summary: TypingRunSummary) => {
     const run = this.screen.run;
     if (!run) return;
+    this.samples = [];
     const { correctKeys, missKeys, wordLogs, durationMs } = summary;
     const { score } = computeScoreMetrics(correctKeys, missKeys);
     const local = performance.now();
-    const game = this.screen.view?.round;
+    const game = run.relayGame ?? this.screen.view?.round;
     const deadline = Math.min(run.startMs + durationMs + LIVE_GRACE,
       game?.kind === "game" ? local + (game.endsAt + LIVE_GRACE - this.lastSnapshotAt) : Infinity);
     const expiresAt = deadline + LIVE_RETENTION;

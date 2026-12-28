@@ -10,7 +10,7 @@ import { ApiError } from "../lib/api";
 import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseField, StepBar, StepTitle, useStepRequest } from "./EntrySteps";
 import { initialInvite, InviteChoices } from "./Invitation";
 import { ExchangePolicy, ExchangeSettings } from "./ExchangeSetup";
-import { modes } from "./exchange";
+import { modes, relayDuration, startLimit } from "./exchange";
 import { Link, navigate } from "../lib/router";
 import {
   canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
@@ -92,7 +92,7 @@ function entryExchange(): ExchangeConfig | undefined {
   const draft = liveStep === "exchange" && Number.isFinite(signupMinutes);
   const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
   return {
-    mode: mode === "total" || mode === "wins" ? mode : defaultExchange.mode,
+    mode: mode === "total" || mode === "wins" || mode === "relay" ? mode : defaultExchange.mode,
     teamSize: Number.isInteger(teamSize) && teamSize >= 2 && teamSize <= 10 ? teamSize : defaultExchange.teamSize,
     signupMinutes: draft || valid ? signupMinutes : defaultExchange.signupMinutes,
   };
@@ -192,8 +192,8 @@ function InvitationForm({ selected, exchange, onCreated, back, chooseAgain }: {
     </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
       <StepTitle>参加者に何を伝えますか？</StepTitle>
       <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　
-        {exchange ? `${modes[exchange.mode]}・各${exchange.teamSize}人・60秒` : "2〜20人・1回60秒"}</p>
-      {exchange && <p className="mt-1 text-sm">ルーム作成から{exchange.signupMinutes}分後までに開始してください。</p>}
+        {exchange ? `${modes[exchange.mode]}・各${exchange.teamSize}人・${exchange.mode === "relay" ? relayDuration(exchange.teamSize) : "60秒"}` : "2〜20人・1回60秒"}</p>
+      {exchange && <p className="mt-1 text-sm">ルーム作成から{startLimit(exchange)}後までに開始してください。</p>}
       <InviteChoices selected={choice} disabled={busy} choose={next => {
         setChoice(next);
         setError("");
@@ -297,7 +297,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         <div className="mt-5 space-y-3">
           {([["check", "参加する", "部屋番号と合言葉 → 名前", UsersRound],
             ["pack", "一時ルームを作る", "問題集 → 招待方法", Plus],
-            ["exchange", "交流戦を開く", "各2〜10人の2チームで、総得点か勝ち数を競う", Swords]] as const).map(([next, label, hint, Icon]) =>
+            ["exchange", "交流戦を開く", "各2〜10人の2チームで、総得点・1対1・打鍵リレー", Swords]] as const).map(([next, label, hint, Icon]) =>
             <button type="button" key={next} aria-label={label} aria-describedby={"live-" + next}
               className={`live-choice ${next === "check" ? "btn-keycap" : "btn-keycap-light"}`}
               disabled={unsupported || (next !== "check" && !!pending)} onClick={() => go(next)}>
