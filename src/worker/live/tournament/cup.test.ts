@@ -32,6 +32,9 @@ async function cup(size:CupSize=4, dual=true, required=true) {
     const requests = lobby.players.flatMap((_,i) => view(i).game?.words ? [make(i,scores(i))] : []);
     if (requests.length) {
       await advance(keysClose);
+      const final = view().cup!.current!.number===Math.log2(size);
+      expect(view().phase).toBe(final ? "saving" : "playing");
+      expect(view().result).toBeUndefined();
       for (const request of requests) {
         expect((await submit(request, lobby.players[request.seatNumber-1].login)).status).toBe("scores");
       }

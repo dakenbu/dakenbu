@@ -1,5 +1,7 @@
 import { RELAY_HANDOFF } from "../../shared/relay";
 import { LIVE_DURATION, LIVE_LEAD, LIVE_AFTER_COLLECTION, LIVE_GRACE, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_START_WINDOW } from "../../shared/room-live";
+import { SERIES_GAMES, SERIES_REST } from "../../shared/series";
+import { seriesDeadline } from "../../shared/series-rules";
 import { HOST_GRACE } from "../../shared/tournament";
 import { active, director, holder, scope } from "./conditions";
 import { rememberLiveOperation, unusedOperation } from "./operations";
@@ -59,7 +61,7 @@ export function start(db: D1Database, request: FirstStart) {
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+:closeAfterMs)),
         owner_plays=:ownerPlays,progress_seq=:sequence,progress_operation=:operationId
       ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND r.phase='lobby'
-        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup')
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup','series')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
         AND ${startDuration}
         AND ${NOW}<=m.start_deadline AND ${authenticatedRoster()}`,
@@ -72,16 +74,22 @@ export function start(db: D1Database, request: FirstStart) {
 
 // Store only the control transition. Individual scores and bracket state
 // stay in the room until the entire competition can be published.
-const cupRounds = "CASE json_extract(m.settings_json,'$.config.size') WHEN 4 THEN 2 WHEN 8 THEN 3 WHEN 16 THEN 4 END";
-const multiple = "json_extract(m.settings_json,'$.config.mode')='cup'";
+const series = "json_extract(m.settings_json,'$.config.mode')='series'";
+const rounds = `CASE WHEN ${series} THEN ${SERIES_GAMES} WHEN json_extract(m.settings_json,'$.config.mode')='cup'
+  THEN CASE json_extract(m.settings_json,'$.config.size') WHEN 4 THEN 2 WHEN 8 THEN 3 WHEN 16 THEN 4 END END`;
+const nextLimit = `(m.opened_at + CASE WHEN ${series} AND r.round_number=1
+  THEN ${seriesDeadline(0,2)} ELSE ${TEMP_START_WINDOW} END)`;
+const nextReady = `(NOT (${series}) OR (${NOW}>=r.break_at+${SERIES_REST} AND :readyCount=m.player_count
+  AND :ownerPresent=r.owner_plays))`;
 
 export function intermission(db: D1Database, request: Parameters<TournamentRecords["intermission"]>[0]) {
   return readState(db, request, [
     `UPDATE tournament_rooms AS r SET phase='break',break_at=${NOW},absent_at=${NOW}+${HOST_GRACE},
-      room_deadline=m.opened_at+${TEMP_START_WINDOW+1},roster_version=roster_version+1,
+      room_deadline=CASE WHEN ${series} AND ${NOW}+${SERIES_REST}>${nextLimit}
+        THEN ${NOW} ELSE ${nextLimit}+1 END,roster_version=roster_version+1,
       progress_seq=:sequence,progress_operation=:operationId
-      ${transition} AND r.phase='playing' AND ${step} AND ${unusedOperation} AND ${multiple}
-        AND r.round_number=:roundNumber AND r.round_number<${cupRounds}`,
+      ${transition} AND r.phase='playing' AND ${step} AND ${unusedOperation}
+        AND r.round_number=:roundNumber AND r.round_number<${rounds}`,
     rememberLiveOperation,
   ], `${decided} AND r.phase='break' AND r.round_number=:roundNumber`);
 }
@@ -94,12 +102,12 @@ export function resume(db: D1Database, request: Parameters<TournamentRecords["re
         round_number=:roundNumber,connection_version=:connectionVersion,
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+${TEMP_FINISH_WINDOW})),
         progress_seq=:sequence,progress_operation=:operationId
-      ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND ${multiple}
-        AND r.phase='break' AND r.round_number+1=:roundNumber AND :roundNumber<=${cupRounds}
+      ${transition} AND ${director} AND ${step} AND ${unusedOperation}
+        AND r.phase='break' AND ${nextReady} AND r.round_number+1=:roundNumber AND :roundNumber<=${rounds}
         AND r.roster_version=:rosterVersion AND :connectionVersion>=r.connection_version
         AND :readyCount BETWEEN :ownerPresent AND m.player_count AND :ownerPresent<=r.owner_plays
         AND ${roster}`,
-      replay: `${active} AND ${organizer} AND ${roster}` },
+      replay: `${active} AND ${organizer} AND ${roster} AND (NOT (${series}) OR (:readyCount=m.player_count AND :ownerPresent=r.owner_plays))` },
     rememberLiveOperation,
   ], `${holder} AND ${decided} AND r.phase='playing' AND r.round_number=:roundNumber
     AND r.connection_version=:connectionVersion AND r.roster_version=:rosterVersion`);
@@ -115,7 +123,8 @@ export function collecting(db: D1Database, request: Parameters<TournamentRecords
   return readState(db, request, [
     `UPDATE tournament_rooms AS r SET phase='saving',attempt=attempt+1,check_at=${NOW}+${FIRST_CHECK_MS},
       progress_seq=:sequence,progress_operation=:operationId
-      ${transition} AND r.phase='playing' AND ${step} AND ${unusedOperation}`,
+      ${transition} AND r.phase='playing' AND ${step} AND ${unusedOperation}
+        AND (NOT (${series}) OR r.round_number=${SERIES_GAMES})`,
     rememberLiveOperation,
   ], `${active} AND ${decided} AND r.phase='saving'`);
 }

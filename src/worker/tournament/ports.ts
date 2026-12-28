@@ -62,7 +62,7 @@ export interface TournamentRecords {
   intermission(request: Progress & { roundNumber: number }): Promise<Reply>;
   resume(request: NextStart): Promise<Reply>;
   collecting(request: Progress): Promise<Reply>;
-  publish(request: Progress & { attempt: number; result: MatchResult | null }): Promise<Reply>; // null = void
+  publish(request: Progress & { attempt: number; result: MatchResult | null; ownerAwards?: boolean }): Promise<Reply>; // null = void
   fail(request: Scope & { attempt: number }): Promise<Reply>; // fence an unacknowledged attempt after checkAt
   retry(request: Progress & Director & { choice: number }): Promise<Reply>;
   close(request: Close): Promise<Reply>;

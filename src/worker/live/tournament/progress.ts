@@ -1,6 +1,8 @@
 import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD, TEMP_FINISH_WINDOW, TEMP_START_WINDOW } from "../../../shared/room-live";
 import { relayTiming } from "../../../shared/relay";
+import { seriesDeadline } from "../../../shared/series-rules";
 import { Cup } from "./cup";
+import { Series } from "./series";
 import { Race } from "./relay";
 import { teamsWithoutRecords, type MatchResult } from "../../../shared/tournament";
 import type { LiveReply, TournamentView } from "../../../shared/tournament/live";
@@ -33,7 +35,7 @@ const REQUIRED = LIVE_LEAD + LIVE_DURATION + LIVE_GRACE + LIVE_AFTER_COLLECTION;
 export class TournamentProgress {
   round?: TotalRound;
   race?: Race;
-  private multi?: Cup;
+  private multi?: Cup | Series;
   private announcing?: Progress;
 
   inputRound(id: string) { return this.race ? this.race.round(id) : this.round; }
@@ -102,24 +104,33 @@ export class TournamentProgress {
     if (this.multi && this.state !== "published") {
       this.multi.project(actor,view);
       if (this.state === "break") {
-        view.startBy = this.room.snapshot.openedAt! + TEMP_START_WINDOW;
+        const openedAt = this.room.snapshot.openedAt!;
+        view.startBy = this.multi instanceof Series ? seriesDeadline(openedAt,this.multi.number) : openedAt + TEMP_START_WINDOW;
         view.canStart = actor.kind === "director" && !this.decision && !!this.multi.selection();
       } else if (this.round && !this.round.empty &&
           (actor.kind === "director" || this.round.has(actor))) view.game = this.round.view(actor);
     } else if (this.race) {
       if (this.state !== "published") this.race.project(actor, view);
-    } else if (this.round) view.game = this.round.view(actor);
+    } else if (this.round && !this.multi) view.game = this.round.view(actor);
     if (this.state === "failed" && actor.kind === "director") view.choice = this.room.snapshot.choice;
-    if (this.state === "published") {
-      const result = this.candidate;
-      const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
-      view.result = !result ? { outcome: "void" } :
-        result.mode === "cup" ? this.multi!.published(actor,result) :
-        result.mode === "relay" ? this.race!.published(actor, result) :
-        dual ? { outcome: result.outcome, values: result.values,
-          ...(result.pairs ? { pairs: result.pairs } : { noRecord: teamsWithoutRecords(result) }) } : result;
-    }
+    if (this.state === "published") view.result = this.published(actor);
     return view;
+  }
+
+  private published(actor: Actor): TournamentView["result"] {
+    const result = this.candidate;
+    if (!result) return {outcome:"void"};
+    switch (result.mode) {
+      case "cup": return this.multi instanceof Cup ? this.multi.published(actor,result) : undefined;
+      case "series": return this.multi instanceof Series ? this.multi.published(actor,result) : undefined;
+      case "relay": return this.race?.published(actor,result);
+      default: {
+        const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
+        if (!dual) return result;
+        return {outcome:result.outcome, values:result.values,
+          ...(result.pairs ? {pairs:result.pairs} : {noRecord:teamsWithoutRecords(result)})};
+      }
+    }
   }
 
   private step(operationId: string): Progress {
@@ -240,13 +251,14 @@ export class TournamentProgress {
       for (const player of this.room.lobby.players) player.releaseAt = undefined;
       const {config} = this.room.lobby.info.match;
       if (config.mode === "relay") {
-        this.race = new Race(this.room, signal, this.room.now() - signal, config.teamSize, () => this.wake());
+        this.race = new Race(this.room, signal, this.room.serverTime(signal) - signal, config.teamSize, () => this.wake());
         this.round = this.race.first;
       } else {
         if (config.mode === "cup") this.multi ??= new Cup(this.room,config);
+        if (config.mode === "series") this.multi ??= new Series(this.room);
         const participants = this.multi?.begin(decision.ready ?? this.room.lobby.players);
         this.round?.dispose();
-        this.round = new TotalRound(this.room, signal, this.room.now(), () => this.wake(),participants);
+        this.round = new TotalRound(this.room, signal, this.room.serverTime(signal), () => this.wake(),participants);
       }
       this.setState("playing");
       this.wake();
@@ -337,7 +349,10 @@ export class TournamentProgress {
     if (this.state === "playing") {
       const end = this.race?.endsAt ?? round.endsAt;
       if (!round.empty && at < end) return Math.min(end, next) - at;
-      if (this.multi) {
+      // A scheduled final enters the saving phase at time-up, before
+      // even the first submission. Earlier cup rounds may end the whole
+      // event only once the last pair has been judged.
+      if (this.multi && !this.multi.final) {
         if (!room.available || this.decision) return 1000;
         const reveal = round.empty ? at : round.revealAt(at);
         if (at < reveal) return reveal - at;
@@ -366,9 +381,10 @@ export class TournamentProgress {
         this.candidate = this.race.result();
       } else {
         const now = Date.now();
-        const revealAt = round.revealAt(now);
+        const revealAt = round.empty ? now : round.revealAt(now);
         if (revealAt > now) return revealAt - now;
-        this.candidate = round.result();
+        this.candidate = this.multi ? this.multi.score(round) : round.result();
+        if (this.candidate === undefined) throw new Error("Missing final standings");
       }
     }
     if (!room.available) return 1000;
@@ -377,7 +393,8 @@ export class TournamentProgress {
       const sent = Date.now();
       const attempt = room.snapshot.attempt;
       this.saving = { step, attempt, checkAt: sent + SAVE_CHECK_MS };
-      const result = await within(room.records.publish({ ...step, attempt, result: this.candidate }), SAVE_CHECK_MS);
+      const result = await within(room.records.publish({ ...step, attempt, result: this.candidate,
+        ...(this.multi instanceof Series && {ownerAwards:this.multi.ownerAwards}) }), SAVE_CHECK_MS);
       if (room.stopped) return;
       if (result?.status === "ok" && this.outcome(result, sent)) return;
       this.setState("checking");

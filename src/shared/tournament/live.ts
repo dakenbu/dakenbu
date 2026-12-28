@@ -2,6 +2,7 @@
 // crypto.randomUUID(). invite and exchange are opaque to the browser. The
 // room routes them by a tournamentId prefix, never put them in an API URL.
 import type { MatchInput, MatchResult, TournamentInput } from "./index";
+import type { SeriesProgress } from "./series";
 import type { CupProgress } from "./cup";
 import type { RaceView, RelayMessage } from "./relay";
 import type { ExchangePair, ExchangeTeam } from "../exchange";
@@ -77,6 +78,7 @@ export interface TournamentView extends RoomInfo {
     words?: WordItem[]; order?: number[] }; // only on authenticated original input page
   race?: RaceView;
   cup?: CupProgress;
+  series?: SeriesProgress;
   result?: MatchResult | { outcome: "void" }; // only after publication
 }
 

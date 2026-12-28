@@ -320,6 +320,7 @@ export const tournamentRooms = sqliteTable("tournament_rooms", {
   ownerPlays: integer("owner_plays"),
   roundNumber: integer("round_number").notNull().default(1),
   breakAt: integer("break_at"),
+  ownerAwards: integer("owner_awards").notNull().default(0),
   rosterVersion: integer("roster_version"),
   connectionVersion: integer("connection_version"),
   progressSeq: integer("progress_seq").notNull().default(0),

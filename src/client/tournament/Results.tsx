@@ -1,22 +1,14 @@
 import { CupResults } from "./Cup";
 import { RelayResults } from "./Relay";
-import { teamsWithoutRecords, type TotalPlayer, type MatchResult } from "../../shared/tournament";
+import { teamsWithoutRecords, type MatchResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
 import { Matchups } from "../live/ExchangeBoard";
-import { ScoreBands, TeamLabel, Verdict } from "../live/TeamLabel";
+import { ScoreBands, Verdict } from "../live/TeamLabel";
 import "../live/live.css";
 
-const absent = {empty:"正打なし", withdrawn:"棄権", missing:"未提出"};
-
-export function ranking(players: TotalPlayer[]) {
-  const points = (p: TotalPlayer) => p.status === "accepted" ? p.score : -1;
-  const sorted = [...players].sort((a,b) => points(b) - points(a) || a.number - b.number);
-  let rank = 0;
-  return sorted.map((p,i) => {
-    if (i === 0 || points(sorted[i-1]) !== points(p)) rank = i+1;
-    return {player:p, rank:p.status === "accepted" ? rank : undefined};
-  });
-}
+import { IndividualTable } from "./History";
+import { SeriesResults } from "./Series";
+export {ranking} from "./History";
 
 // Consume only official results. The server omits player rows for the
 // director who is also competing. Never reconstruct them from a roster.
@@ -25,6 +17,7 @@ export function Results({ result, individualsOnly, self }: {
 }) {
   if (result.outcome === "void") return individualsOnly ? null :
     <p className="text-base font-bold">不成立（競技終了）　有効な記録がありません。</p>;
+  if (result.mode === "series") return <SeriesResults result={result} individualsOnly={individualsOnly} self={self}/>;
   if (result.mode === "cup") return <CupResults result={result} individualsOnly={individualsOnly} self={self}/>;
   if (result.mode === "relay") return <RelayResults result={result} individualsOnly={individualsOnly} self={self}/>;
   const {values, outcome, players, pairs} = result;
@@ -36,21 +29,7 @@ export function Results({ result, individualsOnly, self }: {
       <ScoreBands values={values} outcome={outcome} wins={!!pairs} noRecord={pairs ? [] : noRecord}/>
     </div>}
     {!individualsOnly && pairs && <Matchups pairs={pairs} players={players} mine={players?.find(p => p.number === self)?.name}/>}
-    {players && <section>
-      <h3 className="border-b border-ink pb-2 text-base font-bold">個人番付</h3>
-      <ol className="divide-y divide-rule">
-        {ranking(players).map(({player:p, rank}) => <li key={p.number}
-          className={"flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2" +
-            (self === p.number ? " bg-pine-tint font-bold text-pine" : "")}>
-          <div className="min-w-0"><span className="mr-2 inline-block w-9 text-right font-mono">{rank ? rank+"位" : "―"}</span>
-            <TeamLabel team={p.team}/>　<bdi>{p.name}</bdi>{self === p.number && "（自分）"}
-            <span className="ml-2 inline-block text-xs text-ink-muted">選手番号 {p.number}</span>
-          </div>
-          {p.status === "accepted" ? <p><span className="sr-only">提出済み　</span><strong className="font-mono text-base">{p.score.toLocaleString("ja-JP")}</strong> 点</p> :
-            <p className="text-ink-muted">記録なし（{absent[p.status]}）</p>}
-        </li>)}
-      </ol>
-    </section>}
+    {players && <IndividualTable players={players} self={self}/>}
   </div>;
 }
 

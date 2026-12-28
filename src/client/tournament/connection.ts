@@ -123,7 +123,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         failures = 0;
         window.clearTimeout(expected);
         const transition = view.phase === "lobby" ? view.startBy :
-          view.phase === "break" ? view.cup?.current?.replyBy :
+          view.phase === "break" ? view.cup?.current?.replyBy ?? view.series?.resumeAt :
           view.phase === "playing" && view.race ? relayTiming(view.race.firstStartsAt, view.race.leg).endsAt :
           view.phase === "playing" ? view.game?.endsAt :
           view.phase === "saving" && view.game ? view.game.endsAt + LIVE_GRACE + 1000 : undefined;

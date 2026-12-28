@@ -1,4 +1,5 @@
 import type { CupStanding } from "./cup";
+import type { SeriesStanding } from "./series";
 import type { RaceResult } from "./relay";
 import type { CupConfig } from "../cup";
 import type { ExchangeConfig, ExchangeRecord, ExchangeScore } from "../exchange";
@@ -32,7 +33,7 @@ export type MatchOutcome = "unplayed" | "expired" | "cancelled" | "void" | "comp
 export type MatchStatus = "pending" | "opening" | "open" | "closed";
 export type TournamentStatus = "draft" | "active" | "ended";
 export type TotalPlayer = { number: number; name: string; team: "blue" | "white" } & ExchangeRecord;
-export type MatchResult = TotalResult | RaceResult | CupStanding;
+export type MatchResult = TotalResult | RaceResult | CupStanding | SeriesStanding;
 
 export interface TotalResult {
   mode?: "total" | "wins";
@@ -67,9 +68,7 @@ export const matchOutcomeLabel: Record<MatchOutcome, string> = {
   completed: "完了",
 };
 
-export function enabledForTournament(config: MatchConfig): boolean {
-  return config.mode !== "series";
-}
+export { validMatchConfig as enabledForTournament } from "./settings";
 
 export interface TournamentSummary extends TournamentInput {
   id: string;

@@ -55,8 +55,7 @@ export function TournamentForm({ original, now, busy, onSave, onCancel }: FormPr
 
 export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
   const initial = original?.config;
-  const [mode, setMode] = useState<"total" | "wins" | "relay" | "cup">(
-    initial && initial.mode !== "series" ? initial.mode : "total");
+  const [mode, setMode] = useState<MatchInput["config"]["mode"]>(initial?.mode ?? "total");
   const [cupSize, setCupSize] = useState<CupSize>(initial?.mode === "cup" ? initial.size : 4);
   const [reply, setReply] = useState(String(initial?.mode === "cup" ? initial.replySeconds : 60));
   const [teamCount, setCount] = useState(initial?.mode === "relay" ? initial.teamCount ?? 2 : 2);
@@ -89,9 +88,11 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
         <option value="wins">1対1の勝ち数</option>
         <option value="relay">打鍵リレー</option>
         <option value="cup">打鍵杯（個人戦）</option>
+        <option value="series">3戦マッチ</option>
       </select>
     </label>
-    {mode === "cup" ? <p>1対1で60秒打ち、負けても順位決定戦に進めます。全{Math.log2(cupSize)}回です。次の回ごとに出欠を確認し、運営者が開始します。</p> :
+    {mode === "series" ? <p>青と白の同じ選手で60秒ずつ3戦し、累計得点を競います。途中の休憩は各5分です。初戦の開始から最短で約13分半です。</p> :
+    mode === "cup" ? <p>1対1で60秒打ち、負けても順位決定戦に進めます。全{Math.log2(cupSize)}回です。次の回ごとに出欠を確認し、運営者が開始します。</p> :
     mode === "relay" ? <p>各チームから1人ずつ60秒打ち、3秒で交代します。合計20人までです。申込時に打順を選びます。</p> :
     <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
       "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>}
@@ -119,7 +120,7 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
       <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" defaultChecked={original?.passcodeRequired}/>
       招待リンクに加えて合言葉を使う
     </label>
-    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
+    <p>合言葉は開室時に決めます。{valid && <>{mode==="cup" || mode==="series" ? "初戦を" : ""}開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
       <Key type="submit" primary disabled={busy}>{original ? "試合の変更を保存" : "試合を保存"}</Key>
@@ -132,7 +133,7 @@ export function description(match: MatchInput) {
   if (match.config.mode === "cup") return "打鍵杯・"+match.config.size+"人 ／ "+packTitle(match.packId)+
     " ／ 開室から"+match.config.signupMinutes+"分以内に初戦開始 ／ 返答は各回"+match.config.replySeconds+"秒 ／ 合言葉"+(match.passcodeRequired?"あり":"なし");
   if (!enabledForTournament(match.config)) return "この方式は準備中です";
-  return modes[match.config.mode] + (match.config.mode === "relay" ? "・" + (match.config.teamCount ?? 2) + "チーム" : "") + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
+  return modes[match.config.mode] + (match.config.mode==="series" ? "・休憩各5分" : "") + (match.config.mode === "relay" ? "・" + (match.config.teamCount ?? 2) + "チーム" : "") + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
     " ／ 開室から" + startLimit(match.config) + "以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
 }
 

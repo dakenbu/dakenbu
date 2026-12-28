@@ -6,6 +6,7 @@ import { Application } from "./Application";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, panel } from "./parts";
 import { CupLive } from "./Cup";
+import { SeriesLive } from "./Series";
 import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -70,7 +71,7 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
   const close = () => {
     if (view.phase !== "lobby" && view.phase !== "playing" && view.phase !== "break" && view.phase !== "published") return;
     if (view.phase !== "published" && !confirm("「" + view.match.name + "」を中止して閉室しますか？ 成績は残りません。この試合のルームは開き直せません。")) return;
-    void action.run({ ...control, action: "close", phase: view.phase, ...(view.cup && {revision:view.revision}), operationId: crypto.randomUUID() }, () => onEnd("closed"), handleEnd);
+    void action.run({ ...control, action: "close", phase: view.phase, ...((view.cup || view.series) && {revision:view.revision}), operationId: crypto.randomUUID() }, () => onEnd("closed"), handleEnd);
   };
   const decide = (decision: "retry" | "abort") => {
     if (view.phase !== "failed" || view.choice === undefined) return;
@@ -117,12 +118,13 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         </>}
       </>}
       {view.cup && <CupLive view={view}/>}
+      {view.series && <SeriesLive link={link}/>}
       {view.phase === "break" && <>
         <p>次の回の開始期限　{formatJst(view.startBy)}（日本時間）</p>
         <div className={buttons}>
           <Key primary disabled={action.busy || !view.canStart} onClick={() => void action.run({ ...control, action:"start",
             revision:view.revision, operationId:crypto.randomUUID() }, () => link.refresh?.(), handleEnd)}>
-            第{view.cup?.current?.number}回を始める
+            {view.series ? "第"+(view.series.rounds.length+1)+"戦を始める" : "第"+view.cup?.current?.number+"回を始める"}
           </Key>
           <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
         </div>
@@ -139,7 +141,7 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         <Key disabled={action.busy} onClick={() => decide("abort")}>中止して閉室</Key>
       </div>}
       {view.phase === "published" && <>
-        {player && <p>選手を兼ねる場合、進行画面と大会の記録で個人成績を確認できるのは閉室後です。</p>}
+        {player && <p>選手を兼ねる場合、進行画面と大会の記録で全員の個人得点表を確認できるのは閉室後です。</p>}
         <p>閉室すると選手は結果を見られなくなります。</p>
         <Key primary disabled={action.busy} onClick={close}>結果を残して閉室</Key>
       </>}

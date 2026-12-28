@@ -33,7 +33,7 @@ export function GameStage({turn}: {turn:Turn}) {
   return <div className="live-page mx-auto max-w-4xl" hidden={suspended}>
     <section ref={board} className="live-sheet typing-stage live-stage" aria-label={run.cup ? "打鍵杯の打鍵画面" : "交流戦の打鍵画面"}>
       {!suspended && <div className="live-round-heading">
-        <h2>{run.cup ? "打鍵杯 第"+run.cup+"回" : run.leg ? "打鍵リレー 第"+run.leg+"区" : run.wins ? "1対1の勝ち数" : "チーム総得点"}　{title}</h2>
+        <h2>{run.series ? "3戦マッチ 第"+run.series+"戦" : run.cup ? "打鍵杯 第"+run.cup+"回" : run.leg ? "打鍵リレー 第"+run.leg+"区" : run.wins ? "1対1の勝ち数" : "チーム総得点"}　{title}</h2>
         {reconnecting ? <p role="status" className="text-sm text-shu">接続を確認中です。そのまま打ち続けてください。</p> :
           run.team && <p><TeamLabel team={run.team}/></p>}
       </div>}

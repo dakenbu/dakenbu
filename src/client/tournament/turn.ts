@@ -8,7 +8,7 @@ import { disconnectReason, live, pause } from "./transport";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
 type Run = {
-  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team?: ExchangeTeam; cup?: number; leg?:number;
+  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team?: ExchangeTeam; cup?: number; series?:number; leg?:number;
 };
 type Screen = {
   run?: Run;
@@ -93,7 +93,7 @@ export class Turn {
 
   sync(seat: Seat, link: Link, report: (cause: Disconnect) => void) {
     const {view, clock} = link;
-    if (view?.match.config.mode === "cup" && view.revision !== this.revision) {
+    if (view && (view.match.config.mode === "cup" || view.match.config.mode === "series") && view.revision !== this.revision) {
       if (this.revision !== undefined && view.revision < this.revision) return;
       this.clear();
       this.finished = false;
@@ -176,7 +176,8 @@ export class Turn {
     this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
       Math.max(0, Math.ceil(submitBy - performance.now())));
     this.show({run:{startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
-      words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg, ...(view.cup && {cup:view.cup.current?.number})}});
+      words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg, ...(view.cup && {cup:view.cup.current?.number}),
+      ...(view.series && {series:view.series.rounds.length+1})}});
   }
 
   missed = () => this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");

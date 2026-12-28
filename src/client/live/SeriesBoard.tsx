@@ -1,7 +1,7 @@
 import { Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { LiveGame, LiveLobby, LiveResult } from "../../shared/room-live";
-import { SERIES_GAMES, type SeriesAward, type SeriesView } from "../../shared/series";
+import { SERIES_GAMES, type SeriesAward, type SeriesSummary, type SeriesView } from "../../shared/series";
 import { ScoreBands } from "./ExchangeBoard";
 import { TeamLabel, Verdict } from "./TeamLabel";
 import { useTarget } from "./TemporaryName";
@@ -19,7 +19,7 @@ const clock = new Intl.DateTimeFormat("ja-JP", { hour: "2-digit", minute: "2-dig
 const labels = { ready: "準備OK", preparing: "準備中", pending: "未回答" };
 const points = (n: number) => n.toLocaleString("ja-JP") + "点";
 
-function Scores({ series }: Pick<BoardProps, "series">) {
+function Scores({ series }: {series: SeriesSummary}) {
   if (!series.rounds.length) return null;
   return <table className="series-scores mt-5 w-full table-fixed text-center text-sm">
     <caption className="pb-2 text-left font-bold">各戦の得点</caption>
@@ -42,7 +42,7 @@ function Scores({ series }: Pick<BoardProps, "series">) {
   </table>;
 }
 
-function Chase({ series }: Pick<BoardProps, "series">) {
+function Chase({ series }: {series: SeriesSummary}) {
   const { chase, rounds, noRecord } = series;
   if (!chase) return <p className="series-chase">
     {noRecord.length === 2 ? "両チームとも、まだ記録がありません。" :
@@ -56,7 +56,7 @@ function Chase({ series }: Pick<BoardProps, "series">) {
   </p>;
 }
 
-function Outcome({ series }: Pick<BoardProps, "series">) {
+function Outcome({ series }: {series: SeriesSummary}) {
   const { outcome, values, noRecord, rounds } = series;
   if (!outcome) return null;
   const last = rounds[2].values;
@@ -102,6 +102,17 @@ function Prize({ winners, me, mvp = false }: {
       </li>)}
     </ol>
   </section>;
+}
+
+export function SeriesPrizes({series}: {series: SeriesSummary & {me?:string}}) {
+  if (!series.awards) return null;
+  return <>
+      <p className="mt-5 text-sm text-ink-muted">{series.awards.mvps.length
+        ? "表彰の対象は3戦すべてに記録がある選手です。0点も記録に含みます。"
+        : "3戦すべてに記録がある選手がいないため、今回は表彰がありません。"}</p>
+      <Prize winners={series.awards.mvps} me={series.me} mvp />
+      <Prize winners={series.awards.comebacks} me={series.me} />
+  </>;
 }
 
 function Roster({ series, waiting }: Pick<BoardProps, "series"> & { waiting: boolean }) {
@@ -239,14 +250,10 @@ export function SeriesBoard(props: BoardProps) {
       </>}
     {!game && <Own series={series} result={view.result} />}
     {lobby && series.resumeAt && !series.cancelled && <Break key={lobby.id} {...props} lobby={lobby} />}
-    {final && series.awards && <>
-      <p className="mt-5 text-sm text-ink-muted">{series.awards.mvps.length
-        ? "表彰の対象は3戦すべてに記録がある選手です。0点も記録に含みます。"
-        : "3戦すべてに記録がある選手がいないため、今回は表彰がありません。"}</p>
-      <Prize winners={series.awards.mvps} me={series.me} mvp />
-      <Prize winners={series.awards.comebacks} me={series.me} />
-    </>}
+    {final && <SeriesPrizes series={series}/>}
     <Scores series={series} />
     {round && !series.cancelled && <Roster series={series} waiting={!!lobby} />}
   </section>;
 }
+
+export { Scores as SeriesScores, Outcome as SeriesOutcome, Chase as SeriesChase, Roster as SeriesRoster };

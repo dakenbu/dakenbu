@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CUP_SIZES } from "../cup";
 import { TEMP_PACKS } from "../room-live";
-import { enabledForTournament, type TournamentInput, type TournamentCommand, type MatchInput } from "./index";
+import type { TournamentInput, TournamentCommand, MatchInput } from "./index";
 import { validMatchConfig } from "./settings";
 
 const title = z.string().trim().min(1).max(80).refine(s => !/\p{Cc}/u.test(s));
@@ -28,14 +28,10 @@ export const matchInput: z.ZodType<MatchInput> = z.strictObject({
   ]).refine(validMatchConfig),
 });
 
-// The ordinary temporary rooms support all six formats. Keep tournament
-// creation restricted until the remaining formats have passed integration.
-const availableMatch = matchInput.refine(input => enabledForTournament(input.config));
-
 export const tournamentCommand: z.ZodType<TournamentCommand> = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("edit"), version, input: tournamentInput }),
-  z.strictObject({ op: z.literal("add"), listVersion: version, input: availableMatch }),
-  z.strictObject({ op: z.literal("editMatch"), matchId: z.uuid(), version, input: availableMatch }),
+  z.strictObject({ op: z.literal("add"), listVersion: version, input: matchInput }),
+  z.strictObject({ op: z.literal("editMatch"), matchId: z.uuid(), version, input: matchInput }),
   z.strictObject({ op: z.literal("remove"), matchId: z.uuid(), version, listVersion: version }),
   z.strictObject({ op: z.literal("reorder"), listVersion: version, matchIds: z.array(z.uuid()).refine(ids => new Set(ids).size === ids.length) }),
   z.strictObject({ op: z.literal("end"), listVersion: version, pendingCount: version }),

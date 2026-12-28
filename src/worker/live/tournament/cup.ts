@@ -31,6 +31,7 @@ export class Cup {
   }
 
   get number() { return this.rounds.length + 1; }
+  get final() { return this.number === Math.log2(this.config.size); }
   private name(player: Player) { return this.names[this.roster.indexOf(player)]; }
   private player(name: string) { return this.roster[this.names.indexOf(name)]; }
 
@@ -150,7 +151,7 @@ export class Cup {
       ...this.config, ...(self && {me:this.name(self)}), rounds:this.rounds, players:this.visible(actor,this.rows),
       current: {number:this.number, slots, ...(wait && {
         answers:slots.map(name => name === null ? null : this.response(this.player(name))),
-        replyBy:this.room.now() + (wait.until-Date.now()), ...(wait.closed && {replyClosed:true as const}),
+        replyBy:this.room.serverTime(wait.until), ...(wait.closed && {replyClosed:true as const}),
       })},
     };
   }

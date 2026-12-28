@@ -42,7 +42,8 @@ export class Room implements Permission {
 
   // Keep a single browser clock from the first lobby ping through the last
   // result. A delayed start reply cannot move the signal into the past.
-  now() { return this.clock.epoch + (Date.now() - this.clock.opened); }
+  serverTime(at: number) { return this.clock.epoch + (at - this.clock.opened); }
+  now() { return this.serverTime(Date.now()); }
 
   view(actor: Actor, closesAt: number) {
     return this.progress.view(actor, this.lobby.view(actor, closesAt));

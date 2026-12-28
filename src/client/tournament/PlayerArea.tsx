@@ -4,6 +4,7 @@ import { soundEngine } from "../lib/sound";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, LoginInNewTab, panel } from "./parts";
 import { CupLive, CupReply } from "./Cup";
+import { SeriesLive } from "./Series";
 import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -170,6 +171,12 @@ function PlayingSeat({ access, seat, onDisconnect, onLeave, combined, retrying }
           }
         }}>参加を取り消す</Key>
       </div>
+    </>}
+    {view.series && <>
+      {view.phase==="break" && (self?.confirmed ?
+        <p className="font-bold text-pine">第{view.series.rounds.length+1}戦の準備OK　この画面で合図をお待ちください。</p> :
+        <Key primary disabled={!canPrepare} onClick={prepare}>次も参加する</Key>)}
+      <SeriesLive link={link} rowsOnly={!!combined}/>
     </>}
     {view.cup && view.phase !== "lobby" && <>
       <CupReply view={view} busy={request.busy || !link.clock.ready} prepare={prepare} decline={()=>{

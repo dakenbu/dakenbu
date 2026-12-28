@@ -42,6 +42,9 @@ const matches = `SELECT m.id,m.settings_json AS settings,m.version,
       ELSE r.phase END AS phase,
     CASE WHEN m.outcome='completed' AND m.published_at IS NOT NULL THEN
       CASE WHEN m.closed_at IS NOT NULL OR r.owner_plays=0 THEN m.result_json
+        WHEN json_extract(m.settings_json,'$.config.mode')='series' THEN
+          CASE WHEN r.owner_awards=1 THEN json_remove(m.result_json,'$.players')
+            ELSE json_remove(m.result_json,'$.players','$.awards') END
         WHEN json_extract(m.settings_json,'$.config.mode')='cup' THEN
           json_object('mode','cup','outcome','ranked','size',m.player_count,
             'rounds',json_extract(m.result_json,'$.rounds'),'ranks',json_extract(m.result_json,'$.ranks'))

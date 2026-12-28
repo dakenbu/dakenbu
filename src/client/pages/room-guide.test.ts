@@ -198,7 +198,7 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(tournament.textContent).toContain("打鍵部が承認");
     expect(tournament.textContent).toContain("選手として参加するだけなら申請は不要");
     expect(tournament.querySelector('a[href="/dashboard/tournaments"]')).toBeTruthy();
-    for (const term of ["大会記録あり", "打鍵リレー", "打鍵杯", "次も参加する", "ログインを確認する", "個人番付", "再読み込み", "未保存", "再試行", "31日後", "24時間以内"]) {
+    for (const term of ["大会記録あり", "打鍵リレー", "打鍵杯", "3戦マッチ", "次も参加する", "ログインを確認する", "個人番付", "再読み込み", "未保存", "再試行", "31日後", "24時間以内"]) {
       expect(tournament.textContent).toContain(term);
     }
     const live = article.querySelector("#live")!.textContent;

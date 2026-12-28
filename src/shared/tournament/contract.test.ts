@@ -5,13 +5,14 @@ import { matchStartDeadline } from "./settings";
 import { matchInput, tournamentCommand, tournamentInput } from "./validation";
 
 describe("大会と試合の契約", () => {
-  it("keeps all six start rules, enabling all but the three-game series in organizer commands", () => {
+  it("uses the same six start rules when adding and editing a match", () => {
     const openedAt = 1_800_000_000_123;
     for (const [config, expected] of deadlineExamples) {
       const input = { ...matchExample, config };
       expect(matchInput.parse(input)).toEqual(input);
       expect(matchStartDeadline(openedAt, config)).toBe(openedAt + expected);
-      expect(tournamentCommand.safeParse({ op: "add", listVersion: 1, input }).success).toBe(config.mode !== "series");
+      expect(tournamentCommand.safeParse({ op: "add", listVersion: 1, input }).success).toBe(true);
+      expect(tournamentCommand.safeParse({op:"editMatch",matchId:crypto.randomUUID(),version:1,input}).success).toBe(true);
       for (const signupMinutes of [0, 1.5, 61]) {
         expect(matchInput.safeParse({ ...input, config: { ...config, signupMinutes } }).success).toBe(false);
       }
