@@ -168,12 +168,20 @@ export function delayViewer() {
 async function delayGreen(page, start, recover) {
   await page.evaluate(({ start, recover }) => {
     const send = WebSocket.prototype.send;
+    const resume = new Promise(resolve => { window.releaseGreen = resolve; });
     WebSocket.prototype.send = function (payload) {
       const msg = JSON.parse(payload);
       if (msg.type !== "relay-progress" || msg.second <= 30 || msg.second >= 39) return send.call(this, payload);
       if (msg.second < 35 || (!recover && msg.second > 35)) return;
+      const forward = () => { if (this.readyState === WebSocket.OPEN) send.call(this, payload); };
+      // Let the host check the paused scoreboard before the 36th sample
+      // can restore it. Keep the actual room deadline running throughout.
+      if (msg.second === 36) {
+        resume.then(forward);
+        return;
+      }
       const due = start + 1000 * msg.second + 1450;
-      setTimeout(() => { if (this.readyState === WebSocket.OPEN) send.call(this, payload); }, Math.max(0, due - Date.now()));
+      setTimeout(forward, Math.max(0, due - Date.now()));
     };
   }, { start, recover });
 }
@@ -199,6 +207,7 @@ async function checkBreak(host, runners, until, recover) {
   assert.equal(board().multi.seconds.blue, 36);
   assert.equal(pair()?.second, 36);
   if (recover) {
+    await runners[3].page.evaluate(() => window.releaseGreen());
     await until(() => board().phase === "live" && board().second === 36, "resumption without rollback");
     await capture(host.page, "recovered");
   } else {

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { assertLiveHeaders, config, liveHeaderChecks, localWorker, migrateTestDatabase, name, sessionSecret } from "./local-worker.mjs";
-import { chromium } from "playwright-core";
+import { launchLiveChrome } from "./live-browser.mjs";
 import { signSessionToken } from "../src/worker/lib/crypto.ts";
 import { createRecoveryCheck } from "./check-room-live-recovery.mjs";
 import { checkLiveStart, lobbyGeometry } from "./check-live-start.mjs";
@@ -94,7 +94,7 @@ async function browserCheck(origin, session, db) {
   const rounds = Number(process.env.LIVE_ROUNDS ?? 1);
   assert.ok(Number.isInteger(count) && count >= 2 && count <= 20);
   assert.ok(Number.isInteger(rounds) && rounds >= 1 && rounds <= 3);
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchLiveChrome(origin);
   const checks = liveHeaderChecks();
   const errors = [];
   const pages = [];
@@ -109,15 +109,13 @@ async function browserCheck(origin, session, db) {
     const viewport = small ? { width: small[0], height: small[1] } : { width: 1200, height: 860 };
     const context = await browser.newContext({ locale: "ja-JP", viewport, serviceWorkers: "block" });
     const page = await context.newPage();
-    checks.watch(page);
+    await checks.watch(page);
     if (!overflow) pages[i] = page;
     page.setDefaultTimeout(10000);
     page.on("pageerror", e => errors.push([i, e.message.slice(0, 80)]));
     page.on("console", msg => {
       if (msg.type() === "error" && /Content Security Policy|WebSocket/.test(msg.text())) errors.push([i, msg.text().slice(0, 90)]);
     });
-    await context.route("**/*", route => new URL(route.request().url()).origin === origin ?
-      route.continue() : route.abort());
     if (recovery) await recovery.route(page, i);
     if (latency) {
       // Independent wall clocks and asymmetric network paths. Keep packets in
@@ -434,20 +432,29 @@ async function verifyInterruptions({ pages, origin, db, start, button, capture }
   assert.match(letter, /^[abc]$/);
   await host.getByText(/みんなで 約[1-9]\d+打/).waitFor();
   console.log("Transfer, hibernation, frozen pack, aggregate, reload and withdrawal verified.");
-  let sealed = true;
-  let deliveries = 0;
-  // Force the original page to finish over HTTP alone.
-  await first.route("**/live/ticket", route => sealed ? route.abort() : route.continue());
-  await first.route("**/live/scores", async route => {
-    const response = await route.fetch();
-    assert.equal(response.status(), 200);
-    deliveries++;
-    if (deliveries === 1) {
-      const repeat = await route.fetch();
-      assert.deepEqual(await repeat.json(), await response.json());
-      return route.abort();
-    }
-    await route.fulfill({ response });
+  // Finish over HTTP alone. Duplicate the first packet and lose its reply in
+  // the page, so a stalled controller cannot hold the upload past the deadline.
+  await first.evaluate(() => {
+    const send = window.fetch.bind(window);
+    const fault = window.liveFault = { sealed: true, attempts: 0 };
+    window.fetch = async (url, init) => {
+      if (url === "/api/r/lab/live/ticket" && fault.sealed) throw new TypeError("offline");
+      if (url === "/api/r/lab/live/scores" && ++fault.attempts === 1) {
+        // As with a lost reply on the wire, neither copy can be recalled.
+        // Only the test observes these receipts. Real retries keep their signal.
+        const deliver = async () => {
+          const response = await send(url, { ...init, signal: null });
+          const data = await response.json();
+          return response.status === 200 && data.receipt === "accepted" && Object.keys(data).length === 1;
+        };
+        Promise.all([deliver(), deliver()]).then(
+          receipts => { fault.receipts = receipts; },
+          () => { fault.receipts = []; },
+        );
+        throw new TypeError("lost reply");
+      }
+      return send(url, init);
+    };
   });
   const beforeDisconnect = await stageGeometry(first.locator(game));
   await evict("close");
@@ -465,9 +472,11 @@ async function verifyInterruptions({ pages, origin, db, start, button, capture }
   await Promise.all([host, first, second, dropout, retiring].map(p => p.locator("#live-results").waitFor({ timeout: 72000 })));
   assert.equal(await button(first, "次も参加する").count(), 0);
   await first.getByText("接続が戻るまで、", { exact: false }).waitFor();
-  sealed = false;
+  await first.waitForFunction(() => window.liveFault.receipts !== undefined);
+  assert.deepEqual(await first.evaluate(() => window.liveFault.receipts), [true, true]);
+  assert.ok(await first.evaluate(() => window.liveFault.attempts >= 2), "missing retry after lost reply");
+  await first.evaluate(() => { window.liveFault.sealed = false; });
   await button(first, "接続し直す").click();
-  assert.ok(deliveries >= 1);
   await button(first, "次も参加する").waitFor();
   assert.equal(await bystander.locator("#live-results").count(), 0);
   assert.equal(await bystander.locator(".live-ranking").count(), 0);

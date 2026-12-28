@@ -1,8 +1,8 @@
 // Run after npm run build. Everything (including all players and the database) is local.
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium, webkit } from "playwright-core";
-import { button, capture, close, typeKeys } from "./exchange-browser.mjs";
+import { matchBrowser } from "./live-browser.mjs";
+import { button, capture, checkCleared, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const size = Number(process.env.LIVE_PLAYERS ?? 4);
@@ -20,9 +20,9 @@ const mf = localWorker();
 const checks = liveHeaderChecks();
 const errors = [];
 const chrome = process.env.LIVE_ENTRY_BROWSER !== "webkit";
-const browser = chrome ? await chromium.launch({ channel: "chrome" }) : await webkit.launch();
-const second = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await webkit.launch() : null;
 const { origin } = await mf.ready;
+const browser = await matchBrowser(origin, !chrome);
+const second = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await matchBrowser(origin, true) : null;
 console.log(chrome ? "Chrome" : "WebKit", browser.version(), second ? "and WebKit " + second.version() : "",
   size, "players", playingHost ? "including host" : "plus director", scenario);
 async function until(fn, message, delay = 12000) {
@@ -35,12 +35,11 @@ async function until(fn, message, delay = 12000) {
 
 async function visit(path, { small = false, visitor = false, engine = browser } = {}) {
   const page = await engine.newPage({
-    locale: "ja-JP", viewport: { width: small ? 390 : 1080, height: 870 }, serviceWorkers: "block",
+    locale: "ja-JP", viewport: { width: small ? 390 : 1080, height: 870 },
     isMobile: small, hasTouch: small,
   });
   page.setDefaultTimeout(12000);
-  checks.watch(page);
-  await page.context().route("**/*", r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+  await checks.watch(page);
   page.on("pageerror", err => errors.push(err.name));
   page.on("response", res => {
     if (res.url().includes("/api/live/") && res.status() >= 500) errors.push(res.status());
@@ -58,6 +57,7 @@ async function visit(path, { small = false, visitor = false, engine = browser } 
       if (data.type !== "state") return;
       const { cup, round, result, owner, temporary } = client.view = data.view;
       if (visitor && (cup || result || round?.roster || round?.cup?.slots || temporary.hasHistory)) errors.push("visitor data");
+      if (result && (data.now < result.revealedAt || Date.now() < result.revealedAt)) errors.push("early result frame");
       if (result && !owner && !result.participant) errors.push("unexpected personal scores");
       if (round?.kind === "game" && ("total" in round || "received" in round)) errors.push("partial scores");
       if (cup && (!owner && !cup.me || /"score"|"memberId"|"correctKeys"|"accuracy"/.test(JSON.stringify(cup)))) {
@@ -67,6 +67,7 @@ async function visit(path, { small = false, visitor = false, engine = browser } 
           round?.kind === "game")) errors.push("inappropriate announcement");
     });
   });
+  await page.addInitScript(watchPrompts);
   await page.addInitScript(() => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
     const marks = window.cupMarks = { opened: [], published: {} };
@@ -84,7 +85,7 @@ async function visit(path, { small = false, visitor = false, engine = browser } 
         last = stage;
       }
       const count = root.querySelector("[data-cup-announced]")?.dataset.cupAnnounced;
-      if (count) marks.published[count] ??= now;
+      if (count) marks.published[count] ??= Date.now();
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-cup-announced"] });
   });
   await page.goto(origin + path);
@@ -194,10 +195,14 @@ async function tournament() {
         assert.equal(await board.getByRole("region", { name: "打鍵杯のお題" }).count(), 1);
         if (c === entrants[1]) {
           await input.tap({ timeout: 2200 });
-          await input.evaluate(el => { window.keyboardBefore = el; });
+          assert.ok(await input.evaluate(el => {
+            window.keyboardBefore = el;
+            return document.activeElement === el;
+          }));
         }
         await board.locator(".tracking-wider").waitFor();
-        if (c === entrants[1]) assert.ok(await input.evaluate(el => window.keyboardBefore === el));
+        await checkStart(c.page, host.view.round.startsAt);
+        if (c === entrants[1]) assert.ok(await input.evaluate(el => window.keyboardBefore === el && document.activeElement === el));
         c.played.push(number);
         return board.locator(".tracking-wider").innerText();
       }));
@@ -243,7 +248,9 @@ async function tournament() {
       return timings.published[number] - (end ?? signalled);
     }));
     const latest = Math.max(...elapsed);
-    if (end) assert.ok(latest <= 5000 && Math.min(...elapsed) >= 1900, "announcement time " + elapsed);
+    const scheduled = end ? host.view.result.revealedAt - end : undefined;
+    if (end) assert.ok(scheduled >= 2000 && Math.min(...elapsed) >= scheduled && latest <= 5000,
+      "announcement time " + elapsed);
     const board = host.view.cup;
     const row = board.rounds.at(-1);
     assert.equal(row.number, number);
@@ -282,7 +289,8 @@ async function tournament() {
     }
     await capture(page, final ? "final" : "round-" + number);
     await capture(entrants[1].page, final ? "final-small" : "round-" + number + "-small");
-    console.log("Published", number, "max delay", latest.toFixed(1), "ms", row.outcomes.join(" "));
+    console.log("Published", number, end ? "max after end" : "max after click", latest, "ms",
+      end ? "after announcement " + (latest - scheduled) + " ms" : "byes", row.outcomes.join(" "));
   }
   const final = host.view.cup.ranks;
   await Promise.all(members.map(async c => {
@@ -304,7 +312,7 @@ async function tournament() {
   assert.deepEqual(reconnect.view.cup.ranks, final);
   assert.deepEqual(reconnect.view.cup.rounds, host.view.cup.rounds);
   await close(page);
-  await Promise.all(members.map(c => c.page.getByText("この一時ルームは終了しました").waitFor()));
+  await Promise.all([...members, visitor].map(c => checkCleared(c.page, names.slice(0, size))));
   console.log("Completed", rounds, "rounds, checked each draw, personal score sheets, reconnection and closure.");
 }
 

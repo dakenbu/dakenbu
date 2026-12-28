@@ -1,8 +1,8 @@
 // Run after npm run build. A local Worker, isolated profiles and two real five-minute breaks.
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium, webkit } from "playwright-core";
-import { button, capture, checkWinningSide, close, typeKeys } from "./exchange-browser.mjs";
+import { matchBrowser } from "./live-browser.mjs";
+import { button, capture, checkCleared, checkWinningSide, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const count = Number(process.env.LIVE_PLAYERS ?? 6);
@@ -25,11 +25,10 @@ const totals = Array.from({ length: 3 }, (_, n) => Object.fromEntries(teams.map(
   [team, roster.filter(c => c.team === team).reduce((v, c) => v + c.keys[n] * 10, 0)])));
 const errors = [];
 const checks = liveHeaderChecks();
-const browser = process.env.LIVE_ENTRY_BROWSER === "webkit"
-  ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
-const mobile = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await webkit.launch() : browser;
 const mf = localWorker();
 const { origin } = await mf.ready;
+const browser = await matchBrowser(origin, process.env.LIVE_ENTRY_BROWSER === "webkit");
+const mobile = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await matchBrowser(origin, true) : browser;
 console.log(browser.version(), mobile.version(), count, "players", playing ? "including host" : "plus director", scenario);
 
 async function until(fn, error, timeout = 14000) {
@@ -43,12 +42,11 @@ async function until(fn, error, timeout = 14000) {
 async function visit(path, small = false, visitor = false) {
   const page = await (small ? mobile : browser).newPage({
     locale: "ja-JP", viewport: { width: small ? 390 : 1080, height: 870 },
-    isMobile: small, hasTouch: small, serviceWorkers: "block",
+    isMobile: small, hasTouch: small,
   });
   page.setDefaultTimeout(14000);
   const client = { page, orders: new Map() };
-  checks.watch(page);
-  await page.context().route("**/*", r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+  await checks.watch(page);
   page.on("pageerror", err => errors.push(err.name));
   page.on("response", r => {
     if (r.url().includes("/api/live/") && r.status() >= 500) errors.push(r.status());
@@ -67,11 +65,13 @@ async function visit(path, small = false, visitor = false) {
       if (visitor && (series || result || round?.roster || temporary.hasHistory)) errors.push("visitor data");
       if (series && ((!owner && !series.me) || /"memberId"|"seatVersion"|"tab"/.test(JSON.stringify(series)))) errors.push("roster");
       if (series?.awards && (round || series.rounds.length !== 3 || !result)) errors.push("early award");
+      if (result && (data.now < result.revealedAt || Date.now() < result.revealedAt)) errors.push("early result frame");
       if (result && !owner && !result.participant) errors.push("unauthorized standings");
       if (round?.kind === "game" && (result || "total" in round || "received" in round ||
         series?.rounds.length !== round.number - 1)) errors.push("unannounced scores");
     });
   });
+  await page.addInitScript(watchPrompts);
   await page.addInitScript(() => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
     const send = WebSocket.prototype.send;
@@ -94,7 +94,7 @@ async function visit(path, small = false, visitor = false) {
         last = board;
       }
       const n = main.querySelector("[data-series-announced]")?.dataset.seriesAnnounced;
-      if (n) marks.published[n] ??= now;
+      if (n) marks.published[n] ??= Date.now();
     }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-series-announced"] });
   });
   await page.goto(origin + path);
@@ -240,10 +240,14 @@ async function compete() {
       const input = stage.getByLabel("ローマ字入力", { exact: true });
       if (c.page === small) {
         await input.tap({ timeout: 2200 });
-        await input.evaluate(el => { window.focusBefore = el; });
+        assert.ok(await input.evaluate(el => {
+          window.focusBefore = el;
+          return document.activeElement === el;
+        }));
       }
       await stage.locator(".tracking-wider").waitFor();
-      if (c.page === small) assert.ok(await input.evaluate(el => window.focusBefore === el));
+      await checkStart(c.page, game.startsAt);
+      if (c.page === small) assert.ok(await input.evaluate(el => window.focusBefore === el && document.activeElement === el));
       const timing = await c.page.evaluate(() => window.matchMarks);
       assert.ok(!timing.leak);
       return timing.opened.at(-1);
@@ -276,8 +280,10 @@ async function compete() {
       return shown - game.endsAt;
     });
     const slowest = Math.max(...elapsed);
-    console.log("Published", n, "cumulative", aggregate, "max delay", slowest.toFixed(1), "ms");
-    assert.ok(Math.min(...elapsed) >= 1900 && slowest <= 5000);
+    const scheduled = host.view.result.revealedAt - game.endsAt;
+    assert.ok(scheduled >= 2000 && Math.min(...elapsed) >= scheduled && slowest <= 5000);
+    console.log("Published", n, "cumulative", aggregate, "max after end", slowest, "ms",
+      "after announcement", slowest - scheduled, "ms");
     if (n < 3) {
       assert.deepEqual(host.view.series.chase, { team: "blue", needed: n === 1 ? 401 : 501 });
       assert.equal(host.view.series.outcome, undefined);
@@ -316,15 +322,8 @@ async function compete() {
   await entrants[2].page.reload();
   await entrants[2].page.locator('[data-series-announced="3"]').waitFor();
   assert.deepEqual(entrants[2].view.series.awards, awards);
-  // The socket can announce closure before the host receives the HTTP
-  // response. Wait for both before inspecting the response headers.
-  const [closed] = await Promise.all([
-    page.waitForResponse(r => r.url().endsWith("/close") && r.request().method() === "POST"),
-    close(page),
-  ]);
-  assert.ok(closed.ok());
-  await sync(c => c.page.getByText("この一時ルームは終了しました").waitFor());
-  assert.equal(await page.locator(".series-board").count(), 0);
+  await close(page);
+  await Promise.all([...members, visitor].map(c => checkCleared(c.page, roster.map(p => p.name))));
   console.log("All three games verified:", outcome, awards.mvps.length, "MVP(s),", awards.comebacks.length, "comeback award(s)");
 }
 

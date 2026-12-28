@@ -40,7 +40,7 @@ try {
   async function visit(path, width = 1160) {
     const context = await browser.newContext({ locale: "ja-JP", viewport: { width, height: 860 }, serviceWorkers: "block" });
     const page = await context.newPage();
-    checks.watch(page);
+    await checks.watch(page);
     pages.push(page);
     page.setDefaultTimeout(10000);
     await context.route("**/*", async route => {

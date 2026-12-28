@@ -248,7 +248,9 @@ npm run test:typing-layout  # 耐久練習・公開コース・通常ルーム�
 npm run test:room-recovery  # ビルド後にローカルの Chrome で、別タブの競合・保存後の通信断・読み込み失敗からの復帰を確認
 npm run test:overtime       # ビルド後にChromeで、延長戦のカウントダウン、IME、履歴復元、延長、再挑戦、狭い画面の表示を確認
 OVERTIME_BROWSER=webkit npm run test:overtime  # Playwright用WebKitの導入済み環境で共通の操作と表示を確認
+npm run test:live-browser  # ブラウザの接続先と、試験の制御が止まった場合の送信を確認
 npm run test:room-live  # ビルド後に一時DBと Chrome で全体練習を2人で1回確認
+LIVE_TRACE=1 LIVE_FAULTS=1 npm run test:room-live  # 通信断を再現し、得点の送信時刻と Worker の応答を記録
 LIVE_SAVE=1 npm run test:room-live  # 保存を選んで募集し、閉じた後に履歴を確認
 npm run test:temporary-entry  # 部屋番号と合言葉、作成結果の復元、残り1席への同時申込を確認
 LIVE_PHRASE_REVEAL=1 npm run build  # ローカルで再表示を有効にして検証するためのビルド
@@ -290,6 +292,8 @@ LIVE_TEAMS=4 LIVE_WITHDRAW=1 npm run test:relay-multi  # 白の第1区の打者�
 ```
 
 </details>
+
+`LIVE_TRACE=1` を付けると、ページごとに得点送信の開始時刻と所要時間を記録します。[交流戦・打鍵杯の試験結果](docs/room-live-tournament-integration-review.md)と[並行試験で失敗したときの読み方](docs/room-live-tournament-integration-review.md#並行試験の診断)を参照してください。
 
 ### ページごとの共有カード
 

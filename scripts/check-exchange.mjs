@@ -1,7 +1,7 @@
 // Run after npm run build. Use only the local Worker, ephemeral rooms and test names.
 import assert from "node:assert/strict";
-import { button, capture, checkWinningSide, close, typeKeys } from "./exchange-browser.mjs";
-import { chromium, webkit } from "playwright-core";
+import { button, capture, checkCleared, checkWinningSide, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
+import { matchBrowser } from "./live-browser.mjs";
 import { localWorker, migrateTestDatabase, liveHeaderChecks } from "./local-worker.mjs";
 import { checkStage, waitingGeometry } from "./typing-stage.mjs";
 
@@ -14,18 +14,17 @@ const mf = localWorker();
 const checks = liveHeaderChecks();
 const errors = [];
 const useWebKit = process.env.LIVE_ENTRY_BROWSER === "webkit";
-const browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
-console.log(useWebKit ? "Playwright WebKit" : "Chrome", browser.version());
 const { origin } = await mf.ready;
+const browser = await matchBrowser(origin, useWebKit);
+console.log(useWebKit ? "Playwright WebKit" : "Chrome", browser.version());
 
 async function visit(path, width = 1080, { visitor = false, interrupt = false } = {}) {
   const page = await browser.newPage({
-    locale: "ja-JP", viewport: { width, height: 840 }, serviceWorkers: "block",
+    locale: "ja-JP", viewport: { width, height: 840 },
     isMobile: width === 320, hasTouch: width === 320,
   });
   page.setDefaultTimeout(12000);
-  checks.watch(page);
-  await page.context().route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await checks.watch(page);
   if (interrupt) await page.addInitScript(() => {
     window.WebSocket = class extends WebSocket {
       constructor(...args) {
@@ -38,28 +37,43 @@ async function visit(path, width = 1080, { visitor = false, interrupt = false } 
   page.on("response", res => {
     if (res.url().includes("/api/live/") && res.status() >= 500) errors.push(res.status());
   });
-  const client = { page, view: null, starts: new Set(), results: new Set() };
+  const client = { page, view: null, starts: new Set(), results: new Set(),
+    practice: false, sent: new Set(), totals: new Map(), firstResults: new Map() };
   page.on("websocket", socket => {
     socket.on("framesent", ({ payload }) => {
-      if (JSON.parse(payload).type === "progress") errors.push("sent progress");
+      const msg = JSON.parse(payload);
+      if (msg.type !== "progress") return;
+      if (!client.practice) errors.push("sent progress");
+      client.sent.add(msg.id);
     });
     socket.on("framereceived", ({ payload }) => {
       const msg = JSON.parse(payload);
-      if (msg.type === "total") errors.push("received progress");
+      if (msg.type === "total") {
+        if (!client.practice) errors.push("received progress");
+        client.totals.set(msg.id, msg.total);
+      }
       if (visitor && ["pack", "order"].includes(msg.type)) errors.push("visitor received prompts");
       if (msg.type !== "state") return;
       const { round, result } = client.view = msg.view;
       if (visitor && (result || round?.roster || round?.exchange?.pairs || round?.exchange?.notice ||
         msg.view.temporary.hasHistory)) errors.push("visitor received private data");
+      if (result && !client.firstResults.has(result.id)) {
+        client.firstResults.set(result.id, { now: msg.now, revealedAt: result.revealedAt, received: Date.now() });
+      }
+      if (client.practice) {
+        if (round?.exchange || result?.exchange || round?.roster?.some(row => row.team)) errors.push("practice kept teams");
+        return;
+      }
       if (round?.kind === "game" && ("total" in round || "received" in round)) errors.push("snapshot included progress");
       if (round?.kind === "game" && /青選手|白選手/.test(JSON.stringify(round.exchange))) errors.push("in-game roster");
       if (round?.exchange?.notice) client.starts.add(round.exchange.notice.id);
       if (result?.exchange?.notice) client.results.add(result.exchange.notice.id);
     });
   });
+  await page.addInitScript(watchPrompts);
   await page.addInitScript(() => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
-    const marks = window.marks = {};
+    const marks = window.marks = { published: {} };
     new MutationObserver(() => {
       const main = document.querySelector(".live-page");
       if (!main) return;
@@ -72,7 +86,12 @@ async function visit(path, width = 1080, { visitor = false, interrupt = false } 
       }
       if (board?.querySelector(".tracking-wider")) marks.open ??= now;
       if (main.textContent.includes("そこまで！")) marks.end ??= now;
-      if (main.querySelector("#live-results")) marks.result ??= now;
+      const heading = main.querySelector("#live-results");
+      if (heading) {
+        marks.result ??= now;
+        const number = /^第(\d+)回/.exec(heading.nextElementSibling?.textContent)?.[1];
+        marks.published[number ?? "exchange"] ??= Date.now();
+      }
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
   await page.goto(origin + path);
@@ -113,14 +132,28 @@ async function join({ page }, name, team, returning = false) {
   await button(page, "待機をやめる").waitFor();
 }
 
+async function checkPublication(client, round, minimum = 2000) {
+  const key = round.exchange ? "exchange" : round.number;
+  const displayed = await client.page.evaluate(k => window.marks.published[k], key);
+  const first = client.firstResults.get(round.id);
+  assert.ok(first && first.revealedAt >= round.endsAt + minimum, "early scheduled result");
+  assert.ok(first.now >= first.revealedAt && first.received >= first.revealedAt, "early result frame");
+  assert.ok(displayed >= first.revealedAt, "early or missing result on screen");
+  return displayed;
+}
+
 async function practiceFallback() {
   const host = await open("total", 2, true);
   const oldId = host.view.round.id;
-  const guest = await visit("/live", 360);
-  await button(guest.page, "参加する").click();
-  await guest.page.getByLabel("部屋番号", { exact: true }).fill(host.view.temporary.code);
-  await phrase(guest.page).fill(testPhrase);
-  await button(guest.page, "部屋を確認する").click();
+  const enter = async () => {
+    const client = await visit("/live", 360);
+    await button(client.page, "参加する").click();
+    await client.page.getByLabel("部屋番号", { exact: true }).fill(host.view.temporary.code);
+    await phrase(client.page).fill(testPhrase);
+    await button(client.page, "部屋を確認する").click();
+    return client;
+  };
+  const guest = await enter();
   await join(guest, "練習希望", "blue");
   await button(host.page, "自分も打つ").click();
   await join(host, "進行役", "white");
@@ -136,9 +169,56 @@ async function practiceFallback() {
     assert.equal(view.round.count, 0);
     assert.equal(view.round.seat, null);
   }
+  const group = [host, guest];
+  if (process.env.LIVE_RECOVERY === "1") {
+    const third = await enter();
+    group.push(third);
+    for (const client of group) client.practice = true;
+    await third.page.locator('[name="nickname"]').fill("追加選手");
+    await button(host.page, "自分も打つ").click();
+    const ids = new Set([oldId]);
+    for (const number of [1, 2]) {
+      await Promise.all(group.map(c => button(c.page, number === 1 ? "参加して待機" : "次も参加する").click()));
+      await host.page.getByText("準備OK 3人／3人").waitFor();
+      const { id } = host.view.round;
+      assert.ok(!ids.has(id));
+      ids.add(id);
+      await button(host.page, "準備OKの人でスタート").click();
+      await Promise.all(group.map(async client => {
+        const { page } = client;
+        await page.locator(".live-stage .tracking-wider").waitFor();
+        const game = client.view.round;
+        assert.equal(game.id, id);
+        assert.equal(game.number, number);
+        await checkStart(page, game.startsAt);
+        await typeKeys(page, 10);
+        await page.getByText(/みんなで 約30打/).first().waitFor();
+        await page.locator("#live-results").waitFor({ timeout: 74_000 });
+        await checkPublication(client, game);
+      }));
+      for (const client of group) {
+        assert.ok(client.sent.has(id));
+        assert.equal(client.totals.get(id), 30);
+        const { result } = client.view;
+        assert.equal(result.id, id);
+        assert.equal(result.number, number);
+        assert.equal(result.total, 30);
+        assert.equal(result.rows.length, 3);
+        assert.equal(result.receipt, "accepted");
+      }
+    }
+    await button(guest.page, "このルームの履歴").click();
+    const history = guest.page.getByRole("region", { name: "全体練習の履歴" });
+    await history.getByRole("button", { name: /第1回/ }).click();
+    await history.getByText("この回の番付").waitFor();
+    assert.equal(await history.getByRole("button", { name: /第\d+回/ }).count(), 2);
+    assert.equal(await history.locator(".live-ranking tbody tr").count(), 3);
+    console.log("Practice fallback: three players, live totals, two rounds and history verified.");
+  }
   await close(host.page);
-  await Promise.all([guest.page.close(), host.page.close()]);
-  console.log("Number and passphrase: the playing host cancelled an incomplete match, then directed a fresh empty practice.");
+  await Promise.all(group.map(c => checkCleared(c.page, ["進行役", "練習希望", "追加選手"])));
+  await Promise.all(group.map(c => c.page.close()));
+  console.log("Number and passphrase: the playing host switched an incomplete match to ordinary practice.");
 }
 
 // Compare the actual painted colours, including on a player's highlighted row.
@@ -226,6 +306,22 @@ async function competition(mode) {
     await join(last.client, last.name, "white", true);
     await confirm();
     assert.deepEqual(host.view.round.exchange.pairs, pairs);
+
+    // Swapping affiliations invalidates every confirmation. Returning to
+    // exactly the original two sets of players must restore the first draw.
+    const blue = list[size - 1];
+    for (const swapped of [true, false]) {
+      await Promise.all([blue, last].map(p => button(p.client.page, "待機をやめる").click()));
+      await Promise.all([
+        join(blue.client, blue.name, swapped ? "white" : "blue", true),
+        join(last.client, last.name, swapped ? "blue" : "white", true),
+      ]);
+      await confirm();
+      const draw = host.view.round.exchange.pairs;
+      assert.ok(draw.some(p => p.blue === (swapped ? last : blue).name));
+      assert.ok(draw.some(p => p.white === (swapped ? blue : last).name));
+    }
+    assert.deepEqual(host.view.round.exchange.pairs, pairs);
   } else assert.equal(pairs, undefined);
   await checkMatchups(host.page, pairs);
   await checkMatchups(list[1].client.page, pairs);
@@ -260,6 +356,7 @@ async function competition(mode) {
       await page.keyboard.insertText("q");
     }
     await board.locator(".tracking-wider").waitFor();
+    await checkStart(page, host.view.round.startsAt);
     if (page === sample) await checkStage(board, waiting);
     const prompt = await board.locator(".tracking-wider").textContent();
     if (index === 1) {
@@ -293,7 +390,7 @@ async function competition(mode) {
   const reveal = Math.max(...marks.map(m => m.result - m.end));
   // Compare every recipient, including the non-playing director, to the
   // Worker's scheduled end and reveal on this machine's wall clock.
-  const published = await Promise.all(recipients.map(c => c.page.evaluate(() => window.marks.result)));
+  const published = await Promise.all(recipients.map(client => checkPublication(client, round)));
   const elapsed = Math.max(...published) - round.endsAt;
   const delay = Math.max(...published.map((at, i) => at - recipients[i].view.result.revealedAt));
   const values = wins ? { blue: 2, white: 1 } : { blue: 2200 + (size - 3) * 10, white: 2600 + (size - 3) * 10 };
@@ -342,10 +439,7 @@ async function competition(mode) {
   assert.equal(await history.locator(".live-ranking tbody tr").count(), players);
   await close(host.page);
   await Promise.all([...recipients, observer].map(async ({ page }) => {
-    await page.getByText("この一時ルームは終了しました").waitFor();
-    assert.equal(await page.locator("#live-results,.live-ranking").count(), 0);
-    assert.doesNotMatch(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
-      /青選手|白選手|dakenbu_temporary|correctKeys|accuracy|exchangeResult/);
+    await checkCleared(page, list.map(p => p.name));
     await page.close();
   }));
   console.log(mode, players, "players:", values, "max start spread", spread.toFixed(1), "ms; max reveal", reveal.toFixed(1),
@@ -372,10 +466,12 @@ async function recovery() {
   await button(host.page, "交流戦をスタート").click();
   await Promise.all(clients.map(async ({ page }) => {
     await page.locator(".live-stage .tracking-wider").waitFor();
+    await checkStart(page, host.view.round.startsAt);
     await typeKeys(page, 2);
   }));
   const [original, refresh] = clients.map(c => c.page);
-  const id = host.view.round.id;
+  const game = host.view.round;
+  const id = game.id;
   // A real socket reconnect in the original document keeps both the seat and partial input.
   const restored = original.waitForEvent("websocket").then(socket => socket.waitForEvent("framereceived", {
     predicate: frame => JSON.parse(frame.payload).view?.round?.canPlay === true,
@@ -410,7 +506,12 @@ async function recovery() {
     })).status, { url: api + "scores", body: { ...otherProofs[i], id, wordLogs: [] } });
     assert.equal(status, 403);
   }));
-  await Promise.all([host, ...clients].map(c => c.page.locator("#live-results").waitFor()));
+  await Promise.all([host, ...clients].map(async client => {
+    await client.page.locator("#live-results").waitFor();
+    // A reload leaves one submission missing. Do not apply the normal
+    // five-second upper bound to a deliberate full collection window.
+    await checkPublication(client, game, 5000);
+  }));
   assert.ok(attempts >= 2);
   const players = host.view.result.exchange.players;
   assert.equal(players.length, 4);
@@ -418,6 +519,7 @@ async function recovery() {
   assert.equal(players.find(p => p.name === "参加者1").status, "missing");
   assert.equal(players.find(p => p.name === "参加者0").score, 50);
   await close(host.page);
+  await Promise.all([host, ...clients, { page: copy }].map(c => checkCleared(c.page, ["参加者"])));
   await Promise.all([host, ...clients].map(c => c.page.close()));
   console.log("Recovery: reconnected and retried without losing keys. Reload and popup submissions rejected.");
 }

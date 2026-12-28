@@ -1,8 +1,8 @@
 // Run after npm run build. Uses the real 60 s clock, local Worker and synthetic identities only.
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
-import { chromium, webkit } from "playwright-core";
-import { button, capture, checkWinningSide, close, typeKeys } from "./exchange-browser.mjs";
+import { matchBrowser } from "./live-browser.mjs";
+import { button, capture, checkCleared, checkWinningSide, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
 import { checkField, checkFocus, checkMultiResult, delayViewer, fieldFaults, fieldKeys, fieldName, fieldTeams } from "./multiteam-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
@@ -25,14 +25,17 @@ const keyCounts = leg => multi ? fieldKeys(count, leg) : [[90, 85], [80, 75], [5
 const statusFor = (leg, team) => faults && count === 3 && leg === 1 && team === "red" ? "missing"
   : withdrawal && team === "red" ? "withdrawn"
   : team === "white" ? whiteStatus(leg) : "accepted";
+// A missing score keeps collection open for all four seconds plus the
+// one-second publication delay. This also applies to intermediate legs.
+const minRevealDelay = leg => teams.some(team => statusFor(leg, team) === "missing") ? 5000 : 2000;
 const mobile = 390;
 const mf = localWorker();
 const checks = liveHeaderChecks();
 const errors = [];
 const useWebKit = process.env.LIVE_ENTRY_BROWSER === "webkit";
-const browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
-const secondBrowser = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await webkit.launch() : undefined;
 const { origin } = await mf.ready;
+const browser = await matchBrowser(origin, useWebKit);
+const secondBrowser = process.env.LIVE_ENTRY_BROWSER === "mixed" ? await matchBrowser(origin, true) : undefined;
 
 async function until(fn, message, timeout = 12_000) {
   const limit = Date.now() + timeout;
@@ -56,9 +59,22 @@ function inspect(client, { view, now }) {
     const start = firstStartsAt + (me.leg - 1) * 63_000;
     const restricted = now >= start - (me.leg === 1 ? 4000 : 3000) && now < start + 60_000;
     if (restricted && (watch || view.temporary.hasHistory || view.result)) errors.push("player saw the scoreboard");
+    if (restricted && client.otherTab) {
+      if (round?.canPlay || me.seat !== "elsewhere" || view.owner) errors.push("other tab took a seat or host role");
+      if (now < start) client.sawCountdown = true;
+      else client.sawPlay = true;
+    }
     if (me.absent) errors.push("unexpected absence");
   }
   if (!watch) return;
+  for (const { leg, revealedAt } of watch.results) {
+    const end = firstStartsAt + (leg - 1) * 63_000 + 60_000;
+    if (!(revealedAt >= end + minRevealDelay(leg) && now >= revealedAt && Date.now() >= revealedAt)) {
+      errors.push("early relay result frame for leg " + leg);
+    }
+    if (client.reveals.has(leg) && client.reveals.get(leg) !== revealedAt) errors.push("changed publication time");
+    client.reveals.set(leg, revealedAt);
+  }
   if (/"(?:missKeys|correctKeys|wordLogs|memberId|order|words|rows)"\s*:/.test(JSON.stringify(watch)) ||
       watch.results.some(r => "values" in r)) errors.push("private records on spectator feed");
   const { board, notice } = watch;
@@ -80,16 +96,11 @@ function inspect(client, { view, now }) {
   if (board.phase === "live") client.seconds.add(board.leg + ":" + board.second);
 }
 
-async function visit(path, width = 1080, visitor = false, engine = browser) {
-  const page = await engine.newPage({
-    locale: "ja-JP", viewport: { width, height: 840 }, serviceWorkers: "block",
-    isMobile: width === mobile, hasTouch: width === mobile,
-  });
+async function observe(page, visitor = false) {
   page.setDefaultTimeout(12_000);
-  checks.watch(page);
-  await page.context().route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await checks.watch(page);
   const client = {
-    page, visitor, view: null, orders: [], samples: [], comparisons: new Set(), seconds: new Set(), watchBytes: 0,
+    page, visitor, view: null, orders: [], samples: [], reveals: new Map(), comparisons: new Set(), seconds: new Set(), watchBytes: 0,
   };
   page.on("pageerror", error => errors.push(error.name));
   page.on("response", res => {
@@ -104,7 +115,7 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
     socket.on("framereceived", ({ payload }) => {
       const msg = JSON.parse(payload);
       if (msg.type === "total") errors.push("ordinary progress broadcast");
-      if (visitor && ["pack", "order"].includes(msg.type)) errors.push("visitor received prompts");
+      if ((visitor || client.otherTab) && ["pack", "order"].includes(msg.type)) errors.push("non-playing tab received prompts");
       if (msg.type === "order") client.orders.push(msg.id);
       if (msg.type === "state") {
         if (msg.view.relay?.watch) client.watchBytes += Buffer.byteLength(payload);
@@ -112,21 +123,37 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
       }
     });
   });
+  return client;
+}
+
+async function visit(path, width = 1080, visitor = false, engine = browser) {
+  const page = await engine.newPage({
+    locale: "ja-JP", viewport: { width, height: 840 },
+    isMobile: width === mobile, hasTouch: width === mobile,
+  });
+  const client = await observe(page, visitor);
+  await page.addInitScript(watchPrompts);
   await page.addInitScript(() => {
     localStorage.setItem("dakenbu_sound_enabled", "false");
-    const marks = window.relayMarks = {};
+    const marks = window.relayMarks = { published: {} };
+    const visible = element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility === "visible";
+    };
     new MutationObserver(() => {
       const main = document.querySelector(".live-page");
       if (!main) return;
       const now = performance.timeOrigin + performance.now();
       const play = main.querySelector('[aria-label="打鍵リレーの打鍵画面"]');
-      if (play?.querySelector(".start-countdown")) {
-        marks.countdown ??= now;
+      const countdown = play?.querySelector(".start-countdown");
+      if (countdown) {
+        if (!marks.countdown && visible(countdown)) marks.countdown = now;
         if (play.querySelector(".room-word, .prompt-reading, .tracking-wider, .animate-caret, .next-prompt")) {
           marks.exposed = true;
         }
       }
-      if (play?.querySelector(".tracking-wider")) marks.open ??= now;
+      const guide = play?.querySelector(".tracking-wider");
+      if (guide && !marks.open && visible(guide)) marks.open = now;
       if (play && main.querySelector(".relay-board")) marks.leak = true;
       const panel = main.querySelector(".relay-board");
       if (panel?.dataset.phase === "live") {
@@ -139,7 +166,12 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
         (marks.pauses ??= []).push(now - marks.paused);
         delete marks.paused;
       }
-      if (main.querySelector("#live-results")) marks.result ??= now;
+      // Two-team results are rows. A larger field uses one section per leg.
+      for (const label of panel?.querySelectorAll("tbody th[scope=row], .relay-legs h4") ?? []) {
+        const leg = /^第(\d+)区$/.exec(label.textContent)?.[1];
+        if (leg) marks.published[leg] ??= Date.now();
+      }
+      if (main.querySelector("#live-results")) marks.result ??= Date.now();
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
   if (faults && count === 4 && width === mobile) await page.addInitScript(delayViewer);
@@ -185,16 +217,26 @@ async function join(path, leg, team, director) {
 }
 
 async function turn({ page }, touch) {
+  const started = Date.now();
+  const countdownTimeout = 74_000, promptTimeout = 12_000;
   const stage = page.locator('[aria-label="打鍵リレーの打鍵画面"]');
-  await stage.locator(".start-countdown").waitFor({ timeout: 74_000 });
-  assert.equal(await page.locator(".relay-board").count(), 0);
   const input = stage.getByLabel("ローマ字入力", { exact: true });
   if (touch) {
+    await stage.locator(".start-countdown").waitFor({ timeout: countdownTimeout });
     await input.tap({ timeout: 1800 });
     await input.evaluate(el => { window.touchInput = el; });
   }
+  // Each runner plays exactly once. Keep the two deadlines in the page's
+  // timeline, even when Playwright misses the three-second handoff.
   const guide = stage.locator(".tracking-wider");
-  await guide.waitFor();
+  const remaining = started + countdownTimeout + promptTimeout - Date.now();
+  assert.ok(remaining > 0, "relay handoff timed out");
+  await guide.waitFor({ timeout: remaining });
+  const { countdown, open, leak, exposed } = await page.evaluate(() => window.relayMarks);
+  assert.ok(countdown <= started + countdownTimeout, "missing or late visible relay countdown");
+  assert.ok(open > countdown && open - countdown <= promptTimeout, "missing or late visible relay prompt");
+  assert.ok(!leak && !exposed, "scoreboard or prompt visible during handoff");
+  assert.equal(await page.locator(".relay-board").count(), 0);
   if (touch) assert.ok(await input.evaluate(el => el === window.touchInput && document.activeElement === el));
   return guide.textContent();
 }
@@ -238,7 +280,43 @@ async function turnaround(pair, monitor, observer) {
 }
 
 // Simulated failures run separately from the normal timing measurements.
-async function interrupt(host, lineup, path) {
+// Open the duplicate before navigation so even the first socket frame is
+// checked. A former director keeps the same player but no host privileges.
+async function duplicate(player, path, formerHost) {
+  const popup = player.page.waitForEvent("popup");
+  await player.page.evaluate(() => { window.open("about:blank", "_blank"); });
+  const page = await popup;
+  const client = await observe(page);
+  client.otherTab = true;
+  if (formerHost) await page.addInitScript(() => {
+    const key = "dakenbu_temporary_" + location.pathname.split("/").at(-1);
+    const access = JSON.parse(sessionStorage.getItem(key));
+    delete access.host;
+    delete access.pending;
+    sessionStorage.setItem(key, JSON.stringify(access));
+  });
+  page.on("request", request => {
+    if (request.url().endsWith("/ticket")) client.ticket = request;
+  });
+  await page.goto(origin + path);
+  await page.locator(".relay-board").waitFor();
+  assert.equal(client.view.relay.me.team, player.team);
+  assert.equal(client.view.relay.me.leg, 2);
+  return client;
+}
+
+async function noHistory(page, request) {
+  const { guest, tab, host } = request.postDataJSON();
+  const hidden = await page.evaluate(async body => {
+    const response = await fetch("/api" + location.pathname + "/history", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    return response.ok && (await response.json()).results.length === 0;
+  }, { guest, tab, host });
+  assert.ok(hidden, "history was not empty during the player's leg");
+}
+
+async function interrupt(host, lineup, path, signal) {
   const first = lineup[0][0].page;
   const last = lineup[2][1].page;
   const scores = origin + "/api" + path + "/scores";
@@ -252,12 +330,8 @@ async function interrupt(host, lineup, path) {
     await route.continue();
   });
   await last.route(scores, route => { lost++; return route.abort(); });
-  const next = lineup[1][1].page;
-  const popup = next.waitForEvent("popup");
-  await next.evaluate(() => { window.open(location.href, "_blank"); });
-  const copy = await popup;
-  copy.setDefaultTimeout(12000);
-  await copy.locator(".relay-board").waitFor();
+  const mirrors = await Promise.all([duplicate(host, path, true), duplicate(lineup[1][1], path, false)]);
+  const copy = mirrors[1].page;
   await first.evaluate(() => {
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (message) {
@@ -273,17 +347,31 @@ async function interrupt(host, lineup, path) {
   await copy.locator('[data-phase="live"]').waitFor();
   return {
     async checkHandoff() {
-      assert.equal(await board.count(), 0);
-      assert.equal(await copy.locator(".live-ranking, .tracking-wider").count(), 0);
-      assert.equal(await button(copy, "区間別の個人得点表").count(), 0);
+      await noHistory(host.page, signal);
+      await Promise.all(mirrors.map(async client => {
+        const { page } = client;
+        assert.ok(client.sawCountdown, "missing handoff on a duplicate");
+        assert.equal(await page.locator(".relay-board, .live-ranking, .tracking-wider").count(), 0);
+        await noHistory(page, client.ticket);
+        client.sawPlay = false;
+        await page.reload();
+        await until(() => client.sawPlay, "missing restricted snapshot after reload");
+        assert.equal(await page.locator(".relay-board, .live-ranking, .tracking-wider").count(), 0);
+        assert.equal(await button(page, "区間別の個人得点表").count(), 0);
+        await noHistory(page, client.ticket);
+      }));
       assert.ok(attempts >= 2 && delivered >= end + 3000 && delivered < end + 4000);
     },
     async finish() {
       assert.ok(lost > 0);
       await copy.locator("#live-results").waitFor();
       assert.match(await board.textContent(), /未提出のため加点なし/);
-      await copy.close();
-      console.log("Verified stale, resumption, playing director, second tab, retry after handoff and missing anchor.");
+      await Promise.all(mirrors.map(async client => {
+        await client.page.locator("#live-results").waitFor();
+        assert.ok(client.comparisons.has(3));
+        await client.page.close();
+      }));
+      console.log("Verified stale, resumption, playing director, both duplicate tabs, retry after handoff and missing anchor.");
     },
   };
 }
@@ -365,6 +453,7 @@ async function play() {
   if (!recovery) await button(host.page, "名簿を確認").click();
   await button(host.page, "交流戦をスタート").click({ trial: true });
   await capture(phone, "lineup");
+  const signal = recovery && host.page.waitForRequest(origin + "/api" + path + "/start");
   const totals = Object.fromEntries(teams.map(team => [team, 0]));
   await button(host.page, "交流戦をスタート").click();
   let interruptions;
@@ -378,6 +467,7 @@ async function play() {
     assert.equal(game.number, leg);
     assert.equal(game.startsAt - host.view.relay.firstStartsAt, index * 63_000);
     assert.equal(game.endsAt - game.startsAt, 60_000);
+    await Promise.all(pair.map(p => checkStart(p.page, game.startsAt)));
     const opens = await Promise.all(pair.map(p => p.page.evaluate(() => window.relayMarks.open)));
     const counts = keyCounts(leg);
     const race = !multi && size === 3 && leg === 3;
@@ -409,7 +499,7 @@ async function play() {
     }
     if (faults && !index && count === 3) totals.red = 0;
     if (faults && index) await interruptions.checkHandoff();
-    if (recovery && index === 0) interruptions = await interrupt(host, lineup, path);
+    if (recovery && index === 0) interruptions = await interrupt(host, lineup, path, await signal);
     if (recovery && index === 1) await interruptions.checkHandoff();
     for (const client of pair) {
       if (!confirmations.has(client)) continue;
@@ -424,11 +514,15 @@ async function play() {
   }
   if (faults) await interruptions.finish();
   const viewers = recovery ? all : [host, ...all];
-  await Promise.all(viewers.map(async ({ page }) => {
+  await Promise.all(viewers.map(async ({ page, reveals }) => {
     await page.locator("#live-results").waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const marks = await page.evaluate(() => window.relayMarks);
     assert.ok(!marks.leak && !marks.exposed);
+    assert.equal(reveals.size, size);
+    for (const [leg, at] of reveals) {
+      assert.ok(marks.published[leg] >= at, "early or missing result on screen for leg " + leg);
+    }
     if (page !== host.page || recovery) assert.ok(marks.countdown && marks.open > marks.countdown);
     const panel = page.locator(".relay-board");
     if (multi) return checkMultiResult(panel, teams, totals, teams.filter(team =>
@@ -441,9 +535,8 @@ async function play() {
   }));
   const end = host.view.relay.firstStartsAt + (size - 1) * 63_000 + 60_000;
   const shown = await Promise.all(viewers.map(({ page }) => page.evaluate(() => window.relayMarks.result)));
-  assert.ok(shown.every(t => t >= end + 1900));
   const announced = host.view.relay.watch.results.at(-1).revealedAt;
-  assert.ok(shown.every(t => t >= announced - 100));
+  assert.ok(announced >= end + minRevealDelay(size) && shown.every(t => t >= announced));
   if (!recovery) assert.ok(Math.max(...shown) - end <= 5000);
   for (const { view, orders, samples } of viewers) {
     const { board, results } = view.relay.watch;
@@ -480,10 +573,7 @@ async function play() {
   await phone.locator("#live-results").waitFor();
   await checkHistory(phone, [2], lineup);
   await close(host.page);
-  for (const { page } of [...viewers, visitor]) {
-    await page.getByText("この一時ルームは終了しました").waitFor();
-    assert.equal(await page.locator(".relay-board, #live-results, .live-ranking").count(), 0);
-  }
+  await Promise.all([...viewers, visitor].map(c => checkCleared(c.page, all.map(p => p.name))));
   assert.deepEqual(errors, []);
 }
 

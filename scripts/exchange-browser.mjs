@@ -12,9 +12,43 @@ export async function capture(page, name) {
 
 export async function close(page) {
   await button(page, "一時ルームを終了").click();
-  await page.getByRole("group", { name: "一時ルームを終了しますか？" })
-    .getByRole("button", { name: "一時ルームを終了" }).click();
+  // The socket can announce closure before the HTTP headers arrive.
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith("/close") && r.request().method() === "POST"),
+    page.getByRole("group", { name: "一時ルームを終了しますか？" })
+      .getByRole("button", { name: "一時ルームを終了" }).click(),
+  ]);
+  assert.ok(response.ok());
   await page.getByText("この一時ルームは終了しました").waitFor();
+}
+
+// Worker and browsers run on this machine. A small spread between players
+// alone would also pass if every screen showed the same prompt too early.
+export function watchPrompts() {
+  const seen = new WeakSet();
+  new MutationObserver(() => {
+    const stage = document.querySelector('.live-page [aria-label$="の打鍵画面"]');
+    if (!stage || seen.has(stage) ||
+        !stage.querySelector(".room-word, .prompt-reading, .tracking-wider, .animate-caret, .next-prompt")) return;
+    seen.add(stage);
+    window.firstPromptAt = Date.now();
+  }).observe(document, { childList: true, subtree: true });
+}
+
+export async function checkStart(page, startsAt) {
+  const shown = await page.evaluate(() => window.firstPromptAt);
+  assert.ok(shown >= startsAt, "first prompt relative to start (ms): " + (shown - startsAt));
+}
+
+export async function checkCleared(page, names) {
+  await page.getByText("この一時ルームは終了しました").waitFor();
+  assert.equal(await page.locator("#live-results, .live-ranking, .relay-board, .cup-board, .series-board").count(), 0);
+  // Return only a boolean. Even a failed test must not print credentials.
+  assert.ok(await page.evaluate(players => {
+    const stored = JSON.stringify([localStorage, sessionStorage]);
+    return !/dakenbu_temporary|correctKeys|accuracy|exchangeResult|wordLogs/.test(stored) &&
+      !players.some(name => stored.includes(name));
+  }, names), "temporary participant data remained after closure");
 }
 
 // Follow the actual guide for each word in a shared round.
