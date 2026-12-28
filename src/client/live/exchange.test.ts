@@ -159,6 +159,73 @@ it("keeps the relay choice on reload and discloses the anchor limit", async () =
   expect(host.textContent).toContain("57分50秒後まで");
 });
 
+async function select(name: string, value: number) {
+  const input = find(`[name=${name}]`);
+  await act(async () => {
+    input.value = String(value);
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+it("offers exactly the 18 multi-team fields and returns to two teams for a simultaneous match", async () => {
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  await act(async () => find('[aria-label="交流戦を開く"]').click());
+  expect(find("[name=teamCount]")).toBeNull();
+  await act(async () => find("[name=mode][value=relay]").click());
+  await select("teamSize", 10);
+  for (const [index, max] of [6, 5, 4, 3, 2, 2, 2, 2].entries()) {
+    const count = index + 3;
+    await select("teamCount", count);
+    const sizes = Array.from(host.querySelectorAll<HTMLOptionElement>("[name=teamSize] option"), el => Number(el.value));
+    expect(sizes).toEqual(Array.from({ length: max - 1 }, (_, i) => i + 2));
+    expect(find("[name=teamSize]").value).toBe(String(max));
+    expect(host.textContent).toContain(`${count}チーム各${max}人、計${count * max}人`);
+  }
+  expect(Array.from(host.querySelectorAll(".exchange-team"), el => el.textContent))
+    .toEqual(["白", "青", "赤", "緑", "橙", "紫", "水色", "桃", "金", "黒"]);
+  await act(async () => find("[name=mode][value=wins]").click());
+  expect(find("[name=teamCount]")).toBeNull();
+  expect(history.state.liveExchange).toEqual({ mode: "wins", teamSize: 2, signupMinutes: 15 });
+  expect(host.querySelectorAll(".exchange-team")).toHaveLength(2);
+});
+
+it("preserves the field and disclosures from settings through creation", async () => {
+  const exchange = { mode: "relay", teamCount: 4, teamSize: 5, signupMinutes: 60 };
+  history.replaceState({ liveStep: "exchange", liveParent: "choice", liveExchange: exchange }, "");
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  expect(find("[name=teamCount]").value).toBe("4");
+  await click("招待方法へ");
+  expect(host.textContent).toContain("打鍵リレー・4チーム・各5人・5分12秒");
+  expect(host.textContent).toContain("55分44秒後まで");
+  expect(host.textContent).toContain("進行専任の主催者は点差の基準を選べます");
+  expect(host.textContent).toContain("同時優勝");
+  expect(host.textContent).not.toContain("引き分け");
+  await act(async () => find("[name=method][value=link]").click());
+  await click("交流戦を作る");
+  expect(api.temporary).toHaveBeenCalledWith("create", expect.objectContaining({ exchange }), expect.any(AbortSignal));
+});
+
+it("keeps a red seat available when the first two teams have filled and identifies a late conflict", async () => {
+  const initial = lobby();
+  const exchange = { ...initial.exchange!, mode: "relay" as const, teamCount: 3, teamSize: 2,
+    counts: { blue: 2, white: 2, red: 0 }, occupied: { blue: [1, 2], white: [1, 2], red: [] } };
+  const vacant = { ...initial, roster: undefined, seat: null, count: 4, exchange };
+  await visit(snapshot(vacant));
+  expect(host.textContent).toContain("全チームの累計と順位、自チームからの点差");
+  expect(find("[name=team][value=blue]").disabled).toBe(true);
+  find("[name=nickname]").value = "あかね";
+  await act(async () => find("[name=team][value=red]").click());
+  await select("leg", 1);
+  expect(button("参加して待機")!.disabled).toBe(false);
+  await deliver(snapshot({ ...vacant, count: 5, exchange: { ...exchange,
+    counts: { ...exchange.counts, red: 1 }, occupied: { ...exchange.occupied, red: [1] } } }, false, 2));
+  expect(button("参加して待機")!.disabled).toBe(true);
+  expect(host.textContent).toContain("この区間は埋まりました");
+  await select("leg", 2);
+  await click("参加して待機");
+  expect(Socket.current.packets.at(-1)).toEqual({ type: "join", id: info.id, nickname: "あかね", team: "red", leg: 2 });
+});
+
 it("requires an available, explicitly chosen leg and never changes it for a player", async () => {
   const initial = lobby();
   const vacant = { ...initial, roster: undefined, seat: null, count: 2,

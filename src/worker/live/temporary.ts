@@ -379,6 +379,12 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       room.relay?.sample(viewer, msg, now);
       return;
     }
+    if (msg.type === "relay-focus") {
+      if (room.isDirector(viewer)) room.relay?.focus(viewer, msg.id, msg.team);
+      // A stale request or an unauthorised page only gets its current view.
+      if (state.version === version) this.push(room, ws, data, now);
+      return;
+    }
     if (msg.type === "progress") {
       if (!room.isExchange && round?.kind === "game" && round.id === msg.id &&
           room.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) {

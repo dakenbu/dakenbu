@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Play, Trophy } from "lucide-react";
-import type { ExchangeLobby, ExchangePair, ExchangeOutcome, ExchangeResult, ExchangeTeam, TeamNumbers } from "../../shared/exchange";
+import { exchangeTeams, type ExchangeLobby, type ExchangePair, type ExchangeOutcome, type ExchangeResult, type ExchangeTeam, type TeamNumbers } from "../../shared/exchange";
 import type { LiveLobby } from "../../shared/room-live";
 import { HostSeat, useTarget } from "./TemporaryName";
-import { lobbyCapacity, modes, outcomes, teamNames, teams } from "./exchange";
+import { exchangeTitle, lobbyCapacity, modes, outcomes, teamNames, teams } from "./exchange";
 import { TeamLabel, Verdict } from "./TeamLabel";
 import type { LiveSession } from "./session";
 
@@ -173,13 +173,13 @@ export function ExchangeRoster(props: BoardProps) {
   return <section aria-labelledby="exchange-roster" className="live-sheet p-4 sm:px-7 sm:py-5">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h2 className="text-lg font-bold" id="exchange-roster">交流戦の名簿</h2>
-      <p className="text-sm font-bold text-pine">{modes[exchange.mode]}・各{exchange.teamSize}人</p>
+      <p className="text-sm font-bold text-pine">{exchangeTitle(exchange)}</p>
     </div>
     {exchange.mode === "relay" && <p className="mt-2 text-sm">
       1人60秒、交代は3秒です。打順を確認し、自分の出番が来るまでこの画面を開いておいてください。
     </p>}
     <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-6">
-      {teams.map(team => <div key={team} className="min-w-0">
+      {exchangeTeams(exchange.teamCount).map(team => <div key={team} className="min-w-0">
         <h3 data-exchange-team={team} className="exchange-band flex items-baseline justify-between px-3 py-2 font-bold">
           {teamNames[team]}<span className="font-mono text-sm">{exchange.counts[team]} / {exchange.teamSize}人</span>
         </h3>
@@ -200,7 +200,7 @@ export function ExchangeRoster(props: BoardProps) {
       </div>)}
     </div>
     <div className="mt-4 text-sm leading-6">
-      {!full ? <p className="text-ink-muted">両チームがそろったら、主催者と選手全員で名簿を確認します。</p> : <>
+      {!full ? <p className="text-ink-muted">募集人数に達したら、主催者と選手全員で名簿を確認します。</p> : <>
         <p role="status">名簿の確認　選手 {lobby.roster?.filter(row => row.confirmed).length} / {lobby.count}人
           <span className="ml-3 inline-block">主催者 {exchange.hostConfirmed ? "確認済み" : "未確認"}</span></p>
         {lobby.seat !== "elsewhere" && (confirmed ? <p className="font-bold text-pine">名簿を確認しました。</p> :

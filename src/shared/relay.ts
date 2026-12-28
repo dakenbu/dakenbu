@@ -1,15 +1,15 @@
-import type { ExchangeOutcome, ExchangeTeam, TeamNumbers } from "./exchange";
+import type { ExchangeOutcome, ExchangeTeam, TeamMap, TeamNumbers } from "./exchange";
 import { LIVE_DURATION, LIVE_GRACE, LIVE_LEAD } from "./room-live";
 
 /** Leg numbers are one-based. All instants are on the room's clock, in ms. */
 export const RELAY_HANDOFF = 3_000;
 export const RELAY_STALE_AFTER = 3_000;
-const resumeBelow = 2_000;
+export const RELAY_RESUME_BELOW = 2_000;
 
 /** The previous comparison can expire while either event loop is busy.
  * Include samples arriving exactly on that boundary before hiding the gap. */
 export function relayStaleSince(now: number, sampledAt: number, priorLimit: number) {
-  if (now < sampledAt + (priorLimit < now ? resumeBelow : RELAY_STALE_AFTER)) return;
+  if (now < sampledAt + (priorLimit < now ? RELAY_RESUME_BELOW : RELAY_STALE_AFTER)) return;
   return Math.min(priorLimit, sampledAt + RELAY_STALE_AFTER);
 }
 
@@ -36,8 +36,43 @@ export interface RelayLegResult {
   leg: number;
   revealedAt: number;
   values: TeamNumbers;
-  status: Record<ExchangeTeam, RelayStatus>;
+  status: TeamMap<RelayStatus>;
   recalculated: ExchangeTeam[];
+}
+
+export type RelayExclusion = Extract<RelayStatus, "absent" | "withdrawn" | "failed">;
+export interface RelayRanking {
+  rank: number;
+  gap: number; // to first place
+}
+
+export interface RelayField {
+  /** Per-row time. Zero means no provisional sample or a fixed total. */
+  seconds: TeamNumbers;
+  excluded: Partial<Record<ExchangeTeam, RelayExclusion>>;
+  /** Both omitted while waiting or collecting. No rank for a final non-finisher. */
+  ranks?: Partial<Record<ExchangeTeam, RelayRanking>>;
+  leaders?: ExchangeTeam[];
+}
+
+export interface RelayComparison {
+  opponent: ExchangeTeam;
+  /** Zero only for a comparison of fixed totals. */
+  second: number;
+  base: number;
+  other: number;
+  leader: ExchangeTeam | "draw";
+  gap: number;
+}
+
+/** Sent only for the viewer's own team, or the director's approved selection.
+ * Missing pairs have no current comparison. Never route these into common audio. */
+export interface RelayFocus {
+  output: "screen";
+  team: ExchangeTeam;
+  pairs: RelayComparison[];
+  /** Race in progress only. A tie at the target rank can name multiple teams. */
+  target?: { kind: "catch" | "ahead" | "tied"; rank: number; teams: ExchangeTeam[]; gap: number };
 }
 
 /** A single replacement, never deltas. During collection leg may precede the
@@ -53,6 +88,10 @@ export interface RelayScoreboard {
   leader?: ExchangeTeam | "draw";
   outcome?: ExchangeOutcome;
   noRecord?: ExchangeTeam[];
+  /** Three or more teams. The public field and viewer-specific comparisons
+   * are replaced together, never used to calculate ranks on a device. */
+  multi?: RelayField;
+  focus?: RelayFocus;
 }
 
 /** Only team facts eligible for all authorised spectators. No names, text,
@@ -66,6 +105,7 @@ export interface RelayCue {
   leader?: ExchangeTeam | "draw";
   gap?: number;
   outcome?: ExchangeOutcome;
+  leaders?: ExchangeTeam[];
 }
 
 export interface RelayNotice extends RelayCue {
@@ -80,7 +120,8 @@ export interface RelayView {
   leg: number;
   teamSize: number;
   firstStartsAt: number;
-  lineup: Record<ExchangeTeam, string[]>;
+  teamCount?: number;
+  lineup: TeamMap<string[]>;
   me?: {
     team: ExchangeTeam;
     leg: number;

@@ -1,9 +1,28 @@
 /** One competition in a temporary room. A relay has one round per leg. */
-export type ExchangeTeam = "blue" | "white";
+export const EXCHANGE_TEAMS = ["white", "blue", "red", "green", "orange", "purple", "aqua", "pink", "gold", "black"] as const;
+export type ExchangeTeam = typeof EXCHANGE_TEAMS[number];
+export const exchangeTeamNames = {
+  white: "白", blue: "青", red: "赤", green: "緑", orange: "橙", purple: "紫", aqua: "水色", pink: "桃", gold: "金", black: "黒",
+} as const satisfies Record<ExchangeTeam, string>;
+
+/** Keep the original left/right order for a duel. Larger fields use the
+ * fixed roster order, starting with white, throughout the match. */
+export function exchangeTeams(teamCount = 2): readonly ExchangeTeam[] {
+  return teamCount === 2 ? ["blue", "white"] : EXCHANGE_TEAMS.slice(0, teamCount);
+}
+
+/** Both original teams are present in every configuration. Only index
+ * additional colours from the roster returned by exchangeTeams. */
+export type TeamMap<T> = { blue: T; white: T; [key: string]: T };
+export function mapTeams<T>(teams: readonly ExchangeTeam[], value: (team: ExchangeTeam) => T): TeamMap<T> {
+  return Object.fromEntries(teams.map(team => [team, value(team)])) as TeamMap<T>;
+}
 export type ExchangeMode = "total" | "wins" | "relay";
 export interface ExchangeConfig {
   mode: ExchangeMode;
   teamSize: number;
+  /** Omitted for a two-team match. Only a relay can have more than two. */
+  teamCount?: number;
   /** Minutes from room creation until the host must start, 1–60. */
   signupMinutes: number;
 }
@@ -11,14 +30,14 @@ export interface ExchangeConfig {
 /** Temporary HTTP commands also carry the existing guest, tab and optional host proof. */
 export type ExchangeCommand = { op: "confirm" | "start" | "practice"; id: string; revision: number };
 
-export type ExchangeOutcome = ExchangeTeam | "draw" | "void";
+export type ExchangeOutcome = "blue" | "white" | "draw" | "void";
 export type ExchangePair = { blue: string; white: string };
-export type TeamNumbers = Record<ExchangeTeam, number>;
+export type TeamNumbers = TeamMap<number>;
 
 export interface ExchangeLobby extends ExchangeConfig {
   counts: TeamNumbers;
   /** Taken relay slots only, without revealing names on the join screen. */
-  occupied?: Record<ExchangeTeam, number[]>;
+  occupied?: TeamMap<number[]>;
   /** Changes whenever the roster changes, independently of pings and confirmations. */
   revision: number;
   hostConfirmed: boolean;

@@ -1,8 +1,8 @@
 import {
   LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
-import type { ExchangeCommand, ExchangeNotice, ExchangeTeam } from "../../shared/exchange";
-import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
+import { exchangeTeams, type ExchangeCommand, type ExchangeNotice, type ExchangeTeam } from "../../shared/exchange";
+import { relayTiming, type RelayNotice, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { LOBBY_BLOCKERS, type Admission } from "../../shared/temporary-entry";
 import type { KeyInputResult } from "../../shared/typing-engine";
@@ -108,6 +108,8 @@ interface Screen {
   missedExchange?: boolean;
   exchangeNotice?: ExchangeNotice;
   relayBoard?: RelayScoreboard;
+  relayNotice?: RelayNotice;
+  relaySwitch?: { id: string; team: ExchangeTeam; version: number; deadline: number };
   moved?: boolean;
   issue?: string;
   attempt?: Attempt;
@@ -268,13 +270,22 @@ export class LiveSession {
       // A better ping must never revive an expired comparison or old seat.
       this.watchTime = Math.max(this.watchTime, this.retentionTime, this.link.clock.upperBound());
     }
-    return this.observation.update(view, this.watchTime, !!this.screen.run?.relayGame);
+    return this.observation.update(view, this.watchTime, !!this.screen.run?.relayGame, !!this.screen.relaySwitch);
   }
 
   private observeRelay() {
     window.clearTimeout(this.watchTimer);
-    const { view } = this.screen;
+    const { view, relaySwitch } = this.screen;
+    if (relaySwitch) {
+      // Only an acknowledged selection on a newer snapshot can expose the
+      // new comparisons. A fresh connection uses the room's current choice.
+      if (this.screen.status !== "online" || !view?.owner || view.relay?.id !== relaySwitch.id || view.relay.me ||
+          (view.version > relaySwitch.version && view.relay.watch?.board.focus?.team === relaySwitch.team)) {
+        this.screen.relaySwitch = undefined;
+      }
+    }
     const board = this.screen.relayBoard = this.relaySnapshot();
+    this.screen.relayNotice = this.observation.notice;
     if (!view?.relay || !view.temporary) return;
     if (!board) {
       this.screen.view = withoutStandings(view);
@@ -729,6 +740,10 @@ export class LiveSession {
     const { view, result, run, attempt, previous, status } = this.screen;
     const now = this.now();
     const local = performance.now();
+    if (status === "online" && this.screen.relaySwitch && local >= this.screen.relaySwitch.deadline) {
+      this.reconnect();
+      return;
+    }
     // A connection can still answer heartbeats while a seat update is
     // missing. Recheck once. Only a matching seat can resume a cancellation.
     if (status === "online" && local >= this.seatDeadline &&
@@ -748,7 +763,9 @@ export class LiveSession {
     const expired = result && !result.exchange && this.retentionTime >= result.revealedAt + LIVE_RETENTION;
     const removeAttempt = expiredRecord(attempt, this.retentionTime, local);
     const removePrevious = expiredRecord(previous, this.retentionTime, local);
-    if (view?.relay && this.relaySnapshot() !== this.screen.relayBoard) this.patch({});
+    if (view?.relay && (this.relaySnapshot() !== this.screen.relayBoard || this.observation.notice !== this.screen.relayNotice)) {
+      this.patch({});
+    }
     if (expired || removeAttempt || removePrevious || this.exchangeNotice()?.id !== this.screen.exchangeNotice?.id) {
       this.patch({
         attempt: removeAttempt ? undefined : attempt,
@@ -982,13 +999,14 @@ export class LiveSession {
       this.patch({ issue: "募集内容が変わりました。回と問題集を確認してお申し込みください。", joinIssue: !transfer });
       return;
     }
-    if (!transfer && lobby.exchange && (!team || lobby.exchange.counts[team] >= lobby.exchange.teamSize)) {
+    if (!transfer && lobby.exchange && (!team || !Number.isInteger(lobby.exchange.counts[team]) ||
+        lobby.exchange.counts[team] >= lobby.exchange.teamSize)) {
       this.patch({ issue: "空きのあるチームを選んでください。", joinIssue: true });
       return;
     }
     if (!transfer && lobby.exchange?.mode === "relay" &&
         (!team || !leg || !Number.isInteger(leg) || leg < 1 || leg > lobby.exchange.teamSize ||
-         !lobby.exchange.occupied || lobby.exchange.occupied[team].includes(leg))) {
+         !Array.isArray(lobby.exchange.occupied?.[team]) || lobby.exchange.occupied[team].includes(leg))) {
       this.patch({ issue: "空いている区間を選んでください。", joinIssue: true });
       return;
     }
@@ -999,6 +1017,16 @@ export class LiveSession {
     this.patch({ joining: id, paused: false, issue: undefined });
     if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion,
       ...(!transfer && lobby.exchange && { team, ...(lobby.exchange.mode === "relay" && { leg }) }) })) this.reconnect();
+  };
+
+  focusRelay = (team: ExchangeTeam) => {
+    const { view, status, hidden, relayBoard, relaySwitch } = this.screen;
+    const relay = view?.relay;
+    if (!view?.owner || !view.temporary || view.temporary.hostingElsewhere || !relay || relay.me ||
+        !relayBoard?.multi || !relayBoard.focus || relayBoard.focus.team === team || relaySwitch ||
+        status !== "online" || hidden || document.hidden || !exchangeTeams(relay.teamCount).includes(team)) return;
+    this.patch({ relaySwitch: { id: relay.id, team, version: view.version, deadline: performance.now() + 8000 } });
+    if (!this.link.send({ type: "relay-focus", id: relay.id, team })) this.reconnect();
   };
 
   join = () => {

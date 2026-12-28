@@ -1,4 +1,4 @@
-import type { ExchangeRecord, ExchangeTeam } from "../../shared/exchange";
+import { mapTeams, type ExchangeRecord, type ExchangeTeam, type TeamMap } from "../../shared/exchange";
 import type { RelayLegResult, RelayNotice, RelayView } from "../../shared/relay";
 import {
   newRelayProgress, relayBoard, relayClose, relayLegResult, relayProgress, relaySchedule,
@@ -14,11 +14,9 @@ import {
 } from "./round";
 import { drawOrder } from "./scoring";
 
-const teams = ["blue", "white"] as const;
 type Seat = { team: ExchangeTeam; leg: number; player: Game["players"][number]; ready: boolean; invalid?: boolean };
-type Pair = Record<ExchangeTeam, Seat>;
 type Leg = {
-  seats: Pair;
+  seats: TeamMap<Seat>;
   progress: RelayProgress;
   game?: Game;
   reviewing: Map<string, { last: Promise<void>; waiting: Set<() => void> }>;
@@ -39,6 +37,7 @@ function record({ player, invalid }: Seat): ExchangeRecord | { status: "invalid"
 // so a previous player's four-second submission window can overlap the
 // next player's turn without changing that turn's schedule or word order.
 export class RelayMatch {
+  private readonly teams: readonly ExchangeTeam[];
   private readonly seats = new Map<string, Seat>();
   private readonly legs: Leg[];
   private readonly lineup: RelayView["lineup"];
@@ -48,15 +47,19 @@ export class RelayMatch {
   private pendingPause?: { at: number; before: RelayFrame };
   private watchChange = -1;
   private watchOnlySince = -1;
+  private directorTeam: ExchangeTeam;
+  private directorChange = -1;
   readonly closesAt: number;
   revealedAt?: number;
 
   constructor(private state: RoomState, private match: Game, private pack: LivePack, exchange: ExchangeMatch,
     now: number, createdAt: number) {
     // startRound has already checked readiness and made the displayed
-    // nicknames unique using the entire roster, not just the next pair.
+    // nicknames unique using the entire roster, not just the next leg.
     const order = exchange.relayLineup(match.players)!;
-    this.lineup = { blue: order.map(p => p.blue.name), white: order.map(p => p.white.name) };
+    this.teams = exchange.sides;
+    this.directorTeam = this.teams[0];
+    this.lineup = mapTeams(this.teams, team => order.map(p => p[team].name));
     const schedule = relaySchedule(now, order.length);
     this.closesAt = relayClose(createdAt, schedule.at(-1)!.startsAt);
     this.legs = schedule.map((timing, i) => {
@@ -66,7 +69,7 @@ export class RelayMatch {
         this.seats.set(player.memberId, entry);
         return entry;
       };
-      return { seats: { blue: seat("blue"), white: seat("white") }, progress: newRelayProgress(timing), reviewing: new Map() };
+      return { seats: mapTeams(this.teams, seat), progress: newRelayProgress(timing, this.teams.length), reviewing: new Map() };
     });
     this.begin(this.legs[0]);
     this.refresh(now);
@@ -93,7 +96,7 @@ export class RelayMatch {
   private begin(leg: Leg, connected?: RelayConnected) {
     const { leg: number, startsAt, endsAt, countdownAt } = leg.progress.timing;
     const players: Game["players"] = [];
-    for (const team of teams) {
+    for (const team of this.teams) {
       const seat = leg.seats[team];
       const { player } = seat;
       // A delayed close event must not leave a stale socket eligible.
@@ -138,9 +141,8 @@ export class RelayMatch {
     this.pendingPause = frame.cues[0]?.kind === "pause" && staleSince === now
       ? sameTick ? pending : { at: now, before } : undefined;
     const cue = this.pendingPause ? undefined : frame.cues[0];
-    if (frame.board === before?.board && cue === previousCue) return;
-    if (this.watchChange !== this.state.version) this.watchOnlySince = this.state.version;
-    this.watchChange = ++this.state.version;
+    if (frame.board === before?.board && frame.focus === before?.focus && cue === previousCue) return;
+    this.watchChanged();
     if (cue !== previousCue) {
       this.notice = cue && {
         ...cue, id: this.id + "." + this.watchChange, version: this.watchChange, output: "common",
@@ -148,9 +150,25 @@ export class RelayMatch {
     }
   }
 
+  private watchChanged() {
+    if (this.watchChange !== this.state.version) this.watchOnlySince = this.state.version;
+    this.watchChange = ++this.state.version;
+  }
+
+  // Only the authenticated directing page can choose a different focus.
+  // Keep the selection with the match, including across a socket replacement.
+  focus(viewer: Viewer, id: string, team: ExchangeTeam) {
+    if (!viewer.owner || this.seat(viewer) || id !== this.id || this.teams.length < 3 ||
+        !this.teams.includes(team) || this.directorTeam === team) return;
+    this.directorTeam = team;
+    this.watchChanged();
+    this.directorChange = this.watchChange;
+  }
+
   // Structural changes (including attendance, handoff and publication)
   // must reach every page. A scoreboard-only update is for spectators.
   shouldPush(viewer: Viewer, previousVersion: number) {
+    if (this.directorChange === this.state.version && previousVersion === this.directorChange - 1) return viewer.owner;
     return this.watchChange !== this.state.version || this.watchOnlySince > previousVersion || this.canWatch(viewer);
   }
 
@@ -164,9 +182,7 @@ export class RelayMatch {
       advance(local, now, result => {
         result.revealedAt = Math.max(result.revealedAt, leg.verifiedAt ?? 0);
         leg.history = finishedRound(result);
-        leg.result = relayLegResult(leg.progress, result.revealedAt, {
-          blue: record(leg.seats.blue), white: record(leg.seats.white),
-        });
+        leg.result = relayLegResult(leg.progress, result.revealedAt, mapTeams(this.teams, team => record(leg.seats[team])));
       });
       if (local.version) this.state.version++;
     }
@@ -248,8 +264,8 @@ export class RelayMatch {
       const previous = reviewing.get(page)?.last;
       return previous && { previous, finish: undefined };
     }
-    // Wait for earlier arrivals on both pages. Once a page has a receipt,
-    // all its remaining retries can return it without blocking the other side.
+    // Wait for earlier arrivals in this leg. Once a page has a receipt,
+    // all its remaining retries can return it without blocking the others.
     const previous = Promise.all(Array.from(reviewing.values(), queue => queue.last));
     const waiting = reviewing.get(page)?.waiting ?? new Set<() => void>();
     let release!: () => void;
@@ -307,7 +323,7 @@ export class RelayMatch {
     if (view.round?.kind === "game") {
       const game = view.round;
       // Do not expose attendance or partial collection to waiting pages.
-      game.count = 2;
+      game.count = this.teams.length;
       delete game.revealAt;
       delete game.received;
       delete game.total;
@@ -317,19 +333,25 @@ export class RelayMatch {
     const leg = this.current.game.number;
     const relay: RelayView = {
       id: this.id, leg, firstStartsAt: this.match.startsAt, teamSize: this.legs.length, lineup: this.lineup,
+      ...(this.teams.length > 2 && { teamCount: this.teams.length }),
     };
     if (seat) relay.me = {
       team: seat.team, leg: seat.leg, seat: seat.player.tab === viewer.tab ? "here" : "elsewhere",
       seatVersion: seat.player.seatVersion, ready: seat.ready, absent: seat.leg <= leg && !seat.ready ? true : undefined,
     };
-    if (this.canWatch(viewer)) relay.watch = {
-      board: this.frame.board,
-      results: this.legs.slice(0, this.frame.confirmed).map(({ result }) => {
-        const { leg, revealedAt, status, recalculated } = result!;
-        return { leg, revealedAt, status, recalculated };
-      }),
-      notice: this.notice,
-    };
+    if (this.canWatch(viewer)) {
+      // A playing host follows their own team. Only one projection ever
+      // leaves the room. Common commentary never receives these comparisons.
+      const { board, focus } = this.frame;
+      relay.watch = {
+        board: focus ? { ...board, focus: focus[seat?.team ?? this.directorTeam] } : board,
+        results: this.legs.slice(0, this.frame.confirmed).map(({ result }) => {
+          const { leg, revealedAt, status, recalculated } = result!;
+          return { leg, revealedAt, status, recalculated };
+        }),
+        notice: this.notice,
+      };
+    }
     view.relay = relay;
   }
 }

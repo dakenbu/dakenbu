@@ -66,15 +66,39 @@
 
 /* A team's ink and paper follow its ID through the lobby, draw and history.
    Pine still marks the reader's own row, regardless of which side won. */
-[data-exchange-team="blue"] {
-  --team-edge: #155e83;
+[data-exchange-team] {
   --team-paper: var(--team-edge);
   --team-ink: white;
 }
+[data-exchange-team="blue"] { --team-edge: #155e83; }
+[data-exchange-team="red"] { --team-edge: #ae3433; }
+[data-exchange-team="green"] { --team-edge: #286739; }
+[data-exchange-team="purple"] { --team-edge: #724590; }
+[data-exchange-team="black"] { --team-edge: var(--color-ink); }
 [data-exchange-team="white"] {
   --team-edge: var(--color-ink);
   --team-paper: white;
   --team-ink: var(--color-ink);
+}
+[data-exchange-team="orange"] {
+  --team-edge: #95400d;
+  --team-paper: #ffaf68;
+  --team-ink: #4d1e00;
+}
+[data-exchange-team="aqua"] {
+  --team-edge: #066471;
+  --team-paper: #9de5eb;
+  --team-ink: #073e45;
+}
+[data-exchange-team="pink"] {
+  --team-edge: #973563;
+  --team-paper: #ffcadd;
+  --team-ink: #65133c;
+}
+[data-exchange-team="gold"] {
+  --team-edge: #765109;
+  --team-paper: #f5d263;
+  --team-ink: #473001;
 }
 .exchange-band {
   border: 1px solid var(--team-edge);
@@ -91,7 +115,7 @@
   vertical-align: baseline;
   white-space: nowrap;
 }
-.exchange-team { min-width: 1.6em; }
+.exchange-team { min-width: 1.6em; padding-inline: .2em; }
 .live-ranking .exchange-team { margin-right: .35em; }
 .exchange-verdict.exchange-band { padding: .15em .6em; }
 .exchange-verdict:not(.exchange-band) { color: var(--team-edge, var(--color-ink)); }

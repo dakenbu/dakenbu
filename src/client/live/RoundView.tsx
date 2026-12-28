@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from "react";
+import { exchangeTeams } from "../../shared/exchange";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
 import type { RelayView } from "../../shared/relay";
 import { GroupStartCue, preventCountdownScroll, TypingGame } from "../components/TypingGame";
 import { ExchangeSummary } from "./ExchangeBoard";
 import { TeamLabel } from "./TeamLabel";
-import { teams } from "./exchange";
 import type { Attempt, LiveSession } from "./session";
 
 function Total({ game }: { game: LiveGame }) {
@@ -47,7 +47,7 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   const [expanded, setExpanded] = useState(false);
   const mine = result.rows.find(row => row.me);
   const exchange = result.exchange;
-  const teamOf = (name: string) => relay ? teams.find(team => relay.lineup[team][result.number - 1] === name) :
+  const teamOf = (name: string) => relay ? exchangeTeams(relay.teamCount).find(team => relay.lineup[team][result.number - 1] === name) :
     exchange?.players.find(player => player.name === name)?.team;
   const myTeam = mine && teamOf(mine.name);
   const outcome = own ?? (result.receipt ? { id: result.id, outcome: result.receipt } : undefined);

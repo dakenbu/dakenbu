@@ -215,7 +215,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         {online && lobby && <p>待機 {lobby.count} / {lobbyCapacity(lobby)}人</p>}
       </div>}
       {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
-        各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : "60秒・1回限り"}　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
+        {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : "60秒・1回限り"}　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
       </p>}
       <div aria-live="polite" className="space-y-1 text-sm leading-6">
         {online && !owner && lobby && temporary?.hostAway && <p>主催者の再接続を待っています。</p>}
@@ -241,7 +241,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         {relay && <LegChoice exchange={exchange} team={team} leg={leg} disabled={!open || !!joining || busy}
           choose={next => { target.cancel(); setLeg(next); }} />}
         <p id="live-notice" className="mt-3 text-xs leading-5 text-ink-muted">
-          {!nickname && "受付後は名前を変更できません。"}{exchange ? <ExchangePolicy mode={exchange.mode} /> : guestNotice}
+          {!nickname && "受付後は名前を変更できません。"}{exchange ? <ExchangePolicy mode={exchange.mode} teamCount={exchange.teamCount} /> : guestNotice}
         </p>
         {(error || applicationError) && <p role="alert" className="mt-2 text-sm text-shu">{error || applicationError}</p>}
         <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange &&

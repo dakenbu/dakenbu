@@ -266,7 +266,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       <div className="mb-5"><Outcome attempt={record} previous /></div>}
   </>;
   return <div ref={page} className={`live-page mx-auto px-4 py-6 text-ink sm:px-6 sm:py-8 ${temporary && (nameStep || !view) && !result ? "max-w-xl" : "max-w-4xl"}`}>
-    <header className={staged ? "live-stage-banner" : "mb-6"} inert={!!run}>
+    <header className={staged ? "live-stage-banner" : "mb-6"} inert={!!run}
+      data-multi-relay={(relay?.teamCount ?? 2) > 2 || undefined}>
       <div className={`flex flex-wrap justify-between gap-2 ${temporary && view?.owner ? "min-h-11 items-center" : "items-baseline"}`}>
         {temporary && view && !gone ? <div>
           <Link className={link} to="/live">← 全体練習に戻る</Link>

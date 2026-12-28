@@ -148,7 +148,7 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 |---|---|---|
 | [チーム総得点](docs/room-live-exchange.md) | 2チーム | 全員が一斉に60秒打ち、チームの合計点を競います。 |
 | [1対1の勝ち数](docs/room-live-exchange.md) | 2チーム | 抽選で決まった相手と60秒打ち、チームの勝ち数を競います。 |
-| [打鍵リレー](docs/room-live-relay.md) | 2チーム | 1人60秒ずつ打ち、3秒で交代します。出番を待つ間は累計得点と点差を確認できます。 |
+| [打鍵リレー](docs/room-live-relay.md) | 2〜10チーム | 1人60秒ずつ打ち、3秒で交代します。出番を待つ間は累計得点と点差を確認できます。 |
 
 ### ルームで基礎練習をする
 
@@ -270,6 +270,11 @@ LIVE_PLAYERS=20 npm run test:relay  # 選手20人＋進行専任の主催者で1
 LIVE_RECOVERY=1 npm run test:relay  # 主催者も打つ6人戦で通信の遅れ、交代後の再送、アンカーの未提出を確認
 LIVE_WITHDRAW=1 npm run test:relay  # 各2人で、棄権した打者の速報の取り消しと観戦制限を確認
 LIVE_ENTRY_BROWSER=mixed npm run test:relay  # 青はChrome、白はPlaywright用WebKitで対戦
+npm run test:relay-multi  # 4チーム各2人。点差の基準変更、同時優勝、個人得点表と閉室を確認
+LIVE_TEAMS=10 LIVE_ENTRY_BROWSER=mixed npm run test:relay-multi  # 選手20人と進行専任の主催者で観戦と交代を計測
+LIVE_TEAMS=3 LIVE_RECOVERY=1 npm run test:relay-multi  # 第2区開始後に第1区の再送と締切超過を確認
+LIVE_TEAMS=4 LIVE_RECOVERY=1 npm run test:relay-multi  # 観戦1台と緑の速報を別々に遅らせ、点差と順位の復帰を確認
+LIVE_TEAMS=4 LIVE_WITHDRAW=1 npm run test:relay-multi  # 白の第1区の打者と赤の全員が棄権。固定した累計と最終順位を確認
 ```
 
 </details>

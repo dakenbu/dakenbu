@@ -287,3 +287,234 @@ describe("relay mock commentary", () => {
     expect(play).toHaveBeenCalledOnce();
   });
 });
+
+function delayedField(second: number): LiveView {
+  const view = frame(second, 1, "stale");
+  const { relay } = view;
+  relay!.teamCount = 4;
+  relay!.lineup = { ...relay!.lineup, red: ["赤1"], green: ["緑1"] };
+  relay!.watch!.board = {
+    phase: "stale", leg: 1, second: 30, staleSince: 33_000,
+    values: { blue: 3200, white: 3250, red: 3170, green: 2900 },
+    multi: { seconds: { white: second + 1, blue: second + 1, red: second, green: 30 }, excluded: {} },
+    focus: { output: "screen", team: "blue", pairs: [
+      { opponent: "white", second: second + 1, base: 3200, other: 3250, leader: "white", gap: 50 },
+      { opponent: "red", second, base: 3180, other: 3170, leader: "blue", gap: 10 },
+    ] },
+  };
+  return view;
+}
+
+function rankedField(second: number): LiveView {
+  const view = delayedField(second);
+  const board = view.relay!.watch!.board;
+  board.phase = "live";
+  board.second = second;
+  board.multi!.leaders = ["white"];
+  board.multi!.ranks = { white: { rank: 1, gap: 0 }, blue: { rank: 2, gap: 50 }, red: { rank: 3, gap: 70 },
+    green: { rank: 4, gap: 350 } };
+  board.multi!.seconds = { white: second, blue: second, red: second, green: second };
+  board.focus!.target = { kind: "catch", rank: 1, gap: 50, teams: ["white"] };
+  board.focus!.pairs[0].second = second;
+  board.focus!.pairs[1] = { opponent: "red", second, base: 3200, other: 3170, leader: "blue", gap: 30 };
+  board.focus!.pairs.push({ opponent: "green", second, base: 3200, other: 2900, leader: "blue", gap: 300 });
+  delete board.staleSince;
+  return view;
+}
+
+describe("multiple team relay observation", () => {
+  function white(second: number) {
+    const view = rankedField(second);
+    const board = view.relay!.watch!.board;
+    board.focus = { output: "screen", team: "white",
+      pairs: (["blue", "red", "green"] as const).map(opponent => ({
+        opponent, second, base: 3250, other: board.values[opponent], leader: "white", gap: 3250 - board.values[opponent],
+      })),
+      target: { kind: "ahead", rank: 2, teams: ["blue"], gap: 50 },
+    };
+    return view;
+  }
+
+  it("uses the continuing room ranking for every pair when the director switches back", () => {
+    const screen = new RelayObservation();
+    screen.update(white(30), 30_100);
+    screen.update(rankedField(31), 31_100);
+    screen.update(rankedField(32), 32_100);
+    const blue = rankedField(33);
+    expect(screen.update(blue, 34_100)?.phase).toBe("live");
+    expect(screen.update(blue, 35_000, false, true)?.focus).toBeUndefined();
+    // Nothing has expired. All teams are still comparable at second 33,
+    // even though the director last followed white at second 30.
+    const current = screen.update({ ...white(33), version: 34 }, 35_100);
+    expect(current?.phase).toBe("live");
+    expect(current?.focus?.pairs.map(p => p.second)).toEqual([33, 33, 33]);
+    expect(current?.focus?.target?.gap).toBe(50);
+  });
+
+  it.each([37_000, 37_100])("does not carry older pair timeouts across a synchronized field at %i", at => {
+    const screen = new RelayObservation();
+    screen.update(white(30), 30_100);
+    for (let second = 31; second <= 34; ++second) screen.update(rankedField(second), second * 1000 + 100);
+    // After all teams reached 34, green falls behind. White and red can
+    // still compare at 35. A much earlier look at white must not affect it.
+    const delayed = delayedField(35);
+    const board = delayed.relay!.watch!.board;
+    board.second = board.multi!.seconds.green = 34;
+    board.staleSince = 37_000;
+    board.focus = { output: "screen", team: "white", pairs: [
+      { opponent: "blue", second: 36, base: 3250, other: 3200, leader: "white", gap: 50 },
+      { opponent: "red", second: 35, base: 3240, other: 3170, leader: "white", gap: 70 },
+    ] };
+    expect(screen.update(delayed, at)?.focus?.pairs).toEqual(board.focus.pairs);
+  });
+
+  it.each([37_000, 37_100])("updates the clock without displaying a pending switch at %i", at => {
+    const screen = new RelayObservation();
+    const initial = white(30);
+    screen.update(initial, 30_100);
+    expect(screen.update(initial, 33_000)?.phase).toBe("stale");
+    expect(screen.update(initial, 35_800, false, true)?.focus).toBeUndefined();
+    // While the request is in flight, a synchronized 34th second arrives
+    // with the old selection. Its deadline is 37.000, not 33.000.
+    const pending = screen.update(white(34), 35_900, false, true);
+    expect(pending?.phase).toBe("live");
+    expect(pending?.focus).toBeUndefined();
+    const ack = delayedField(35);
+    const board = ack.relay!.watch!.board;
+    board.second = board.multi!.seconds.green = 34;
+    board.staleSince = 37_000;
+    board.multi!.seconds.white = 35;
+    board.focus!.pairs[0] = { opponent: "white", second: 35, base: 3180, other: 3250, leader: "white", gap: 70 };
+    const observed = screen.update(ack, at)?.focus;
+    expect(observed?.team).toBe("blue");
+    expect(observed?.pairs.some(p => p.opponent === "white")).toBe(at === 37_000);
+  });
+
+  it("remembers expired comparisons across a director's switch and return", () => {
+    const screen = new RelayObservation();
+    const initial = white(30);
+    expect(screen.update(initial, 30_100)?.focus?.pairs).toHaveLength(3);
+    expect(screen.update(initial, 33_000)?.focus?.pairs).toEqual([]);
+    expect(screen.update(initial, 33_200, false, true)?.focus).toBeUndefined();
+    const blue = rankedField(33);
+    expect(screen.update(blue, 35_300)?.focus?.pairs.map(p => p.opponent)).not.toContain("white");
+    expect(screen.update(blue, 35_400, false, true)?.focus).toBeUndefined();
+    expect(screen.update(white(35), 37_500)?.focus?.pairs).toEqual([]);
+    expect(screen.update(white(36), 38_000)?.focus?.pairs).toEqual([]);
+    expect(screen.update(white(37), 38_999)?.focus?.pairs).toHaveLength(3);
+  });
+
+  it("expires each pair on its own deadline even when the room holds the overall ranking", () => {
+    const screen = new RelayObservation();
+    const late = delayedField(35);
+    const full = screen.update(late, 36_600)!;
+    expect(full.multi?.ranks).toBeUndefined();
+    expect(full.focus?.pairs).toHaveLength(2);
+    expect(screen.deadline(late.relay!)).toBe(38_000);
+    expect(screen.update(late, 37_999)).toBe(full);
+    const partial = screen.update(late, 38_000)!;
+    expect(partial.focus?.pairs.map(pair => pair.opponent)).toEqual(["white"]);
+    expect(screen.deadline(late.relay!)).toBe(39_000);
+    expect(screen.update(late, 38_200)).toBe(partial);
+    expect(screen.update(late, 39_000)?.focus?.pairs).toEqual([]);
+    expect(screen.deadline(late.relay!)).toBe(60_000);
+    // Comparing at 37s is still two seconds behind for the previously
+    // hidden pair. Only the 38s comparison is fresh enough to restore it.
+    const recovered = screen.update(delayedField(37), 39_000)!;
+    expect(recovered.focus?.pairs.map(pair => pair.opponent)).toEqual(["white"]);
+    expect(screen.update(delayedField(38), 39_100)?.focus?.pairs).toHaveLength(2);
+    expect(late.relay!.watch!.board.focus?.pairs).toHaveLength(2);
+  });
+
+  it.each([false, true])("accepts pairs on the exact local tick, timer first = %s", timerFirst => {
+    for (const at of [37_999, 38_000, 38_001]) {
+      const screen = new RelayObservation(), old = delayedField(35);
+      screen.update(old, 36_200);
+      if (timerFirst) screen.update(old, at);
+      const pairs = screen.update(delayedField(36), at)?.focus?.pairs;
+      expect(pairs?.some(pair => pair.opponent === "red")).toBe(at <= 38_000);
+    }
+  });
+
+  it("leaves comparisons of two fixed totals visible until the leg ends", () => {
+    const screen = new RelayObservation(), fixed = delayedField(35);
+    const board = fixed.relay!.watch!.board;
+    board.multi!.excluded = { blue: "withdrawn", red: "absent" };
+    board.multi!.seconds.blue = board.multi!.seconds.red = 0;
+    board.focus!.pairs[1] = { opponent: "red", second: 0, base: 0, other: 0, leader: "draw", gap: 0 };
+    expect(screen.update(fixed, 59_999)?.focus?.pairs).toEqual([board.focus!.pairs[1]]);
+    expect(screen.deadline(fixed.relay!)).toBe(60_000);
+    expect(screen.update(fixed, 60_000)).toMatchObject({ phase: "collecting", focus: { pairs: [] } });
+  });
+
+  it("stops ranks, the nearest target and the shared call on one lagging viewer only", () => {
+    const stop = vi.fn(), play = vi.fn(() => stop);
+    const slow = new RelayObservation(play), other = new RelayObservation();
+    const old = rankedField(30);
+    const cue = { ...announce(old, 1), leaders: ["white" as const] };
+    old.relay!.watch!.notice = cue;
+    expect(slow.update(old, 31_000)?.focus?.target?.gap).toBe(50);
+    expect(play).toHaveBeenCalledWith(cue);
+    const hidden = slow.update(old, 33_000)!;
+    expect(hidden.phase).toBe("stale");
+    expect(hidden.multi?.ranks).toBeUndefined();
+    expect(hidden.multi?.leaders).toBeUndefined();
+    expect(hidden.focus?.target).toBeUndefined();
+    expect(hidden.focus?.pairs).toEqual([]);
+    expect(stop).toHaveBeenCalledOnce();
+    const newer = rankedField(32);
+    expect(other.update(newer, 34_000)?.multi?.ranks?.blue?.rank).toBe(2);
+    expect(slow.update(newer, 34_000)?.multi?.ranks).toBeUndefined();
+    expect(slow.update(rankedField(33), 34_001)?.focus?.target?.kind).toBe("catch");
+  });
+
+  it("does not re-announce a cancelled leader group or route a private comparison to the sink", () => {
+    const stop = vi.fn(), play = vi.fn(() => stop);
+    const screen = new RelayObservation(play);
+    const first = rankedField(30);
+    const cue = { ...announce(first, 1), leaders: ["white" as const] };
+    first.relay!.watch!.notice = cue;
+    screen.update(first, 30_200);
+    const tied = rankedField(31);
+    tied.relay!.watch!.board.multi!.leaders = ["white", "blue"];
+    tied.relay!.watch!.notice = cue;
+    screen.update(tied, 31_100);
+    expect(stop).toHaveBeenCalledOnce();
+    const back = rankedField(32);
+    back.relay!.watch!.notice = cue;
+    screen.update(back, 32_100);
+    back.relay!.watch!.notice = { ...cue, id: "personal", version: 2, gap: 50, leader: "white" };
+    screen.update(back, 32_200);
+    expect(play).toHaveBeenCalledOnce();
+    expect(screen.notice).toBeUndefined();
+  });
+
+  it("waits independently from the first leg clock, then drops confirmed pairs at the next start", () => {
+    const screen = new RelayObservation(), confirmed = rankedField(30);
+    const relay = confirmed.relay!;
+    relay.leg = 2;
+    const board = relay.watch!.board;
+    board.phase = "confirmed";
+    board.second = 0;
+    board.focus!.pairs.forEach(p => { p.second = 0; });
+    expect(screen.update(confirmed, 62_999)?.focus?.pairs).toHaveLength(3);
+    const waiting = screen.update(confirmed, 63_000)!;
+    expect(waiting.phase).toBe("waiting");
+    expect(waiting.leg).toBe(2);
+    expect(waiting.multi?.seconds).toEqual({ white: 0, blue: 0, red: 0, green: 0 });
+    expect(waiting.multi?.ranks).toBeUndefined();
+    expect(waiting.focus?.target).toBeUndefined();
+    expect(waiting.focus?.pairs).toEqual([]);
+    const silent = screen.update(confirmed, 66_000)!;
+    expect(silent.phase).toBe("stale");
+    expect(silent.focus?.pairs).toEqual([]);
+    const behind = rankedField(1);
+    behind.version = 40;
+    behind.relay!.leg = behind.relay!.watch!.board.leg = 2;
+    expect(screen.update(behind, 66_010)?.focus?.pairs).toEqual([]);
+    const recent = rankedField(2);
+    recent.version = 41;
+    recent.relay!.leg = recent.relay!.watch!.board.leg = 2;
+    expect(screen.update(recent, 66_011)?.focus?.pairs).toHaveLength(3);
+  });
+});

@@ -208,6 +208,11 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("チーム総得点");
     expect(live).toContain("1対1の勝ち数");
     expect(live).toContain("「打鍵リレー」");
+    expect(live).toContain("2〜10チームで全区間の合計得点");
+    expect(live).toContain("選手は合計20人まで");
+    expect(live).toContain("進行専任の主催者は点差の基準を選べます");
+    expect(live).toContain("比較できる相手の分だけ表示");
+    expect(live).toContain("同時優勝");
     expect(live).toContain("3秒で次の打者に交代");
     expect(live).toContain("申込時に打順も選びます");
     expect(live).toContain("点差は同じ秒の記録を比べ");

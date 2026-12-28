@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { exchangeTeams } from "../../shared/exchange";
 import { LIVE_LEAD, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW } from "../../shared/room-live";
 import type { WordPlayLog } from "../../shared/types";
 import { wordKeystrokeRanges } from "../../shared/word-typing";
@@ -91,6 +92,53 @@ it.each(["blue", "white"] as const)("distinguishes a full %s team from a single 
   }
   match.setTeam("b");
   expect(match.checkJoin("c", team, 2)).toBeUndefined();
+});
+
+it("requires every slot, confirmation and readiness in all 18 larger fields, regardless of signup order", () => {
+  let fields = 0;
+  for (let teamCount = 3; teamCount <= 10; teamCount++) {
+    const teams = exchangeTeams(teamCount);
+    for (let teamSize = 2; teamSize * teamCount <= 20; teamSize++) {
+      const room = new TemporaryPractice(TEMP_PACKS[0].id, created, closing, undefined, undefined,
+        { mode: "relay", teamSize, teamCount, signupMinutes: 60 });
+      const host = room.viewer("host", "page", true);
+      room.connect(host, created);
+      const id = room.state.round!.id;
+      const roster: Viewer[] = [];
+      const revision = () => {
+        const round = room.view(host).round;
+        if (round?.kind !== "lobby") throw new Error("expected lobby");
+        return round.exchange!.revision;
+      };
+      const inactive = exchangeTeams(10)[teamCount];
+      if (inactive) expect(room.join(host, id, "host", created, inactive, 1)).toMatch(/チーム/);
+      for (const team of [...teams].reverse()) for (let leg = teamSize; leg > 0; --leg) {
+        expect(room.exchangeFull).toBe(false);
+        const name = team + leg;
+        const player = room.viewer(name, "tab-" + name, false);
+        room.connect(player, created);
+        expect(room.join(player, id, name, created, team, leg)).toBeUndefined();
+        roster.push(player);
+      }
+      expect(room.exchangeFull).toBe(true);
+      expect(room.practice(id, revision())).toBeTruthy();
+      expect(room.join(roster[0], id, undefined, created, "white", 1)).toMatch(/取り消し/);
+      for (const player of [host, ...roster.slice(1)]) expect(room.confirm(player, id, revision())).toBeUndefined();
+      for (const player of roster.slice(1)) expect(room.act(player, id, "ready", created)).toBeUndefined();
+      expect(room.start(id, created, revision())).toMatch(/確認/);
+      expect(room.confirm(roster[0], id, revision())).toBeUndefined();
+      expect(room.start(id, created, revision())).toMatch(/準備/);
+      expect(room.act(roster[0], id, "ready", created)).toBeUndefined();
+      expect(room.start(id, created, revision())).toBeUndefined();
+      const relay = room.view(host).relay!;
+      expect(Object.keys(relay.lineup)).toEqual(teams);
+      for (const team of teams) {
+        expect(relay.lineup[team]).toEqual(Array.from({ length: teamSize }, (_, i) => team + (i + 1)));
+      }
+      fields++;
+    }
+  }
+  expect(fields).toBe(18);
 });
 
 it("locks unique team positions and invalidates a confirmation when a position is released", () => {

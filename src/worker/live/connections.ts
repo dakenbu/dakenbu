@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EXCHANGE_TEAMS } from "../../shared/exchange";
 import { validLiveName } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { RoomState, Viewer } from "./round";
@@ -17,7 +18,10 @@ export const socketInput = z.discriminatedUnion("type", [
   ...signals, seating.extend({ leg: z.never().optional() }), leave.extend({ missed: z.never().optional() }),
 ]);
 export const temporarySocketInput = z.discriminatedUnion("type", [
-  ...signals, seating.extend({ leg: z.number().int().optional() }), leave.extend({ missed: z.literal(true).optional() }),
+  ...signals,
+  seating.extend({ team: z.enum(EXCHANGE_TEAMS).optional(), leg: z.number().int().optional() }),
+  leave.extend({ missed: z.literal(true).optional() }),
+  z.strictObject({ type: z.literal("relay-focus"), id: z.uuid(), team: z.enum(EXCHANGE_TEAMS) }),
   z.object({ type: z.literal("relay-progress"), id: z.uuid(), second: z.number().int(),
     correctKeys: z.number().int(), missKeys: z.number().int() }),
 ]);

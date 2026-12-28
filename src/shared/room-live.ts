@@ -108,6 +108,7 @@ export type LiveClientMessage =
   | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string; seatVersion?: number; team?: ExchangeTeam; leg?: number }
   | { type: "leave"; id: string; seatVersion: number; missed?: true }
   | { type: "relay-progress"; id: string; second: number; correctKeys: number; missKeys: number }
+  | { type: "relay-focus"; id: string; team: ExchangeTeam }
   | { type: "progress"; id: string; seq: number; correctKeys: number };
 
 export type LiveServerMessage =

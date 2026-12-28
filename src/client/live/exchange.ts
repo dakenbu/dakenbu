@@ -1,10 +1,10 @@
-import type { ExchangeConfig, ExchangeNotice } from "../../shared/exchange";
+import { exchangeTeamNames, type ExchangeConfig, type ExchangeNotice } from "../../shared/exchange";
 import { relayTiming } from "../../shared/relay";
 import { LIVE_CAPACITY, LIVE_LEAD, TEMP_START_WINDOW, type LiveLobby, type LiveView } from "../../shared/room-live";
 
 export const modes = { total: "チーム総得点", wins: "1対1の勝ち数", relay: "打鍵リレー" };
 export const teams = ["blue", "white"] as const;
-export const teamNames = { blue: "青", white: "白" };
+export const teamNames = exchangeTeamNames;
 export const outcomes = { blue: "青の勝ち", white: "白の勝ち", draw: "引き分け", void: "不成立" };
 
 function minutes(ms: number) {
@@ -28,7 +28,15 @@ export async function loadExchangePrompt() {
 }
 
 export function lobbyCapacity(lobby: LiveLobby) {
-  return lobby.exchange ? lobby.exchange.teamSize * 2 : LIVE_CAPACITY;
+  return lobby.exchange ? lobby.exchange.teamSize * (lobby.exchange.teamCount ?? 2) : LIVE_CAPACITY;
+}
+
+export function maxTeamSize(teamCount: number) {
+  return Math.floor(LIVE_CAPACITY / teamCount);
+}
+
+export function exchangeTitle({ mode, teamSize, teamCount = 2 }: ExchangeConfig) {
+  return `${modes[mode]}・${teamCount > 2 ? teamCount + "チーム・" : ""}各${teamSize}人`;
 }
 
 // A notice describes the current phase only. Do not enqueue it or play it

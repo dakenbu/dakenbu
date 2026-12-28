@@ -1,6 +1,7 @@
-import type { ExchangeConfig, ExchangeLobby, ExchangeMode, ExchangeTeam } from "../../shared/exchange";
+import { EXCHANGE_TEAMS, exchangeTeams, type ExchangeConfig, type ExchangeLobby, type ExchangeTeam } from "../../shared/exchange";
+import { LIVE_CAPACITY } from "../../shared/room-live";
 import { entryField } from "./EntrySteps";
-import { modes, relayDuration, startLimit, teamNames, teams } from "./exchange";
+import { maxTeamSize, modes, relayDuration, startLimit, teamNames } from "./exchange";
 import { TeamLabel } from "./TeamLabel";
 
 const explanations = {
@@ -8,10 +9,17 @@ const explanations = {
   wins: "くじで相手を決め、各組で得点が高い方に1勝。同点の組には勝ちを付けません。チームの勝ち数が同じなら引き分けです。",
   relay: "両チームから1人ずつ60秒打ち、3秒で次の打者に交代します。全区間の合計得点で競い、同点なら引き分けです。",
 };
+const fieldRelay = "各チームから1人ずつ60秒打ち、3秒で次の打者に交代します。全区間の合計得点で競い、首位が同点なら同時優勝です。";
 
 export function ExchangeSettings({ config, disabled, change }: {
   config: ExchangeConfig; disabled: boolean; change: (config: ExchangeConfig) => void;
 }) {
+  const { mode, teamCount = 2, teamSize, signupMinutes } = config;
+  const relay = mode === "relay";
+  const choices = exchangeTeams(teamCount);
+  function resize(count: number) {
+    change({ mode, signupMinutes, teamSize: Math.min(teamSize, maxTeamSize(count)), ...(count > 2 && { teamCount: count }) });
+  }
   return <fieldset disabled={disabled} className="mt-4 min-w-0 border-b border-rule pb-5 text-sm">
     <legend className="font-bold">勝敗の決め方</legend>
     <div className="mt-2 grid gap-2 sm:grid-cols-3">
@@ -19,15 +27,21 @@ export function ExchangeSettings({ config, disabled, change }: {
         <label key={mode} className={`flex min-h-12 cursor-pointer items-center gap-2.5 rounded border px-3 py-2 font-bold
           ${config.mode === mode ? "border-pine bg-pine-tint text-pine" : "border-rule hover:border-rule-strong"}`}>
           <input type="radio" name="mode" value={mode} checked={config.mode === mode} className="size-4 accent-pine"
-            onChange={() => change({ ...config, mode })} aria-describedby="exchange-mode" />{modes[mode]}
+            onChange={() => change({ mode, teamSize, signupMinutes })} aria-describedby="exchange-mode" />{modes[mode]}
         </label>)}
     </div>
-    <p id="exchange-mode" className="mt-2 leading-6 text-ink-muted" aria-live="polite">{explanations[config.mode]}</p>
-    <div className="mt-4 grid grid-cols-2 gap-3 font-bold">
+    <p id="exchange-mode" className="mt-2 leading-6 text-ink-muted" aria-live="polite">{teamCount > 2 ? fieldRelay : explanations[mode]}</p>
+    <div className={`mt-4 grid grid-cols-2 gap-3 font-bold ${relay ? "sm:grid-cols-3" : ""}`}>
+      {relay && <label>チーム数
+        <select className={entryField} name="teamCount" value={teamCount} aria-describedby="relay-size"
+          onChange={e => resize(Number(e.target.value))}>
+          {Array.from({ length: EXCHANGE_TEAMS.length - 1 }, (_, i) => <option key={i} value={i + 2}>{i + 2}チーム</option>)}
+        </select>
+      </label>}
       <label>各チームの人数
-        <select className={entryField} name="teamSize" value={config.teamSize}
+        <select className={entryField} name="teamSize" value={teamSize} aria-describedby={relay ? "relay-size" : undefined}
           onChange={e => change({ ...config, teamSize: Number(e.target.value) })}>
-          {Array.from({ length: 9 }, (_, i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
+          {Array.from({ length: maxTeamSize(teamCount) - 1 }, (_, i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
         </select>
       </label>
       <label>開始期限
@@ -39,9 +53,13 @@ export function ExchangeSettings({ config, disabled, change }: {
         </span>
       </label>
     </div>
-    <p className="mt-3 font-bold leading-7">
-      <TeamLabel team="blue" />・<TeamLabel team="white" />の計{config.teamSize * 2}人で、
-      {config.mode === "relay" ? `全${config.teamSize}区間を${relayDuration(config.teamSize)}でつなぎます。` : "一斉に60秒打ちます。"}
+    {relay && <p id="relay-size" className="mt-2 text-xs leading-5 text-ink-muted">
+      選手は合計{LIVE_CAPACITY}人まで。{teamCount}チームなら各{maxTeamSize(teamCount) === 2 ? "2" : `2〜${maxTeamSize(teamCount)}`}人です。
+    </p>}
+    <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-bold leading-6" aria-live="polite">
+      <span className="inline-flex flex-wrap gap-1">{choices.map(team => <TeamLabel key={team} team={team} />)}</span>
+      <span>{teamCount > 2 && `${teamCount}チーム各${teamSize}人、`}計{teamSize * teamCount}人</span>
+      <span>{relay ? `全${teamSize}区間を${relayDuration(teamSize)}でつなぎます。` : "一斉に60秒打ちます。"}</span>
     </p>
     <p id="exchange-time" className="mt-1 text-xs leading-5 text-ink-muted">
       開始期限はルームを作ってから1〜60分です。{config.mode === "relay" && config.signupMinutes > 0 &&
@@ -54,6 +72,7 @@ export function ExchangeSettings({ config, disabled, change }: {
 export function TeamChoice({ exchange, selected, choose, disabled }: {
   exchange: ExchangeLobby; selected?: ExchangeTeam; choose: (team: ExchangeTeam) => void; disabled: boolean;
 }) {
+  const teams = exchangeTeams(exchange.teamCount);
   return <fieldset disabled={disabled} className="mt-4 min-w-0 text-sm">
     <legend className="font-bold">所属チーム</legend>
     <div className="mt-2 grid grid-cols-2 gap-2">
@@ -73,7 +92,7 @@ export function TeamChoice({ exchange, selected, choose, disabled }: {
       })}
     </div>
     {selected && exchange.counts[selected] >= exchange.teamSize &&
-      exchange.counts.blue + exchange.counts.white < exchange.teamSize * 2 && <p role="status" className="mt-2 text-shu">
+      teams.some(team => exchange.counts[team] < exchange.teamSize) && <p role="status" className="mt-2 text-shu">
       {teamNames[selected]}は満員です。空きが出るまでお待ちください。
     </p>}
   </fieldset>;
@@ -102,12 +121,14 @@ export function LegChoice({ exchange, team, leg, choose, disabled }: {
   </div>;
 }
 
-export function ExchangePolicy({ mode }: { mode: ExchangeMode }) {
+export function ExchangePolicy({ mode, teamCount = 2 }: Pick<ExchangeConfig, "mode" | "teamCount">) {
   if (mode === "relay") return <>
-    {explanations.relay}
+    {teamCount > 2 ? fieldRelay : explanations.relay}
     <span className="mt-1 block">参加時に打順を選び、全員で名簿を確認します。自分のカウントダウンが始まるまでに準備が済んでいなければ欠場です。欠場・棄権・未提出・正打なしは加点されません。</span>
-    <span className="mt-1 block">有効記録が片方だけなら0点でも勝ち、双方になければ不成立です。</span>
-    <span className="mt-1 block">主催者と選手は、名前と打順を共有し、自分の出番以外は両チームの累計と点差を観戦できます。累計の変化から個人の得点も分かります。速報の得点はミスで下がります。</span>
+    <span className="mt-1 block">{teamCount > 2
+      ? "有効記録があるチームだけに順位を付けます。1チームだけなら0点でも優勝、全チームに記録がなければ不成立です。"
+      : "有効記録が片方だけなら0点でも勝ち、双方になければ不成立です。"}</span>
+    <span className="mt-1 block">主催者と選手は名前と打順を共有します。自分の出番以外は{teamCount > 2 ? "全チームの累計と順位、自チームからの点差" : "両チームの累計と点差"}を見られます。{teamCount > 2 && "進行専任の主催者は点差の基準を選べます。"}累計の変化から個人の得点も分かります。速報の得点はミスで下がります。</span>
     <span className="mt-1 block">区間の個人得点表を見られるのは主催者とその区間の出場者だけです。普段の番付や通知には使わず、閉室するとすべての成績が消えます。</span>
   </>;
   return <>

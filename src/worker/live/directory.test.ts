@@ -105,12 +105,32 @@ it("rejects malformed or unsupported exchange settings before allocating a room 
   const valid = { mode: "total", teamSize: 2, signupMinutes: 5 };
   for (const exchange of [null, {}, "wins", { ...valid, draw: [] }, { ...valid, mode: "cup" },
     { ...valid, mode: "relay", teamSize: 1 }, { ...valid, mode: "relay", lineup: [] },
+    { ...valid, teamCount: 3 }, { ...valid, mode: "wins", teamCount: 3 },
+    { ...valid, mode: "relay", teamCount: 7, teamSize: 3 },
+    ...[1, 3.5, 11, "4", null].map(teamCount => ({ ...valid, mode: "relay", teamCount })),
     ...[1, 2.5, 11, "3"].map(teamSize => ({ ...valid, teamSize })),
     ...[0, 61, 1.5, "60"].map(signupMinutes => ({ ...valid, signupMinutes }))]) {
     expect((await post("create", { ...input, exchange })).status).toBe(400);
   }
   expect(numbers().length + leases().length + rooms.size).toBe(0);
 });
+
+it.each([["link", 10, 2], ["number", 3, 6], ["number-v2", 4, 5]] as const)(
+  "accepts %s multi-team relays and fixes the field at creation", async (method, teamCount, teamSize) => {
+    const { post, numbers, leases } = setup("1");
+    const exchange = { mode: "relay", teamCount, teamSize, signupMinutes: 60 };
+    const created = await post("create", { ...input, exchange, method, passcode: method === "link" ? undefined : input.passcode });
+    expect(created.status).toBe(201);
+    const { id: room, guest } = await created.json<Creation>();
+    expect(JSON.stringify([numbers(), leases()])).not.toMatch(/relay|teamCount|teamSize/);
+    const response = await post(room + "/status", { guest, tab: id(99), teamCount: 2 });
+    const { view } = await response.json<{ view: { round: { exchange: { counts: object; occupied: object } } } }>();
+    expect(view.round.exchange).toMatchObject(exchange);
+    const teams = ["white", "blue", "red", "green", "orange", "purple", "aqua", "pink", "gold", "black"].slice(0, teamCount);
+    expect(Object.keys(view.round.exchange.counts)).toEqual(teams);
+    expect(Object.keys(view.round.exchange.occupied)).toEqual(teams);
+    expect(view.round).not.toHaveProperty("roster");
+  });
 
 it("uses the anchor cutoff for a relay and confines a missed start report to the selected playing page", async () => {
   const { post, numbers, leases } = setup();

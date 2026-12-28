@@ -1,0 +1,106 @@
+/* Keep the same compact header through every handoff. Invitation controls
+   and the sign-up steps are no longer needed once this roster is locked. */
+.live-stage-banner[data-multi-relay] > :is(.invisible, .live-host-phrase[aria-hidden]) { display: none; }
+.live-stage-banner[data-multi-relay] > div + div { margin-top: .5rem; }
+.live-stage-banner[data-multi-relay] > div:first-child { min-height: 0; }
+.relay-field-wrap {
+  container: relay / inline-size;
+  overflow-wrap: anywhere;
+}
+.relay-field-wrap .exchange-team { min-width: 2.4em; }
+.relay-focus:not(:empty) { min-height: 2rem; margin-top: .5rem; }
+.relay-champions .exchange-band {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+  padding: .875rem 1.5rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.relay-champions strong { font-size: 1.75rem; }
+.relay-field {
+  width: 100%;
+  table-layout: fixed;
+  border-top: 1px solid var(--color-ink);
+  margin-top: .75rem;
+  font-size: .875rem;
+  text-align: center;
+}
+.relay-field thead {
+  color: var(--color-ink-muted);
+  background-color: var(--color-paper-sub);
+  font-size: .75rem;
+}
+.relay-field :is(th, td) { padding: .375rem; }
+.relay-field tr { border-bottom: 1px solid var(--color-rule); }
+.relay-field tr[data-focus=true] {
+  background-color: color-mix(in srgb, var(--team-edge) 7%, white);
+  box-shadow: inset 3px 0 var(--team-edge);
+}
+@container relay (width >= 36rem) {
+  .relay-field[data-final=false] thead th:nth-child(1) { width: 8%; }
+  .relay-field[data-final=false] thead th:nth-child(2) { width: 10%; }
+  .relay-field[data-final=false] thead th:nth-child(3) { width: 17%; }
+  .relay-field[data-final=false] thead th:nth-child(4) { width: 15%; }
+}
+.relay-field tr > :is(:nth-child(3), :nth-child(4)) { text-align: right; }
+.relay-field tr > :is(:nth-child(5), :nth-child(6)) { text-align: left; padding-left: 1rem; }
+.relay-field .relay-next { color: var(--color-ink-muted); }
+.relay-field :is(.relay-rank, .relay-now) { font-weight: 700; }
+.relay-field .relay-points .font-mono { font-size: 1.125em; }
+.relay-small-label { display: none; }
+
+.relay-legs ul, .relay-comparisons ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  column-gap: 1rem;
+}
+.relay-comparisons ul[data-individual=false] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.relay-comparisons ul[data-individual=true] { grid-template-columns: 1fr; }
+.relay-legs li, .relay-comparisons li {
+  display: flex;
+  align-items: center;
+  padding: .375rem .25rem;
+  gap: .5rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.relay-legs li .exchange-team, .relay-comparisons li .exchange-team { flex: none; }
+.relay-legs li > :last-child, .relay-comparisons li > :last-child { margin-left: auto; }
+.relay-legs li > :last-child { max-width: 9rem; }
+
+/* Keep the same four score columns. At narrow widths put both names on
+   a second line within their own team's row, in the same reading order. */
+@container relay (width < 36rem) {
+  .relay-field { display: block; font-size: .8125rem; }
+  .relay-field :is(thead, tbody) { display: block; }
+  .relay-field tr {
+    display: grid;
+    grid-template-columns: 13fr 17fr 20fr 19fr 31fr;
+    align-items: center;
+    padding-block: .2rem;
+  }
+  .relay-field tr > :is(th, td):nth-child(n) { width: auto; min-width: 0; padding: .125rem .2rem; }
+  .relay-field tr > :nth-child(3) { grid-column: 3 / 5; }
+  .relay-field thead th:nth-child(n + 5) { display: none; }
+  .relay-field .relay-now { grid-column: 1 / 4; }
+  .relay-field .relay-next { grid-column: 4 / 6; }
+  .relay-field .relay-small-label {
+    display: inline;
+    margin-inline: .25rem;
+    font-size: .75rem;
+    font-weight: 500;
+    color: var(--color-ink-muted);
+  }
+  .relay-comparisons li { flex-wrap: wrap; }
+  .relay-pair-time { order: 1; width: 100%; }
+}
+@container relay (width < 18rem) {
+  .relay-field { font-size: .75rem; }
+  .relay-field tr { grid-template-columns: 15fr 19fr 16fr 18fr 32fr; }
+  .relay-legs li { flex-wrap: wrap; }
+  .relay-champions .exchange-band { padding-inline: .75rem; }
+}

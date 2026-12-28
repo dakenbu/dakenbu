@@ -3,17 +3,28 @@ import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium, webkit } from "playwright-core";
 import { button, capture, checkWinningSide, close, typeKeys } from "./exchange-browser.mjs";
+import { checkField, checkFocus, checkMultiResult, delayViewer, fieldFaults, fieldKeys, fieldName, fieldTeams } from "./multiteam-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
+const multi = process.argv.includes("--multi");
+const count = multi ? Number(process.env.LIVE_TEAMS ?? 4) : 2;
+assert.ok(!multi || Number.isInteger(count) && count >= 3 && count <= 10);
+const teams = multi ? fieldTeams.slice(0, count) : ["blue", "white"];
 const withdrawal = process.env.LIVE_WITHDRAW === "1";
-const size = Number(process.env.LIVE_PLAYERS ?? (withdrawal ? 4 : 6)) / 2;
+const size = Number(process.env.LIVE_PLAYERS ?? (multi ? count * 2 : withdrawal ? 4 : 6)) / count;
 assert.ok(Number.isInteger(size) && size >= 2 && size <= 10);
-const recovery = process.env.LIVE_RECOVERY === "1";
+assert.ok(size * count <= 20);
+const faults = multi && process.env.LIVE_RECOVERY === "1";
+const recovery = !multi && process.env.LIVE_RECOVERY === "1";
+if (faults) assert.ok((count === 3 || count === 4) && size === 2);
+if (withdrawal) assert.ok(!faults && !recovery);
 if (recovery) assert.equal(size, 3, "The interrupted match uses two teams of three.");
-if (withdrawal) assert.equal(size, 2, "The withdrawal match uses two teams of two.");
+if (withdrawal) assert.equal(size, 2, "The withdrawal match uses teams of two.");
 const whiteStatus = leg => recovery && leg === 3 ? "missing" : withdrawal && leg === 1 ? "withdrawn" : "accepted";
-const keyCounts = leg => [[90, 85], [80, 75], [50, 100]][leg - 1] ?? [10, 10];
-const teams = ["blue", "white"];
+const keyCounts = leg => multi ? fieldKeys(count, leg) : [[90, 85], [80, 75], [50, 100]][leg - 1] ?? [10, 10];
+const statusFor = (leg, team) => faults && count === 3 && leg === 1 && team === "red" ? "missing"
+  : withdrawal && team === "red" ? "withdrawn"
+  : team === "white" ? whiteStatus(leg) : "accepted";
 const mobile = 390;
 const mf = localWorker();
 const checks = liveHeaderChecks();
@@ -51,13 +62,17 @@ function inspect(client, { view, now }) {
   if (/"(?:missKeys|correctKeys|wordLogs|memberId|order|words|rows)"\s*:/.test(JSON.stringify(watch)) ||
       watch.results.some(r => "values" in r)) errors.push("private records on spectator feed");
   const { board, notice } = watch;
+  if (multi) {
+    try { checkField(view, teams); }
+    catch (error) { if (!errors.length) errors.push(error.message); }
+  }
   if (notice && (notice.output !== "common" || /選手|みずき|ゆうき|さくら/.test(JSON.stringify(notice)))) {
     errors.push("private commentary");
   }
   if (board.phase !== "final" && board.outcome) errors.push("early result");
   if (board.phase === "live") {
     if (board.second < 1 || board.second >= 60 ||
-        Math.abs(board.values.blue - board.values.white) !== board.gap) errors.push("invalid comparison");
+        !multi && Math.abs(board.values.blue - board.values.white) !== board.gap) errors.push("invalid comparison");
     client.comparisons.add(board.leg);
   }
   if (["waiting", "stale", "collecting", "no-record", "finalizing"].includes(board.phase) &&
@@ -115,8 +130,8 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
       if (play && main.querySelector(".relay-board")) marks.leak = true;
       const panel = main.querySelector(".relay-board");
       if (panel?.dataset.phase === "live") {
-        const time = panel.textContent.match(/累計得点\s*第(\d+)区・(\d+)秒時点/);
-        if (time) (marks.seen ??= {})[time[1] + ":" + time[2]] ??= now;
+        const { leg, second } = panel.dataset;
+        if (leg && second) (marks.seen ??= {})[leg + ":" + second] ??= now;
         else marks.unknownTime = true;
       }
       if (panel?.dataset.phase === "stale") marks.paused ??= now;
@@ -127,6 +142,7 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
       if (main.querySelector("#live-results")) marks.result ??= now;
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
+  if (faults && count === 4 && width === mobile) await page.addInitScript(delayViewer);
   await page.goto(origin + path);
   return client;
 }
@@ -136,9 +152,11 @@ async function open() {
   const { page } = host;
   await button(page, "交流戦を開く").click();
   await page.locator('[name="mode"][value="relay"]').check();
+  if (multi) await page.locator('[name="teamCount"]').selectOption(String(count));
   await page.locator('[name="teamSize"]').selectOption(String(size));
   await page.reload();
   assert.equal(await page.locator('[name="mode"]:checked').inputValue(), "relay");
+  if (multi) assert.equal(await page.locator('[name="teamCount"]').inputValue(), String(count));
   assert.equal(await page.locator('[name="teamSize"]').inputValue(), String(size));
   await capture(page, "settings");
   await button(page, "招待方法へ").click();
@@ -146,6 +164,7 @@ async function open() {
   await button(page, "交流戦を作る").click();
   await button(page, "自分も打つ").waitFor();
   assert.equal(host.view.round.exchange.mode, "relay");
+  assert.equal(host.view.round.exchange.teamCount ?? 2, count);
   return host;
 }
 
@@ -155,7 +174,7 @@ async function join(path, leg, team, director) {
   const { page } = client;
   if (director) await button(page, "自分も打つ").click();
   const names = team === "blue" ? ["みずき", "つばさ", "ハル"] : ["ゆうき", "りん", "さくら"];
-  const name = names[leg - 1] ?? (team === "blue" ? "青選手" : "白選手") + leg;
+  const name = multi ? fieldName(team, leg) : names[leg - 1] ?? (team === "blue" ? "青選手" : "白選手") + leg;
   await page.locator('[name="nickname"]').fill(name);
   await page.locator('[name="team"][value="' + team + '"]').check();
   await page.locator('select[name="leg"]').selectOption(String(leg));
@@ -186,9 +205,9 @@ async function checkHistory(page, legs, lineup) {
   const { results } = await (await response).json();
   assert.deepEqual(results.map(r => r.number).sort((a, b) => a - b), legs);
   for (const { number, count, rows } of results) {
-    assert.equal(count, 2);
-    const expected = keyCounts(number).map((keys, i) => [lineup[number - 1][i].name, keys * 10]);
-    if (whiteStatus(number) !== "accepted") expected.pop();
+    assert.equal(count, teams.length);
+    const expected = keyCounts(number).map((keys, i) => [lineup[number - 1][i].name, keys * 10])
+      .filter((_, i) => statusFor(number, teams[i]) === "accepted");
     assert.deepEqual(rows.map(r => [r.name, r.score]).sort(), expected.sort());
   }
 }
@@ -283,7 +302,7 @@ async function withdraw(client, confirmation, monitor) {
     return view.relay.watch ? "unexpected audience" : view.round.receipt;
   }, { guest, tab, id: round.id, seatVersion: relay.me.seatVersion });
   assert.equal(status, "withdrawn");
-  await until(() => monitor()?.noRecord?.includes("white") && monitor().values.white === 0, "withdrawal still counted");
+  await until(() => monitor()?.noRecord?.includes(client.team) && monitor().values[client.team] === 0, "withdrawal still counted");
   assert.equal(await client.page.locator(".relay-board, .live-ranking").count(), 0);
   console.log("HTTP withdrawal removed the provisional score and kept the player off the spectator feed.");
 }
@@ -313,6 +332,11 @@ async function spectatorTiming(viewers, firstStart) {
     }
   }
   assert.ok(delays.length);
+  if (multi && !faults) {
+    assert.equal(received, expected, "missing common seconds on the wire");
+    assert.equal(delays.length, expected, "missing common seconds on screen");
+    assert.equal(pauses.length, 0, "unexpected comparison timeout");
+  }
   delays.sort((a, b) => a - b);
   const percentile = p => delays[Math.ceil(delays.length * p) - 1].toFixed(1);
   console.log("Spectator seconds: expected", expected, "received", received, "displayed", delays.length,
@@ -332,13 +356,16 @@ async function play() {
       recovery && leg === 2 && team === "blue" ? host : undefined))));
   }
   const all = lineup.flat();
-  const phone = lineup[1][1].page;
-  const confirmation = withdrawal && lineup[0][1].page.waitForRequest(origin + "/api" + path + "/confirm");
+  const phone = lineup[1].find(p => p.team === "white").page;
+  // White withdraws in the first leg. In a larger field both red runners
+  // withdraw, leaving red without a qualifying record at the finish.
+  const confirmations = new Map(all.filter(p => statusFor(p.leg, p.team) === "withdrawn")
+    .map(p => [p, p.page.waitForRequest(origin + "/api" + path + "/confirm")]));
   await Promise.all(all.map(p => button(p.page, "名簿を確認").click()));
   if (!recovery) await button(host.page, "名簿を確認").click();
   await button(host.page, "交流戦をスタート").click({ trial: true });
   await capture(phone, "lineup");
-  const totals = { blue: 0, white: 0 };
+  const totals = Object.fromEntries(teams.map(team => [team, 0]));
   await button(host.page, "交流戦をスタート").click();
   let interruptions;
   for (const [index, pair] of lineup.entries()) {
@@ -346,14 +373,14 @@ async function play() {
     const watching = all.filter(p => p.leg !== leg);
     const monitor = () => (pair.includes(host) ? watching[0] : host).view.relay?.watch?.board;
     const words = await Promise.all(pair.map(p => turn(p, p.page === phone)));
-    assert.ok(words[0] && words[0] === words[1]);
+    assert.ok(words[0] && words.every(word => word === words[0]));
     const game = host.view.round;
     assert.equal(game.number, leg);
     assert.equal(game.startsAt - host.view.relay.firstStartsAt, index * 63_000);
     assert.equal(game.endsAt - game.startsAt, 60_000);
     const opens = await Promise.all(pair.map(p => p.page.evaluate(() => window.relayMarks.open)));
     const counts = keyCounts(leg);
-    const race = size === 3 && leg === 3;
+    const race = !multi && size === 3 && leg === 3;
     if (race) await turnaround(pair, monitor, lineup[0][0].page);
     await Promise.all(pair.map(async (p, i) => {
       assert.equal(host.view.relay.lineup[p.team][index], p.name);
@@ -372,15 +399,22 @@ async function play() {
     await capture(spectator, "leg-" + leg);
     if (index === 0) await capture(phone, "watch-small");
     assert.deepEqual(errors, []);
-    const spread = Math.abs(opens[1] - opens[0]);
+    const spread = Math.max(...opens) - Math.min(...opens);
     console.log("Leg", leg, "live:", monitor().values, "watchers", watching.length + Number(!recovery),
       "start spread", spread.toFixed(1), "ms");
     if (!recovery) assert.ok(spread <= 200);
+    if (multi && !index) {
+      await checkFocus(host, watching, teams);
+      if (faults) interruptions = await fieldFaults(host, lineup, until);
+    }
+    if (faults && !index && count === 3) totals.red = 0;
+    if (faults && index) await interruptions.checkHandoff();
     if (recovery && index === 0) interruptions = await interrupt(host, lineup, path);
     if (recovery && index === 1) await interruptions.checkHandoff();
-    if (withdrawal && index === 0) {
-      await withdraw(pair[1], await confirmation, monitor);
-      totals.white = 0;
+    for (const client of pair) {
+      if (!confirmations.has(client)) continue;
+      await withdraw(client, await confirmations.get(client), monitor);
+      totals[client.team] = 0;
     }
   }
   await host.page.locator("#live-results").waitFor({ timeout: 73_000 });
@@ -388,6 +422,7 @@ async function play() {
     await interruptions.finish();
     totals.white -= 1000;
   }
+  if (faults) await interruptions.finish();
   const viewers = recovery ? all : [host, ...all];
   await Promise.all(viewers.map(async ({ page }) => {
     await page.locator("#live-results").waitFor();
@@ -396,6 +431,8 @@ async function play() {
     assert.ok(!marks.leak && !marks.exposed);
     if (page !== host.page || recovery) assert.ok(marks.countdown && marks.open > marks.countdown);
     const panel = page.locator(".relay-board");
+    if (multi) return checkMultiResult(panel, teams, totals, teams.filter(team =>
+      lineup.some((_, i) => statusFor(i + 1, team) === "accepted")));
     await checkWinningSide(panel, totals.blue > totals.white ? "blue" : "white");
     for (const team of teams) {
       const value = await panel.locator('.exchange-score [data-exchange-team="' + team + '"] strong').textContent();
@@ -413,10 +450,10 @@ async function play() {
     assert.equal(view.round, null);
     assert.deepEqual(board.values, totals);
     assert.equal(board.phase, "final");
-    assert.equal(board.outcome, totals.blue > totals.white ? "blue" : "white");
+    if (!multi) assert.equal(board.outcome, totals.blue > totals.white ? "blue" : "white");
     assert.equal(results.length, size);
     assert.ok(results.every((result, i) => result.leg === i + 1 &&
-      result.status.blue === "accepted" && result.status.white === whiteStatus(i + 1)));
+      teams.every(team => result.status[team] === statusFor(i + 1, team))));
     assert.equal(orders.length, view.relay.me ? 1 : 0);
     if (view.relay.me) {
       assert.ok(samples.length > 0 && samples.every(s => s > 0 && s < 60));
@@ -434,6 +471,11 @@ async function play() {
   await capture(phone, "final-small");
   await capture(lineup[0][0].page, "final");
   await checkHistory(host.page, lineup.map((_, i) => i + 1), lineup);
+  if (multi) {
+    await host.page.reload();
+    await host.page.locator("#live-results").waitFor();
+    assert.equal(await host.page.locator("[name=relayFocus]").inputValue(), "blue");
+  }
   await phone.reload();
   await phone.locator("#live-results").waitFor();
   await checkHistory(phone, [2], lineup);
@@ -448,7 +490,7 @@ async function play() {
 try {
   const db = await mf.getD1Database("DB");
   await migrateTestDatabase(db);
-  console.log(useWebKit ? "Playwright WebKit" : "Chrome", browser.version(), size * 2,
+  console.log(useWebKit ? "Playwright WebKit" : "Chrome", browser.version(), size * count,
     recovery ? "players including director" : "players + director");
   if (secondBrowser) console.log("White team uses Playwright WebKit", secondBrowser.version());
   await play();

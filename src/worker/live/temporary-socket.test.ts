@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ExchangeConfig } from "../../shared/exchange";
+import { exchangeTeams, type ExchangeConfig } from "../../shared/exchange";
 import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { PhraseReply } from "../../shared/temporary-entry";
+import type { WordPlayLog } from "../../shared/types";
+import { wordKeystrokeRanges } from "../../shared/word-typing";
 import { dayAt, type LiveMeasure, type ObserveLive } from "./metrics";
 import { TemporaryLive } from "./temporary";
 import { SCORE_PAGE, scorePage, TEMP_LEASE_TTL, temporaryLeave } from "./protocol";
@@ -142,9 +144,9 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
   return { host, post, connect, ticket, auth, waiting, release, restart, admit, room, exclusive };
 }
 
-async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false) {
+async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false, teamCount = 2, ownerIndex = -1) {
   const { post, ticket, host, auth, connect, room, exclusive } = await setup(undefined, undefined, undefined,
-    { mode: "relay", teamSize, signupMinutes: 60 });
+    { mode: "relay", teamSize, signupMinutes: 60, ...(teamCount > 2 && { teamCount }) });
   const key = await ticket({ ...who(0), host });
   const owner = await auth(key.ticket);
   const id = owner.view.round!.id;
@@ -153,17 +155,21 @@ async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false) {
     await vi.advanceTimersByTimeAsync(Math.min(5000, base + startDelay - Date.now()));
     owner.ping();
   }
-  const players = await Promise.all(Array.from({ length: teamSize * 2 }, (_, i) => connect(who(i + 1))));
-  const peers = [owner, ...players];
+  const teams = exchangeTeams(teamCount);
+  const players = await Promise.all(Array.from({ length: teamSize * teamCount }, (_, i) =>
+    i === ownerIndex ? owner : connect(who(i + 1))));
+  const peers = [...new Set([owner, ...players])];
   for (const [i, player] of players.entries()) {
     for (let j = 0; j < 3; j++) player.ping();
-    player.receive({ type: "join", id, team: i % 2 ? "white" : "blue", leg: Math.floor(i / 2) + 1, nickname: "選手" + i });
+    player.receive({ type: "join", id, team: teams[i % teamCount], leg: Math.floor(i / teamCount) + 1, nickname: "選手" + i });
     player.receive({ type: "ready", id });
   }
   const lobby = owner.view.round;
   if (lobby?.kind !== "lobby") throw new Error("missing relay lobby");
   const revision = lobby.exchange!.revision;
-  for (let i = 1; i <= players.length; i++) expect((await post({ ...who(i), id, op: "confirm", revision })).ok).toBe(true);
+  for (const [i, player] of players.entries()) {
+    if (player !== owner) expect((await post({ ...who(i + 1), id, op: "confirm", revision })).ok).toBe(true);
+  }
   expect((await post({ ...director, id, op: "confirm", revision })).ok).toBe(true);
   const startCommand = { ...director, id, op: "start", revision };
   if (!manualStart) expect((await post(startCommand)).ok).toBe(true);
@@ -174,21 +180,29 @@ async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false) {
       for (const peer of peers) if (peer.readyState === FakeSocket.OPEN) peer.ping();
     }
   };
-  const report = (i: number) => {
+  const report = (i: number, correct = 1, misses = 0) => {
     const peer = players[i];
     const play = peer.out.find(m => m.type === "order")!;
     const pack = peer.out.find(m => m.type === "pack" && m.id === play.id);
     if (pack?.type !== "pack") throw new Error("missing playing pack");
-    const wordId = pack.words[play.order[0]].id;
-    return { ...who(i + 1), op: "scores", id: play.id,
-      wordLogs: [{ wordId, correctKeys: 1, missKeys: 0, completed: false, completedAtMs: 60000 }] };
+    const wordLogs: WordPlayLog[] = [];
+    for (const index of play.order) {
+      if (!correct) break;
+      const word = pack.words[index];
+      const length = wordKeystrokeRanges(word)[0].min;
+      const keys = Math.min(length, correct);
+      wordLogs.push({ wordId: word.id, correctKeys: keys, missKeys: wordLogs.length ? 0 : misses,
+        completedAtMs: 60000, completed: keys === length });
+      correct -= keys;
+    }
+    return { ...(peer === owner ? director : who(i + 1)), op: "scores", id: play.id, wordLogs };
   };
   const request = (cmd: ReturnType<typeof report>) => new Request("https://temporary.internal/command", {
     method: "POST", body: JSON.stringify(cmd), headers: { [SCORE_PAGE]: scorePage(cmd) },
   });
-  const send = (i: number) => room.fetch(request(report(i)));
-  const sample = (i: number, keys = 1) => players[i].receive({ type: "relay-progress", id: owner.view.round!.id,
-    second: 1, correctKeys: keys, missKeys: 0 });
+  const send = (i: number, keys = 1, misses = 0) => room.fetch(request(report(i, keys, misses)));
+  const sample = (i: number, keys = 1, second = 1) => players[i].receive({ type: "relay-progress", id: owner.view.round!.id,
+    second, correctKeys: keys, missKeys: 0 });
   const history = async (n: number) => (await post({ ...(n ? who(n) : director), op: "history" }))
     .json<{ results: { id: string; rows: { score: number }[] }[] }>();
   return { room, id, owner, director, peers, players, until, request, send, report, sample, post, connect, history, exclusive, startCommand };
@@ -227,56 +241,66 @@ it.each([[0, "ready"], [3_532_500, "ready"], [3_532_501, "expired"], [0, "lost"]
     }
   });
 
-it("rotates 20 relay players with 19 spectators, ten shared orders and one accepted result per seat", async () => {
-  const { owner, players, peers, until, send, sample, history, director, post } = await relaySockets(10);
+it.each([2, 10])("rotates 20 relay players in %i teams, with one shared order per leg and one result per seat", async teamCount => {
+  const teamSize = 20 / teamCount;
+  const { owner, players, peers, until, send, sample, history, director, post } = await relaySockets(teamSize, 0, false, teamCount);
   const games = new Set<string>();
-  for (let leg = 1; leg <= 10; leg++) {
+  for (let leg = 1; leg <= teamSize; leg++) {
     const t = (leg - 1) * 63_000;
-    const blue = 2 * (leg - 1), white = blue + 1;
+    const first = teamCount * (leg - 1);
+    const batters = players.slice(first, first + teamCount);
     const game = owner.view.round!;
-    expect(game).toMatchObject({ kind: "game", startsAt: base + 4000 + t, endsAt: base + 64_000 + t, number: leg });
-    expect(peers.filter(peer => peer.view.relay?.watch)).toHaveLength(19);
-    for (const [i, peer] of players.entries()) {
-      const playing = i === blue || i === white;
+    expect(game).toMatchObject({ kind: "game", count: teamCount, startsAt: base + 4000 + t, endsAt: base + 64_000 + t, number: leg });
+    expect(peers.filter(peer => peer.view.relay?.watch)).toHaveLength(21 - teamCount);
+    for (const peer of players) {
+      const playing = batters.includes(peer);
       expect(peer.view.round).toMatchObject({ canPlay: playing, participant: playing });
       expect(!peer.view.relay?.watch).toBe(playing);
       expect(peer.out.filter(m => m.type === "order" && m.id === game.id)).toHaveLength(playing ? 1 : 0);
     }
-    const order = (i: number) => players[i].out.find(m => m.type === "order")!;
-    expect(order(blue)).toEqual(order(white));
+    const orders = batters.map(peer => peer.out.find(m => m.type === "order")!);
+    for (const order of orders) expect(order).toEqual(orders[0]);
     games.add(game.id);
     await until(t + 1000);
     const before = peers.map(peer => peer.out.length);
-    sample(blue);
-    sample(white, 0);
+    for (const i of batters.keys()) sample(first + i, i ? 0 : 1);
     for (const [i, peer] of peers.entries()) {
-      const active = peer === players[blue] || peer === players[white];
+      const active = batters.includes(peer);
       expect(peer.out.length - before[i]).toBe(active ? 0 : 1);
-      if (!active) expect(peer.view.relay!.watch!.board).toMatchObject({ leg, phase: "live", second: 1, gap: 10 });
+      if (active) continue;
+      const board = peer.view.relay!.watch!.board;
+      expect(board).toMatchObject({ leg, phase: "live", second: 1 });
+      if (teamCount === 2) expect(board.gap).toBe(10);
+      else {
+        expect(board.multi!.ranks).toMatchObject({ white: { rank: 1, gap: 0 }, black: { rank: 2, gap: 10 } });
+        expect(board.focus!.team).toBe(peer.view.relay!.me?.team ?? "white");
+        expect(board.focus!.pairs).toHaveLength(9);
+      }
     }
     await until(t + 60_600);
-    for (const i of [blue, white]) {
-      expect(await (await send(i)).json()).toEqual({ receipt: "accepted" });
-      expect(await (await send(i)).json()).toEqual({ receipt: "accepted" });
-    }
+    const receipts = await Promise.all([...batters.keys()].flatMap(i => [send(first + i), send(first + i)]));
+    for (const receipt of receipts) expect(await receipt.json()).toEqual({ receipt: "accepted" });
     expect(owner.view.relay!.watch!.results).toHaveLength(leg - 1);
     await until(t + 62_000);
     const { board, results } = owner.view.relay!.watch!;
-    expect(board.values).toEqual({ blue: leg * 10, white: leg * 10 });
+    expect(Object.values(board.values)).toEqual(Array(teamCount).fill(leg * 10));
     expect(results).toHaveLength(leg);
-    expect(results.at(-1)).toMatchObject({ status: { blue: "accepted", white: "accepted" } });
+    expect(Object.values(results.at(-1)!.status)).toEqual(Array(teamCount).fill("accepted"));
     expect(results.at(-1)).not.toHaveProperty("values");
   }
   expect(owner.view.round).toBeNull();
-  expect(owner.view.relay!.watch!.board).toMatchObject({ phase: "final", outcome: "draw" });
-  expect(games.size).toBe(10);
+  const final = owner.view.relay!.watch!.board;
+  expect(final.phase).toBe("final");
+  if (teamCount === 2) expect(final.outcome).toBe("draw");
+  else expect(final.multi!.leaders).toEqual(exchangeTeams(teamCount));
+  expect(games.size).toBe(teamSize);
   expect(owner.out.some(m => m.type === "pack" || m.type === "order")).toBe(false);
-  expect((await history(0)).results).toHaveLength(10);
+  expect((await history(0)).results).toHaveLength(teamSize);
   for (const [i, peer] of players.entries()) {
     const plays = peer.out.filter(m => m.type === "order");
     expect(plays).toHaveLength(1);
     const { results } = await history(i + 1);
-    expect(results).toMatchObject([{ id: plays[0].id, rows: [{ score: 10 }, { score: 10 }] }]);
+    expect(results).toMatchObject([{ id: plays[0].id, rows: Array(teamCount).fill({ score: 10 }) }]);
     for (const m of peer.out) {
       if (m.type === "state" && m.view.round?.kind === "game" && m.view.round.participant && m.now < m.view.round.endsAt) {
         expect(m.view.relay?.watch).toBeUndefined();
@@ -286,6 +310,233 @@ it("rotates 20 relay players with 19 spectators, ten shared orders and one accep
   expect((await post({ ...director, op: "close" })).ok).toBe(true);
   for (const peer of peers) expect(peer.out.at(-1)).toEqual({ type: "deleted" });
   expect((await post({ ...director, op: "history" })).status).toBe(410);
+});
+
+it("keeps a three-team relay running across a 63.5s retry and the exact 64s cutoff", async () => {
+  const { owner, players, id, until, send, sample, post, history } = await relaySockets(2, 0, false, 3);
+  const watch = () => owner.view.relay!.watch!;
+  await until(59_000);
+  sample(0, 11, 59);
+  sample(1, 20, 59);
+  sample(2, 5, 59);
+  expect(watch().board).toMatchObject({ phase: "live", second: 59, values: { white: 110, blue: 200, red: 50 } });
+  await until(60_000);
+  expect(watch().board).toMatchObject({ phase: "collecting", values: { white: 110, blue: 200, red: 50 } });
+  expect(watch().board.multi!.ranks).toBeUndefined();
+  expect(watch().board.focus!.pairs).toEqual([]);
+  expect(players.slice(0, 3).every(player => player.view.relay?.watch)).toBe(true);
+  expect(players.slice(3).every(player => !player.view.relay?.watch)).toBe(true);
+  expect((await send(0, 10)).ok).toBe(true);
+  await until(63_000);
+  for (const player of players.slice(3)) {
+    expect(player.view.round).toMatchObject({ canPlay: true, startsAt: Date.now(), count: 3 });
+    expect(player.view.round!.id).not.toBe(id);
+  }
+  await until(63_500);
+  expect((await send(1, 20, 1)).ok).toBe(true);
+  expect((await send(1, 10)).ok).toBe(true);
+  await until(64_000);
+  expect((await send(2, 20)).status).toBe(410);
+  for (let i = 3; i < 6; ++i) sample(i);
+  expect(watch().board).toMatchObject({ phase: "collecting", leg: 1, values: { white: 110, blue: 200, red: 50 } });
+  await until(65_000);
+  expect(watch().board).toMatchObject({ phase: "live", leg: 2, second: 1, values: { white: 110, blue: 191, red: 10 },
+    multi: { leaders: ["blue"], ranks: { blue: { rank: 1 }, white: { rank: 2 }, red: { rank: 3 } } } });
+  expect(watch().results).toMatchObject([{ leg: 1, status: { white: "accepted", blue: "accepted", red: "missing" } }]);
+  expect((await history(1)).results).toMatchObject([{ id, rows: [{ score: 181 }, { score: 100 }] }]);
+  for (let n = 4; n <= 6; ++n) {
+    expect((await history(n)).results).toEqual([]);
+    const status = await post({ op: "status", ...who(n) });
+    expect((await status.json<{ view: LiveView }>()).view.relay!.watch).toBeUndefined();
+  }
+  await until(123_000);
+  expect(watch().board.phase).toBe("finalizing");
+  expect(watch().board.multi!.leaders).toBeUndefined();
+  for (let i = 3; i < 6; ++i) expect((await send(i)).ok).toBe(true);
+  await until(125_000);
+  expect(watch().board).toMatchObject({ phase: "final", values: { white: 110, blue: 191, red: 10 } });
+});
+
+it.each([37_200, 37_999, 38_000, Infinity])("compares only authorised pairs while green lags until %ims", async recovery => {
+  const { owner, players, id, director, until, connect, sample, post } = await relaySockets(2, 0, false, 4);
+  const watch = (page = owner) => page.view.relay!.watch!;
+  const field = () => watch().board.multi!;
+  const focus = (page = owner) => watch(page).board.focus!;
+  const send = (second: number) => {
+    sample(0, 280 + second, second);
+    sample(1, 283 + second, second);
+    sample(2, 281 + second, second);
+  };
+  await until(30_100);
+  send(30);
+  sample(3, 300, 30);
+  expect(field().leaders).toEqual(["blue"]);
+  for (let second = 31; second <= 36; ++second) {
+    if (second === 33) {
+      await until(33_000);
+      expect(watch().board.phase).toBe("stale");
+      expect(field().ranks).toBeUndefined();
+    }
+    await until(1000 * second + 100);
+    send(second);
+  }
+  expect(field().seconds).toEqual({ white: 36, blue: 36, red: 36, green: 30 });
+  expect(focus(players[7]).pairs).toEqual([]);
+  await until(36_200);
+  sample(3, 302, 35);
+  await until(37_100);
+  send(37);
+  expect(field().seconds).toEqual({ white: 36, blue: 36, red: 36, green: 35 });
+  expect(focus(players[5]).pairs.every(pair => pair.second <= 36)).toBe(true);
+  await until(Math.min(38_000, recovery));
+  if (Number.isFinite(recovery)) sample(3, 304, 36);
+  if (recovery < 38_000) {
+    expect(watch().board).toMatchObject({ phase: "live", second: 36,
+      multi: { leaders: ["blue"], seconds: { white: 36, blue: 36, red: 36, green: 36 } } });
+    expect(focus().pairs.every(pair => pair.second === 36)).toBe(true);
+    return;
+  }
+  expect(watch().board.phase).toBe("stale");
+  expect(field().ranks).toBeUndefined();
+  expect(field().seconds.blue).toBe(37);
+  const pair = { opponent: "red", leader: "blue", second: 37, base: 3200, other: 3180, gap: 20 };
+  expect(focus()).toMatchObject({ team: "white", output: "screen" });
+  expect(focus(players[5]).pairs).toContainEqual(pair);
+  expect(focus(players[6]).pairs).toContainEqual({ ...pair, opponent: "blue", base: 3180, other: 3200 });
+  for (const [i, team] of ["white", "blue", "red", "green"].entries()) {
+    const player = players[i + 4];
+    expect(focus(player).team).toBe(team);
+    expect(focus(player).target).toBeUndefined();
+    expect(JSON.stringify(watch(player).notice ?? {})).not.toMatch(/leader|gap|pairs|focus/);
+    if (i === 0 || i === 3) expect(focus(player).pairs).not.toContainEqual(pair);
+  }
+  const select = { type: "relay-focus", id, team: "blue" };
+  const version = owner.view.version;
+  owner.receive({ ...select, team: "black" });
+  owner.receive({ ...select, id: crypto.randomUUID() });
+  players[4].receive(select);
+  expect(focus(players[4]).team).toBe("white");
+  expect(focus().team).toBe("white");
+  expect(owner.view.version).toBe(version);
+  const counts = players.map(p => p.out.length);
+  owner.receive(select);
+  expect(players.map(p => p.out.length)).toEqual(counts);
+  expect(owner.view.version).toBeGreaterThan(version);
+  expect(focus().team).toBe("blue");
+  expect(focus().pairs).toContainEqual(pair);
+  const read = async (proof: object) => (await (await post({ op: "status", ...proof })).json<{ view: LiveView }>()).view;
+  expect((await read(director)).relay!.watch!.board.focus).toEqual(focus());
+  expect((await read(who(5))).relay!.watch!.board.focus).toEqual(focus(players[4]));
+  const visitor = await connect(who(10));
+  visitor.receive(select);
+  expect(visitor.view.relay).toBeUndefined();
+  const reconnected = await connect(director);
+  expect(focus(reconnected)).toEqual(focus(players[5]));
+});
+
+it("publishes and expires a private comparison even if all public rows are unchanged", async () => {
+  const { owner, players, sample, until } = await relaySockets(2, 0, false, 3);
+  const board = (page = owner) => page.view.relay!.watch!.board;
+  // Red stays silent. White's 7th second arrives after the 8th.
+  await until(8100);
+  sample(0, 8, 8);
+  sample(1, 6, 7);
+  const previous = board();
+  expect(previous.phase).toBe("stale");
+  expect(previous.focus!.pairs).toEqual([]);
+  const version = owner.view.version;
+  sample(0, 7, 7);
+  expect(owner.view.version).toBeGreaterThan(version);
+  expect(board().values).toEqual(previous.values);
+  expect(board().multi).toEqual(previous.multi);
+  expect(board().focus!.pairs).toEqual([{ opponent: "blue", second: 7, base: 70, other: 60, gap: 10, leader: "white" }]);
+  expect(board(players[5]).focus!.pairs).toEqual([]);
+  await until(10_000);
+  expect(board().values).toEqual(previous.values);
+  expect(board().multi).toEqual(previous.multi);
+  expect(board().focus!.pairs).toEqual([]);
+  await until(10_001);
+  sample(1, 7, 8);
+  expect(board().focus!.pairs).toEqual([]);
+  sample(1, 8, 9);
+  sample(0, 9, 9);
+  expect(board().focus!.pairs).toMatchObject([{ second: 9, gap: 10 }]);
+});
+
+it("does not roll back rows or announce a pause when a third team completes second 31 at 33.000s", async () => {
+  const { owner, sample, until } = await relaySockets(2, 0, false, 3);
+  await until(30_000);
+  for (const i of [0, 1, 2]) sample(i, 30, 30);
+  for (const second of [31, 32]) {
+    await until(second * 1000);
+    sample(0, second, second);
+    sample(1, second, second);
+  }
+  const from = owner.out.length;
+  await until(33_000);
+  sample(2, 31, 31);
+  const { board } = owner.view.relay!.watch!;
+  expect(board).toMatchObject({ phase: "live", second: 31, multi: { leaders: ["white", "blue", "red"] } });
+  expect(board.focus!.pairs.map(pair => pair.second)).toEqual([31, 31]);
+  for (const frame of owner.out.slice(from)) if (frame.type === "state") {
+    const { board: row, notice } = frame.view.relay!.watch!;
+    expect(Math.max(...Object.values(row.multi!.seconds))).toBeLessThanOrEqual(31);
+    expect(notice).toBeUndefined();
+  }
+});
+
+it("keeps a playing director on their team and hides every comparison on all tabs during a withdrawal", async () => {
+  const { owner, players, peers, id, until, director, post, history, connect, sample, send } = await relaySockets(2, 0, false, 3, 5);
+  const secondTab = await connect({ ...who(0), tab: who(50).tab });
+  peers.push(secondTab);
+  const select = { type: "relay-focus", id, team: "blue" };
+  await until(1000);
+  for (const i of [0, 1, 2]) sample(i, 2 + i);
+  for (const page of [owner, secondTab]) {
+    page.receive(select);
+    expect(page.view.relay?.watch?.board.focus?.team).toBe("red");
+  }
+  await until(60_000);
+  for (const i of [0, 1, 2]) expect((await send(i)).ok).toBe(true);
+  const seatVersion = owner.view.relay!.me!.seatVersion;
+  const leave = { op: "leave", ...director, id: owner.view.round!.id, seatVersion };
+  expect((await post(leave)).ok).toBe(true);
+  await until(64_000);
+  sample(3);
+  sample(4);
+  expect(players[0].view.relay!.watch!.board.multi!.excluded).toEqual({ red: "withdrawn" });
+  for (const page of [owner, secondTab]) {
+    page.receive(select);
+    expect(page.view.relay?.watch).toBeUndefined();
+    expect(page.view.temporary?.hasHistory).toBe(false);
+  }
+  expect((await history(0)).results).toEqual([]);
+  expect((await (await post({ ...director, op: "status" })).json<{ view: LiveView }>()).view.relay?.watch).toBeUndefined();
+  await until(123_000);
+  expect(owner.view.relay?.watch?.board.focus?.team).toBe("red");
+  expect((await history(0)).results).toHaveLength(1);
+});
+
+it("keeps a valid rounded zero in third behind two winners and omits a team without a record", async () => {
+  const { owner, players, until, sample, send } = await relaySockets(2, 0, false, 4);
+  await until(1000);
+  for (const i of [0, 1, 2, 3]) sample(i, 0);
+  expect(owner.view.relay!.watch!.board.multi!.ranks!.green).toEqual({ rank: 1, gap: 0 });
+  await until(60_000);
+  for (const i of [0, 1]) expect((await send(i, 10)).ok).toBe(true);
+  expect(await (await send(2, 1, 4)).json()).toEqual({ receipt: "accepted" });
+  expect(await (await send(3, 0)).json()).toEqual({ receipt: "empty" });
+  await until(123_000);
+  for (const i of [4, 5, 6, 7]) expect((await send(i, 0)).ok).toBe(true);
+  await until(125_000);
+  const { board } = owner.view.relay!.watch!;
+  expect(board.multi!.leaders).toEqual(["white", "blue"]);
+  expect(board.multi!.ranks).toEqual({
+    white: { rank: 1, gap: 0 }, blue: { rank: 1, gap: 0 }, red: { rank: 3, gap: 100 },
+  });
+  expect(board.noRecord).toEqual(["green"]);
+  expect(board.focus!.pairs.some(pair => pair.opponent === "green")).toBe(false);
+  expect(players[3].view.relay!.watch!.board.focus!.pairs).toEqual([]);
 });
 
 it.each([[2, 3_533_000], [3, 3_470_000]])("keeps all pages and credentials alive through a last-instant %i-leg start",
@@ -657,9 +908,13 @@ it("treats a missed-start report after a sample as a withdrawal and refuses the 
 it("rejects invalid exchange settings even at the room boundary, before claiming a slot", async () => {
   const { restart, release } = await setup();
   const post = restart();
-  for (const teamSize of [1, 11, 3.5]) {
+  for (const exchange of [
+    ...[1, 11, 3.5].map(teamSize => ({ mode: "wins", teamSize })),
+    { mode: "wins", teamSize: 2, teamCount: 3 }, { mode: "total", teamSize: 2, teamCount: 4 },
+    { mode: "relay", teamSize: 3, teamCount: 7 }, { mode: "relay", teamSize: 2, teamCount: 3.5 },
+  ]) {
     const response = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, lease: "invalid",
-      expiresAt: base + TEMP_LIFETIME, exchange: { mode: "wins", teamSize, signupMinutes: 5 } });
+      expiresAt: base + TEMP_LIFETIME, exchange: { ...exchange, signupMinutes: 5 } });
     expect(response.status).toBe(503);
   }
   expect(release).not.toHaveBeenCalled();

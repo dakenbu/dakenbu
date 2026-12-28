@@ -330,7 +330,7 @@ export class TemporaryPractice {
     if (!this.exchange || this.exchange.revision !== revision || lobby?.kind !== "lobby" || lobby.id !== id) {
       return "募集の状況が変わりました。もう一度確認してください。";
     }
-    if (this.exchange.filled) return "すでに両チームの人数がそろっています。";
+    if (this.exchange.filled) return "すでに全チームの人数がそろっています。";
     this.exchange = undefined;
     this.state.round = { ...lobby, id: crypto.randomUUID(), seats: [] };
     this.away.clear();

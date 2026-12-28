@@ -2,35 +2,39 @@ import type {
   ExchangeConfig, ExchangeEntry, ExchangeOutcome, ExchangePair, ExchangeRecord, ExchangeRules,
   ExchangeScore, ExchangeStanding, TeamNumbers,
 } from "./exchange";
+import { EXCHANGE_TEAMS, exchangeTeams, mapTeams } from "./exchange";
 import { LIVE_CAPACITY, LIVE_MAX_KEYS } from "./room-live";
 import { computeScoreMetrics } from "./scoring";
 
 const MAX_SCORE = computeScoreMetrics(LIVE_MAX_KEYS, 0).score;
 
-function validSize(size: number) {
-  return Number.isInteger(size) && size >= 2 && size * 2 <= LIVE_CAPACITY;
+function validSize(size: number, count = 2) {
+  return Number.isInteger(size) && size >= 2 && Number.isInteger(count) &&
+    count >= 2 && count <= EXCHANGE_TEAMS.length && size * count <= LIVE_CAPACITY;
 }
 
 function validConfig(config: ExchangeConfig) {
-  return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay") && validSize(config.teamSize) &&
+  return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay") &&
+    (config.mode === "relay" || config.teamCount === undefined || config.teamCount === 2) &&
+    validSize(config.teamSize, config.teamCount) &&
     Number.isInteger(config.signupMinutes) && config.signupMinutes >= 1 && config.signupMinutes <= 60;
 }
 
-function balanced(entries: readonly ExchangeEntry[], size = entries.length / 2) {
-  if (!validSize(size) || entries.length !== size * 2) return false;
+function balanced(entries: readonly ExchangeEntry[], size = entries.length / 2, count = 2) {
+  if (!validSize(size, count) || entries.length !== size * count) return false;
   const ids = new Set<string>();
-  let blue = 0;
+  const teams = exchangeTeams(count);
+  const counts = mapTeams(teams, () => 0);
   for (const { memberId, team } of entries) {
     if (typeof memberId !== "string" || !memberId || ids.has(memberId)) return false;
     ids.add(memberId);
-    if (team === "blue") blue++;
-    else if (team !== "white") return false;
+    if (!teams.includes(team) || ++counts[team] > size) return false;
   }
-  return blue === size;
+  return true;
 }
 
 function complete(config: ExchangeConfig, entries: readonly ExchangeEntry[]) {
-  return validConfig(config) && balanced(entries, config.teamSize);
+  return validConfig(config) && balanced(entries, config.teamSize, config.teamCount);
 }
 
 // Keep the draw attached to people even if their display names or seat order change.

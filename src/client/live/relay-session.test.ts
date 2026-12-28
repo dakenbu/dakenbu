@@ -35,7 +35,7 @@ let root: Root;
 let page: HTMLDivElement;
 const slug = "r".repeat(22);
 const title = { title: "日常", count: 2, packId: "preset-ja-daily" };
-const lineup = { blue: ["先頭の青", "次の青", "最後の青"], white: ["先頭の白", "次の白", "最後の白"] };
+const lineup: RelayView["lineup"] = { blue: ["先頭の青", "次の青", "最後の青"], white: ["先頭の白", "次の白", "最後の白"] };
 const waiting = { team: "blue", leg: 2, seat: "here", seatVersion: 4, ready: true } as const;
 const result = { leg: 1, revealedAt: 1, recalculated: ["blue" as const], status: { blue: "accepted", white: "empty" } as const };
 const sample: RelayScoreboard = { phase: "live", leg: 1, second: 30, values: { blue: 1920, white: 1800 }, gap: 120, leader: "blue" };
@@ -667,4 +667,281 @@ it.each([0, 300])("reports missing order once at the start, without zero samples
   expect(session.snapshot().run).toBeUndefined();
   expect(session.snapshot().attempt?.outcome).toBe("missed");
   expect(packets()).toHaveLength(1);
+});
+
+const fourField: RelayScoreboard = {
+  phase: "live", leg: 1, second: 32, values: { white: 3250, blue: 3180, red: 3170, green: 2980 },
+  multi: {
+    seconds: { white: 32, blue: 32, red: 32, green: 32 }, excluded: {}, leaders: ["white"],
+    ranks: { white: { rank: 1, gap: 0 }, blue: { rank: 2, gap: 70 }, red: { rank: 3, gap: 80 }, green: { rank: 4, gap: 270 } },
+  },
+  focus: {
+    team: "red", output: "screen", target: { kind: "catch", rank: 2, teams: ["blue"], gap: 10 },
+    pairs: [
+      { opponent: "white", second: 32, base: 3170, other: 3250, gap: 80, leader: "white" },
+      { opponent: "blue", second: 32, base: 3170, other: 3180, gap: 10, leader: "blue" },
+      { opponent: "green", second: 32, base: 3170, other: 2980, gap: 190, leader: "red" },
+    ],
+  },
+};
+
+function fieldFrame(first: number, version: number, board: RelayScoreboard, me?: RelayView["me"], leg = board.leg) {
+  const view = frame(first, leg, version, undefined, board);
+  const relay = view.relay!;
+  relay.teamCount = 4;
+  relay.lineup = { ...lineup, red: ["先頭の赤", "次の赤", "最後の赤"], green: ["先頭の緑", "次の緑", "最後の緑"] };
+  relay.me = me;
+  if (me) {
+    view.owner = false;
+    view.nickname = relay.lineup[me.team][me.leg - 1];
+  }
+  if (view.round?.exchange) view.round.exchange.teamCount = 4;
+  return view;
+}
+
+const rowsOf = (name: string) => Array.from(page.querySelectorAll(".relay-field tbody ." + name), el => el.textContent);
+const teamPicker = () => page.querySelector<HTMLSelectElement>("select[name=relayFocus]");
+
+it("keeps the four rows fixed, shows a player's target and hides all comparisons at the local countdown", async () => {
+  const first = Date.now() - 32_100;
+  const me = { ...waiting, team: "red" } as const;
+  await visit(fieldFrame(first, 1, fourField, me));
+  expect(teamPicker()).toBeNull();
+  expect(board()?.textContent).toContain("次はあなたの番");
+  expect(rowsOf("relay-rank")).toEqual(["1位", "2位", "3位", "4位"]);
+  expect(rowsOf("relay-points")).toEqual(["3,250点", "3,180点", "3,170点", "2,980点"]);
+  expect(rowsOf("relay-first-gap")).toEqual(["—", "70点", "80点", "270点"]);
+  expect(rowsOf("relay-now")).toEqual(["打者先頭の白", "打者先頭の青", "打者先頭の赤", "打者先頭の緑"]);
+  expect(rowsOf("relay-next")).toEqual(["次次の白", "次次の青", "次次の赤", "次次の緑"]);
+  expect(board()?.querySelector(".relay-target")?.textContent).toContain("あと10点で2位の青に並びます");
+  const tied = structuredClone(fourField);
+  tied.values.blue = tied.values.white = 3180;
+  tied.multi!.ranks = { white: { rank: 1, gap: 0 }, blue: { rank: 1, gap: 0 }, red: { rank: 3, gap: 10 }, green: { rank: 4, gap: 200 } };
+  tied.multi!.leaders = ["white", "blue"];
+  tied.focus!.target = { kind: "catch", rank: 1, teams: ["white", "blue"], gap: 10 };
+  await frameOnPage(fieldFrame(first, 2, tied, me));
+  expect(rowsOf("relay-rank")).toEqual(["1位", "1位", "3位", "4位"]);
+  expect(board()?.textContent).toContain("あと10点で同率1位に並びます");
+  await advance(2900);
+  expect(board()?.textContent).toContain("全体順位待ち");
+  expect(board()?.textContent).not.toContain("並びます");
+  expect(rowsOf("relay-rank")).toEqual(["—", "—", "—", "—"]);
+  expect(rowsOf("relay-first-gap")).toEqual(["—", "—", "—", "—"]);
+  await act(async () => socket.ping());
+  const end = structuredClone(fourField);
+  end.second = 59;
+  end.multi!.seconds = { white: 59, blue: 59, red: 59, green: 59 };
+  end.focus!.pairs.forEach(p => { p.second = 59; });
+  await act(async () => {
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(6000);
+      socket.ping();
+    }
+    socket.state(fieldFrame(first, 3, end, me));
+  });
+  expect(board()?.textContent).toContain("あと10点で2位の青に並びます");
+  await advance(1000);
+  expect(board()).toBeNull();
+  expect(page.textContent).not.toMatch(/先頭の白|3,180点|並びます|個人得点表/);
+});
+
+it("keeps newer row totals separate from matching pair samples and marks a withdrawal", async () => {
+  const first = Date.now() - 36_300;
+  const stale: RelayScoreboard = {
+    phase: "stale", leg: 1, second: 30, staleSince: first + 33_000,
+    values: { white: 3250, blue: 3200, red: 3170, green: 0 },
+    multi: { seconds: { white: 36, blue: 36, red: 35, green: 0 }, excluded: {} },
+    focus: { team: "blue", output: "screen", pairs: [
+      { opponent: "red", second: 35, base: 3180, other: 3170, gap: 10, leader: "blue" },
+      { opponent: "white", second: 36, base: 3200, other: 3250, gap: 50, leader: "white" },
+    ] },
+  };
+  await visit(fieldFrame(first, 1, stale, waiting));
+  const pair = (team: string) => board()?.querySelector('[data-opponent="' + team + '"]')?.textContent;
+  expect(rowsOf("relay-points")[1]).toBe("3,200点");
+  expect(rowsOf("relay-sample")).toEqual(["36秒時点", "36秒時点", "35秒時点", "未着"]);
+  expect(pair("red")).toMatch(/35秒時点.*青3,180点、赤3,170点.*青が10点上/);
+  expect(pair("green")).toContain("—");
+  expect(board()?.textContent).not.toContain("青が30点上");
+  await advance(1700);
+  expect(pair("red")).toContain("—");
+  expect(pair("white")).toContain("白が50点上");
+  const remaining = structuredClone(stale);
+  remaining.multi!.excluded.red = "withdrawn";
+  remaining.multi!.seconds.red = remaining.values.red = 0;
+  remaining.focus!.pairs[0] = { opponent: "red", second: 36, base: 3200, other: 0, leader: "blue", gap: 3200 };
+  await frameOnPage(fieldFrame(first, 2, remaining, waiting));
+  expect(rowsOf("relay-sample")[2]).toContain("棄権・速報分を除外");
+  expect(rowsOf("relay-points")[2]).toBe("0点");
+  expect(board()?.textContent).not.toContain("3,170点");
+});
+
+it("accepts a director's new team only on a newer matching snapshot, cancelling the previous caption", async () => {
+  const first = Date.now() - 32_100;
+  const before = fieldFrame(first, 10, fourField);
+  before.relay!.watch!.notice = {
+    id: "lead32", kind: "lead", version: 10, output: "common", at: first + 32_000, expiresAt: first + 35_000,
+    leg: 1, second: 32, leaders: ["white"],
+  };
+  await visit(before);
+  expect(teamPicker()?.value).toBe("red");
+  expect(board()?.textContent).toContain("首位は白");
+  await act(async () => {
+    const picker = teamPicker()!;
+    picker.value = "blue";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(socket.packets.filter(p => p.type === "relay-focus")).toEqual([{ type: "relay-focus", id: "relay", team: "blue" }]);
+  expect(teamPicker()?.disabled).toBe(true);
+  expect(board()?.textContent).not.toMatch(/並びます|首位は白|青が10点上/);
+  await frameOnPage({ ...before, version: 11 });
+  expect(board()?.querySelector(".relay-comparisons")).toBeNull();
+  expect(board()?.querySelector(".relay-caption")?.textContent).toBe("");
+  const fresh = structuredClone(fourField);
+  fresh.focus = { output: "screen", team: "blue", target: { kind: "catch", rank: 1, teams: ["white"], gap: 70 },
+    pairs: [
+      { opponent: "red", second: 32, base: 3180, other: 3170, gap: 10, leader: "blue" },
+      { opponent: "white", second: 32, base: 3180, other: 3250, gap: 70, leader: "white" },
+    ] };
+  await frameOnPage(fieldFrame(first, 12, fresh));
+  await frameOnPage({ ...before, version: 11 });
+  expect(teamPicker()?.disabled).toBe(false);
+  expect(teamPicker()?.value).toBe("blue");
+  expect(board()?.querySelector(".relay-target")?.textContent).toContain("あと70点で1位の白に並びます");
+  expect(board()?.querySelector('.relay-comparisons[data-focus="blue"] [data-opponent="red"]')?.textContent).toContain("青が10点上");
+  expect(board()?.querySelector(".relay-caption")?.textContent).toBe("");
+  const elsewhere = fieldFrame(first, 13, fresh);
+  elsewhere.temporary!.hostingElsewhere = true;
+  await frameOnPage(elsewhere);
+  expect(teamPicker()?.disabled).toBe(true);
+});
+
+it("does not switch teams for a playing director, even on another tab", async () => {
+  const first = Date.now() - 32_100;
+  const withPlayer = fieldFrame(first, 10, fourField, { ...waiting, seat: "elsewhere", team: "red" });
+  const session = await setup({ ...withPlayer, owner: true });
+  session.focusRelay("blue");
+  expect(socket.packets.filter(p => p.type === "relay-focus")).toEqual([]);
+  expect(session.snapshot().relayBoard?.focus?.team).toBe("red");
+  const mixed = structuredClone(withPlayer);
+  mixed.relay!.watch!.board.focus!.team = "blue";
+  socket.state({ ...mixed, owner: true, version: 11 });
+  expect(session.snapshot().relayBoard?.focus).toBeUndefined();
+});
+
+it("retains the clock and the 59th-second samples while aggregating a previous leg", async () => {
+  const first = Date.now() - 59_900;
+  const close = structuredClone(fourField);
+  close.second = 59;
+  close.multi!.seconds = { white: 59, blue: 59, red: 59, green: 59 };
+  close.focus!.pairs.forEach(p => { p.second = 59; });
+  await visit(fieldFrame(first, 1, close, { ...waiting, team: "red", leg: 3 }));
+  expect(board()?.textContent).not.toContain("次はあなたの番");
+  await advance(100);
+  expect(board()?.textContent).toContain("第1区 集計中");
+  expect(board()?.textContent).toContain("次はあなたの番");
+  expect(board()?.textContent).toContain("交代まで3秒");
+  expect(board()?.textContent).not.toMatch(/並びます|10点上/);
+  expect(rowsOf("relay-sample")).toEqual(Array(4).fill("59秒時点"));
+  expect(rowsOf("relay-now")[2]).toContain("次の赤");
+  await advance(3100);
+  expect(board()?.textContent).toContain("残り60秒");
+  expect(board()?.textContent).toContain("第1区 集計中");
+});
+
+it("shows joint champions, distinguishes a valid zero from no record, and colours individual history", async () => {
+  const first = Date.now() - 192_000;
+  const final: RelayScoreboard = {
+    phase: "final", leg: 3, second: 0, values: { white: 100, blue: 100, red: 0, green: 0 }, noRecord: ["green"],
+    multi: {
+      seconds: { white: 0, blue: 0, red: 0, green: 0 }, excluded: {}, leaders: ["white", "blue"],
+      ranks: { white: { rank: 1, gap: 0 }, blue: { rank: 1, gap: 0 }, red: { rank: 3, gap: 100 } },
+    },
+    focus: { team: "red", output: "screen", pairs: [
+      { opponent: "blue", second: 0, base: 0, other: 100, gap: 100, leader: "blue" },
+      { opponent: "white", second: 0, base: 0, other: 100, gap: 100, leader: "white" },
+    ] },
+  };
+  const ended = fieldFrame(first, 11, final);
+  ended.relay!.watch!.results = [1, 2, 3].map(leg => ({ leg, revealedAt: first + leg * 63_000, recalculated: [],
+    status: { white: "accepted", red: "accepted", blue: "accepted", green: "missing" } }));
+  await visit(ended);
+  expect(board()?.textContent).toContain("同時優勝");
+  expect([...page.querySelectorAll(".relay-champions [data-winner]")].map(el => el.textContent)).toEqual(["白100点", "青100点"]);
+  expect(rowsOf("relay-rank")).toEqual(["1位", "1位", "3位", "—"]);
+  expect(rowsOf("relay-points")).toEqual(["100点", "100点", "0点", "記録なし"]);
+  expect(rowsOf("relay-first-gap")).toEqual(["—", "—", "100点", "—"]);
+  expect(board()?.querySelector(".relay-target")).toBeNull();
+  expect(board()?.querySelector(".relay-legs")?.textContent).toContain("未提出のため加点なし");
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [{
+    ...title, number: 3, participant: false, id: "relay", revealedAt: first + 189_000, total: 1,
+    rows: [{ name: "最後の赤", score: 0, rank: 1, correctKeys: 1, accuracy: 1, me: false }],
+  }] });
+  await act(async () => button("区間別の個人得点表").click());
+  await act(async () => button("第3区").click());
+  expect(page.querySelector(".live-ranking [data-exchange-team=red]")?.textContent).toBe("赤");
+  await act(async () => socket.deliver({ type: "deleted" }));
+  expect(page.textContent).not.toMatch(/同時優勝|未提出|最後の赤|個人得点表/);
+});
+
+it("checks the active roster and slot list before sending a relay application", async () => {
+  const view: LiveView = { version: 1, owner: false, temporary: { hasHistory: false, expiresAt: Date.now() + 300_000 },
+    round: { ...title, kind: "lobby", id: "relay", number: 1, count: 0, readyCount: 0, ready: false, canStart: false,
+      seat: null, expiresAt: Date.now() + 100_000, exchange: {
+        mode: "relay", teamCount: 3, teamSize: 2, signupMinutes: 15, hostConfirmed: false, revision: 1,
+        counts: { white: 0, blue: 0, red: 0 }, occupied: { white: [], blue: [] },
+      } },
+  };
+  const session = await setup(view);
+  session.requestSeat("relay", "選手", undefined, "gold", 1);
+  expect(session.snapshot().issue).toContain("チーム");
+  session.requestSeat("relay", "選手", undefined, "red", 1);
+  expect(session.snapshot().issue).toContain("区間");
+  expect(socket.packets.some(p => p.type === "join")).toBe(false);
+});
+
+it("uses the room's selection on reconnect even if a switch was lost in transit", async () => {
+  const first = Date.now() - 32_100;
+  const field = fieldFrame(first, 1, fourField);
+  new TemporaryAccess(slug, "original");
+  const session = await setup(field);
+  session.focusRelay("green");
+  session.focusRelay("blue");
+  expect(session.snapshot().relayBoard?.focus).toBeUndefined();
+  expect(socket.packets.filter(p => p.type === "relay-focus")).toEqual([{ id: "relay", type: "relay-focus", team: "green" }]);
+  const old = socket;
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "again" });
+  session.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.snapshot().relayBoard).toBeUndefined();
+  expect(session.snapshot().relayNotice).toBeUndefined();
+  socket.state({ ...field, version: 2 });
+  expect(session.snapshot().relaySwitch).toBeUndefined();
+  expect(session.snapshot().relayBoard?.focus?.team).toBe("red");
+  const delayed = structuredClone(field);
+  delayed.relay!.watch!.board.focus!.team = "green";
+  old.state({ ...delayed, version: 3 });
+  expect(session.snapshot().relayBoard?.focus?.team).toBe("red");
+});
+
+it.each([true, false])("does not award unrecorded teams when one valid zero exists = %s", async valid => {
+  const first = Date.now() - 192_000;
+  const closed: RelayScoreboard = {
+    phase: "final", leg: 3, second: 0, values: { white: 0, blue: 0, red: 0, green: 0 },
+    noRecord: valid ? ["white", "blue", "green"] : ["white", "blue", "red", "green"],
+    multi: {
+      seconds: { white: 0, blue: 0, red: 0, green: 0 }, excluded: {}, leaders: valid ? ["red"] : [],
+      ranks: valid ? { red: { rank: 1, gap: 0 } } : {},
+    },
+    focus: { team: "red", output: "screen", pairs: [] },
+  };
+  const finished = fieldFrame(first, 1, closed, { ...waiting, team: "red" });
+  finished.relay!.watch!.results = [1, 2, 3].map(leg => ({ leg, revealedAt: first + leg * 63_000, recalculated: [],
+    status: { white: "empty", red: valid && leg === 2 ? "accepted" : "withdrawn", blue: "missing", green: "absent" } }));
+  await visit(finished);
+  expect(board()?.querySelector(".relay-champions")?.textContent).toContain(valid ? "優勝赤0点" : "不成立");
+  expect(rowsOf("relay-rank")).toEqual(["—", "—", valid ? "1位" : "—", "—"]);
+  expect(rowsOf("relay-first-gap")).toEqual(Array(4).fill("—"));
+  expect(board()?.querySelector(".relay-comparisons")).toBeNull();
+  expect(board()?.textContent).not.toContain("2位");
 });

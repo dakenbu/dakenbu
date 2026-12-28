@@ -1,5 +1,6 @@
-import type {
-  ExchangeConfig, ExchangeEntry, ExchangePair, ExchangeRecord, ExchangeResult, ExchangeTeam, TeamNumbers,
+import {
+  exchangeTeamNames, exchangeTeams, mapTeams,
+  type ExchangeConfig, type ExchangeEntry, type ExchangePair, type ExchangeRecord, type ExchangeResult, type ExchangeTeam,
 } from "../../shared/exchange";
 import { exchangeRules } from "../../shared/exchange-rules";
 import { relayOrder } from "../../shared/relay-rules";
@@ -34,18 +35,23 @@ export class ExchangeMatch {
   revision = 1;
   result?: ExchangeResult;
 
-  constructor(readonly config: ExchangeConfig) {}
+  readonly sides: readonly ExchangeTeam[];
+  constructor(readonly config: ExchangeConfig) {
+    this.sides = exchangeTeams(config.teamCount);
+  }
 
-  get filled() { return this.teams.size === this.config.teamSize * 2; }
+  get filled() { return this.teams.size === this.config.teamSize * this.sides.length; }
 
   private counts() {
-    const counts: TeamNumbers = { blue: 0, white: 0 };
+    const counts = mapTeams(this.sides, () => 0);
     for (const team of this.teams.values()) counts[team]++;
     return counts;
   }
 
   checkJoin(id: string, team?: ExchangeTeam, leg?: number) {
-    if (!team) return { message: "青か白を選んでください。" };
+    if (!team || !this.sides.includes(team)) {
+      return { message: this.sides.length === 2 ? "青か白を選んでください。" : "出場するチームを選んでください。" };
+    }
     if (this.config.mode === "relay") {
       if (!leg || !Number.isInteger(leg) || leg < 1 || leg > this.config.teamSize) return { message: "打順を選んでください。" };
     } else if (leg !== undefined) return { message: "この交流戦には打順がありません。" };
@@ -54,7 +60,7 @@ export class ExchangeMatch {
       { message: this.config.mode === "relay" ? "所属や打順を変えるには、いったん参加を取り消してください。" :
         "所属を変えるには、いったん参加を取り消してください。" };
     if (this.counts()[team] >= this.config.teamSize) {
-      return { full: true, message: team === "blue" ? "青は満員です。" : "白は満員です。" };
+      return { full: true, message: exchangeTeamNames[team] + "は満員です。" };
     }
     if (leg !== undefined) {
       for (const [other, position] of this.legs) {
@@ -85,11 +91,12 @@ export class ExchangeMatch {
   }
 
   relayLineup(players: Game["players"]) {
-    return relayOrder(this.entries(players), this.config.teamSize);
+    return relayOrder(this.entries(players), this.config.teamSize, this.sides.length);
   }
 
   private complete(entries: ExchangeEntry[]) {
-    return this.config.mode === "relay" ? !!relayOrder(entries, this.config.teamSize) : exchangeRules.complete(this.config, entries);
+    return this.config.mode === "relay" ? !!relayOrder(entries, this.config.teamSize, this.sides.length)
+      : exchangeRules.complete(this.config, entries);
   }
 
   private get confirmed() {
@@ -134,7 +141,7 @@ export class ExchangeMatch {
       ...this.config, counts: this.counts(), revision: this.revision, hostConfirmed: !!roster && this.hostConfirmed,
     };
     if (this.config.mode === "relay") {
-      const occupied: Record<ExchangeTeam, number[]> = { blue: [], white: [] };
+      const occupied = mapTeams<number[]>(this.sides, () => []);
       for (const [id, leg] of this.legs) occupied[this.teams.get(id)!].push(leg);
       for (const legs of Object.values(occupied)) legs.sort((a, b) => a - b);
       view.exchange.occupied = occupied;
