@@ -44,7 +44,7 @@ export function ExchangeStart({ lobby, exchange, session, disabled, beforeStart 
     {view?.owner && <button type="button" className="btn-keycap live-launch mt-3 w-full px-4 py-2.5 text-sm font-bold"
       disabled={disabled || !lobby.canStart} {...target.bind}
       onClick={() => { beforeStart?.(); void session.manage({ op: "start", ...target.consume() }); }}>
-      <Play size={15} fill="currentColor" aria-hidden />交流戦をスタート
+      <Play size={15} fill="currentColor" aria-hidden />{exchange.mode === "series" ? "第1戦をスタート" : "交流戦をスタート"}
     </button>}
   </>;
 }
@@ -127,7 +127,7 @@ export function ExchangeSummary({ exchange, mine, announce }: {
   const absent = players.filter(row => row.status !== "accepted");
   return <>
     <div aria-live={announce ? "polite" : "off"} className="my-5 text-center">
-      <p className="text-sm font-bold text-ink-muted">{modes[mode]}</p>
+      <p className="text-sm font-bold text-ink-muted">{mode === "series" ? "この試合のチーム総得点" : modes[mode]}</p>
       <p className="mt-2 text-3xl font-bold"><Verdict outcome={outcome} headline /></p>
       <ScoreBands values={values} outcome={outcome} wins={mode === "wins"}
         noRecord={teams.filter(team => !players.some(row => row.team === team && row.status === "accepted"))} />

@@ -6,6 +6,7 @@ import { TeamLabel } from "./TeamLabel";
 
 const explanations = {
   total: "各チームで全員の得点を合計します。総得点が同じなら引き分けです。",
+  series: "同じメンバーで60秒ずつ3戦し、チーム総得点の累計で競います。2連勝しても第3戦まで行い、累計が同点なら引き分けです。",
   wins: "くじで相手を決め、各組で得点が高い方に1勝。同点の組には勝ちを付けません。チームの勝ち数が同じなら引き分けです。",
   relay: "両チームから1人ずつ60秒打ち、3秒で次の打者に交代します。全区間の合計得点で競い、同点なら引き分けです。",
 };
@@ -22,8 +23,8 @@ export function ExchangeSettings({ config, disabled, change }: {
   }
   return <fieldset disabled={disabled} className="mt-4 min-w-0 border-b border-rule pb-5 text-sm">
     <legend className="font-bold">勝敗の決め方</legend>
-    <div className="mt-2 grid gap-2 sm:grid-cols-3">
-      {(["total", "wins", "relay"] as const).map(mode =>
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {(["total", "series", "wins", "relay"] as const).map(mode =>
         <label key={mode} className={`flex min-h-12 cursor-pointer items-center gap-2.5 rounded border px-3 py-2 font-bold
           ${config.mode === mode ? "border-pine bg-pine-tint text-pine" : "border-rule hover:border-rule-strong"}`}>
           <input type="radio" name="mode" value={mode} checked={config.mode === mode} className="size-4 accent-pine"
@@ -44,10 +45,10 @@ export function ExchangeSettings({ config, disabled, change }: {
           {Array.from({ length: maxTeamSize(teamCount) - 1 }, (_, i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
         </select>
       </label>
-      <label>開始期限
+      <label>{mode === "series" ? "第1戦の開始期限" : "開始期限"}
         <span className="flex items-center gap-2 font-medium">
           <input className={entryField} type="number" name="signupMinutes" min={1} max={60} required
-            aria-label="開始期限" aria-describedby="exchange-time" inputMode="numeric" value={config.signupMinutes || ""}
+            aria-label={mode === "series" ? "第1戦の開始期限" : "開始期限"} aria-describedby="exchange-time" inputMode="numeric" value={config.signupMinutes || ""}
             onChange={e => change({ ...config, signupMinutes: Number(e.target.value) })} />
           <span className="mt-2 shrink-0">分後</span>
         </span>
@@ -59,13 +60,19 @@ export function ExchangeSettings({ config, disabled, change }: {
     <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-bold leading-6" aria-live="polite">
       <span className="inline-flex flex-wrap gap-1">{choices.map(team => <TeamLabel key={team} team={team} />)}</span>
       <span>{teamCount > 2 && `${teamCount}チーム各${teamSize}人、`}計{teamSize * teamCount}人</span>
-      <span>{relay ? `全${teamSize}区間を${relayDuration(teamSize)}でつなぎます。` : "一斉に60秒打ちます。"}</span>
+      <span>{relay ? `全${teamSize}区間を${relayDuration(teamSize)}でつなぎます。` :
+        mode === "series" ? "休憩は各5分。全3戦で約13分半です。" : "一斉に60秒打ちます。"}</span>
     </p>
     <p id="exchange-time" className="mt-1 text-xs leading-5 text-ink-muted">
-      開始期限はルームを作ってから1〜60分です。{config.mode === "relay" && config.signupMinutes > 0 &&
+      {mode === "series" ? <>第1戦の開始期限は作成から1〜60分後を指定できます。
+        <strong>3戦分の時間を確保するため、最長でも作成から{startLimit({ ...config, signupMinutes: 60 })}後までです。</strong>
+      </> : "開始期限はルームを作ってから1〜60分です。"}{config.mode === "relay" && config.signupMinutes > 0 &&
         startLimit(config) !== config.signupMinutes + "分" && <strong>アンカーが作成から60分以内に打ち始められるよう、今回は作成から{startLimit(config)}で締め切ります。</strong>}
       全員の名簿確認と準備が済んだら、主催者が開始します。期限に間に合わないと不成立です。
     </p>
+    {mode === "series" && <p className="mt-2 text-sm leading-6">
+      3戦すべてに記録がある人から、個人累計が最高の人にMVP、逆転勝ちに貢献した人に殊勲賞を贈ります。
+    </p>}
   </fieldset>;
 }
 
@@ -122,6 +129,13 @@ export function LegChoice({ exchange, team, leg, choose, disabled }: {
 }
 
 export function ExchangePolicy({ mode, teamCount = 2 }: Pick<ExchangeConfig, "mode" | "teamCount">) {
+  if (mode === "series") return <>
+    {explanations.series}
+    <span className="mt-1 block">各戦の発表後は5分休憩です。全員が「次も参加する」を押し、準備を済ませてください。選手交代はできません。期限までに次戦を始められない場合は中止です。</span>
+    <span className="mt-1 block">棄権・未提出・正打なしは加点されません。記録があるチームが片方だけなら0点でも勝ち、両方とも全戦記録なしなら不成立です。</span>
+    <span className="mt-1 block">3戦とも記録を残した人が表彰の対象です。個人累計が最高の人にMVPを贈ります。第3戦で逆転勝ちした場合は、勝ったチームで前の2戦の自己最高を最も伸ばした人に殊勲賞を贈ります。同点、同じ伸び幅なら共同受賞です。</span>
+    <span className="mt-1 block">名簿と準備状況は主催者と待機中の選手で共有します。個人成績と表彰は主催者と出場者だけが見られます。普段の番付や通知には使わず、閉室すると消えます。</span>
+  </>;
   if (mode === "relay") return <>
     {teamCount > 2 ? fieldRelay : explanations.relay}
     <span className="mt-1 block">参加時に打順を選び、全員で名簿を確認します。自分のカウントダウンが始まるまでに準備が済んでいなければ欠場です。欠場・棄権・未提出・正打なしは加点されません。</span>

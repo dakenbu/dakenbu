@@ -906,6 +906,120 @@ it("treats a missed-start report after a sample as a withdrawal and refuses the 
   expect(owner.view.relay!.watch!.results[0].status).toEqual({ blue: "withdrawn", white: "failed" });
 });
 
+it("keeps three games private, times full rests, then publishes awards to all and only score readers", async () => {
+  const events: LiveMeasure[] = [];
+  const { room, post, ticket, host, auth, connect, exclusive } = await setup(undefined,
+    async (_, batch) => { events.push(...batch); }, undefined, { mode: "series", teamSize: 2, signupMinutes: 60 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const director = { ...who(0), host: key.nextHost };
+  const visitor = await connect(who(7));
+  const players = await Promise.all([1, 2, 3, 4].map(async i => ({
+    peer: await connect(who(i)), proof: who(i), name: "選手" + i, team: i <= 2 ? "blue" : "white",
+  })));
+  const everyone = [owner, visitor, ...players.map(p => p.peer)];
+  const until = async (at: number) => {
+    while (Date.now() < at) {
+      await vi.advanceTimersByTimeAsync(Math.min(5000, at - Date.now()));
+      everyone.forEach(peer => peer.ping());
+    }
+  };
+  const status = async (proof: object) => (await (await post({ ...proof, op: "status" })).json<{ view: LiveView }>()).view;
+  const first = owner.view.round!.id;
+  let firstPost: object | undefined;
+  for (let n = 1; n <= 3; n++) {
+    const id = owner.view.round!.id;
+    for (const { peer, name, team } of players) {
+      if (n === 1) {
+        for (let i = 0; i < 3; i++) peer.ping();
+        peer.receive({ type: "join", id, team, nickname: name });
+      } else peer.receive({ type: "join", id });
+      peer.receive({ type: "ready", id });
+    }
+    const lobby = owner.view.round;
+    if (lobby?.kind !== "lobby" || !lobby.exchange) throw new Error("missing series lobby");
+    const { revision } = lobby.exchange;
+    const start = () => post({ ...director, op: "start", id, revision });
+    expect(lobby).toMatchObject({ number: n, readyCount: 4, canStart: false });
+    if (n === 1) {
+      for (const proof of [director, ...players.map(p => p.proof)]) {
+        expect((await post({ ...proof, op: "confirm", id, revision })).ok).toBe(true);
+      }
+    } else {
+      expect(id).not.toBe(first);
+      expect((await post({ ...director, op: "start", id: first, revision })).ok).toBe(false);
+      expect((await post({ ...director, op: "practice", id, revision })).ok).toBe(false);
+      expect((await post({ ...director, op: "remove", id, seatVersion: lobby.roster![0].seatVersion })).ok).toBe(false);
+      visitor.receive({ type: "join", id, team: "blue", nickname: "部外者" });
+      expect(visitor.view.round).toBeNull();
+      const untilSignal = owner.view.result!.revealedAt + 300_000;
+      expect(owner.view.series?.resumeAt).toBe(untilSignal);
+      await until(untilSignal - 1);
+      expect((await start()).ok).toBe(false);
+      await until(untilSignal);
+      expect(owner.view.round).toMatchObject({ canStart: true, kind: "lobby" });
+      expect(players[0].peer.view.round).toMatchObject({ canStart: false });
+      expect((await post({ ...players[0].proof, op: "start", id, revision })).status).toBe(403);
+    }
+    expect((await start()).ok).toBe(true);
+    const game = owner.view.round;
+    if (game?.kind !== "game") throw new Error("expected a series game");
+    expect(game).toMatchObject({ number: n, count: 4, endsAt: Date.now() + 64000 });
+    expect(owner.view.result).toBeUndefined();
+    await until(game.endsAt);
+    for (const [index, { peer, proof }] of players.entries()) {
+      const order = peer.out.find(m => m.type === "order" && m.id === id);
+      const pack = peer.out.find(m => m.type === "pack" && m.id === id);
+      if (order?.type !== "order" || pack?.type !== "pack") throw new Error("missing prompt");
+      // The last player has no valid score in game two, but still played it.
+      const correctKeys = n === 2 && index === 3 ? 0 : 1;
+      const wordLogs = correctKeys ? [{ wordId: pack.words[order.order[0]].id,
+        correctKeys, missKeys: 4, completed: false, completedAtMs: 60000 }] : [];
+      const command = { ...proof, op: "scores", id, wordLogs };
+      if (!firstPost) firstPost = command;
+      if (n === 1 && index === 3) {
+        await until(game.endsAt + 3999);
+        // The DO must serialize the body read with timers and the other clients.
+        exclusive.mockClear();
+        expect((await delayedBody(room, command, 1251)).ok).toBe(true);
+        expect(exclusive).toHaveBeenCalledOnce();
+      } else {
+        expect((await post(command)).ok).toBe(true);
+      }
+    }
+    if (n === 1) {
+      const current = await status(director);
+      expect(current.result?.revealedAt).toBe(game.endsAt + 5250);
+    } else await until(game.endsAt + 2000);
+    expect(owner.view.series!.rounds).toHaveLength(n);
+    expect(owner.view.result!.number).toBe(n);
+    expect(owner.view.result!.exchange?.outcome).toBe("draw");
+    if (n < 3) expect(owner.view.series).not.toHaveProperty("awards");
+    expect((await status(who(7))).series).toBeUndefined();
+  }
+  expect(visitor.out.filter(m => m.type === "pack" || m.type === "order" || m.type === "total" ||
+      m.type === "state" && (m.view.result || m.view.series || m.view.round?.kind === "lobby" && m.view.round.roster))).toEqual([]);
+  for (const proof of [director, ...players.map(p => p.proof)]) {
+    const view = await status(proof);
+    expect(view.series?.outcome).toBe("draw");
+    expect(view.series?.awards?.mvps.map(p => p.name).sort()).toEqual(["選手1", "選手2", "選手3"]);
+    expect(view.series?.awards?.comebacks).toEqual([]);
+    const history = await (await post({ ...proof, op: "history" })).json<{ results: { number: number }[] }>();
+    expect(history.results.map(r => r.number)).toEqual([3, 2, 1]);
+    expect(JSON.stringify(history)).not.toMatch(/awards|memberId|seatVersion/);
+  }
+  expect(await (await post({ ...who(7), op: "history" })).json()).toEqual({ results: [] });
+  const starts = events.filter(event => event.type === "start");
+  expect(starts).toHaveLength(3);
+  expect(starts[0]).toMatchObject({ first: true, readyWait: 0 });
+  for (const event of starts.slice(1)) expect(event).not.toHaveProperty("readyWait");
+  expect(await (await post(firstPost!)).json()).toEqual({ receipt: "accepted" });
+  expect((await post({ ...firstPost, tab: who(60).tab })).ok).toBe(false);
+  expect((await post({ ...director, op: "close" })).ok).toBe(true);
+  for (const peer of everyone) expect(peer.out.at(-1)).toEqual({ type: "deleted" });
+});
+
+
 it("rejects invalid or overlapping cup settings inside the room before confirming the lease", async () => {
   const { restart, release } = await setup();
   const post = restart();

@@ -14,7 +14,7 @@ function validSize(size: number, count = 2) {
 }
 
 function validConfig(config: ExchangeConfig) {
-  return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay") &&
+  return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay" || config?.mode === "series") &&
     (config.mode === "relay" || config.teamCount === undefined || config.teamCount === 2) &&
     validSize(config.teamSize, config.teamCount) &&
     Number.isInteger(config.signupMinutes) && config.signupMinutes >= 1 && config.signupMinutes <= 60;
@@ -103,7 +103,7 @@ function score(config: ExchangeConfig, entries: readonly ExchangeEntry[],
     totals[team] = (totals[team] ?? 0) + score;
     return { name, team, status: "accepted", score };
   });
-  if (config.mode === "total") {
+  if (config.mode === "total" || config.mode === "series") {
     return { players, values: { blue: totals.blue ?? 0, white: totals.white ?? 0 }, outcome: outcome(totals.blue, totals.white) };
   }
 

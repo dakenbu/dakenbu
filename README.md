@@ -148,6 +148,7 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 |---|---|---|
 | [チーム総得点](docs/room-live-exchange.md) | 2チーム | 全員が一斉に60秒打ち、チームの合計点を競います。 |
 | [1対1の勝ち数](docs/room-live-exchange.md) | 2チーム | 抽選で決まった相手と60秒打ち、チームの勝ち数を競います。 |
+| [3戦マッチ](docs/room-live-series.md) | 2チーム | 60秒の試合を3回行い、累計得点を競います。休憩は各5分です。最後にMVPを発表し、第3戦で逆転したチームには殊勲賞もあります。 |
 | [打鍵リレー](docs/room-live-relay.md) | 2〜10チーム | 1人60秒ずつ打ち、3秒で交代します。出番を待つ間は累計得点と点差を確認できます。 |
 
 ### 個人で競う打鍵杯
@@ -262,7 +263,7 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 
 #### 一時ルームの対戦を試す
 
-`npm run build` の後、試したい方式のコマンドを実行してください。ローカルの Worker と一時データベースを使います。
+`npm run build` の後、試したい方式のコマンドを実行してください。ローカルの Worker と一時データベースを使います。3戦マッチは実際に5分間の休憩を2回挟みます。
 
 <details>
 <summary>交流戦・打鍵杯の試験コマンド</summary>
@@ -274,6 +275,8 @@ LIVE_RECOVERY=1 npm run test:exchange  # 切り替え後の全体練習2回と�
 npm run test:cup         # 4人の打鍵杯で順位決定と得点表を確認
 LIVE_PLAYERS=16 LIVE_ENTRY_BROWSER=mixed npm run test:cup  # 16人で4回の対戦を確認
 LIVE_CUP_CASE=byes npm run test:cup  # 打つ組がない回の進行を確認
+npm run test:series     # 各3人で実際に5分ずつ休み、第3戦の逆転とMVP・殊勲賞を確認
+LIVE_PLAYERS=20 LIVE_ENTRY_BROWSER=mixed LIVE_SERIES_CASE=shared npm run test:series  # 各10人の共同MVP
 npm run test:relay      # 各3人で3区間。3秒交代、観戦、結果、区間別の履歴を確認
 LIVE_PLAYERS=20 npm run test:relay  # 選手20人＋進行専任の主催者で10区間
 LIVE_RECOVERY=1 npm run test:relay  # 主催者も打つ6人戦で通信の遅れ、交代後の再送、アンカーの未提出を確認

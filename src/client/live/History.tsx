@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown, History as HistoryIcon } from "lucide-react";
 import type { LiveHistory } from "../../shared/room-live";
 import type { LiveSession } from "./session";
@@ -9,9 +9,23 @@ const stamp = new Intl.DateTimeFormat("ja-JP", {
   year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 
+type ReadingPlace = { revision: number; phase: string; selected: string; top?: number; inside: number };
+
+// A reader who starts doing something else during reconnection or while
+// waiting for the new rows should not be taken away from that control.
+function yieldToInput(place?: ReadingPlace) {
+  if (place?.top === undefined) return;
+  const cancel = () => { place.top = undefined; };
+  const input = ["pointerdown", "wheel", "touchmove", "keydown"];
+  for (const key of input) window.addEventListener(key, cancel, { passive: true, capture: true });
+  return () => { for (const key of input) window.removeEventListener(key, cancel, true); };
+}
+
 type HistoryProps = { session: LiveSession; temporary: boolean };
 
-function HistoryPage({ session, temporary, selected, select, oldest }: HistoryProps & {
+function HistoryPage({ session, temporary, selected, select, oldest, place, expandedFor, expand }: HistoryProps & {
+  expandedFor?: number; expand: (revision?: number) => void;
+  place: RefObject<ReadingPlace | undefined>;
   selected?: string; select: (id?: string) => void; oldest: RefObject<number | undefined>;
 }) {
   const [data, setData] = useState<LiveHistory>();
@@ -19,6 +33,39 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
   const [status, setStatus] = useState<"loading" | "error" | "done">("loading");
   const { view } = session.snapshot();
   const relay = view?.relay;
+
+  // Keep the table open while the same results are available, including
+  // during the next game or after cancellation. Only restore the outer
+  // page in the same phase, so new announcements remain visible.
+  const sheet = useRef<HTMLDivElement>(null);
+  const ranking = useRef<HTMLDivElement>(null);
+  const revision = view?.series?.rounds.length;
+  const phase = view?.series?.cancelled ? "cancelled" : view?.round?.kind ?? "final";
+  useLayoutEffect(() => {
+    if (!revision || !selected) return;
+    const saved = place.current;
+    const prior = saved?.revision === revision && saved.selected === selected ? saved : undefined;
+    if (status !== "done") return yieldToInput(prior);
+    const element = sheet.current;
+    if (!element) return;
+    const table = ranking.current;
+    if (prior && table) table.scrollTop = prior.inside;
+    if (prior?.phase === phase && prior.top !== undefined) {
+      window.scrollBy({ top: element.getBoundingClientRect().top - prior.top, behavior: "instant" });
+    }
+    const remember = () => {
+      const { top, bottom } = element.getBoundingClientRect();
+      place.current = { revision, phase, selected, inside: table?.scrollTop ?? 0,
+        top: bottom > 0 && top < window.innerHeight ? top : undefined };
+    };
+    remember();
+    window.addEventListener("scroll", remember, { passive: true });
+    table?.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", remember);
+      table?.removeEventListener("scroll", remember);
+    };
+  }, [place, revision, phase, selected, status]);
 
   useEffect(() => {
     const control = new AbortController();
@@ -62,7 +109,7 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
           aria-expanded={open} type="button" onClick={() => select(open ? undefined : round.id)}>
           <span className="min-w-0 grow">
             <span className="block text-xs text-ink-muted">{stamp.format(round.revealedAt)}</span>
-            <strong className="break-all">{relay ? `第${round.number}区` : round.exchange ? "交流戦" : `第${round.number}回`}　{round.title}</strong>
+            <strong className="break-all">{relay ? `第${round.number}区` : view?.series ? `第${round.number}戦` : round.exchange ? "交流戦" : `第${round.number}回`}　{round.title}</strong>
           </span>
           <span className="shrink-0 text-right font-bold tabular-nums text-pine">
             {round.exchange ? <Verdict outcome={round.exchange.outcome} /> : me ? `自分 ${me.rank}位 · ${me.score.toLocaleString()}点` :
@@ -70,7 +117,18 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
           </span>
           <ChevronDown size={17} className={open ? "rotate-180" : ""} aria-hidden />
         </button>
-        {open && <div className="mb-4"><Results result={round} relay={relay} cup={!!view?.cup} past /></div>}
+        {open && <div className="mb-4" ref={sheet}>
+          <Results result={round} relay={relay} cup={!!view?.cup} past ranking={revision ? {
+            viewport: ranking, expanded: expandedFor === revision,
+            toggle: () => {
+              // Some browsers restore the old scroll offset when the box shrinks again.
+              // Start the list at the top both on screen and after a reconnect.
+              if (ranking.current) ranking.current.scrollTop = 0;
+              if (place.current) place.current.inside = 0;
+              expand(expandedFor === revision ? undefined : revision);
+            },
+          } : undefined} />
+        </div>}
       </div>;
     })}
     {status === "loading" && <p role="status">履歴を読み込み中…</p>}
@@ -88,21 +146,31 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
   // Keep just the reader's place through a game or disconnect. Unmount
   // the rows (and abort their fetch) whenever results must be hidden.
   const [selected, setSelected] = useState<string>();
+  const [expandedFor, expand] = useState<number>();
   const oldest = useRef<number>(undefined);
+  const place = useRef<ReadingPlace>(undefined);
+  function select(id?: string) {
+    place.current = undefined;
+    expand(undefined);
+    setSelected(id);
+  }
+  useLayoutEffect(() => {
+    if (!visible) return yieldToInput(place.current);
+  }, [visible]);
   if (!visible) return null;
   const { result, historyRevision, view } = session.snapshot();
-  return <section className="live-sheet mt-6" aria-label={view?.cup ? "打鍵杯の履歴" : view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
+  return <section className="live-sheet mt-6" aria-label={view?.series ? "3戦マッチの履歴" : view?.cup ? "打鍵杯の履歴" : view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
     <button type="button" className="flex w-full cursor-pointer items-center gap-2 px-5 py-4 text-sm font-bold hover:text-pine"
       aria-expanded={open} onClick={() => {
         setOpen(!open);
-        setSelected(undefined);
+        select();
         oldest.current = undefined;
       }}>
       <HistoryIcon size={18} aria-hidden />
-      {view?.cup ? "各回の個人得点表" : view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
+      {view?.series ? "各戦の個人得点表" : view?.cup ? "各回の個人得点表" : view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
       <ChevronDown size={18} className={open ? "ml-auto rotate-180" : "ml-auto"} aria-hidden />
     </button>
     {open && <HistoryPage key={historyRevision} session={session} temporary={temporary}
-      selected={selected} select={setSelected} oldest={oldest} />}
+      selected={selected} select={select} oldest={oldest} place={place} expandedFor={expandedFor} expand={expand} />}
   </section>;
 }

@@ -23,6 +23,7 @@
     "test:temporary-live": "node scripts/check-temporary-live.mjs",
     "test:exchange": "node scripts/check-exchange.mjs",
     "test:cup": "node scripts/check-cup.mjs",
+    "test:series": "node scripts/check-series.mjs",
     "test:relay": "node scripts/check-relay.mjs",
     "test:relay-multi": "node scripts/check-relay.mjs --multi",
     "test:watch": "vitest",

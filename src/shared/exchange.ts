@@ -17,7 +17,7 @@ export type TeamMap<T> = { blue: T; white: T; [key: string]: T };
 export function mapTeams<T>(teams: readonly ExchangeTeam[], value: (team: ExchangeTeam) => T): TeamMap<T> {
   return Object.fromEntries(teams.map(team => [team, value(team)])) as TeamMap<T>;
 }
-export type ExchangeMode = "total" | "wins" | "relay";
+export type ExchangeMode = "total" | "wins" | "relay" | "series";
 export interface ExchangeConfig {
   mode: ExchangeMode;
   teamSize: number;

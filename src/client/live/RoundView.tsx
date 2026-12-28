@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type Ref } from "react";
 import { exchangeTeams } from "../../shared/exchange";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
 import type { RelayView } from "../../shared/relay";
@@ -36,7 +36,8 @@ export function Outcome({ attempt, previous = false, missedHint = "" }: {
   </p>;
 }
 
-export function Results({ result, attempt, past = false, temporary = false, announce = false, relay, cup = false }: {
+export function Results({ result, attempt, past = false, temporary = false, announce = false, relay, cup = false, ranking }: {
+  ranking?: { viewport: Ref<HTMLDivElement>; expanded: boolean; toggle: () => void };
   result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView; cup?: boolean;
 }) {
   const unique = useId();
@@ -44,7 +45,8 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   const tableId = past ? unique + "-ranking" : "live-ranking";
   const received = result.rows.length;
   const own = !past && attempt?.id === result.id ? attempt : undefined;
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const expanded = ranking?.expanded ?? open;
   const mine = result.rows.find(row => row.me);
   const exchange = result.exchange;
   const teamOf = (name: string) => relay ? exchangeTeams(relay.teamCount).find(team => relay.lineup[team][result.number - 1] === name) :
@@ -56,7 +58,7 @@ export function Results({ result, attempt, past = false, temporary = false, anno
     !result.receipt ? "今回の集計には入りませんでした。" : "";
   return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id} data-cup-score={cup ? result.number : undefined}>
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-      <h2 id={id} className="text-lg font-bold">{relay || cup ? "個人得点表" : exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
+      <h2 id={id} className="text-lg font-bold">{exchange?.mode === "series" ? `第${result.number}戦の結果` : relay || cup ? "個人得点表" : exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
       <span className="break-all text-sm text-ink-muted">{exchange ? `各${exchange.teamSize}人` : `第${result.number}${relay ? "区" : "回"}`}　{result.title}</span>
     </div>
     {exchange && <ExchangeSummary exchange={exchange} mine={mine?.name ?? exchange.unrankedName} announce={!past && announce} />}
@@ -80,11 +82,11 @@ export function Results({ result, attempt, past = false, temporary = false, anno
         {myTeam && <><TeamLabel team={myTeam} /> </>}自分は{mine.rank}位・{mine.score.toLocaleString()}点
       </p>}
       <button className="ml-auto cursor-pointer font-bold text-ink-muted underline underline-offset-4"
-        aria-expanded={expanded} aria-controls={tableId} onClick={() => setExpanded(!expanded)}>
+        aria-expanded={expanded} aria-controls={tableId} onClick={ranking?.toggle ?? (() => setOpen(!open))}>
         {expanded ? "番付をたたむ" : `${received}人の番付を広げる`}
       </button>
     </div>}
-    {!!received && <div id={tableId} className={received > 5 && !expanded ? "max-h-60 overflow-y-auto" : ""}>
+    {!!received && <div id={tableId} ref={ranking?.viewport} className={received > 5 && !expanded ? "max-h-60 overflow-y-auto" : ""}>
     <table className="live-ranking w-full text-right text-xs sm:text-sm">
       <thead className="sticky top-0 border-y border-rule-strong bg-paper-sub">
         <tr><th scope="col">順位</th><th scope="col" className="w-full text-left">名前</th><th scope="col">得点</th>
@@ -132,7 +134,7 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   }, [awaitingOrder]);
   return <section className="live-sheet typing-stage live-stage live-watch text-center" data-long={game.title.length > 14}>
     <div className="live-round-heading">
-      <p>{relay ? `第${game.number}区` : game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
+      <p>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
       <span>{game.exchange?.team && <TeamLabel team={game.exchange.team} />}{game.count}人</span>
     </div>
     {ended ? <div role="status">
@@ -170,9 +172,9 @@ export function RoundView({ game, session }: { game: LiveGame; session: LiveSess
   if (!run) return <Watch game={game} session={session} />;
   const relay = game.exchange?.mode === "relay";
   return <section className="live-sheet typing-stage live-stage" data-long={run.title.length > 14}
-    aria-label={game.cup ? "打鍵杯の打鍵画面" : relay ? "打鍵リレーの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
+    aria-label={game.cup ? "打鍵杯の打鍵画面" : relay ? "打鍵リレーの打鍵画面" : game.exchange?.mode === "series" ? "3戦マッチの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
     <div className="live-round-heading">
-      <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
+      <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
       {status === "online" ? <p className="text-pine">{game.cup ? `全${Math.log2(game.cup.size)}回` : game.exchange
         ? <>{game.exchange.team && <TeamLabel team={game.exchange.team} />}{exchangeNotice?.kind === "start" && "・対戦中"}</>
         : <Total game={game} />}</p> :

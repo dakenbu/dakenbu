@@ -186,7 +186,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
     <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>;
   const details = <span className="text-sm font-bold">
     {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}
-    {exchange?.mode === "relay" && "1人"}60秒・待機 {lobby.count}{(cup || exchange) && ` / ${lobbyCapacity(lobby)}`}人
+    {exchange?.mode === "relay" && "1人"}60秒{exchange?.mode === "series" && "×3戦"}・待機 {lobby.count}{(cup || exchange) && ` / ${lobbyCapacity(lobby)}`}人
   </span>;
   const again = rematch &&
     <button type="button" className="btn-keycap mb-1 px-5 py-2.5 text-sm font-bold" disabled={disable || lobby.count >= LIVE_CAPACITY}

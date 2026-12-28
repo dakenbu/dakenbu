@@ -39,14 +39,14 @@ export interface Attempt {
 function needsDeadlineCheck(view: LiveView, now: number) {
   if (view.temporary?.closesAt === undefined) return false;
   if (view.round?.kind !== "lobby") return now >= view.temporary.closesAt;
-  // The host's return deadline can end a cup before the (inclusive)
+  // The host's return deadline can end a match before the (inclusive)
   // start deadline. Wait for a fresh view to show any results again.
-  return now > view.round.expiresAt || (!!view.round.cup && view.temporary.closesAt < view.round.expiresAt &&
+  return now > view.round.expiresAt || ((!!view.round.cup || !!view.series) && view.temporary.closesAt < view.round.expiresAt &&
     now >= view.temporary.closesAt);
 }
 
 function withoutStandings(view: LiveView): LiveView {
-  return { ...view, result: undefined, cup: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
+  return { ...view, result: undefined, cup: undefined, series: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
     ...(view.relay && { relay: { ...view.relay, watch: undefined } }) };
 }
 
@@ -548,7 +548,24 @@ export class LiveSession {
     // newer version, even if a clock recalibration moved slightly backwards.
     this.retentionTime = Math.max(this.retentionTime, now, this.now());
     if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view.cup || view.round?.cup) {
+    if (view.series || view.round?.exchange?.mode === "series" || view.result?.exchange?.mode === "series") {
+      // Once the first game starts there is no public lobby. Even while
+      // rejoining, only the original lineup and director can see scores.
+      const initial = view.round?.kind === "lobby" && view.round.number === 1;
+      if (!view.temporary || !view.series || (!view.owner && !view.series.me) || initial) {
+        view = view.temporary ? withoutStandings(view) : { ...view, result: undefined, series: undefined };
+        if (!initial) view = { ...view, round: null };
+      } else {
+        if (view.result && ((!view.owner && !view.result.participant) || now < view.result.revealedAt ||
+            view.result.number !== view.series.rounds.length || view.round?.kind === "game")) {
+          view = { ...view, result: undefined };
+        }
+        if (view.series?.awards && (view.round || view.series.cancelled || view.series.rounds.length !== 3 ||
+            !view.series.outcome || !view.result || (!view.owner && !view.result.participant))) {
+          view = { ...view, series: { ...view.series, awards: undefined } };
+        }
+      }
+    } else if (view.cup || view.round?.cup) {
       // A place in the original draw authorizes the bracket, never another
       // round's ranking. Only the current host sees every score sheet.
       if (!view.temporary || (!view.owner && !view.cup?.me)) {
@@ -1031,7 +1048,9 @@ export class LiveSession {
       this.patch({ issue: "募集内容が変わりました。回と問題集を確認してお申し込みください。", joinIssue: !transfer });
       return;
     }
-    if (!transfer && lobby.exchange && (!team || !Number.isInteger(lobby.exchange.counts[team]) ||
+    const returning = lobby.exchange?.mode === "series" && lobby.number > 1;
+    if (returning && (!view.series?.me || team !== undefined || leg !== undefined || nickname !== undefined)) return;
+    if (!transfer && !returning && lobby.exchange && (!team || !Number.isInteger(lobby.exchange.counts[team]) ||
         lobby.exchange.counts[team] >= lobby.exchange.teamSize)) {
       this.patch({ issue: "空きのあるチームを選んでください。", joinIssue: true });
       return;
@@ -1048,7 +1067,7 @@ export class LiveSession {
     this.seatDeadline = performance.now() + 8000;
     this.patch({ joining: id, paused: false, issue: undefined });
     if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion,
-      ...(!transfer && lobby.exchange && { team, ...(lobby.exchange.mode === "relay" && { leg }) }) })) this.reconnect();
+      ...(!transfer && !returning && lobby.exchange && { team, ...(lobby.exchange.mode === "relay" && { leg }) }) })) this.reconnect();
   };
 
   focusRelay = (team: ExchangeTeam) => {
@@ -1099,7 +1118,7 @@ export class LiveSession {
     // A slow uplink on earlier pings can put the displayed time ahead.
     // While the leg might still be open, let the room decide on arrival.
     const relay = game.exchange?.mode === "relay";
-    const now = relay || game.cup ? this.link.clock.lowerBound() : this.now();
+    const now = relay || game.cup || game.exchange?.mode === "series" ? this.link.clock.lowerBound() : this.now();
     if (game.seatVersion === undefined || now >= game.endsAt || this.leaveSent) return;
     this.leaving = { id, seatVersion: game.seatVersion,
       ...(relay && outcome === "missed" && { missed: true }) };

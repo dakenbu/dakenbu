@@ -100,11 +100,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand | TempAdmit | TempRecover>();
       // A delayed request body must not backdate publication or the host's
       // signal. Keep the arrival timestamp for submissions and replies.
-      const cup = this.room?.isCup;
-      const now = relayRoom || cup ? Date.now() : arrivedAt;
+      const multiRound = this.room?.isCup || this.room?.isSeries;
+      const now = relayRoom || multiRound ? Date.now() : arrivedAt;
       this.expirePhrase(Date.now());
       if (relayRoom && relayRoom !== this.room) return ended(now < this.missedUntil);
-      if ((relayRoom && command.op === "scores") || ((relayRoom || cup) && command.op === "leave")) {
+      if ((relayRoom && command.op === "scores") || ((relayRoom || multiRound) && command.op === "leave")) {
         // The public route sends withdrawals through withdraw() synchronously.
         // Do not let a delayed JSON body issue a second, backdated withdrawal.
         // Relay scores likewise require the reservation in relayScore().
@@ -131,7 +131,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
         return Response.json({ host: this.host, guest: this.creator, code: this.entry?.code });
       }, false);
       if (command.op === "admit") return this.event(now, room => this.admit(room, command, now), false);
-      const received = cup ? arrivedAt : now;
+      const received = multiRound ? arrivedAt : now;
       return this.event(now, room => this.command(room, command, now, received), true,
         command.op === "scores" ? received : now);
     };
@@ -223,7 +223,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const snapshot = () => Response.json({ view: room.view(viewer), now });
     if (cmd.op === "ticket") {
       const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
-      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer));
+      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
       if (limit) this.meter?.count(limit === "tabs" ? "tabs" : "ticket", now);
       if (limit === "tabs") return problem("タブの上限に達しました。", 429, "tabs");
       if (limit) return busy();
@@ -243,7 +243,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     if (cmd.op === "scores") {
       const result = room.relay ? room.relay.submit(viewer, cmd.id, cmd.wordLogs, now)
-        : room.cupReceipt(viewer, cmd.id) ?? submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, received);
+        : room.cupReceipt(viewer, cmd.id) ?? room.seriesReceipt(viewer, cmd.id) ??
+          submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, received);
       return "error" in result ? problem(result.error, result.status) : Response.json(result);
     }
     if (cmd.op === "leave") {
@@ -334,7 +335,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     // Replacing the transport of this exact page does not take another spot.
     // Keep the old socket until all checks on the replacement have succeeded.
-    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer));
+    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
     if (limit) return this.drop(ws, LIVE_BUSY, limit);
     for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
     if (viewer.owner) {
@@ -486,7 +487,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.discardPhrase();
     this.supportsPhraseReveal = false;
     const now = Date.now();
-    const missedStart = !this.room?.cupStarted && this.room?.state.round?.kind === "lobby" && now > this.room.lastStart;
+    const missedStart = !this.room?.cupStarted && !this.room?.seriesStarted &&
+      this.room?.state.round?.kind === "lobby" && now > this.room.lastStart;
     // HTTP status and the socket's final message can cross, even when
     // the timer closed the room first. Keep just the reason briefly.
     this.missedUntil = missedStart ? now + 3 * LIVE_HEARTBEAT : 0;

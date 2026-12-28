@@ -1,5 +1,5 @@
 import {
-  LIVE_CAPACITY, LIVE_DURATION, LIVE_GRACE, LIVE_HEARTBEAT, LIVE_LEAD, LIVE_RETENTION,
+  LIVE_AFTER_COLLECTION, LIVE_CAPACITY, LIVE_DURATION, LIVE_GRACE, LIVE_HEARTBEAT, LIVE_LEAD, LIVE_RETENTION,
   type LiveAction, type LivePack, type LiveReceipt, type LiveResult, type LiveView,
 } from "../../shared/room-live";
 import type { Series } from "./metrics";
@@ -84,7 +84,7 @@ const OWNER_TIMEOUT = 120_000;
 const SEAT_TIMEOUT = 30_000;
 const LOST_AFTER = LIVE_HEARTBEAT * 2;
 export const MIN_REVEAL_DELAY = 2000;
-export const AFTER_COLLECTION = 1000;
+export const AFTER_COLLECTION = LIVE_AFTER_COLLECTION;
 export const FULL = "今回は満員です。";
 const OLD_ROUND = "受付状況が変わりました。最新の画面をご確認ください。";
 const WRONG_TAB = "参加したタブに戻ってください。";

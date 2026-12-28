@@ -1,6 +1,7 @@
 import type { CupConfig, CupLobby, CupView } from "./cup";
 import type { ExchangeGame, ExchangeLobby, ExchangeResult, ExchangeTeam } from "./exchange";
 import type { RelayView } from "./relay";
+import type { SeriesView } from "./series";
 import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC } from "./scoring";
 import type { WordItem } from "./types";
 
@@ -8,6 +9,7 @@ export const LIVE_CAPACITY = 20;
 export const LIVE_DURATION = GAME_DURATION_SEC * 1000;
 export const LIVE_LEAD = 4000;
 export const LIVE_GRACE = 4000;
+export const LIVE_AFTER_COLLECTION = 1000;
 export const LIVE_RETENTION = 600_000;
 export const TEMP_START_WINDOW = 60 * 60_000;
 export const TEMP_FINISH_WINDOW = 2 * 60_000;
@@ -90,6 +92,7 @@ export interface LiveView {
   result?: LiveResult;
   relay?: RelayView;
   cup?: CupView;
+  series?: SeriesView;
   // closesAt is the scheduled close if no more games start. expiresAt is
   // the latest possible close, shortened once no further start is possible.
   temporary?: {

@@ -106,6 +106,8 @@ it("rejects malformed or unsupported exchange settings before allocating a room 
   for (const exchange of [null, {}, "wins", { ...valid, draw: [] }, { ...valid, mode: "cup" },
     { ...valid, mode: "relay", teamSize: 1 }, { ...valid, mode: "relay", lineup: [] },
     { ...valid, teamCount: 3 }, { ...valid, mode: "wins", teamCount: 3 },
+    { ...valid, mode: "series", teamCount: 3 }, { ...valid, mode: "series", rest: 0 },
+    { ...valid, mode: "series", awards: [] }, { ...valid, mode: "series", rounds: 2 },
     { ...valid, mode: "relay", teamCount: 7, teamSize: 3 },
     ...[1, 3.5, 11, "4", null].map(teamCount => ({ ...valid, mode: "relay", teamCount })),
     ...[1, 2.5, 11, "3"].map(teamSize => ({ ...valid, teamSize })),
@@ -124,7 +126,7 @@ it("rejects invalid cups, prearranged draws and overlapping competitions before 
     ...[29, 301, 30.5, "30"].map(replySeconds => ({ ...valid, replySeconds }))]) {
     expect((await post("create", { ...input, cup })).status).toBe(400);
   }
-  for (const mode of ["total", "wins", "relay"]) {
+  for (const mode of ["total", "wins", "relay", "series"]) {
     const exchange = { mode, teamSize: 2, signupMinutes: 15 };
     expect((await post("create", { ...input, exchange, cup: valid })).status).toBe(400);
   }
@@ -193,9 +195,10 @@ it("uses the anchor cutoff for a relay and confines a missed start report to the
   expect(withdrawals).toHaveBeenCalledExactlyOnceWith({ ...proof, op: "leave", id: view.round.id, missed: true, seatVersion: 1 });
 });
 
-it.each(["link", "number", "number-v2"])("carries only the fixed exchange settings through %s creation and recovery", async method => {
+it.each(["link", "number", "number-v2"].flatMap(method => ["wins", "series"].map(mode => [method, mode])))(
+  "carries only the fixed settings through %s creation and recovery in %s", async (method, mode) => {
   const { post, numbers, leases } = setup("1");
-  const exchange = { mode: "wins", teamSize: 10, signupMinutes: 15 };
+  const exchange = { mode, teamSize: 10, signupMinutes: mode === "series" ? 60 : 15 };
   const response = await post("create", { ...input, method, passcode: method === "link" ? undefined : input.passcode, exchange });
   expect(response.status).toBe(201);
   const room = await response.json<Creation>();
@@ -204,7 +207,7 @@ it.each(["link", "number", "number-v2"])("carries only the fixed exchange settin
   const proof = { guest: room.guest, tab: id(99) };
   const status = await post(room.id + "/status", { ...proof, exchange: { mode: "total" } });
   expect(await status.json()).toMatchObject({ view: { owner: false, round: {
-    expiresAt: base + 15 * 60_000, exchange: { ...exchange, counts: { blue: 0, white: 0 } },
+    expiresAt: base + (mode === "series" ? 2_862_000 : 900_000), exchange: { ...exchange, counts: { blue: 0, white: 0 } },
   } } });
   for (const op of ["confirm", "practice"]) {
     for (const revision of [undefined, -1, 1.5, "4"]) {

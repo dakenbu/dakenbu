@@ -2,11 +2,13 @@ import { PRESET_PACKS } from "../../shared/presets";
 import type { CupConfig } from "../../shared/cup";
 import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
 import { relayDeadline } from "../../shared/relay-rules";
+import { seriesDeadline } from "../../shared/series-rules";
 import { LOBBY_BLOCKERS } from "../../shared/temporary-entry";
 import { TEMP_FINISH_WINDOW, TEMP_LIFETIME, type LiveAction, type LiveHistory, type LiveView, type SeatNotice } from "../../shared/room-live";
 import { CupMatch } from "./cup-match";
 import { ExchangeMatch } from "./exchange-match";
 import { RelayMatch, type RelayConnected } from "./relay-match";
+import { SeriesMatch } from "./series-match";
 import type { LiveMeter } from "./metrics";
 import { freezePack } from "./pack";
 import { Progress } from "./progress";
@@ -29,6 +31,7 @@ export class TemporaryPractice {
   readonly expiresAt: number;
   private exchange?: ExchangeMatch;
   private cup?: CupMatch;
+  private series?: SeriesMatch;
   relay?: RelayMatch;
   pack: ReturnType<typeof preset>;
   progress = new Progress();
@@ -64,6 +67,10 @@ export class TemporaryPractice {
     const { mode, teamSize, signupMinutes } = this.exchange.config;
     const createdAt = this.expiresAt - TEMP_LIFETIME;
     const signup = createdAt + signupMinutes * 60_000;
+    if (mode === "series") {
+      const limit = seriesDeadline(createdAt, this.series?.game ?? 1);
+      return this.series ? limit : Math.min(signup, limit);
+    }
     return mode === "relay" ? Math.min(signup, relayDeadline(createdAt, teamSize)) : signup;
   }
 
@@ -72,6 +79,10 @@ export class TemporaryPractice {
   get cupStarted() { return !!this.cup?.started; }
   hasCupSeat(viewer: Viewer) { return !!viewer.member && !!this.cup?.name(viewer.member.id); }
   cupReceipt(viewer: Viewer, id: string) { return this.cup?.receipt(viewer, id); }
+  get isSeries() { return this.exchange?.config.mode === "series"; }
+  get seriesStarted() { return !!this.series; }
+  hasSeriesSeat(viewer: Viewer) { return !!viewer.member && !!this.series?.entry(viewer.member.id); }
+  seriesReceipt(viewer: Viewer, id: string) { return this.series?.receipt(viewer, id); }
   get isRelay() { return this.exchange?.config.mode === "relay"; }
   get exchangeFull() { return this.exchange?.filled ?? this.cup?.filled; }
 
@@ -86,6 +97,7 @@ export class TemporaryPractice {
 
   get closedForEntry() {
     if (this.cup) return this.cup.started;
+    if (this.isSeries) return this.seriesStarted;
     const round = this.state.round;
     // Even the earliest possible reveal leaves no time to recruit again.
     return this.readOnly || (round?.kind === "game" && (round.revealAt ?? round.endsAt + MIN_REVEAL_DELAY) >= this.lastStart);
@@ -94,17 +106,18 @@ export class TemporaryPractice {
   get inviteDeadline() {
     // Keep credentials usable across a last-second start, even for a
     // disconnected player. Once the final game is known, tighten the limit.
-    if (this.cup && !this.cup.ended) return this.expiresAt;
+    if ((this.cup && !this.cup.ended) || (this.isSeries && !this.series?.ended)) return this.expiresAt;
     return this.closedForEntry ? this.closesAt : this.expiresAt;
   }
 
   // A suspended Worker may handle the host's last heartbeat timeout and
   // reveal in one event. Start the grace period from the later actual instant.
   private get hostDeadline() {
-    if (this.cup) {
-      if (this.cup.revealedAt === undefined || this.state.round?.kind === "game" ||
+    const match = this.cup ?? this.series;
+    if (match) {
+      if (match.revealedAt === undefined || this.state.round?.kind === "game" ||
           this.director?.activeUntil === Infinity) return Infinity;
-      return Math.max(this.cup.revealedAt, this.director?.lastSeen ?? 0) + TEMP_FINISH_WINDOW;
+      return Math.max(match.revealedAt, this.director?.lastSeen ?? 0) + TEMP_FINISH_WINDOW;
     }
     const reveal = this.relay?.revealedAt ?? this.exchange?.result?.notice.at;
     return reveal === undefined ? Infinity : Math.max(reveal, this.director?.activeUntil ?? reveal) + TEMP_FINISH_WINDOW;
@@ -113,9 +126,10 @@ export class TemporaryPractice {
   private get closeDeadline() {
     // The exact signup cutoff is inclusive. Preserve that last millisecond
     // only while a host can still signal another start.
-    if (this.cup) {
-      if (!this.cup.started) return this.lastStart + 1;
-      const until = this.cup.pending ? Math.max(this.closesAt, this.lastStart + 1) : this.closesAt;
+    if (this.cup && !this.cup.started) return this.lastStart + 1;
+    const match = this.cup ?? this.series;
+    if (match) {
+      const until = match.pending ? Math.max(this.closesAt, this.lastStart + 1) : this.closesAt;
       return Math.min(until, this.hostDeadline);
     }
     if (this.exchange) return this.readOnly ? Math.min(this.closesAt, this.hostDeadline) : this.lastStart + 1;
@@ -125,8 +139,9 @@ export class TemporaryPractice {
   get deadline() {
     const { state } = this;
     if (this.relay) return Math.min(this.closeDeadline, this.relay.deadline);
-    if (this.cup?.pending) return Math.min(this.closeDeadline, this.lastStart + 1, this.cup.deadline);
-    if (this.cup?.ended) return this.closeDeadline;
+    const match = this.cup ?? this.series;
+    if (match?.pending) return Math.min(this.closeDeadline, this.lastStart + 1, match.deadline);
+    if (match?.ended) return this.closeDeadline;
     return Math.min(this.closeDeadline, nextDeadline(state),
       state.round?.kind === "game" && !state.round.revealAt && !this.closedForEntry ? this.lastStart - AFTER_COLLECTION : Infinity,
       state.round?.kind === "lobby" ? this.lastStart + 1 : Infinity, ...this.away.values());
@@ -149,6 +164,17 @@ export class TemporaryPractice {
     return now < this.closeDeadline;
   }
 
+  private advanceSeries(now: number, connected?: RelayConnected) {
+    const series = this.series!;
+    if (this.state.result) this.state.result.reopen = false;
+    series.advance(now, this.lastStart, connected);
+    if (series.pending && !this.state.round) {
+      this.pack = preset(this.pack.id, series.revealedAt!);
+      openLobby(this.state, this.pack, series.revealedAt!, { expiresAt: this.expiresAt });
+    }
+    return now < this.closeDeadline;
+  }
+
   // False means the invite is dead. Its caller must release all connections
   // and drop this object, including the standings and the guest identities.
   advance(now: number, connected?: RelayConnected, scoreArrivedAt = now) {
@@ -160,17 +186,20 @@ export class TemporaryPractice {
       return now < this.hostDeadline;
     }
     if (this.cup?.started && state.round?.kind !== "game") return this.advanceCup(now, connected);
+    if (this.series && state.round?.kind !== "game") return this.advanceSeries(now, connected);
     const before = state.round?.kind === "lobby" ? state.round.seats : undefined;
     // Never seal a game while processing a score that arrived in time.
     // Publication, the next lobby and host absence use the processing clock.
-    advance(state, this.cup && state.round?.kind === "game" ? scoreArrivedAt : now, (result, game) => {
+    advance(state, (this.cup || this.series) && state.round?.kind === "game" ? scoreArrivedAt : now, (result, game) => {
       this.notices.clear();
       this.meter?.reveal(game);
-      this.exchange?.reveal(result, this.closesAt);
+      // Count subsequent replies and breaks from actual publication.
+      if (this.cup || this.series) result.revealedAt = now;
+      if (this.exchange) {
+        const records = this.exchange.reveal(result, this.closesAt);
+        this.series?.reveal(game, records, now);
+      }
       if (this.cup) {
-        // A late alarm must not eat into the next reply window. Keep the
-        // original start and submission limits, but count from publication.
-        result.revealedAt = now;
         this.cup.remember(game);
         this.cup.reveal(result, this.closesAt);
       }
@@ -181,6 +210,7 @@ export class TemporaryPractice {
       }
     });
     if (this.cup?.started) return this.advanceCup(now, connected);
+    if (this.series) return this.advanceSeries(now, connected);
     if (now >= this.hostDeadline) return false;
     const result = state.result;
     if (result?.reopen) {
@@ -272,7 +302,7 @@ export class TemporaryPractice {
           seat.owner = owner;
           this.state.version++;
         }
-        if (this.cup?.pending && viewer.owner && seat.memberId === viewer.member?.id && !here &&
+        if ((this.cup?.pending || this.series?.pending) && viewer.owner && seat.memberId === viewer.member?.id && !here &&
             seat.unreadySince === null) {
           seat.unreadySince = now;
           this.state.version++;
@@ -307,7 +337,7 @@ export class TemporaryPractice {
     }
     if (this.hostingElsewhere(viewer)) return;
     const lobby = this.state.round;
-    if (lobby?.kind === "lobby" && !this.cup?.pending) {
+    if (lobby?.kind === "lobby" && !this.cup?.pending && !this.series?.pending) {
       const seat = lobby.seats.find(s => s.tab === viewer.tab && s.memberId === viewer.member?.id);
       if (seat) this.away.set(seat.seatVersion, now + 10_000);
     }
@@ -347,7 +377,7 @@ export class TemporaryPractice {
     const problem = action(this.state, id, viewer, op, now, seatVersion);
     if (!problem && seat && (op === "transfer" || (op === "leave" && seatVersion === prior))) {
       if (op === "leave") {
-        this.exchange?.setTeam(seat.memberId);
+        if (!this.series) this.exchange?.setTeam(seat.memberId);
         this.cup?.membership(seat.memberId, false);
       }
       this.away.delete(prior as number);
@@ -367,6 +397,12 @@ export class TemporaryPractice {
       const problem = this.cup.checkJoin(member.id, now);
       if (problem) return problem;
     }
+    const entry = this.series?.entry(member.id);
+    if (this.series) {
+      if (!entry || !this.series.pending || now > this.lastStart) return "初戦の選手だけが次の試合に参加できます。";
+      if (team && team !== entry.team) return "3戦マッチの途中で所属は変えられません。";
+      team = entry.team;
+    }
     const rejected = this.exchange?.checkJoin(member.id, team, leg);
     if (rejected) {
       if (rejected.full) this.meter?.count("full", now);
@@ -376,7 +412,7 @@ export class TemporaryPractice {
     const name = this.names.get(member.id) ?? nickname;
     if (!name) return "ニックネームを入力してください。";
     if (nickname && name !== nickname) return "このルームではすでに名前が決まっています。表示された名前で参加してください。";
-    const candidate = { ...viewer, member: { ...member, nickname: this.cup?.name(member.id) ?? name } };
+    const candidate = { ...viewer, member: { ...member, nickname: entry?.name ?? this.cup?.name(member.id) ?? name } };
     const problem = action(this.state, id, candidate, "join", now);
     if (problem) return problem;
     this.exchange?.setTeam(member.id, team, leg);
@@ -390,7 +426,7 @@ export class TemporaryPractice {
   confirm(viewer: Viewer, id: string, revision: number) {
     const lobby = this.state.round;
     const match = this.exchange ?? this.cup;
-    if (!match || lobby?.kind !== "lobby" || lobby.id !== id || this.cupStarted) {
+    if (!match || lobby?.kind !== "lobby" || lobby.id !== id || this.cupStarted || this.seriesStarted) {
       return this.cup ? "この打鍵杯の募集は終了しました。" : "この交流戦の募集は終了しました。";
     }
     if (this.hostingElsewhere(viewer) || (viewer.owner && !this.isDirector(viewer))) return "進行中のタブで確認してください。";
@@ -413,7 +449,7 @@ export class TemporaryPractice {
   practice(id: string, revision: number) {
     const lobby = this.state.round;
     const match = this.exchange ?? this.cup;
-    if (!match || match.revision !== revision || this.cupStarted || lobby?.kind !== "lobby" || lobby.id !== id) {
+    if (!match || match.revision !== revision || this.cupStarted || this.seriesStarted || lobby?.kind !== "lobby" || lobby.id !== id) {
       return "募集の状況が変わりました。もう一度確認してください。";
     }
     if (match.filled) return this.cup ? "すでに出場選手がそろっています。" : "すでに全チームの人数がそろっています。";
@@ -427,10 +463,11 @@ export class TemporaryPractice {
 
   start(id: string, now: number, revision?: number) {
     if (now > this.lastStart) return "スタートの受付を終了しました。";
-    if (this.cup && !this.director?.online) return "主催者の接続を確認してください。";
+    if ((this.cup || this.isSeries) && !this.director?.online) return "主催者の接続を確認してください。";
     if (!this.cupStarted && this.directorSeatElsewhere()) return LOBBY_BLOCKERS.elsewhere;
     const lobby = this.state.round;
     if (lobby?.kind === "lobby" && lobby.id === id) {
+      if (this.series && !this.series.canResume(now)) return "5分間の休憩が終わるまでお待ちください。";
       const rejected = (this.exchange ?? this.cup)?.startError(lobby, revision);
       if (rejected) return rejected;
       if (this.cup?.pending) {
@@ -458,6 +495,10 @@ export class TemporaryPractice {
       this.meter?.start(this.state, now);
       if (this.exchange) this.readOnly = true;
       if (this.cup && !this.cup.started) this.cup.begin(this.state.round as Game);
+      if (this.exchange?.config.mode === "series") {
+        if (this.series) this.series.resume();
+        else this.series = new SeriesMatch(this.exchange.entries((this.state.round as Game).players), this.state);
+      }
       // Reserve through the anchor's turn once, never at each handoff.
       if (this.exchange && this.isRelay) {
         this.relay = new RelayMatch(this.state, this.state.round as Game, this.pack, this.exchange, now,
@@ -489,6 +530,7 @@ export class TemporaryPractice {
 
   remove(id: string, seatVersion: number) {
     if (this.cupStarted) return "打鍵杯の開始後は選手を外せません。";
+    if (this.seriesStarted) return "3戦マッチの開始後は選手を外せません。";
     const lobby = this.state.round;
     if (lobby?.kind !== "lobby" || lobby.id !== id) return "募集が終了しました。";
     const i = lobby.seats.findIndex(s => s.seatVersion === seatVersion && !s.owner);
@@ -516,13 +558,16 @@ export class TemporaryPractice {
       view.round.roster?.forEach((row, i) => { row.seatVersion = lobby.seats[i].seatVersion; });
     }
     if (this.exchange) {
-      if (lobby?.kind === "lobby" && view.round?.kind === "lobby") this.exchange.lobbyView(lobby, view.round);
+      if (lobby?.kind === "lobby" && view.round?.kind === "lobby") {
+        this.exchange.lobbyView(lobby, view.round);
+        if (this.isSeries) view.round.canStart &&= this.isDirector(viewer);
+      }
       if (lobby?.kind === "game" && view.round?.kind === "game") this.exchange.gameView(lobby, view.round, viewer);
       // A one-round match stays visible until close, including after the
       // ordinary ten-minute live result expires. Apply the same visibility.
-      if (this.exchange.result) {
-        view.result ??= standings(this.history[0], viewer);
-        if (view.result) view.result.exchange = this.exchange.resultFor(viewer);
+      if (this.exchange.result && lobby?.kind !== "game") {
+        view.result ??= standings(this.history.at(-1)!, viewer);
+        if (view.result) view.result.exchange = this.exchange.resultFor(viewer, view.result.id);
       }
     }
     const me = viewer.member?.id;
@@ -548,6 +593,7 @@ export class TemporaryPractice {
     };
     this.relay?.project(viewer, view);
     this.cup?.project(viewer, view, this.isDirector(viewer));
+    this.series?.project(viewer, view);
     return view;
   }
 
@@ -555,7 +601,7 @@ export class TemporaryPractice {
     if (this.relay) return this.relay.read(viewer);
     const results = this.history.flatMap(result => {
       const visible = standings(result, viewer);
-      if (visible && this.exchange?.result) visible.exchange = this.exchange.resultFor(viewer);
+      if (visible && this.exchange?.result) visible.exchange = this.exchange.resultFor(viewer, result.id);
       return visible ? [visible] : [];
     });
     return { results: results.reverse() };

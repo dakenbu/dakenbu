@@ -7,7 +7,7 @@ import { Back, entryField, entrySubmit, guardComposition, roomCheckState, StepBa
 import { guestNotice } from "./TemporaryRoom";
 import { CupPolicy, cupTitle } from "./CupSetup";
 import { ExchangePolicy, LegChoice, TeamChoice } from "./ExchangeSetup";
-import { lobbyCapacity, modes } from "./exchange";
+import { lobbyCapacity, modes, seriesFormat } from "./exchange";
 import type { LiveSession } from "./session";
 
 export const reasons = {
@@ -114,6 +114,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
   const [team, setTeam] = useState<ExchangeTeam>();
   const [leg, setLeg] = useState<number>();
   const relay = exchange?.mode === "relay";
+  const series = exchange?.mode === "series";
   const target = useTarget({ id: round?.id ?? "", team, leg });
   const online = status === "online" && !hidden;
   const full = !!lobby && lobby.count >= lobbyCapacity(lobby);
@@ -220,7 +221,8 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         1対1・各回60秒　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに初戦を開始
       </p>}
       {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
-        {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : "60秒・1回限り"}　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
+        {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : series ? seriesFormat : "60秒・1回限り"}{"　"}
+        <span className="inline-block">{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに{series && "第1戦を"}開始</span>
       </p>}
       <div aria-live="polite" className="space-y-1 text-sm leading-6">
         {online && !owner && lobby && temporary?.hostAway && <p>主催者の再接続を待っています。</p>}

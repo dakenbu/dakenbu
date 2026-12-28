@@ -12,7 +12,7 @@ import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseFiel
 import { initialInvite, InviteChoices } from "./Invitation";
 import { CupPolicy, CupSettings, cupTitle } from "./CupSetup";
 import { ExchangePolicy, ExchangeSettings } from "./ExchangeSetup";
-import { exchangeTitle, maxTeamSize, relayDuration, startLimit } from "./exchange";
+import { exchangeTitle, maxTeamSize, relayDuration, seriesFormat, startLimit } from "./exchange";
 import { Link, navigate } from "../lib/router";
 import {
   canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
@@ -96,7 +96,7 @@ function entryExchange(): ExchangeConfig | undefined {
   const draft = liveStep === "exchange" && Number.isFinite(signupMinutes);
   const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
   return {
-    mode: mode === "total" || mode === "wins" || mode === "relay" ? mode : defaultExchange.mode,
+    mode: mode === "total" || mode === "wins" || mode === "relay" || mode === "series" ? mode : defaultExchange.mode,
     ...(count > 2 && { teamCount: count }),
     teamSize: Math.min(Number.isInteger(teamSize) && teamSize >= 2 ? teamSize : defaultExchange.teamSize, maxTeamSize(count)),
     signupMinutes: draft || valid ? signupMinutes : defaultExchange.signupMinutes,
@@ -213,9 +213,9 @@ function InvitationForm({ selected, exchange, cup, onCreated, back, chooseAgain 
     </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
       <StepTitle>参加者に何を伝えますか？</StepTitle>
       <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　
-        {cup ? cupTitle(cup) : exchange ? `${exchangeTitle(exchange)}・${exchange.mode === "relay" ? relayDuration(exchange.teamSize) : "60秒"}` : "2〜20人・1回60秒"}</p>
+        {cup ? cupTitle(cup) : exchange ? `${exchangeTitle(exchange)}・${exchange.mode === "relay" ? relayDuration(exchange.teamSize) : exchange.mode === "series" ? seriesFormat : "60秒"}` : "2〜20人・1回60秒"}</p>
       {cup && <p className="mt-1 text-sm">作成から{cup.signupMinutes}分後までに初戦を開始してください。各回の打鍵は60秒です。</p>}
-      {exchange && <p className="mt-1 text-sm">ルーム作成から{startLimit(exchange)}後までに開始してください。</p>}
+      {exchange && <p className="mt-1 text-sm">ルーム作成から{startLimit(exchange)}後までに{exchange.mode === "series" && "第1戦を"}開始してください。</p>}
       <InviteChoices selected={choice} disabled={busy} choose={next => {
         setChoice(next);
         setError("");
@@ -332,7 +332,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         <div className="mt-5 space-y-3">
           {([["check", "参加する", "部屋番号と合言葉 → 名前", UsersRound],
             ["pack", "一時ルームを作る", "問題集 → 招待方法", Plus],
-            ["exchange", "交流戦を開く", "2チームで総得点・1対1、2〜10チームで打鍵リレー", Swords],
+            ["exchange", "交流戦を開く", "総得点・3戦マッチ・1対1・打鍵リレー", Swords],
             ["cup", "打鍵杯を開く", "4・8・16人の個人戦。負けても順位決定戦へ", Trophy]] as const).map(([next, label, hint, Icon]) =>
             <button type="button" key={next} aria-label={label} aria-describedby={"live-" + next}
               className={`live-choice ${next === "check" ? "btn-keycap" : "btn-keycap-light"}`}
@@ -372,7 +372,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
           </fieldset>
           <p className="mt-4 text-sm text-ink-muted">{pending ? "問題集を選び直す前に、先ほどの部屋が作成されたか確認してください。" :
             cup ? "募集を始めると、選手の人数、期限、問題集は変えられません。" :
-            exchange ? "交流戦は1回限りです。募集を始めると、対戦条件と問題集は変えられません。" :
+            exchange ? "募集を始めると、対戦条件と問題集は変えられません。" :
               "2〜20人・1回60秒。待機中の人がいなければ、あとから問題集を変更できます。"}</p>
           <button type="submit" className={entrySubmit}>{pending ? "作成結果の確認へ" : "招待方法へ"}</button>
           <Back onClick={back} />
@@ -381,6 +381,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         chooseAgain={step === "recover" ? chooseAgain : undefined} />}
     {step !== "check" && <p className="mt-4 text-xs leading-5 text-ink-muted">{cup
       ? "初戦が期限に間に合わないと不成立です。全試合をルーム作成から60分以内に開始してください。募集や次の回の参加確認中に主催者との通信が2分間途絶えると、ルームは終了します。"
+      : exchange?.mode === "series" ? "第1戦の開始期限を過ぎると部屋が閉じます。募集や休憩、結果の表示中に主催者との通信が2分間途絶えた場合も終了します。"
       : exchange ? "開始期限までに始まらなければ交流戦は不成立となり、部屋は閉じます。募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了します。"
       : lifetime}</p>}
     {(step === "invite" || step === "recover" || step === "choice") && <Registration signedIn={signedIn} onRegister={() => clicked("before")} />}

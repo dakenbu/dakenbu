@@ -1,0 +1,61 @@
+.series-board {
+  container: series / inline-size;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 84px;
+}
+.series-board [data-own=true] {
+  color: var(--color-pine-dark);
+  background-color: var(--color-pine-tint);
+}
+.series-board small {
+  display: inline-block;
+  color: var(--color-pine);
+  font-size: .75rem;
+  margin-inline-start: .5em;
+}
+.series-board .exchange-score {
+  margin-top: .75rem;
+  text-align: center;
+}
+.series-winner { font-size: min(1.875rem, 22cqi); }
+.series-chase {
+  text-align: center;
+  font-size: .875rem;
+  margin-top: .75rem;
+}
+.series-chase strong { color: var(--color-pine); }
+.series-scores :is(td, th) {
+  padding-block: .5rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.series-scores thead th:first-child { width: 16%; }
+.series-scores thead th:last-child { width: 26%; }
+.series-scores thead th:where(:first-child, :last-child) { background: var(--color-paper-sub); }
+.series-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+.series-roster li,
+.series-prize li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem .625rem;
+  padding: .5rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.series-roster li > strong { flex: 1 1 7rem; }
+.series-prize {
+  padding-top: .5rem;
+  border-top: 2px solid var(--color-pine);
+}
+.series-prize ol { margin-top: .5rem; border-top: 1px solid var(--color-rule); }
+.series-prize li > :first-child { flex: 1 1 12rem; }
+.series-prize li > :last-child { text-align: end; }
+@container series (width < 33rem) {
+  .series-prize li > :last-child { text-align: start; width: 100%; }
+  .series-scores { font-size: min(.875rem, 5cqi); }
+  .series-scores .exchange-verdict { padding-inline: .125em; }
+}

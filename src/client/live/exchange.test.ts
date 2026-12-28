@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ExchangeMode, ExchangeResult } from "../../shared/exchange";
+import type { ExchangeResult } from "../../shared/exchange";
 import { sixConfig, sixExpected, sixPlayers, sixRecords } from "../../shared/exchange.test-helper";
 import type { LiveClientMessage, LiveGame, LiveLobby, LiveResult, LiveServerMessage, LiveView } from "../../shared/room-live";
 import { api, ApiError } from "../lib/api";
@@ -55,7 +55,7 @@ function match(participant = true): LiveGame {
       notice: { id: info.id + ".start", kind: "start", at: startsAt, expiresAt: endsAt, output: "screen" } },
   };
 }
-function standings(mode: Exclude<ExchangeMode, "relay">, revealedAt = Date.now()): LiveResult {
+function standings(mode: keyof typeof sixExpected, revealedAt = Date.now()): LiveResult {
   const players = sixPlayers.map(({ memberId, name, team }) => ({ name, team, ...sixRecords.get(memberId)! }));
   const exchange: ExchangeResult = {
     ...sixConfig, mode, ...sixExpected[mode], players,
@@ -111,7 +111,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(["total", "wins", "relay"] as const)("keeps %s settings through invitation selection and validates the deadline", async mode => {
+it.each(["total", "wins", "relay", "series"] as const)("keeps %s settings through invitation selection and validates the deadline", async mode => {
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
   await act(async () => find('[aria-label="交流戦を開く"]').click());
   await act(async () => find('[name=mode][value=' + mode + ']').click());
@@ -139,7 +139,11 @@ it.each(["total", "wins", "relay"] as const)("keeps %s settings through invitati
     expect(host.textContent).toContain("打鍵リレー・各2人・2分3秒");
     expect(host.textContent).toContain("累計の変化から個人の得点も分かります");
   }
-  expect(host.textContent).toContain("募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了");
+  if (mode === "series") {
+    expect(host.textContent).toContain("3戦マッチ・各2人・60秒×3戦・休憩各5分");
+    expect(host.textContent).toContain("20分後までに第1戦を開始");
+    expect(host.textContent).toContain("募集や休憩、結果の表示中に主催者との通信が2分間途絶えた場合も終了");
+  } else expect(host.textContent).toContain("募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了");
   await act(async () => find("[name=method][value=link]").click());
   await click("交流戦を作る");
   expect(api.temporary).toHaveBeenCalledWith("create", expect.objectContaining({
@@ -306,6 +310,17 @@ it.each([0, 61, 1.5])("restores the other settings while a draft deadline of %s 
   expect(find("[name=signupMinutes]").value).toBe(signupMinutes ? String(signupMinutes) : "");
   await click("招待方法へ");
   expect(history.state.liveStep).toBe("exchange");
+});
+
+it("tells invitees how long the three games and both breaks take before they join", async () => {
+  const initial = lobby();
+  await visit(snapshot({ ...initial, roster: undefined, seat: null, count: 4,
+    exchange: { ...initial.exchange!, mode: "series", counts: { blue: 2, white: 2 } } }));
+  expect(host.textContent).toContain("各3人・60秒×3戦・休憩各5分");
+  expect(host.textContent).toContain("までに第1戦を開始");
+  expect(host.textContent).not.toContain("1回限り");
+  expect(host.textContent).toContain("選手交代はできません");
+  expect(host.textContent).toContain("殊勲賞");
 });
 
 it("asks for a team before joining, with no automatic switch when the chosen side fills", async () => {
@@ -507,6 +522,221 @@ it.each(["retry", "leave", "practice"])("waits for the exchange keyboard and rec
   } finally {
     unmount();
   }
+});
+
+function seriesSnapshot(version: number, final = false) {
+  const next = { ...lobby(true), id: "next", number: 2, seat: null, seatVersion: undefined,
+    count: 0, readyCount: 0, ready: false, canStart: false, roster: [] };
+  next.exchange = { ...next.exchange!, mode: "series", pairs: undefined };
+  const result = standings("total");
+  result.exchange!.mode = "series";
+  result.number = final ? 3 : 1;
+  const state = snapshot(final ? null : next, false, version, result);
+  const { values, outcome } = result.exchange!;
+  state.view.temporary!.closed = true;
+  state.view.series = {
+    values, noRecord: [], rounds: Array.from({ length: result.number }, () => ({ values, outcome, noRecord: [] })),
+    me: "青1", roster: sixPlayers.map(({ name, team }) => ({ name, team, state: "pending" })),
+    resumeAt: final ? undefined : Date.now() + 300000, outcome: final ? outcome : undefined,
+    awards: { mvps: [{ team: "white", name: "白1", scores: [100, 200, 300], total: 600 }], comebacks: [] },
+  };
+  return state;
+}
+
+it("limits the next game to a fresh confirmation by the original entrant without a new name or team", async () => {
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "initial" });
+  const session = new LiveSession(slug, true);
+  const unmount = session.mount();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const socket = Socket.current;
+    const joins = () => socket.packets.filter(p => p.type === "join");
+    const owner = seriesSnapshot(1);
+    owner.view.owner = true;
+    delete owner.view.series!.me;
+    socket.deliver({ type: "state", ...owner });
+    session.requestSeat("next");
+    expect(joins()).toEqual([]);
+    socket.deliver({ type: "state", ...seriesSnapshot(2) });
+    expect(session.snapshot().view?.series?.awards).toBeUndefined();
+    expect(session.snapshot().view?.result?.number).toBe(1);
+    session.requestSeat(info.id);
+    session.requestSeat("next", "代打");
+    session.requestSeat("next", undefined, undefined, "white");
+    session.requestSeat("next", undefined, undefined, undefined, 2);
+    expect(joins()).toEqual([]);
+    session.requestSeat("next");
+    session.requestSeat("next");
+    expect(joins()).toEqual([{ type: "join", id: "next" }]);
+  } finally {
+    unmount();
+  }
+});
+
+it("scrolls to each new result once, even if access is rechecked in the middle of a break", async () => {
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  const scrolled = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: function (this: HTMLElement) {
+    if (this.matches(".series-board")) scrolled();
+  } });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 1500, 420, 740));
+  try {
+    await visit(seriesSnapshot(1));
+    expect(scrolled).toHaveBeenCalledOnce();
+    const rechecking = seriesSnapshot(2);
+    delete rechecking.view.series;
+    await deliver(rechecking);
+    expect(find(".series-board")).toBeNull();
+    await deliver(seriesSnapshot(3));
+    expect(find(".series-board")).not.toBeNull();
+    expect(scrolled).toHaveBeenCalledOnce();
+    await deliver(seriesSnapshot(4, true));
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
+});
+
+it.each(["folded", "expanded", "refolded", "wheel", "pointerdown", "touchmove", "keydown", "beforeState"])(
+  "restores only the same score sheet after reauthorization and respects input during loading (%s)", async mode => {
+  const first = seriesSnapshot(1);
+  await visit(first);
+  const history = '[aria-label="3戦マッチの履歴"]';
+  const sheet = () => find(history + " section[aria-labelledby]");
+  const list = () => sheet().querySelector(".live-ranking")!.parentElement!;
+  const expanded = mode === "expanded";
+  const intervened = !["expanded", "folded", "refolded"].includes(mode);
+  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  let top = -150;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 500, 600));
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [first.view.result!] });
+  await click("各戦の個人得点表");
+  await act(async () => find(history + " button[aria-expanded=false]").click());
+  expect(sheet()).not.toBeNull();
+  if (expanded) await click("6人の番付を広げる");
+  else {
+    list().scrollTop = 141;
+    list().dispatchEvent(new Event("scroll"));
+  }
+  window.dispatchEvent(new Event("scroll"));
+  if (mode === "refolded") {
+    expect(list().scrollTop).toBe(141);
+    await click("6人の番付を広げる");
+    await click("番付をたたむ");
+    expect(list().scrollTop).toBe(0);
+  }
+  const rechecking = seriesSnapshot(2);
+  delete rechecking.view.series;
+  await deliver(rechecking);
+  expect(sheet()).toBeNull();
+  if (mode === "beforeState") window.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+  top = 1300;
+  let authorize!: () => void;
+  vi.mocked(api.temporary).mockReturnValueOnce(new Promise(resolve => {
+    authorize = () => resolve({ results: [first.view.result!] });
+  }));
+  await deliver(seriesSnapshot(3));
+  expect(sheet()).toBeNull();
+  expect(scroll).not.toHaveBeenCalled();
+  if (intervened && mode !== "beforeState") window.dispatchEvent(new Event(mode));
+  await act(async () => authorize());
+  expect(sheet()).not.toBeNull();
+  expect(list().scrollTop).toBe(expanded || mode === "refolded" ? 0 : 141);
+  expect(!!button("番付をたたむ")).toBe(expanded);
+  if (intervened) expect(scroll).not.toHaveBeenCalled();
+  else expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 1450, behavior: "instant" });
+
+  // Keep a reader's selection, but show the new announcement first.
+  top = -100;
+  window.dispatchEvent(new Event("scroll"));
+  const final = seriesSnapshot(4, true);
+  final.view.result!.id = "third";
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [final.view.result!, first.view.result!] });
+  await deliver(final);
+  expect(sheet()).not.toBeNull();
+  expect(scroll).toHaveBeenCalledTimes(intervened ? 0 : 1);
+  expect(list().scrollTop).toBe(0);
+  expect(button("番付をたたむ")).toBeUndefined();
+});
+
+it.each(["game", "cancelled"] as const)("keeps the director's open ranking in the %s phase", async phase => {
+  const state = (version: number, changed = false) => {
+    const current = seriesSnapshot(version);
+    current.view.owner = true;
+    delete current.view.series!.me;
+    if (changed) {
+      delete current.view.series!.resumeAt;
+      if (phase === "cancelled") {
+        current.view.round = null;
+        current.view.series!.cancelled = true;
+      } else {
+        const game = match(false);
+        current.view.round = { ...game, id: "next", number: 2, exchange: { ...game.exchange!, mode: "series" } };
+        delete current.view.result;
+      }
+    }
+    return current;
+  };
+  const first = state(1);
+  const response = { results: [first.view.result!] };
+  await visit(first);
+  let top = -150;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 500, 600));
+  const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  const panel = '[aria-label="3戦マッチの履歴"]';
+  const list = () => find(panel + " .live-ranking").parentElement!;
+  vi.mocked(api.temporary).mockResolvedValueOnce(response);
+  await click("各戦の個人得点表");
+  await act(async () => find(panel + " button[aria-expanded=false]").click());
+  await click("6人の番付を広げる");
+  await deliver(state(2, true));
+  expect(button("番付をたたむ")).toBeDefined();
+  expect(scroll).not.toHaveBeenCalled();
+  for (const [version, folded] of [[3, false], [5, true]] as const) {
+    if (folded) await click("番付をたたむ");
+    top = -150;
+    list().scrollTop = folded ? 114 : 0;
+    window.dispatchEvent(new Event("scroll"));
+    const hidden = state(version, true);
+    delete hidden.view.series;
+    await deliver(hidden);
+    expect(find(panel)).toBeNull();
+    top = 1030;
+    vi.mocked(api.temporary).mockResolvedValueOnce(response);
+    await deliver(state(version + 1, true));
+    expect(!!button("番付をたたむ")).toBe(!folded);
+    expect(list().scrollTop).toBe(folded ? 114 : 0);
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 1180, behavior: "instant" });
+    scroll.mockClear();
+  }
+});
+
+it("requires final standings and current authority before showing awards and clears them when either is lost", async () => {
+  await visit(seriesSnapshot(1, true));
+  const mvp = () => find("[data-series-award=mvp]")?.textContent;
+  expect(mvp()).toContain("白1");
+  const early = seriesSnapshot(2, true);
+  early.view.result!.revealedAt += 1;
+  await deliver(early);
+  expect(mvp()).toBeUndefined();
+  const mismatch = seriesSnapshot(3, true);
+  mismatch.view.result!.number = 2;
+  await deliver(mismatch);
+  expect(mvp()).toBeUndefined();
+  const observer = seriesSnapshot(4, true);
+  observer.view.result!.participant = false;
+  await deliver(observer);
+  expect(mvp()).toBeUndefined();
+  await deliver(seriesSnapshot(5, true));
+  expect(mvp()).toContain("白1");
+  const guest = seriesSnapshot(6, true);
+  delete guest.view.series!.me;
+  await deliver(guest);
+  await deliver(seriesSnapshot(5, true));
+  expect(mvp()).toBeUndefined();
+  expect(find(".series-board")).toBeNull();
+  expect(host.textContent).not.toContain("白1");
 });
 
 it("keeps the live countdown and does not exchange progress packets during a six-person match", async () => {

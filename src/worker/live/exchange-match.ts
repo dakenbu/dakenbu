@@ -30,7 +30,7 @@ export class ExchangeMatch {
   private confirmations = new Set<string>();
   private hostConfirmed = false;
   private draws = new Map<string, ExchangePair[]>();
-  private unranked = new Map<string, string>();
+  private results = new Map<string, { result: ExchangeResult; unranked: Map<string, string> }>();
   private draw?: ExchangePair[];
   revision = 1;
   result?: ExchangeResult;
@@ -84,7 +84,7 @@ export class ExchangeMatch {
     this.draw = undefined;
   }
 
-  private entries(seats: { memberId: string; name: string }[]) {
+  entries(seats: { memberId: string; name: string }[]) {
     return seats.map(({ memberId, name }) => ({
       memberId, name, team: this.teams.get(memberId)!, ...(this.config.mode === "relay" && { leg: this.legs.get(memberId) }),
     }));
@@ -130,6 +130,7 @@ export class ExchangeMatch {
   startError(lobby: Lobby, revision?: number) {
     if (revision !== this.revision) return changed;
     if (!this.confirmed || (this.config.mode === "wins" && !this.draw)) return "全員の名簿確認を待ってください。";
+    if (this.config.mode === "series" && lobby.seats.length !== this.teams.size) return "初戦の選手全員の参加を待ってください。";
     if (!this.complete(this.entries(lobby.seats))) return changed;
     if (lobby.seats.some(s => s.unreadySince !== null)) return "全員の準備が整うまでお待ちください。";
   }
@@ -174,24 +175,29 @@ export class ExchangeMatch {
 
   reveal(round: FinishedRound, closesAt: number) {
     const records = new Map<string, ExchangeRecord>();
+    const unranked = new Map<string, string>();
     for (const { memberId, score, receipt, name } of round.players) {
       if (score) records.set(memberId, { status: "accepted", score: score.score });
       else {
-        this.unranked.set(memberId, name);
-        if (receipt === "withdrawn" || receipt === "empty") records.set(memberId, { status: receipt });
+        unranked.set(memberId, name);
+        records.set(memberId, { status: receipt === "withdrawn" || receipt === "empty" ? receipt : "missing" });
       }
     }
     this.result = {
       ...this.config, ...exchangeRules.score(this.config, this.entries(round.players), records, this.draw),
       notice: { id: round.id + ".result", kind: "result", at: round.revealedAt, expiresAt: closesAt, output: "screen" },
     };
+    this.results.set(round.id, { result: this.result, unranked });
     this.draws.clear();
+    return records;
   }
 
   // Only called after the round's standings have authorized this viewer.
   // Never mutate the shared result or identify a player by a raw nickname.
-  resultFor(viewer: Viewer) {
-    const unrankedName = viewer.member && this.unranked.get(viewer.member.id);
-    return this.result && unrankedName ? { ...this.result, unrankedName } : this.result;
+  resultFor(viewer: Viewer, id: string) {
+    const round = this.results.get(id);
+    if (!round) return;
+    const unrankedName = viewer.member && round.unranked.get(viewer.member.id);
+    return unrankedName ? { ...round.result, unrankedName } : round.result;
   }
 }

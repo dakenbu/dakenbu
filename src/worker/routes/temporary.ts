@@ -49,7 +49,7 @@ function send(exports: Cloudflare.Exports, id: string,
 const phrase = z.string().transform(roomPhrase).refine(validPhrase);
 const intent = z.object({ key: temporarySecret });
 const exchange = z.strictObject({
-  mode: z.enum(["total", "wins", "relay"]), teamSize: z.number(), teamCount: z.number().optional(), signupMinutes: z.number(),
+  mode: z.enum(["total", "wins", "relay", "series"]), teamSize: z.number(), teamCount: z.number().optional(), signupMinutes: z.number(),
 }).refine(exchangeRules.validConfig).optional();
 const cup = z.strictObject({
   size: z.literal(CUP_SIZES), signupMinutes: z.number(), replySeconds: z.number(),

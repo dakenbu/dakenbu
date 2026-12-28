@@ -206,6 +206,11 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("一時ルームで交流戦を開く");
     expect(live).toContain("各チーム2〜10人の同人数");
     expect(live).toContain("チーム総得点");
+    expect(live).toContain("「3戦マッチ」");
+    expect(live).toContain("5分ずつ");
+    expect(live).toContain("総合勝敗と表彰は出ません");
+    expect(live).toContain("MVP");
+    expect(live).toContain("殊勲賞");
     expect(live).toContain("1対1の勝ち数");
     expect(live).toContain("「打鍵リレー」");
     expect(live).toContain("2〜10チームで全区間の合計得点");
