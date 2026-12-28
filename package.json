@@ -21,6 +21,7 @@
     "test:temporary-entry": "node scripts/check-temporary-entry.mjs",
     "test:host-phrase": "node scripts/check-host-phrase.mjs",
     "test:temporary-live": "node scripts/check-temporary-live.mjs",
+    "test:exchange": "node scripts/check-exchange.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc -b --noEmit",
     "cf-typegen": "wrangler types --strict-vars false",

@@ -5,6 +5,8 @@ import type { RoomPublicInfo } from "../../shared/types";
 import { readStoredMember } from "../lib/room-member";
 import { PresetSelect } from "./TemporaryRoom";
 import { HostPresence, HostSeat, useTarget } from "./TemporaryName";
+import { ExchangeRoster, ExchangeStart } from "./ExchangeBoard";
+import { lobbyCapacity, modes } from "./exchange";
 import type { LiveSession } from "./session";
 
 const field = "mt-1.5 block w-full border border-rule-strong bg-paper px-3 py-2.5 text-sm text-ink";
@@ -82,13 +84,14 @@ function Participate({ lobby, session, ownerName }: { lobby: LiveLobby; session:
   const target = useTarget({ id: lobby.id, version: lobby.seatVersion });
   if (lobby.seat === "here") return <div>
     <div role="status" className="font-bold text-pine">
-      {cancellingSeat ? "待機の取り消しを確認しています…" : paused ? "離席中" : lobby.ready ? "準備OK・開始待ち" : "準備中"}
+      {cancellingSeat ? "待機の取り消しを確認しています…" : paused ? "離席中" : lobby.ready ?
+        lobby.exchange ? "打鍵の準備OK" : "準備OK・開始待ち" : "準備中"}
     </div>
     {cancellingSeat ? null : paused ? <>
       <p className="mt-2 text-sm">離席したまま30秒たつと、待機を取り消します。</p>
       <button className={`${submit} mt-4`} disabled={disabled} onClick={session.resume}>待機に戻る</button>
     </> : lobby.ready ? <>
-      <p className="mt-1 text-sm leading-6">この画面のまま合図を待ってください。</p>
+      {!lobby.exchange && <p className="mt-1 text-sm leading-6">この画面のまま合図を待ってください。</p>}
       <label className="mt-4 block text-xs text-ink-muted">
         <span className="flex items-center gap-1.5"><Keyboard size={16} aria-hidden />試し打ち（記録されません）</span>
         <input className={`${field} font-mono`} value={test} onChange={e => setTest(e.target.value)} maxLength={80}
@@ -159,6 +162,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
   const disable = busy || !!joining;
   const rematch = result?.participant && view?.nickname && !lobby.seat && (!!view.temporary || lobby.count < LIVE_CAPACITY);
   const staged = waitingAtBoard(lobby, !!view?.owner);
+  const exchange = lobby.exchange;
   const manage = view?.owner && (!view.temporary || !lobby.count);
   const otherSeat = !!view?.temporary && !!view.owner && lobby.seat === "elsewhere";
   const hasActions = !otherSeat && (manage || (!rematch && (!view?.temporary || lobby.seat)));
@@ -178,7 +182,8 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
   const readiness = view?.temporary && view.owner ? <HostPresence lobby={lobby} session={session} /> :
     <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>;
   const details = <span className="text-sm font-bold">
-    {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}60秒・待機 {lobby.count}人
+    {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}
+    60秒・待機 {lobby.count}{exchange && ` / ${lobbyCapacity(lobby)}`}人
   </span>;
   const again = rematch &&
     <button type="button" className="btn-keycap mb-1 px-5 py-2.5 text-sm font-bold" disabled={disable || lobby.count >= LIVE_CAPACITY}
@@ -186,26 +191,33 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
       aria-describedby="live-again" onClick={() => view.temporary ? session.requestSeat(target.consume()) : session.join()}>
       {view.temporary && joining ? "確認中…" : "次も参加する"}</button>;
   return <>
-    {staged && <section className="live-sheet typing-stage live-stage" data-long={lobby.title.length > 14} aria-label="全体練習の開始待ち">
+    {staged && <section className="live-sheet typing-stage live-stage" data-long={lobby.title.length > 14}
+      aria-label={exchange ? "交流戦の開始待ち" : "全体練習の開始待ち"}>
       <div className="live-round-heading">
-        <span>{result ? "次の募集" : "募集中"}　第{lobby.number}回</span>
+        <span>{exchange ? modes[exchange.mode] : `${result ? "次の募集" : "募集中"}　第${lobby.number}回`}</span>
         {details}
       </div>
       <div className="stage-head live-readiness">
         {readiness}
-        {issue && !(view?.temporary && lobby.count >= LIVE_CAPACITY && issue.includes("満員")) &&
+        {issue && !(view?.temporary && lobby.count >= lobbyCapacity(lobby) && issue.includes("満員")) &&
           <p role="alert" className="text-center text-sm text-shu">{issue}</p>}
       </div>
       <div className="stage-cue"><h2 className="stage-title" data-long={lobby.title.length > 24}>{lobby.title}</h2></div>
       <div className="mx-auto max-w-xs text-center">
-        {view?.owner ? start : <p className="text-sm leading-6 text-ink-muted">
+        {exchange ? <ExchangeStart session={session} lobby={lobby} exchange={exchange} beforeStart={beforeStart}
+          disabled={disable || !!cancellingSeat} /> : view?.owner ? start : <p className="text-sm leading-6 text-ink-muted">
           {cancellingSeat ? "取り消しの結果が届くまで、この画面のままお待ちください。" :
             view?.temporary?.hostAway ? "主催者の再接続を待っています。" : paused ? "離席中です。待機に戻ると参加できます。" :
             lobby.ready ? "人数の表示後、3秒のカウントダウンが始まります。" : "開始の準備をしています…"}
         </p>}
       </div>
     </section>}
-    <section className={staged ? "mt-4" : "live-sheet"}>
+    {exchange ? <div className="mt-4">
+      {lobby.roster && <ExchangeRoster session={session} lobby={lobby} exchange={exchange} disabled={disable || !!cancellingSeat} />}
+      {lobby.seat && !otherSeat && <section className="mx-auto mt-4 max-w-lg px-2">
+        <Participate session={session} lobby={lobby} />
+      </section>}
+    </div> : <section className={staged ? "mt-4" : "live-sheet"}>
       {!staged && <header className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-7">
         <h2 className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-lg font-bold">
           <span className="text-sm text-pine">{result ? "次の募集" : "募集中"}　第{lobby.number}回</span>
@@ -256,6 +268,6 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
           </div>}
         </div>
       </div>}
-    </section>
+    </section>}
   </>;
 }

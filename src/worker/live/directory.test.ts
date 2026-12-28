@@ -99,6 +99,38 @@ it("requires explicit link-only creation and never falls back to it on a bad pas
   expect((await post(created.id + "/ticket", { guest: id(7), tab: id(9) })).ok).toBe(true);
 });
 
+it("rejects malformed or unsupported exchange settings before allocating a room or number", async () => {
+  const { post, numbers, leases, rooms } = setup();
+  const valid = { mode: "total", teamSize: 2, signupMinutes: 5 };
+  for (const exchange of [null, {}, "wins", { ...valid, draw: [] }, { ...valid, mode: "relay" },
+    ...[1, 2.5, 11, "3"].map(teamSize => ({ ...valid, teamSize })),
+    ...[0, 61, 1.5, "60"].map(signupMinutes => ({ ...valid, signupMinutes }))]) {
+    expect((await post("create", { ...input, exchange })).status).toBe(400);
+  }
+  expect(numbers().length + leases().length + rooms.size).toBe(0);
+});
+
+it.each(["link", "number", "number-v2"])("carries only the fixed exchange settings through %s creation and recovery", async method => {
+  const { post, numbers, leases } = setup("1");
+  const exchange = { mode: "wins", teamSize: 10, signupMinutes: 15 };
+  const response = await post("create", { ...input, method, passcode: method === "link" ? undefined : input.passcode, exchange });
+  expect(response.status).toBe(201);
+  const room = await response.json<Creation>();
+  expect(await (await post("recover", { key: input.key })).json()).toMatchObject({ id: room.id, guest: room.guest });
+  expect(JSON.stringify([numbers(), leases()])).not.toMatch(/exchange|teamSize|signupMinutes/);
+  const proof = { guest: room.guest, tab: id(99) };
+  const status = await post(room.id + "/status", { ...proof, exchange: { mode: "total" } });
+  expect(await status.json()).toMatchObject({ view: { owner: false, round: {
+    expiresAt: base + 15 * 60_000, exchange: { ...exchange, counts: { blue: 0, white: 0 } },
+  } } });
+  for (const op of ["confirm", "practice"]) {
+    for (const revision of [undefined, -1, 1.5, "4"]) {
+      expect((await post(room.id + "/" + op, { ...proof, id: crypto.randomUUID(), revision })).status).toBe(400);
+    }
+    expect((await post(room.id + "/" + op, { ...proof, id: crypto.randomUUID(), revision: 1 })).status).toBe(403);
+  }
+});
+
 it.each([undefined, "", "0", "true", "unknown"])("rejects number-v2 before reservation when the server switch is %s", async flag => {
   const { post, numbers, leases, rooms } = setup(flag);
   const result = await post("create", { ...input, method: "number-v2" });
@@ -150,8 +182,8 @@ it("requires a room-bound admission on every protected operation including invit
   expect(JSON.stringify(leases())).not.toContain(a.id);
   expect(JSON.stringify(numbers())).not.toContain(a.host);
   const round = crypto.randomUUID();
-  const stranger = { guest: id(8), tab: id(9), host: a.host, id: round, seatVersion: 2, wordLogs: [], packId: input.packId };
-  for (const op of ["ticket", "status", "history", "scores", "leave", "start", "remove", "pack", "close"]) {
+  const stranger = { guest: id(8), tab: id(9), host: a.host, id: round, seatVersion: 2, wordLogs: [], packId: input.packId, revision: 1 };
+  for (const op of ["ticket", "status", "history", "scores", "leave", "start", "remove", "pack", "close", "confirm", "practice"]) {
     const response = await post(a.id + "/" + op, stranger);
     expect(response.status, op).toBe(401);
     expect(await response.json()).toEqual({ code: "passcode", error: "合言葉を入力してください。" });

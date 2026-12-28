@@ -77,6 +77,11 @@ export interface ScheduledStart {
   onMissed: () => void;
 }
 
+export type ScheduledPromptProps = Pick<TypingBoardProps, "phase" | "word" | "onType" | "onIme" | "onAbort"> & {
+  startedAtMs: number;
+  children: ReactNode;
+};
+
 function Countdown({ seconds, autoScroll = true }: { seconds: number; autoScroll?: boolean }) {
   const number = useRef<HTMLDivElement>(null);
   // Include space for the upcoming reading and guide, even when a keyboard
@@ -195,11 +200,12 @@ type TypingGameProps = {
       };
       onAbort?: (elapsedMs: number) => void;
       scheduled?: ScheduledStart;
+      scheduledPrompt?: ComponentType<ScheduledPromptProps>;
     }
   | {
       mode: "ordered"; openingWord?: never; board: ComponentType<TypingBoardProps>; durationSec?: never;
       onKeyJudged?: never; onInputBreak?: never; onAbort?: never; scheduled?: never; startMode?: never; timeBonus?: never;
-      renderFirstKeyPreview?: never;
+      renderFirstKeyPreview?: never; scheduledPrompt?: never;
       abortRef?: never;
     }
 );
@@ -225,6 +231,7 @@ export function TypingGame({
   onInputBreak,
   onAbort,
   scheduled,
+  scheduledPrompt: ScheduledPrompt,
   durationSec = GAME_DURATION_SEC,
   timeBonus,
 }: TypingGameProps) {
@@ -543,12 +550,15 @@ export function TypingGame({
     document.addEventListener("visibilitychange", check);
     // A physical key can be queued at the start instant before the timer runs.
     window.addEventListener("keydown", check, true);
+    // Some touch keyboards deliver the first character without a keydown.
+    if (ScheduledPrompt) window.addEventListener("input", check, true);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("keydown", check, true);
+      if (ScheduledPrompt) window.removeEventListener("input", check, true);
     };
-  }, [durationSec, scheduled, startGame]);
+  }, [durationSec, scheduled, startGame, ScheduledPrompt]);
 
   // Use the Escape event's clock for a countdown cancellation, even if the
   // start timer has already run. Never discard a later, scored attempt.
@@ -663,7 +673,7 @@ export function TypingGame({
     }
     if (phaseRef.current !== "playing" || finishedRef.current) return;
     const elapsed = now - startTimeRef.current;
-    if (scheduled && (elapsed < 0 || document.hidden)) return;
+    if (scheduled && (elapsed < 0 || document.hidden || (ScheduledPrompt && source === "repeat"))) return;
     if (usesCountdown && eventMs < startTimeRef.current) return;
     if (!direct && heldBeforeStart.current.has(code)) return;
     if (timedOut(now)) {
@@ -741,7 +751,7 @@ export function TypingGame({
       if (missTimerRef.current) window.clearTimeout(missTimerRef.current);
       missTimerRef.current = window.setTimeout(() => setMissFlash(false), 180);
     }
-  }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, onWordComplete, scheduled, timeBonus, timedOut, usesCountdown]);
+  }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, onWordComplete, scheduled, ScheduledPrompt, timeBonus, timedOut, usesCountdown]);
 
   const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
     judge(key, code, eventMs, source, performance.now());
@@ -915,6 +925,11 @@ export function TypingGame({
 
   const nextChar = displayState?.remaining[0] ?? "";
   const restChars = displayState?.remaining.slice(1) ?? "";
+  // Keep the native field outside the switching signal/word subtree.
+  const prompt = (children: ReactNode) => scheduled && ScheduledPrompt
+    ? <ScheduledPrompt phase={active ? phase : "countdown"} word={word} startedAtMs={scheduled.startMs}
+        onAbort={abortGame} onType={typeKey} onIme={warnIme}>{children}</ScheduledPrompt>
+    : children;
 
   return (
     <div className={scheduled ? "" : usesCountdown ? "typing-stage room-stage" : "demo-stage mx-auto max-w-3xl py-6 [overflow-wrap:anywhere] sm:py-10"}>
@@ -951,7 +966,7 @@ export function TypingGame({
           )}
         </>}
       </div>
-      {!active && scheduled ? <StartSignal {...scheduled} /> : !active ? (
+      {prompt(!active && scheduled ? <StartSignal {...scheduled} /> : !active ? (
         <div className="text-center">
           <div className="stage-cue">
             <p className="stage-title" data-long={typeof packTitle === "string" && packTitle.length > 24}>{words.length ? packTitle : "お題を読み込み中…"}</p>
@@ -983,7 +998,7 @@ export function TypingGame({
           <span className="text-[#6E756F]">{restChars.replace(/ /g, "␣")}</span>
         </div>
         {kanaBoard && <KanaHint board={kanaBoard} imeWarning={imeWarning} />}
-      </div>}
+      </div>)}
 
       {phase === "waiting" ? (
         <div className="demo-hint border-t border-rule pt-4 text-center">

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ExchangeConfig } from "../../shared/exchange";
 import { LIVE_DURATION, LIVE_MAX_KEYS, TEMP_PACKS } from "../../shared/room-live";
 
 export const liveWordLogs = z.array(z.object({
@@ -50,10 +51,12 @@ const guest = z.object({
   pending: z.uuid().optional(),
 });
 const round = guest.extend({ id: z.uuid() });
+const revision = z.number().int().positive();
 export const temporaryCommand = z.discriminatedUnion("op", [
   guest.extend({ op: z.enum(["ticket", "status", "history"]) }),
   guest.extend({ op: z.literal("close"), id: z.uuid().optional() }),
-  round.extend({ op: z.literal("start") }),
+  round.extend({ op: z.literal("start"), revision: revision.optional() }),
+  round.extend({ op: z.enum(["confirm", "practice"]), revision }),
   round.extend({ op: z.literal("pack"), ...presetChoice.shape }),
   round.extend({ op: z.enum(["leave", "remove"]), seatVersion: z.number().int().positive() }),
   round.extend({ op: z.literal("scores"), wordLogs: liveWordLogs }),
@@ -63,7 +66,7 @@ export type NumberedEntry = { code: string; assignment: string; verifier: string
 // Keep the one-time handoff separate from the retained entry/verifier.
 export type TempCreate = {
   op: "create"; lease: string; packId: string; expiresAt: number; guest: string;
-  entry?: NumberedEntry; displayPhrase?: string;
+  entry?: NumberedEntry; displayPhrase?: string; exchange?: ExchangeConfig;
 };
 export type TempAdmit = { op: "admit"; verifier: string; assignment?: string; guest: string };
 export type TempRecover = { op: "recover"; lease: string };

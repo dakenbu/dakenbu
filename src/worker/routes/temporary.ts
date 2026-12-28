@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { exchangeRules } from "../../shared/exchange-rules";
 import { roomCode, roomPhrase, validPhrase, validRoomCode, WRONG_ENTRY, type EntryCheck } from "../../shared/temporary-entry";
 import { sha256Base64Url, temporaryKey, temporaryNetworkKey } from "../lib/crypto";
 import { getSessionSecret, getWebhookEncryptionKey, type AppBindings } from "../lib/env";
@@ -41,9 +42,12 @@ function send(exports: Cloudflare.Exports, id: string, command: TempCommand | Te
 
 const phrase = z.string().transform(roomPhrase).refine(validPhrase);
 const intent = z.object({ key: temporarySecret });
+const exchange = z.strictObject({
+  mode: z.enum(["total", "wins"]), teamSize: z.number(), signupMinutes: z.number(),
+}).refine(exchangeRules.validConfig).optional();
 const createInput = z.discriminatedUnion("method", [
-  presetChoice.extend({ ...intent.shape, method: z.enum(["number", "number-v2"]), passcode: phrase }),
-  presetChoice.extend({ ...intent.shape, method: z.literal("link"), passcode: z.never().optional() }),
+  presetChoice.extend({ ...intent.shape, exchange, method: z.enum(["number", "number-v2"]), passcode: phrase }),
+  presetChoice.extend({ ...intent.shape, exchange, method: z.literal("link"), passcode: z.never().optional() }),
 ]);
 const admitInput = z.union([
   z.object({ code: z.string().transform(roomCode).refine(validRoomCode), passcode: phrase, guest: temporarySecret }).strict(),
@@ -103,7 +107,7 @@ temporaryRoutes.post("/create", async c => {
     sent = id;
     const guest = crypto.randomUUID().replaceAll("-", "");
     const created = await send(exports, id, {
-      op: "create", lease, packId: input.packId, expiresAt, guest, entry,
+      op: "create", lease, packId: input.packId, expiresAt, guest, entry, exchange: input.exchange,
       displayPhrase: input.method === "number-v2" ? input.passcode : undefined,
     });
     if (!created.ok) {

@@ -246,9 +246,9 @@ describe("Slack and X link previews", () => {
     ["/r/Lab_2/live/", "全体練習", "live"],
     ["/r/lab-1/ranking", "週間番付表", "ranking"],
     ["/r/lab-1/training", "基礎練習", "training"],
-    ["/live", "一時ルームで全体練習", "temporary-live"],
-    ["/live/", "一時ルームで全体練習", "temporary-live"],
-    ["/live/" + invite, "一時ルームで全体練習", "temporary-live"],
+    ["/live", "一時ルームで全体練習", "temporary-live", "?v=2"],
+    ["/live/", "一時ルームで全体練習", "temporary-live", "?v=2"],
+    ["/live/" + invite, "一時ルームで全体練習", "temporary-live", "?v=2"],
     ["/training", "基礎練習", "training"],
   ])("selects the expected title and image for %s", async (path, title, image, version = "") => {
     const html = await preview(path, "Slackbot-LinkExpanding 1.0");
@@ -256,6 +256,10 @@ describe("Slack and X link previews", () => {
     expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
     if (image === "romaji") expect(metaContent(html, "og:description")).toContain("「じ」は ji でも zi でも正解");
+    if (image === "temporary-live") {
+      expect(metaContent(html, "og:description")).toContain("交流戦では2チームで総得点や1対1の勝ち数");
+      expect(metaContent(html, "twitter:image")).toBe(`${origin}/og-temporary-live.png?v=2`);
+    }
   });
 
   it.each(catalog.passage)("uses the published manuscript title for $id", ({ id, title }) => {

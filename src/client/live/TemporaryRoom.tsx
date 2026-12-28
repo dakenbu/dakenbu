@@ -1,13 +1,16 @@
 import { useEffect, useLayoutEffect, useState, type FormEvent } from "react";
-import { ArrowRight, DoorClosed, Plus, UsersRound } from "lucide-react";
+import { ArrowRight, DoorClosed, Plus, Swords, UsersRound } from "lucide-react";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { TEMP_PACKS } from "../../shared/room-live";
+import type { ExchangeConfig } from "../../shared/exchange";
 import { INVALID_PHRASE, roomPhrase, validPhrase, validRoomCode, type Creation, type Invitation } from "../../shared/temporary-entry";
 import { ApiError } from "../lib/api";
 import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseField, StepBar, StepTitle, useStepRequest } from "./EntrySteps";
 import { initialInvite, InviteChoices } from "./Invitation";
+import { ExchangePolicy, ExchangeSettings } from "./ExchangeSetup";
+import { modes } from "./exchange";
 import { Link, navigate } from "../lib/router";
 import {
   canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
@@ -67,21 +70,38 @@ export function FinishRoom({ session }: { session: LiveSession }) {
   </button>;
 }
 
-type Step = "choice" | "check" | "pack" | "invite" | "recover";
+type Step = "choice" | "check" | "pack" | "exchange" | "invite" | "recover";
 
 function entryStep(): Step {
   const step = history.state?.liveStep;
-  return step === "check" || step === "pack" || step === "invite" || step === "recover" ? step : "choice";
+  return step === "check" || step === "pack" || step === "exchange" || step === "invite" || step === "recover" ? step : "choice";
 }
 
 function entryPack() {
   return TEMP_PACKS.find(pack => pack.id === history.state?.livePack)?.id ?? TEMP_PACKS[0].id;
 }
 
+const defaultExchange: ExchangeConfig = { mode: "total", teamSize: 3, signupMinutes: 15 };
+
+function entryExchange(): ExchangeConfig | undefined {
+  const { liveStep, liveParent, liveExchange } = history.state ?? {};
+  if (liveStep !== "exchange" && !(liveStep === "invite" && liveParent === "exchange")) return;
+  const { mode, teamSize, signupMinutes } = liveExchange ?? {};
+  // An unfinished deadline (including 0 for a cleared field) belongs only
+  // on the settings step. It must not reset the other choices on reload.
+  const draft = liveStep === "exchange" && Number.isFinite(signupMinutes);
+  const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
+  return {
+    mode: mode === "total" || mode === "wins" ? mode : defaultExchange.mode,
+    teamSize: Number.isInteger(teamSize) && teamSize >= 2 && teamSize <= 10 ? teamSize : defaultExchange.teamSize,
+    signupMinutes: draft || valid ? signupMinutes : defaultExchange.signupMinutes,
+  };
+}
+
 const lifetime = "初回も再戦も、作成から60分後までスタートできます。残り2分を切って始めたときだけ、開始から2分後まで延長します。募集中に主催者との通信が2分間途絶えると、一時ルームは終了します。";
 
-function InvitationForm({ selected, onCreated, back, chooseAgain }: {
-  selected: string; onCreated: () => void; back: () => void; chooseAgain?: (message: string) => void;
+function InvitationForm({ selected, exchange, onCreated, back, chooseAgain }: {
+  selected: string; exchange?: ExchangeConfig; onCreated: () => void; back: () => void; chooseAgain?: (message: string) => void;
 }) {
   const [choice, setChoice] = useState(initialInvite);
   const method: Invitation = choice === "link" ? "link" : "number";
@@ -144,10 +164,11 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
     }
     const key = randomLiveId();
     const linkFirst = choice === "link-phrase";
-    const request = rememberCreation(key, linkFirst);
+    const request = rememberCreation(key, linkFirst, exchange && { ...exchange, packId: selected });
     setError("");
     const reveal = method === "number" && import.meta.env.OFFER_PHRASE_REVEAL === "1";
-    void run<Creation>("create", { key, packId: selected, method: reveal ? "number-v2" : method, passcode }, (data, at) => {
+    void run<Creation>("create", { key, packId: selected, method: reveal ? "number-v2" : method, passcode,
+      ...(exchange && { exchange }) }, (data, at) => {
       if ((method === "number") !== !!data.code) throw new Error("invalid invitation");
       finish(data, at, linkFirst);
     }, err => {
@@ -170,18 +191,22 @@ function InvitationForm({ selected, onCreated, back, chooseAgain }: {
       <Back onClick={goBack} />
     </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
       <StepTitle>参加者に何を伝えますか？</StepTitle>
-      <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　2〜20人・1回60秒</p>
+      <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　
+        {exchange ? `${modes[exchange.mode]}・各${exchange.teamSize}人・60秒` : "2〜20人・1回60秒"}</p>
+      {exchange && <p className="mt-1 text-sm">ルーム作成から{exchange.signupMinutes}分後までに開始してください。</p>}
       <InviteChoices selected={choice} disabled={busy} choose={next => {
         setChoice(next);
         setError("");
         history.replaceState({ ...history.state, liveInvite: next }, "");
       }} />
       {method === "number" && <PhraseField creating disabled={busy} />}
-      <p className="mt-4 text-xs leading-5 text-ink-muted" id="temporary-policy">{guestNotice}</p>
+      <p className="mt-4 text-xs leading-5 text-ink-muted" id="temporary-policy">
+        {exchange ? <ExchangePolicy mode={exchange.mode} /> : guestNotice}
+      </p>
       {!canReload && <p className="mt-3 text-sm text-shu" role="alert">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
       {error && <p className="mt-3 text-sm text-shu" role="alert">{error}</p>}
       <button aria-describedby="temporary-policy" className={entrySubmit} disabled={busy}>
-        {busy ? "作成中…" : "一時ルームを作る"}
+        {busy ? "作成中…" : exchange ? "交流戦を作る" : "一時ルームを作る"}
       </button>
       <Back onClick={goBack} />
     </form>}
@@ -195,6 +220,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
   const clicked = useRegistrationClicks();
   const unsupported = typeof WebSocket !== "function";
   const [selected, setSelected] = useState<string>(entryPack);
+  const [exchange, setExchange] = useState(entryExchange);
   const [packMessage, setPackMessage] = useState("");
   const [step, setStep] = useState(entryStep);
   const [{ room, pending }, setResume] = useState(resumeOptions);
@@ -202,6 +228,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
     const pop = () => {
       setStep(entryStep());
       setSelected(entryPack());
+      setExchange(entryExchange());
       setPackMessage("");
       setResume(resumeOptions());
     };
@@ -216,9 +243,16 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
     setSelected(packId);
     history.replaceState({ ...history.state, livePack: packId }, "");
   }
+  function changeExchange(next: ExchangeConfig) {
+    setExchange(next);
+    history.replaceState({ ...history.state, liveExchange: next }, "");
+  }
   function go(next: Step) {
     setPackMessage("");
-    history.pushState({ liveStep: next, liveParent: step, livePack: next === "invite" ? selected : undefined }, "");
+    const settings = next === "exchange" ? defaultExchange : next === "invite" ? exchange : undefined;
+    setExchange(settings);
+    history.pushState({ liveStep: next, liveParent: step, livePack: next === "invite" ? selected : undefined,
+      ...(settings && { liveExchange: settings }) }, "");
     setStep(next);
     window.scrollTo?.({ top: 0, behavior: "instant" });
   }
@@ -226,10 +260,15 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
     // popstate can update history before React unmounts the old form.
     // Never replace a pack selection that the user just returned to.
     if (entryStep() !== "recover") return;
-    history.replaceState({ liveStep: "pack", liveParent: "choice" }, "");
-    setPackMessage(message || "新しい部屋を作る場合は、問題集を選んでください。");
+    const previous = pending?.exchange;
+    const next = previous ? "exchange" : "pack";
+    history.replaceState({ liveStep: next, liveParent: "choice",
+      ...(previous && { liveExchange: previous, livePack: previous.packId }) }, "");
+    setSelected(entryPack());
+    setExchange(entryExchange());
+    setPackMessage(message || (previous ? "対戦条件と問題集を確認してください。" : "新しい部屋を作る場合は、問題集を選んでください。"));
     setResume(resumeOptions());
-    setStep("pack");
+    setStep(next);
     window.scrollTo?.({ top: 0, behavior: "instant" });
   }
   function back() {
@@ -237,6 +276,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
     // this history. Keep the back button inside the entry flow.
     if (history.state?.liveParent) return history.back();
     history.replaceState({ liveStep: "choice" }, "");
+    setExchange(undefined);
     setResume(resumeOptions());
     setStep("choice");
     window.scrollTo?.({ top: 0, behavior: "instant" });
@@ -244,7 +284,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
   return <div className="mx-auto max-w-xl px-4 py-6 text-ink sm:px-6 sm:py-9">
     <Link className="text-xs font-bold text-ink-muted hover:text-pine" to="/">← トップへ</Link>
     <header className="my-5">
-      <h1 className="text-2xl font-bold">全体練習</h1>
+      <h1 className="text-2xl font-bold">{exchange ? "交流戦" : "全体練習"}</h1>
     </header>
     {(step === "choice" || unsupported) ? <>
       <StepBar done={0} total={3} label="選ぶ" />
@@ -256,10 +296,11 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         {pending && <button className="mt-4 block min-h-11 font-bold text-pine underline" onClick={() => go("recover")}>作成結果を確認する</button>}
         <div className="mt-5 space-y-3">
           {([["check", "参加する", "部屋番号と合言葉 → 名前", UsersRound],
-            ["pack", "一時ルームを作る", "問題集 → 招待方法", Plus]] as const).map(([next, label, hint, Icon]) =>
+            ["pack", "一時ルームを作る", "問題集 → 招待方法", Plus],
+            ["exchange", "交流戦を開く", "各2〜10人の2チームで、総得点か勝ち数を競う", Swords]] as const).map(([next, label, hint, Icon]) =>
             <button type="button" key={next} aria-label={label} aria-describedby={"live-" + next}
               className={`live-choice ${next === "check" ? "btn-keycap" : "btn-keycap-light"}`}
-              disabled={unsupported || (next === "pack" && !!pending)} onClick={() => go(next)}>
+              disabled={unsupported || (next !== "check" && !!pending)} onClick={() => go(next)}>
               <Icon size={23} aria-hidden />
               <span className="grow text-left"><span className="block text-lg font-bold">{label}</span>
                 <span id={"live-" + next} className="mt-0.5 block text-xs">{hint}</span>
@@ -270,13 +311,14 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
         <p className="mt-5 text-sm text-ink-muted">主催者も一緒に打てます。</p>
       </section>
     </> : step === "check" ? <CheckRoom back={back} /> :
-      step === "pack" ? <>
-        <StepBar done={1} total={3} label="問題集" />
-        <section className="live-sheet mt-5 p-5 sm:p-7">
-          <StepTitle key="pack">{pending ? "作成結果が未確認です" : "問題集を選ぶ"}</StepTitle>
+      step === "pack" || step === "exchange" ? <>
+        <StepBar done={1} total={3} label={exchange ? "対戦条件と問題集" : "問題集"} />
+        <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={e => { e.preventDefault(); go("invite"); }} onKeyDown={guardComposition}>
+          <StepTitle key="pack">{pending ? "作成結果が未確認です" : exchange ? "対戦条件と問題集を選ぶ" : "問題集を選ぶ"}</StepTitle>
           {packMessage && <p role="status" className="mt-3 text-sm font-bold text-pine">{packMessage}</p>}
+          {exchange && <ExchangeSettings config={exchange} disabled={!!pending} change={changeExchange} />}
           <fieldset className="mt-4 min-w-0 space-y-2" disabled={!!pending}>
-            <legend className="sr-only">問題集</legend>
+            <legend className={exchange ? "mb-2 text-sm font-bold" : "sr-only"}>問題集</legend>
             {TEMP_PACKS.map(({ id, title, examples }) =>
               <label key={id} className={`block rounded border px-3 py-2.5 ${pending ? "cursor-not-allowed" : "cursor-pointer"}
                 ${selected === id ? "border-pine bg-pine-tint text-pine" : "border-rule hover:border-rule-strong"}`}>
@@ -292,13 +334,16 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
               </label>)}
           </fieldset>
           <p className="mt-4 text-sm text-ink-muted">{pending ? "問題集を選び直す前に、先ほどの部屋が作成されたか確認してください。" :
-            "2〜20人・1回60秒。待機中の人がいなければ、あとから問題集を変更できます。"}</p>
-          <button type="button" className={entrySubmit} onClick={() => go("invite")}>{pending ? "作成結果の確認へ" : "招待方法へ"}</button>
+            exchange ? "交流戦は1回限りです。募集を始めると、対戦条件と問題集は変えられません。" :
+              "2〜20人・1回60秒。待機中の人がいなければ、あとから問題集を変更できます。"}</p>
+          <button type="submit" className={entrySubmit}>{pending ? "作成結果の確認へ" : "招待方法へ"}</button>
           <Back onClick={back} />
-        </section>
-      </> : <InvitationForm key={step} selected={selected} onCreated={() => usage("created")} back={back}
+        </form>
+      </> : <InvitationForm key={step} selected={selected} exchange={exchange} onCreated={() => usage("created")} back={back}
         chooseAgain={step === "recover" ? chooseAgain : undefined} />}
-    {step !== "check" && <p className="mt-4 text-xs leading-5 text-ink-muted">{lifetime}</p>}
+    {step !== "check" && <p className="mt-4 text-xs leading-5 text-ink-muted">{exchange
+      ? "開始期限までに始まらなければ交流戦は不成立となり、部屋は閉じます。募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了します。"
+      : lifetime}</p>}
     {(step === "invite" || step === "recover" || step === "choice") && <Registration signedIn={signedIn} onRegister={() => clicked("before")} />}
     <UsageNotice page="live" />
   </div>;

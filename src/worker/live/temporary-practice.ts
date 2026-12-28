@@ -1,6 +1,8 @@
 import { PRESET_PACKS } from "../../shared/presets";
+import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
 import { LOBBY_BLOCKERS } from "../../shared/temporary-entry";
-import { TEMP_FINISH_WINDOW, type LiveAction, type LiveHistory, type LiveView, type SeatNotice } from "../../shared/room-live";
+import { TEMP_FINISH_WINDOW, TEMP_LIFETIME, type LiveAction, type LiveHistory, type LiveView, type SeatNotice } from "../../shared/room-live";
+import { ExchangeMatch } from "./exchange-match";
 import type { LiveMeter } from "./metrics";
 import { freezePack } from "./pack";
 import { Progress } from "./progress";
@@ -21,7 +23,7 @@ function preset(id: string, now: number) {
 export class TemporaryPractice {
   readonly state: RoomState = { version: 0 };
   readonly expiresAt: number;
-  readonly lastStart: number;
+  private exchange?: ExchangeMatch;
   pack: ReturnType<typeof preset>;
   progress = new Progress();
   private history: FinishedRound[] = [];
@@ -30,7 +32,7 @@ export class TemporaryPractice {
   private best = new Map<string, number | undefined>();
   private names = new Map<string, string>();
   private notices = new Map<string, SeatNotice>();
-  private director?: { id: string; tab: string; online: boolean };
+  private director?: { id: string; tab: string; online: boolean; activeUntil: number };
   private away = new Map<number, number>();
   private offline = new WeakSet<Game["players"][number]>();
   private openedAt: number;
@@ -38,14 +40,31 @@ export class TemporaryPractice {
   private readOnly = false;
   private missedStart = false;
 
-  constructor(packId: string, now: number, expiresAt: number, private meter?: LiveMeter, private code?: string) {
+  constructor(packId: string, now: number, expiresAt: number, private meter?: LiveMeter, private code?: string,
+    exchange?: ExchangeConfig) {
     this.expiresAt = expiresAt;
-    this.lastStart = expiresAt - TEMP_FINISH_WINDOW;
-    this.closesAt = this.lastStart;
+    this.closesAt = expiresAt - TEMP_FINISH_WINDOW;
+    if (exchange) this.exchange = new ExchangeMatch(exchange);
     this.openedAt = now;
     this.pack = preset(packId, now);
     openLobby(this.state, this.pack, now, { expiresAt });
     this.meter?.open(this.state, now);
+  }
+
+  get lastStart() {
+    return this.exchange ? this.expiresAt - TEMP_LIFETIME + this.exchange.config.signupMinutes * 60_000
+      : this.expiresAt - TEMP_FINISH_WINDOW;
+  }
+
+  get isExchange() { return !!this.exchange; }
+  get exchangeFull() { return this.exchange?.filled; }
+
+  checkReady(now: number) {
+    if (!this.meter) return;
+    const lobby = this.state.round;
+    if (this.exchange && (lobby?.kind !== "lobby" || this.directorSeatElsewhere() ||
+        this.exchange.startError(lobby, this.exchange.revision))) return;
+    this.meter.checkReady(this.state, now);
   }
 
   get closedForEntry() {
@@ -60,10 +79,23 @@ export class TemporaryPractice {
     return this.closedForEntry ? this.closesAt : this.expiresAt;
   }
 
+  // A suspended Worker may handle the host's last heartbeat timeout and
+  // reveal in one event. Start the grace period from the later actual instant.
+  private get hostDeadline() {
+    const reveal = this.exchange?.result?.notice.at;
+    return reveal === undefined ? Infinity : Math.max(reveal, this.director?.activeUntil ?? reveal) + TEMP_FINISH_WINDOW;
+  }
+
+  private get closeDeadline() {
+    // The exact signup cutoff is inclusive. Starting a match consumes the
+    // only start, so there is no reason to extend its result by a tick.
+    if (this.exchange) return this.readOnly ? Math.min(this.closesAt, this.hostDeadline) : this.lastStart + 1;
+    return Math.max(this.closesAt, this.lastStart + 1);
+  }
+
   get deadline() {
     const { state } = this;
-    // The server accepts a start at the exact cutoff millisecond.
-    return Math.min(Math.max(this.closesAt, this.lastStart + 1), nextDeadline(state),
+    return Math.min(this.closeDeadline, nextDeadline(state),
       state.round?.kind === "game" && !state.round.revealAt && !this.closedForEntry ? this.lastStart - AFTER_COLLECTION : Infinity,
       state.round?.kind === "lobby" ? this.lastStart + 1 : Infinity, ...this.away.values());
   }
@@ -71,21 +103,23 @@ export class TemporaryPractice {
   // False means the invite is dead. Its caller must release all connections
   // and drop this object, including the standings and the guest identities.
   advance(now: number) {
-    if (now > this.lastStart && now >= this.closesAt) return false;
     const { state } = this;
+    if (now >= this.closeDeadline) return false;
     const before = state.round?.kind === "lobby" ? state.round.seats : undefined;
     advance(state, now, (result, game) => {
       this.notices.clear();
       this.meter?.reveal(game);
+      this.exchange?.reveal(result, this.closesAt);
       this.history.push(finishedRound(result));
       for (const { memberId, score } of result.players) {
         const previous = this.best.get(memberId);
         this.best.set(memberId, score ? Math.max(score.score, previous ?? 0) : previous);
       }
     });
+    if (now >= this.hostDeadline) return false;
     const result = state.result;
     if (result?.reopen) {
-      if (now >= this.lastStart || result.revealedAt >= this.lastStart) {
+      if (this.exchange || now >= this.lastStart || result.revealedAt >= this.lastStart) {
         result.reopen = false;
         this.readOnly = true;
         return true;
@@ -108,6 +142,7 @@ export class TemporaryPractice {
       if (before && before.length > lobby.seats.length) {
         for (const seat of before) if (!lobby.seats.includes(seat)) {
           this.notices.set(seat.memberId, "expired");
+          this.exchange?.setTeam(seat.memberId);
           this.away.delete(seat.seatVersion);
         }
       }
@@ -117,6 +152,7 @@ export class TemporaryPractice {
         const i = lobby.seats.findIndex(s => s.seatVersion === version);
         if (i !== -1) {
           this.notices.set(lobby.seats[i].memberId, "disconnected");
+          this.exchange?.setTeam(lobby.seats[i].memberId);
           lobby.seats.splice(i, 1);
           state.version++;
         }
@@ -151,11 +187,11 @@ export class TemporaryPractice {
     this.state.version++;
   }
 
-  connect(viewer: Viewer, now: number) {
+  connect(viewer: Viewer, now: number, activeUntil = Infinity) {
     this.setPlayerOffline(viewer, false);
     if (viewer.owner && viewer.member) {
       if (!this.director?.online || this.director.tab !== viewer.tab) this.state.version++;
-      this.director = { id: viewer.member.id, tab: viewer.tab, online: true };
+      this.director = { id: viewer.member.id, tab: viewer.tab, online: true, activeUntil };
     }
     if (this.hostingElsewhere(viewer)) return;
     const lobby = this.state.round;
@@ -171,11 +207,12 @@ export class TemporaryPractice {
       }
     }
     disconnected(this.state, viewer, now, false);
-    this.ping(viewer, now);
+    this.ping(viewer, now, activeUntil);
   }
 
-  ping(viewer: Viewer, now: number) {
+  ping(viewer: Viewer, now: number, activeUntil = Infinity) {
     if (this.hostingElsewhere(viewer)) return;
+    if (this.director && this.isDirector(viewer)) this.director.activeUntil = activeUntil;
     heartbeat(this.state, viewer, now);
     const lobby = this.state.round;
     if (lobby?.kind === "lobby") {
@@ -188,6 +225,7 @@ export class TemporaryPractice {
     this.setPlayerOffline(viewer, true);
     if (viewer.owner && this.director?.online && this.director.tab === viewer.tab) {
       this.director.online = false;
+      this.director.activeUntil = Math.min(this.director.activeUntil, now);
       this.state.version++;
     }
     if (this.hostingElsewhere(viewer)) return;
@@ -224,32 +262,69 @@ export class TemporaryPractice {
     if (op === "transfer" && (!prior || prior !== seatVersion)) return "自分の席が変わりました。最新の待機状況を確認してください。";
     const problem = action(this.state, id, viewer, op, now, seatVersion);
     if (!problem && seat && (op === "transfer" || (op === "leave" && seatVersion === prior))) {
+      if (op === "leave") this.exchange?.setTeam(seat.memberId);
       this.away.delete(prior as number);
       this.notices.delete(seat.memberId);
     }
     return problem;
   }
 
-  join(viewer: Viewer, id: string, nickname: string | undefined, now: number) {
+  join(viewer: Viewer, id: string, nickname: string | undefined, now: number, team?: ExchangeTeam) {
     if (this.hostingElsewhere(viewer)) return "別のタブで進行中です。";
     const member = viewer.member!;
+    if (this.exchange && (this.state.round?.kind !== "lobby" || this.state.round.id !== id)) {
+      return "この交流戦の募集は終了しました。";
+    }
+    const rejected = this.exchange?.checkJoin(member.id, team);
+    if (rejected) {
+      if (rejected.full) this.meter?.count("full", now);
+      return rejected.message;
+    }
+    if (!this.exchange && team) return "現在は全体練習の参加を受け付けています。";
     const name = this.names.get(member.id) ?? nickname;
     if (!name) return "ニックネームを入力してください。";
     if (nickname && name !== nickname) return "このルームではすでに名前が決まっています。表示された名前で参加してください。";
     const candidate = { ...viewer, member: { ...member, nickname: name } };
     const problem = action(this.state, id, candidate, "join", now);
     if (problem) return problem;
+    this.exchange?.setTeam(member.id, team);
     if (!viewer.owner && !this.names.has(member.id)) this.meter?.invited(now);
     member.nickname = name;
     this.names.set(member.id, name);
     this.notices.delete(member.id);
   }
 
-  start(id: string, now: number) {
+  confirm(viewer: Viewer, id: string, revision: number) {
+    const lobby = this.state.round;
+    if (!this.exchange || lobby?.kind !== "lobby" || lobby.id !== id) return "この交流戦の募集は終了しました。";
+    if (this.hostingElsewhere(viewer) || (viewer.owner && !this.isDirector(viewer))) return "進行中のタブで確認してください。";
+    const confirmed = this.exchange.confirm(lobby, viewer, revision);
+    if (confirmed !== true) return confirmed;
+    this.state.version++;
+  }
+
+  // This cancels recruitment, not a match in progress. Everyone opts into
+  // the fresh practice separately. Previously issued actions keep the old ID.
+  practice(id: string, revision: number) {
+    const lobby = this.state.round;
+    if (!this.exchange || this.exchange.revision !== revision || lobby?.kind !== "lobby" || lobby.id !== id) {
+      return "募集の状況が変わりました。もう一度確認してください。";
+    }
+    if (this.exchange.filled) return "すでに両チームの人数がそろっています。";
+    this.exchange = undefined;
+    this.state.round = { ...lobby, id: crypto.randomUUID(), seats: [] };
+    this.away.clear();
+    this.notices.clear();
+    this.state.version++;
+  }
+
+  start(id: string, now: number, revision?: number) {
     if (now > this.lastStart) return "スタートの受付を終了しました。";
     if (this.directorSeatElsewhere()) return LOBBY_BLOCKERS.elsewhere;
     const lobby = this.state.round;
     if (lobby?.kind === "lobby" && lobby.id === id) {
+      const rejected = this.exchange?.startError(lobby, revision);
+      if (rejected) return rejected;
       if (lobby.seats.some(s => s.owner && s.unreadySince !== null)) return LOBBY_BLOCKERS.preparing;
       if (lobby.seats.filter(s => s.unreadySince === null).length < 2) return LOBBY_BLOCKERS.tooFew;
     }
@@ -259,6 +334,7 @@ export class TemporaryPractice {
         for (const s of lobby.seats) if (s.unreadySince !== null) this.notices.set(s.memberId, "unready");
       }
       this.meter?.start(this.state, now);
+      if (this.exchange) this.readOnly = true;
       // Only an accepted start can extend closing. It cannot move lastStart.
       this.closesAt = Math.max(this.closesAt, now + TEMP_FINISH_WINDOW);
       this.away.clear();
@@ -267,6 +343,7 @@ export class TemporaryPractice {
   }
 
   changePack(id: string, packId: string) {
+    if (this.exchange) return "交流戦の問題集は変更できません。";
     const lobby = this.state.round;
     if (lobby?.kind !== "lobby" || lobby.id !== id) return "募集が変わりました。最新の状況を確認してください。";
     if (lobby.seats.length) return LOBBY_BLOCKERS.occupied;
@@ -287,6 +364,7 @@ export class TemporaryPractice {
     const i = lobby.seats.findIndex(s => s.seatVersion === seatVersion && !s.owner);
     if (i < 0) return "待機状況が変わりました。";
     const memberId = lobby.seats[i].memberId;
+    this.exchange?.setTeam(memberId);
     this.notices.set(memberId, this.director?.id === memberId ? "released" : "removed");
     lobby.seats.splice(i, 1);
     this.away.delete(seatVersion);
@@ -306,6 +384,16 @@ export class TemporaryPractice {
     if (viewer.owner && lobby?.kind === "lobby" && view.round?.kind === "lobby") {
       view.round.roster?.forEach((row, i) => { row.seatVersion = lobby.seats[i].seatVersion; });
     }
+    if (this.exchange) {
+      if (lobby?.kind === "lobby" && view.round?.kind === "lobby") this.exchange.lobbyView(lobby, view.round);
+      if (lobby?.kind === "game" && view.round?.kind === "game") this.exchange.gameView(lobby, view.round, viewer);
+      // A one-round match stays visible until close, including after the
+      // ordinary ten-minute live result expires. Apply the same visibility.
+      if (this.exchange.result) {
+        view.result ??= standings(this.history[0], viewer);
+        if (view.result) view.result.exchange = this.exchange.resultFor(viewer);
+      }
+    }
     const me = viewer.member?.id;
     if (view.round?.kind === "game" && view.round.participant && !view.round.canPlay && !view.round.receipt &&
         lobby?.kind === "game" && !lobby.collecting) {
@@ -317,7 +405,7 @@ export class TemporaryPractice {
     view.nickname = me ? this.names.get(me) : undefined;
     view.temporary = {
       expiresAt: this.inviteDeadline,
-      closesAt: this.closesAt,
+      closesAt: this.director?.online ? this.closesAt : Math.min(this.closesAt, this.hostDeadline),
       code: this.code,
       closed: this.closedForEntry,
       missedStart: this.missedStart || undefined,
@@ -333,6 +421,7 @@ export class TemporaryPractice {
   read(viewer: Viewer): LiveHistory {
     const results = this.history.flatMap(result => {
       const visible = standings(result, viewer);
+      if (visible && this.exchange?.result) visible.exchange = this.exchange.resultFor(viewer);
       return visible ? [visible] : [];
     });
     return { results: results.reverse() };

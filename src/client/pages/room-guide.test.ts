@@ -72,6 +72,7 @@ it("explains the temporary host display and disposal independently of the code h
   const { host, unmount } = await renderAt("/privacy");
   try {
     expect(host.textContent).toContain("再表示を受け付けるのは募集中だけで、作成から最長60分");
+    expect(host.textContent).toContain("結果発表後に主催者との通信が2分間途絶えた場合も部屋を閉じ");
     expect(host.textContent).toContain("タイマーが遅れた場合も期限以降は再表示を受け付けません");
     expect(host.textContent).toContain("データベースやブラウザの保存領域に記録しません");
     expect(host.textContent).not.toContain("合言葉そのものは保存しません");
@@ -202,6 +203,13 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("リンクに合言葉は含まれないので、別に伝えてください");
     expect(live).toContain("「招待リンクだけ」なら、リンクを知っている人は誰でも合言葉なしで参加できます");
     expect(live).toContain("準備OKの人でスタート");
+    expect(live).toContain("一時ルームで交流戦を開く");
+    expect(live).toContain("各チーム2〜10人の同人数");
+    expect(live).toContain("チーム総得点");
+    expect(live).toContain("1対1の勝ち数");
+    expect(live).toContain("主催者と選手がそれぞれ名簿を確認");
+    expect(live).toContain("結果を見られるのは主催者と出場した選手だけ");
+    expect(live).toContain("結果発表後に主催者との通信が2分間途絶えると");
     expect(article.querySelector('#live a[href="/live"]')).toBeTruthy();
     expect(live).toContain("初回も再戦も、作成から60分後までスタートできます");
     expect(live).toContain("通常は作成から60分で終了します");

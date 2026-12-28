@@ -1,6 +1,7 @@
 import {
-  LIVE_CAPACITY, LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
+  LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
+import type { ExchangeCommand, ExchangeNotice, ExchangeTeam } from "../../shared/exchange";
 import { computeScoreMetrics } from "../../shared/scoring";
 import { LOBBY_BLOCKERS, type Admission } from "../../shared/temporary-entry";
 import type { KeyInputResult } from "../../shared/typing-engine";
@@ -10,11 +11,13 @@ import { api, ApiError } from "../lib/api";
 import { storeMember } from "../lib/room-member";
 import { soundEngine } from "../lib/sound";
 import { LiveConnection, randomLiveId, type LinkState, type Snapshot } from "./connection";
+import { currentExchangeNotice, loadExchangePrompt, lobbyCapacity } from "./exchange";
 
 interface Run extends ScheduledStart {
   id: string;
   words: WordItem[];
   title: string;
+  prompt?: Awaited<ReturnType<typeof loadExchangePrompt>>;
 }
 
 export interface Attempt {
@@ -89,6 +92,8 @@ interface Screen {
   cancellingSeat?: boolean;
   joinIssue?: boolean;
   missedStart?: boolean;
+  missedExchange?: boolean;
+  exchangeNotice?: ExchangeNotice;
   moved?: boolean;
   issue?: string;
   attempt?: Attempt;
@@ -113,6 +118,8 @@ export class LiveSession {
   private leaving?: { id: string; seatVersion: number };
   private leaveSent = false;
   private readySent = false;
+  private loadingPrompt = false;
+  private exchangePrompt?: Run["prompt"];
   private lastSnapshotAt = 0;
   private retentionTime = 0;
   private stopped = false;
@@ -143,7 +150,8 @@ export class LiveSession {
         this.requestedSeat = this.leaving = undefined;
         this.lastSnapshotAt = 0;
         return this.patch({ status, view: undefined, result: undefined, run: undefined, attempt: undefined, previous: undefined,
-          historyRevision: undefined, issue: undefined, paused: false, joining: undefined, moved: false, missedStart });
+          historyRevision: undefined, issue: undefined, paused: false, joining: undefined, moved: false, missedStart,
+          missedExchange: !!missedStart && !!this.screen.view?.round?.exchange });
       }
       if (temporary && status !== "online") {
         this.hideTemporaryResults();
@@ -208,16 +216,27 @@ export class LiveSession {
 
   private patch(changes: Partial<Screen>) {
     this.screen = { ...this.screen, ...changes };
+    this.screen.exchangeNotice = this.exchangeNotice();
     // Hosts can operate the room and apply at the same time. Keep each
     // message beside the action that produced it, including after a retry.
     if ("issue" in changes) this.screen.joinIssue = !!changes.joinIssue;
     this.screen.cancellingSeat = !!this.leaving && !!this.screen.view?.temporary && this.screen.view.round?.kind === "lobby";
     // Either the status refresh or the refusal can arrive first.
     if (this.screen.issue && resolvedHostIssue(this.screen.view, this.screen.issue)) this.screen.issue = undefined;
+    // The team selector already reports a full side from the live counters.
+    // Do not repeat a stale rejection when the player changes sides or a seat opens.
+    const round = this.screen.view?.round;
+    if (round?.kind === "lobby" && round.exchange && round.count < lobbyCapacity(round) &&
+        this.screen.joinIssue && this.screen.issue?.includes("満員")) this.screen.issue = undefined;
     if (this.screen.view?.temporary && (changes.view || "joining" in changes)) {
       this.link.access?.recordApplication(!!this.screen.view.nickname || !!this.screen.joining);
     }
     this.listeners.forEach(notify => notify());
+  }
+
+  private exchangeNotice() {
+    const { view, status, hidden } = this.screen;
+    if (view?.temporary && !hidden && status === "online") return currentExchangeNotice(view, this.retentionTime);
   }
 
   mount = () => {
@@ -301,7 +320,29 @@ export class LiveSession {
     if (status !== "online" || paused || view?.temporary?.hostingElsewhere || lobby?.kind !== "lobby" || lobby.seat !== "here" || this.leaving?.id === lobby.id ||
         this.readySent || lobby.ready || this.pack?.id !== lobby.id || !this.link.clock.ready) return;
     if (document.hidden) return this.visibility();
+    if (lobby.exchange && !this.exchangePrompt) {
+      if (!this.loadingPrompt) void this.prepareExchange(lobby.id);
+      return;
+    }
     this.readySent = this.link.send({ type: "ready", id: lobby.id });
+  }
+
+  // Load before reporting ready. Never suspend or replace the native input
+  // during the four-second start signal, including on a slow connection.
+  private async prepareExchange(id: string) {
+    this.loadingPrompt = true;
+    try {
+      this.exchangePrompt = await loadExchangePrompt();
+    } catch {
+      const lobby = this.screen.view?.round;
+      if (!this.stopped && lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && lobby.exchange) {
+        this.patch({ paused: true, issue: "入力欄を読み込めませんでした。「待機に戻る」で再試行し、直らない場合は開始前にページを再読み込みしてください。" });
+      }
+      return;
+    } finally {
+      this.loadingPrompt = false;
+    }
+    if (!this.stopped) this.prepare();
   }
 
   // HTTP can deliver a newer snapshot before the WebSocket delivers the pack
@@ -353,7 +394,7 @@ export class LiveSession {
       case "total": {
         const view = this.screen.view;
         const game = view?.round;
-        if (view && game?.kind === "game" && msg.id === game.id && msg.at >= this.lastSnapshotAt &&
+        if (view && game?.kind === "game" && !game.exchange && msg.id === game.id && msg.at >= this.lastSnapshotAt &&
             game.total !== undefined && msg.total > game.total) {
           this.patch({ view: { ...view, round: { ...game, total: msg.total } } });
         }
@@ -394,7 +435,11 @@ export class LiveSession {
     // newer version, even if a clock recalibration moved slightly backwards.
     this.retentionTime = Math.max(this.retentionTime, now, this.now());
     if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view.result && this.retentionTime >= view.result.revealedAt + LIVE_RETENTION) {
+    if (view.result?.exchange) {
+      if (!view.temporary || (!view.owner && !view.result.participant) || view.round || now < view.result.revealedAt) {
+        view = view.temporary ? withoutStandings(view) : { ...view, result: undefined };
+      }
+    } else if (view.result && this.retentionTime >= view.result.revealedAt + LIVE_RETENTION) {
       view = { ...view, result: undefined };
     }
     const changes: Partial<Screen> = {};
@@ -431,12 +476,12 @@ export class LiveSession {
         changes.joinIssue = !this.transferring;
         // A release notice may refer to an older seat or one accepted
         // and lost during this very outage. Only the current seat is known.
-        changes.issue = round.count >= LIVE_CAPACITY ? "今回は満員です。" : view.temporary?.seatNotice
+        changes.issue = round.count >= lobbyCapacity(round) ? "今回は満員です。" : view.temporary?.seatNotice
           ? "現在は待機していません。参加するにはもう一度お申し込みください。"
           : "待機は受け付けられていません。募集内容を確認して、もう一度お申し込みください。";
       }
     }
-    if (round?.kind === "game" && old?.round?.kind === "game" && round.id === old.round.id &&
+    if (round?.kind === "game" && !round.exchange && old?.round?.kind === "game" && round.id === old.round.id &&
         round.total !== undefined && old.round.total !== undefined) round.total = Math.max(round.total, old.round.total);
     changes.view = view;
     // Closing recruitment or expiring the public reveal does not change
@@ -449,7 +494,7 @@ export class LiveSession {
       this.leaveSent = false;
     }
     if (result && !changes.hidden) changes.result = result;
-    else if (this.screen.result && this.retentionTime >= this.screen.result.revealedAt + LIVE_RETENTION) {
+    else if (this.screen.result && !this.screen.result.exchange && this.retentionTime >= this.screen.result.revealedAt + LIVE_RETENTION) {
       changes.result = undefined;
     }
     if (round?.id !== old?.round?.id || round?.kind !== old?.round?.kind) {
@@ -463,9 +508,12 @@ export class LiveSession {
     if (view.temporary && round?.kind === "lobby" && old?.round?.kind === "lobby" && !round.seat) {
       if (old.round.seat === "here") changes.paused = false;
       if (old.round.seat === "elsewhere" && !changes.issue) changes.issue = undefined;
-      if (old.round.count >= LIVE_CAPACITY && round.count < LIVE_CAPACITY) changes.issue = undefined;
-      else if (!view.owner && old.round.count < LIVE_CAPACITY && round.count >= LIVE_CAPACITY &&
+      if (old.round.count >= lobbyCapacity(old.round) && round.count < lobbyCapacity(round)) changes.issue = undefined;
+      else if (!view.owner && old.round.count < lobbyCapacity(old.round) && round.count >= lobbyCapacity(round) &&
           !this.screen.issue?.includes("満員") && !changes.issue) changes.issue = undefined;
+      if (old.round.exchange && !round.exchange) {
+        changes.issue = "交流戦の募集を取りやめました。同じ部屋で全体練習をする方は、改めてお申し込みください。";
+      }
     }
     if (view.temporary && round?.kind === "lobby" && round.seat === "here" && !this.leaving &&
         (old?.round?.kind !== "lobby" || old.round.seat !== "here" || (!old.round.ready && round.ready))) changes.issue = undefined;
@@ -521,14 +569,15 @@ export class LiveSession {
     if (!game.canPlay || this.leaving?.id === game.id || this.screen.run?.id === game.id || this.screen.attempt?.id === game.id ||
         !this.link.clock.ready || this.pack?.id !== game.id || this.order?.id !== game.id) return;
     const startMs = this.link.clock.local(game.startsAt);
-    if (performance.now() >= startMs) return this.skip(game.id);
+    if (performance.now() >= startMs || (game.exchange && !this.exchangePrompt)) return this.skip(game.id);
     const prompts = this.pack.words;
     const words = this.order.order.map(index => prompts[index]);
     this.seq = this.correct = this.misses = 0;
     this.started = false;
     this.nextProgress = startMs + 1000;
     this.patch({
-      run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id) },
+      run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id),
+        prompt: game.exchange ? this.exchangePrompt : undefined },
       previous: this.lastRecord(game.id), attempt: undefined, result: undefined, paused: false,
     });
   }
@@ -566,10 +615,10 @@ export class LiveSession {
     if (view?.temporary && status === "online" && this.screen.hidden && !document.hidden && now >= this.nextStatus) {
       void this.refresh();
     }
-    const expired = result && this.retentionTime >= result.revealedAt + LIVE_RETENTION;
+    const expired = result && !result.exchange && this.retentionTime >= result.revealedAt + LIVE_RETENTION;
     const removeAttempt = expiredRecord(attempt, this.retentionTime, local);
     const removePrevious = expiredRecord(previous, this.retentionTime, local);
-    if (expired || removeAttempt || removePrevious) {
+    if (expired || removeAttempt || removePrevious || this.exchangeNotice()?.id !== this.screen.exchangeNotice?.id) {
       this.patch({
         attempt: removeAttempt ? undefined : attempt,
         previous: removePrevious ? undefined : previous,
@@ -578,15 +627,16 @@ export class LiveSession {
     }
     const game = view?.round;
     if (game?.kind !== "game") return;
-    if (run && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
+    if (run && !game.exchange && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
       this.nextProgress = local + 1000;
       this.link.send({ type: "progress", id: game.id, seq: ++this.seq, correctKeys: this.correct });
     }
     // Repair lost collection/reveal notifications over the authenticated HTTP
     // path. No alternate timer, play session or submission window is created.
     const watching = !game.participant && !view?.owner;
+    const collecting = game.received !== undefined || game.exchange?.collecting;
     const expected = watching && status === "online" ? game.endsAt + LIVE_GRACE + 1000 :
-      game.revealAt ?? (game.received === undefined ? game.endsAt : game.endsAt + LIVE_GRACE);
+      game.revealAt ?? (collecting ? game.endsAt + LIVE_GRACE : game.endsAt);
     if (now >= expected + 100 && now >= this.nextStatus && !this.refreshing) {
       this.nextStatus = now + (now > game.endsAt + LIVE_GRACE + 2000 ? 10_000 : 1000);
       void this.refresh();
@@ -713,15 +763,30 @@ export class LiveSession {
     }
   }
 
-  manage = (op: "create" | "start" | "close" | "pack" | "remove",
+  manage = (command: "create" | "start" | "close" | "pack" | "remove" | ExchangeCommand,
     options: { packId?: string; saveHistory?: boolean; seatVersion?: number } = {}) => this.task(async signal => {
+    const op = typeof command === "string" ? command : command.op;
     const view = this.screen.view;
-    if (!view?.owner || this.screen.joining) return;
-    if (op === "start" || op === "close" || op === "pack") this.phrase?.setBlocked(true);
+    if (!view || this.screen.joining || (!view.owner && op !== "confirm")) return;
+    const round = view.round;
+    if (typeof command !== "string") {
+      // Bind a click to the exact roster the player saw, even if the room
+      // switched back to practice between pointerdown and pointerup.
+      if (!view.temporary || round?.kind !== "lobby" || !round.exchange || this.screen.hidden ||
+          this.screen.status !== "online" || this.screen.cancellingSeat || view.temporary.hostingElsewhere) return;
+      if (command.id !== round.id || command.revision !== round.exchange.revision) {
+        this.patch({ issue: "名簿が変わりました。所属と名前をもう一度確認してください。" });
+        return;
+      }
+      const full = round.count === lobbyCapacity(round);
+      if (op === "confirm" && (!full || round.seat === "elsewhere" || (!view.owner && round.seat !== "here"))) return;
+      if ((op === "practice" && full) || (op === "start" && !round.canStart)) return;
+    } else if (op === "start" && round?.exchange) return;
+    if (op === "start" || op === "close" || op === "pack" || op === "practice") this.phrase?.setBlocked(true);
     const identity = this.identity;
     const epoch = this.visibilityEpoch;
     const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {
-      version: view.version, id: view.round?.id, ...options,
+      version: view.version, id: round?.id, ...(typeof command === "string" ? options : { revision: command.revision }),
     }, signal).catch(err => {
       if (op === "start" && view.temporary && !this.stopped && this.screen.view?.round?.kind === "lobby" &&
           this.screen.view.round.id === view.round?.id && !(err instanceof ApiError && err.status < 500)) this.reconnect();
@@ -736,7 +801,7 @@ export class LiveSession {
     if (version !== undefined) this.requestSeat(id, undefined, version);
   };
 
-  requestSeat = (id: string, nickname?: string, seatVersion?: number) => {
+  requestSeat = (id: string, nickname?: string, seatVersion?: number, team?: ExchangeTeam) => {
     const { view, status, hidden, joining, busy } = this.screen;
     const lobby = view?.round;
     const transfer = seatVersion !== undefined;
@@ -750,12 +815,17 @@ export class LiveSession {
       this.patch({ issue: "募集内容が変わりました。回と問題集を確認してお申し込みください。", joinIssue: !transfer });
       return;
     }
+    if (!transfer && lobby.exchange && (!team || lobby.exchange.counts[team] >= lobby.exchange.teamSize)) {
+      this.patch({ issue: "空きのあるチームを選んでください。", joinIssue: true });
+      return;
+    }
     void soundEngine.prepare();
     this.checkJoin = false;
     this.transferring = transfer;
     this.seatDeadline = performance.now() + 8000;
     this.patch({ joining: id, paused: false, issue: undefined });
-    if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion })) this.reconnect();
+    if (!this.link.send({ type: transfer ? "transfer" : "join", id, nickname, seatVersion,
+      ...(!transfer && lobby.exchange && { team }) })) this.reconnect();
   };
 
   join = () => {

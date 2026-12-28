@@ -1,0 +1,582 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ExchangeMode, ExchangeResult } from "../../shared/exchange";
+import { sixConfig, sixExpected, sixPlayers, sixRecords } from "../../shared/exchange.test-helper";
+import type { LiveClientMessage, LiveGame, LiveLobby, LiveResult, LiveServerMessage, LiveView } from "../../shared/room-live";
+import { api, ApiError } from "../lib/api";
+import * as exchangeClient from "./exchange";
+import { ExchangePrompt } from "./ExchangePrompt";
+import RoomLivePage from "./RoomLivePage";
+import { LiveSession } from "./session";
+import { pendingCreation, rememberCreation, TemporaryAccess } from "./temporary-access";
+import TemporaryStart from "./TemporaryRoom";
+
+class Socket {
+  static OPEN = 1;
+  static current: Socket;
+  readyState = 1;
+  packets: LiveClientMessage[] = [];
+  onmessage?: (event: { data: string }) => void;
+  onopen?: () => void;
+  onclose?: (event: { code: number }) => void;
+  constructor() { Socket.current = this; }
+  send(data: string) { this.packets.push(JSON.parse(data)); }
+  close() { this.readyState = 3; }
+  deliver(message: LiveServerMessage) { this.onmessage?.({ data: JSON.stringify(message) }); }
+}
+
+const slug = "x".repeat(22);
+const info = { id: "match", count: 6, packId: "preset-ja-daily", title: "日常", number: 1 };
+const pairs = [1, 2, 3].map(i => ({ blue: "青" + i, white: "白" + i }));
+function lobby(confirmed = false, revision = 6): LiveLobby {
+  return {
+    ...info, kind: "lobby", seat: "here", seatVersion: 1, ready: true, readyCount: 6,
+    expiresAt: Date.now() + 3600000, canStart: confirmed,
+    roster: sixPlayers.map(({ name, team }, i) => ({ name, team, me: !i, ready: true, confirmed, seatVersion: i + 1 })),
+    exchange: { ...sixConfig, mode: "wins", counts: { blue: 3, white: 3 }, revision,
+      hostConfirmed: confirmed, pairs: confirmed ? pairs : undefined },
+  };
+}
+function snapshot(round: LiveView["round"], owner = false, version = 1, result?: LiveResult) {
+  const view: LiveView = {
+    version, owner, round, result, nickname: round?.kind === "lobby" && round.seat ? "青1" : undefined,
+    temporary: { expiresAt: Date.now() + 3600000, hasHistory: !!result, closed: round?.kind !== "lobby" },
+  };
+  return { view, now: Date.now() };
+}
+function match(participant = true): LiveGame {
+  const startsAt = Date.now() + 4000;
+  const endsAt = startsAt + 60000;
+  return {
+    ...info, kind: "game", startsAt, endsAt, canPlay: participant, participant, seatVersion: participant ? 1 : undefined,
+    exchange: { ...sixConfig, team: participant ? "blue" : undefined,
+      notice: { id: info.id + ".start", kind: "start", at: startsAt, expiresAt: endsAt, output: "screen" } },
+  };
+}
+function standings(mode: ExchangeMode, revealedAt = Date.now()): LiveResult {
+  const players = sixPlayers.map(({ memberId, name, team }) => ({ name, team, ...sixRecords.get(memberId)! }));
+  const exchange: ExchangeResult = {
+    ...sixConfig, mode, ...sixExpected[mode], players,
+    notice: { id: info.id + ".result", kind: "result", at: revealedAt, expiresAt: revealedAt + 3600000, output: "screen" },
+    pairs: mode === "wins" ? pairs.map((pair, i) => ({ ...pair, outcome: i === 2 ? "white" : "blue" })) : undefined,
+  };
+  return {
+    ...info, participant: true, receipt: "accepted", total: 480, revealedAt, exchange,
+    rows: players.map(({ name, ...p }, i) => ({ name, rank: i + 1, score: p.status === "accepted" ? p.score : 0,
+      correctKeys: 90, accuracy: 100, me: !i })),
+  };
+}
+
+let root: Root;
+let host: HTMLDivElement;
+const find = (selector: string) => host.querySelector<HTMLInputElement>(selector)!;
+const button = (label: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === label);
+function matchupRows(root: Element) {
+  const table = root.querySelector<HTMLTableElement>("table.exchange-matchups")!;
+  expect(table?.caption?.textContent).toBe("対戦表");
+  expect(Array.from(table.querySelectorAll("thead th[scope=col][data-exchange-team]"),
+    el => [el.getAttribute("data-exchange-team"), el.textContent])).toEqual([["blue", "青"], ["white", "白"]]);
+  const body = table.tBodies[0];
+  expect(body.querySelector(".exchange-team")).toBeNull();
+  expect(body.textContent).not.toMatch(/青の勝ち|白の勝ち/);
+  return Array.from(body.rows, row => Array.from(row.cells, cell => cell.textContent));
+}
+const click = (label: string) => act(async () => { button(label)!.click(); });
+const deliver = (state: ReturnType<typeof snapshot>) => act(async () => Socket.current.deliver({ type: "state", ...state }));
+async function visit(first: ReturnType<typeof snapshot>) {
+  if (first.view.owner) new TemporaryAccess(slug, "original");
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "initial" });
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await deliver(first);
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("WebSocket", Socket);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  vi.spyOn(api, "temporary").mockRejectedValue(new ApiError("未設定", 400));
+  history.replaceState(null, "", "/live");
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  rememberCreation();
+  sessionStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it.each(["total", "wins"] as const)("keeps %s settings through invitation selection and validates the deadline", async mode => {
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  await act(async () => find('[aria-label="交流戦を開く"]').click());
+  await act(async () => find('[name=mode][value=' + mode + ']').click());
+  const size = find("[name=teamSize]");
+  await act(async () => {
+    size.value = "2";
+    size.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const deadline = find("[name=signupMinutes]");
+  const setMinutes = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(deadline, value);
+    deadline.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  for (const invalid of ["", "0", "1.5", "61"]) {
+    await setMinutes(invalid);
+    await click("招待方法へ");
+    expect(deadline.checkValidity()).toBe(false);
+    expect(history.state.liveStep).toBe("exchange");
+  }
+  await setMinutes("20");
+  await click("招待方法へ");
+  expect(host.textContent).toContain("各2人");
+  expect(host.textContent).toContain("20分後");
+  expect(host.textContent).toContain("募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了");
+  await act(async () => find("[name=method][value=link]").click());
+  await click("交流戦を作る");
+  expect(api.temporary).toHaveBeenCalledWith("create", expect.objectContaining({
+    method: "link", packId: info.packId, exchange: { mode, teamSize: 2, signupMinutes: 20 },
+  }), expect.any(AbortSignal));
+  expect(location.search).toBe("");
+});
+
+it("returns an unresolved creation to its exchange settings without saving the passphrase or creating a practice", async () => {
+  const exchange = { mode: "wins", teamSize: 5, signupMinutes: 17 };
+  const packId = "preset-ja-academic";
+  history.replaceState({ liveStep: "invite", liveParent: "exchange", livePack: packId, liveExchange: exchange }, "");
+  vi.mocked(api.temporary).mockRejectedValueOnce(new Error("lost response")).mockResolvedValueOnce({ absent: true });
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  find("[name=passcode]").value = "仮の合言葉";
+  await click("交流戦を作る");
+  const pending = pendingCreation();
+  expect(pending?.exchange).toEqual({ ...exchange, packId });
+  expect(JSON.stringify(sessionStorage)).not.toContain("仮の合言葉");
+  history.replaceState({ liveStep: "choice" }, "");
+  await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+  await click("作成結果を確認する");
+  await click("作成結果を確認する");
+  expect(api.temporary).toHaveBeenLastCalledWith("recover", { key: pending!.key }, expect.any(AbortSignal));
+  expect(api.temporary).toHaveBeenCalledTimes(2);
+  expect(pendingCreation()).toBeUndefined();
+  expect(history.state.liveStep).toBe("exchange");
+  expect(find("[name=mode]:checked").value).toBe("wins");
+  expect(find("[name=teamSize]").value).toBe("5");
+  expect(find("[name=pack]:checked").value).toBe(packId);
+  expect(find("[name=signupMinutes]").value).toBe("17");
+});
+
+it.each([0, 61, 1.5])("restores the other settings while a draft deadline of %s is invalid", async signupMinutes => {
+  history.replaceState({ liveStep: "exchange", liveParent: "choice", livePack: "preset-ja-academic",
+    liveExchange: { mode: "wins", teamSize: 5, signupMinutes } }, "");
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  expect(find("[name=mode]:checked").value).toBe("wins");
+  expect(find("[name=teamSize]").value).toBe("5");
+  expect(find("[name=pack]:checked").value).toBe("preset-ja-academic");
+  expect(find("[name=signupMinutes]").value).toBe(signupMinutes ? String(signupMinutes) : "");
+  await click("招待方法へ");
+  expect(history.state.liveStep).toBe("exchange");
+});
+
+it("asks for a team before joining, with no automatic switch when the chosen side fills", async () => {
+  const initial = lobby();
+  const vacant = { ...initial, roster: undefined, seat: null, count: 4,
+    exchange: { ...initial.exchange!, counts: { blue: 2, white: 2 } } };
+  await visit(snapshot(vacant));
+  expect(host.textContent).not.toContain("青1");
+  for (const team of ["blue", "white"]) {
+    const choice = find(`input[name=team][value=${team}]`).closest("label");
+    expect(choice?.querySelector(".exchange-team")?.getAttribute("data-exchange-team")).toBe(team);
+  }
+  expect(host.textContent).toContain("全員が名簿を確認すると、開始前に対戦表も共有します。");
+  expect(host.textContent).toContain("主催者と出場者だけ");
+  expect(host.textContent).toContain("引き分け");
+  find("[name=nickname]").value = "ふじ";
+  expect(button("参加して待機")!.disabled).toBe(true);
+  await act(async () => find("[name=team][value=blue]").click());
+  expect(button("参加して待機")!.disabled).toBe(false);
+  await deliver(snapshot({ ...vacant, count: 5, exchange: { ...vacant.exchange, counts: { blue: 3, white: 2 } } }, false, 2));
+  expect(button("参加して待機")!.disabled).toBe(true);
+  expect(find("[name=team][value=white]").checked).toBe(false);
+  await act(async () => find("[name=team][value=white]").click());
+  await click("参加して待機");
+  expect(Socket.current.packets.at(-1)).toEqual({ type: "join", id: info.id, nickname: "ふじ", team: "white" });
+});
+
+it.each([true, false])("reports a lost team place once and clears it when a seat opens (host %s)", async owner => {
+  const full = lobby();
+  const vacant = { ...full, roster: owner ? full.roster?.slice(1, 5) : undefined, seat: null, count: 4,
+    readyCount: 4, exchange: { ...full.exchange!, counts: { blue: 2, white: 2 } } };
+  await visit(snapshot(vacant, owner));
+  if (owner) await click("自分も打つ");
+  find("[name=nickname]").value = "受付";
+  await act(async () => find("[name=team][value=blue]").click());
+  await click("参加して待機");
+  await deliver(snapshot({ ...vacant, count: 5, exchange: { ...vacant.exchange, counts: { blue: 3, white: 2 } } }, owner, 2));
+  await act(async () => Socket.current.deliver({
+    type: "error", id: info.id, phase: "lobby", version: 2, op: "join", message: "青は満員です。",
+  }));
+  expect(host.textContent?.match(/青は満員です/g)).toHaveLength(1);
+  expect(button("参加して待機")!.disabled).toBe(true);
+  await deliver(snapshot(vacant, owner, 3));
+  expect(host.textContent).not.toContain("満員");
+  expect(button("参加して待機")!.disabled).toBe(false);
+});
+
+it.each([true, false])("separates roster confirmation from readiness and rejects a stale press (host %s)", async owner => {
+  await visit(snapshot(lobby(), owner));
+  expect(host.textContent).toContain("準備OK");
+  expect(host.textContent).not.toContain("対戦表");
+  expect(button("交流戦をスタート")?.disabled).toBe(owner ? true : undefined);
+  const confirm = button("名簿を確認")!;
+  confirm.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+  await deliver(snapshot(lobby(false, 8), owner, 2));
+  await click("名簿を確認");
+  expect(host.textContent).toContain("名簿が変わりました");
+  expect(api.temporary).toHaveBeenCalledTimes(1);
+  vi.mocked(api.temporary).mockResolvedValueOnce(snapshot(lobby(true, 8), owner, 3));
+  await click("名簿を確認");
+  expect(api.temporary).toHaveBeenLastCalledWith(slug + "/confirm",
+    expect.objectContaining({ id: info.id, revision: 8 }), expect.any(AbortSignal));
+  expect(button("名簿を確認")).toBeUndefined();
+  expect(host.textContent).toContain("対戦表");
+  expect(matchupRows(host)).toEqual(pairs.map(({ blue, white }) => [blue, "対", white]));
+  if (owner) {
+    expect(button("交流戦をスタート")!.disabled).toBe(false);
+    button("交流戦をスタート")!.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+    await deliver(snapshot(lobby(true, 10), true, 4));
+    await click("交流戦をスタート");
+    expect(host.textContent).toContain("名簿が変わりました");
+    expect(api.temporary).toHaveBeenCalledTimes(2);
+    vi.mocked(api.temporary).mockResolvedValueOnce(snapshot(match(), true, 5));
+    await click("交流戦をスタート");
+    expect(api.temporary).toHaveBeenLastCalledWith(slug + "/start",
+      expect.objectContaining({ id: info.id, revision: 10 }), expect.any(AbortSignal));
+  }
+});
+
+it("requires explicit approval to cancel an incomplete match, then asks everyone to reapply", async () => {
+  const full = lobby();
+  const incomplete = { ...full, count: 5, readyCount: 5, roster: full.roster!.slice(0, 5),
+    exchange: { ...full.exchange!, counts: { blue: 3, white: 2 } } };
+  await visit(snapshot(incomplete, true));
+  expect(button("名簿を確認")).toBeUndefined();
+  await click("全体練習に切り替える");
+  expect(host.textContent).toContain("全員の申し込みを取り消します");
+  await click("キャンセル");
+  expect(api.temporary).toHaveBeenCalledTimes(1);
+  await click("全体練習に切り替える");
+  await deliver(snapshot({ ...incomplete, exchange: { ...incomplete.exchange, revision: 8 } }, true, 2));
+  expect(button("交流戦を取りやめて募集する")).toBeUndefined();
+  await click("全体練習に切り替える");
+  vi.mocked(api.temporary).mockResolvedValueOnce(snapshot({ ...full, id: "practice", seat: null, count: 0,
+    roster: [], readyCount: 0, ready: false, exchange: undefined }, true, 3));
+  await click("交流戦を取りやめて募集する");
+  expect(api.temporary).toHaveBeenLastCalledWith(slug + "/practice",
+    expect.objectContaining({ id: info.id, revision: 8 }), expect.any(AbortSignal));
+  expect(host.textContent).toContain("改めてお申し込みください");
+  expect(button("準備OKの人でスタート")!.disabled).toBe(true);
+  expect(Socket.current.packets.some(p => p.type === "join")).toBe(false);
+});
+
+it("shows the current draw after reconnect, then removes it and requires confirmation on a revised roster", async () => {
+  await visit(snapshot(lobby(true)));
+  const sides = () => Array.from(host.querySelectorAll("h3[data-exchange-team]"), el => el.getAttribute("data-exchange-team"));
+  expect(sides()).toEqual(["blue", "white"]);
+  expect(host.textContent).toContain("自分の対戦相手　白 白1");
+  const previous = Socket.current;
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "retry" });
+  await act(async () => previous.onclose?.({ code: 1006 }));
+  expect(host.textContent).not.toMatch(/白1|対戦表/);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(Socket.current).not.toBe(previous);
+  await deliver(snapshot(lobby(true), false, 2));
+  expect(sides()).toEqual(["blue", "white"]);
+  expect(host.textContent).toContain("自分の対戦相手　白 白1");
+  await deliver(snapshot(lobby(false, 8), false, 3));
+  expect(host.textContent).not.toMatch(/自分の対戦相手|対戦表/);
+  expect(button("名簿を確認")!.disabled).toBe(false);
+});
+
+it("transfers an existing seat without selecting a second team and reports a missed start", async () => {
+  await visit(snapshot({ ...lobby(), seat: "elsewhere", seatVersion: 42 }));
+  expect(button("名簿を確認")).toBeUndefined();
+  await click("このタブに移す");
+  expect(Socket.current.packets.at(-1)).toEqual({ type: "transfer", id: info.id, seatVersion: 42 });
+  await deliver(snapshot(lobby(), false, 2));
+  expect(button("名簿を確認")!.disabled).toBe(false);
+  await act(async () => Socket.current.deliver({ type: "deleted", missedStart: true }));
+  expect(host.textContent).toContain("交流戦は不成立");
+  expect(host.textContent).not.toContain("青1");
+});
+
+it("restricts notices to the authorized phase, audience and output", () => {
+  const game = match();
+  const { startsAt, endsAt } = game;
+  const { view } = snapshot(game);
+  const { currentExchangeNotice } = exchangeClient;
+  expect(currentExchangeNotice(view, startsAt - 1)).toBeUndefined();
+  expect(currentExchangeNotice(view, startsAt)).toEqual(game.exchange!.notice);
+  expect(currentExchangeNotice(view, endsAt)).toBeUndefined();
+  expect(currentExchangeNotice(snapshot(match(false)).view, startsAt)).toBeUndefined();
+  expect(currentExchangeNotice(snapshot(match(false), true).view, startsAt)?.kind).toBe("start");
+  // Simulate an out-of-contract notice arriving on the wire.
+  Object.assign(game.exchange!.notice!, { output: "common" });
+  expect(currentExchangeNotice(view, startsAt)).toBeUndefined();
+  const revealAt = endsAt + 5000;
+  const result = standings("total", revealAt);
+  const published = snapshot(null, false, 2, result).view;
+  expect(currentExchangeNotice(published, revealAt - 1)).toBeUndefined();
+  expect(currentExchangeNotice(published, revealAt)).toEqual(result.exchange!.notice);
+  expect(currentExchangeNotice(published, revealAt + 3600000)).toBeUndefined();
+  expect(currentExchangeNotice({ ...published, round: game }, revealAt)).toBeUndefined();
+  result.participant = false;
+  expect(currentExchangeNotice(published, revealAt)).toBeUndefined();
+  result.participant = true;
+  Object.assign(result.exchange!.notice, { output: "common" });
+  expect(currentExchangeNotice(published, revealAt)).toBeUndefined();
+});
+
+it.each(["retry", "leave", "practice"])("waits for the exchange keyboard and rechecks the current seat on %s", async change => {
+  let loaded!: (value: typeof ExchangePrompt) => void;
+  let failed!: (error: Error) => void;
+  const pending = new Promise<typeof ExchangePrompt>((resolve, reject) => { loaded = resolve; failed = reject; });
+  const load = vi.spyOn(exchangeClient, "loadExchangePrompt").mockReturnValueOnce(pending)
+    .mockResolvedValue(ExchangePrompt);
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "initial" });
+  const session = new LiveSession(slug, true);
+  const unmount = session.mount();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const socket = Socket.current;
+    socket.onopen?.();
+    socket.deliver({ type: "pack", id: info.id, version: 1, words: [{ id: "one", display: "a", reading: "a" }] });
+    const here = { ...lobby(), ready: false };
+    socket.deliver({ type: "state", ...snapshot(here) });
+    for (let i = 0; i < 4; i++) socket.deliver({ type: "pong", sent: performance.now(), now: Date.now() });
+    expect(load).toHaveBeenCalledOnce();
+    const ready = () => socket.packets.filter(p => p.type === "ready");
+    expect(ready()).toHaveLength(0);
+    if (change === "retry") {
+      failed(new Error("load failure"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.snapshot().paused).toBe(true);
+      expect(session.snapshot().issue).toContain("開始前にページを再読み込み");
+      expect(ready()).toHaveLength(0);
+      session.resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.snapshot().issue).toBeUndefined();
+      expect(ready()).toEqual([{ type: "ready", id: info.id }]);
+    } else {
+      const next = change === "leave" ? { ...here, seat: null } : { ...here, id: "practice", seat: null, exchange: undefined };
+      socket.deliver({ type: "state", ...snapshot(next, false, 2) });
+      loaded(ExchangePrompt);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ready()).toHaveLength(0);
+    }
+  } finally {
+    unmount();
+  }
+});
+
+it("keeps the live countdown and does not exchange progress packets during a six-person match", async () => {
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "initial" });
+  const session = new LiveSession(slug, true);
+  const unmount = session.mount();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const socket = Socket.current;
+    socket.onopen?.();
+    socket.deliver({ type: "pack", id: info.id, version: 1, words: [{ id: "one", display: "a", reading: "a" }] });
+    socket.deliver({ type: "state", ...snapshot({ ...lobby(true), ready: false }) });
+    for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", sent: performance.now(), now: Date.now() });
+    await vi.dynamicImportSettled();
+    expect(socket.packets.some(p => p.type === "ready")).toBe(true);
+    socket.deliver({ type: "order", id: info.id, version: 2, order: [0] });
+    const game = { ...match(), total: 0 };
+    socket.deliver({ type: "state", ...snapshot(game, false, 2) });
+    expect(session.snapshot().run?.id).toBe(info.id);
+    expect(session.snapshot().run?.prompt).toBe(ExchangePrompt);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(session.snapshot().exchangeNotice).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3501);
+    expect(session.snapshot().exchangeNotice).toEqual(game.exchange!.notice);
+    expect(socket.packets.some(p => p.type === "progress")).toBe(false);
+    socket.deliver({ type: "total", id: info.id, total: 1234, at: Date.now() });
+    expect(session.snapshot().view?.round).not.toMatchObject({ total: 1234 });
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(session.snapshot().exchangeNotice).toBeUndefined();
+  } finally {
+    unmount();
+  }
+});
+
+it("keeps the director's board free of totals and opponents throughout play", async () => {
+  await visit(snapshot({ ...match(false), total: 12345 }, true));
+  expect(host.textContent).not.toContain("対戦中");
+  await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+  expect(find(".live-watch").textContent).toContain("交流戦・対戦中");
+  expect(host.textContent).not.toMatch(/12,345|速報|名簿を確認|対戦表/);
+});
+
+it.each(["director", "player", "visitor"])("does not show interim counts to the %s during collection", async who => {
+  const game = match(who === "player");
+  game.startsAt = Date.now() - 60100;
+  game.endsAt = Date.now() - 100;
+  game.canPlay = false;
+  game.exchange = { ...sixConfig, collecting: true };
+  await visit(snapshot(game, who === "director"));
+  const check = () => {
+    if (who === "visitor") expect(find(".live-watch")).toBeNull();
+    else expect(find(".live-watch").textContent).toContain("集計中");
+    expect(host.textContent).not.toContain("人／");
+    expect(find("#live-results")).toBeNull();
+  };
+  check();
+  await deliver(snapshot({ ...game, received: 5 }, who === "director", 2));
+  check();
+});
+
+it("clears results and open history if a director without a seat loses the role", async () => {
+  const result = { ...standings("wins"), participant: false, receipt: undefined };
+  await visit(snapshot(null, true, 2, result));
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [result] });
+  await click("このルームの履歴");
+  expect(find("#live-results")).not.toBeNull();
+  expect(find('[aria-label="交流戦の履歴"]')).not.toBeNull();
+  await deliver(snapshot(null, false, 3));
+  expect(find("#live-results")).toBeNull();
+  expect(find('[aria-label="交流戦の履歴"]')).toBeNull();
+  expect(host.textContent).not.toMatch(/青の勝ち|対戦表|青1|白1/);
+});
+
+it.each(["wins", "total"] as const)("shows the published %s score in results and history beyond ten minutes", async mode => {
+  const result = standings(mode, Date.now() - 601000);
+  await visit(snapshot(null, false, 2, result));
+  const summary = find('section[aria-labelledby=live-results]');
+  expect(find("#live-results").textContent).toBe("交流戦の結果");
+  expect(summary.textContent).toContain(mode === "wins" ? "青の勝ち青2勝白1勝" : "白の勝ち青2,200点白2,600点");
+  expect(summary.querySelector('[aria-live=polite]')).not.toBeNull();
+  expect(summary.querySelector('[role=status]:empty')).toBeNull();
+  expect(summary.textContent!.includes("対戦表")).toBe(mode === "wins");
+  expect(summary.querySelectorAll(".live-ranking tbody tr")).toHaveLength(6);
+  const winner = mode === "wins" ? "blue" : "white";
+  expect(summary.querySelector(".exchange-verdict")?.getAttribute("data-exchange-team")).toBe(winner);
+  expect(summary.querySelectorAll(".exchange-score svg")).toHaveLength(1);
+  expect(summary.querySelector(".exchange-score [data-winner=true]")?.getAttribute("data-exchange-team")).toBe(winner);
+  expect(button("次も参加する")).toBeUndefined();
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [result] });
+  await click("このルームの履歴");
+  const history = find('[aria-label="交流戦の履歴"]');
+  expect(history.textContent).toContain(mode === "wins" ? "青の勝ち" : "白の勝ち");
+  expect(history.querySelector("button .exchange-verdict")?.getAttribute("data-exchange-team")).toBe(winner);
+  await act(async () => history.querySelectorAll("button")[1].click());
+  expect(history.textContent).toContain("交流戦の結果");
+  expect(history.querySelector(".exchange-score [data-winner=true]")?.getAttribute("data-exchange-team")).toBe(winner);
+  if (mode === "wins") {
+    expect(matchupRows(history)).toEqual(matchupRows(summary));
+  } else {
+    expect(host.querySelector(".exchange-matchups")).toBeNull();
+  }
+  expect(history.querySelector('[aria-live=polite]')).toBeNull();
+  await act(async () => Socket.current.deliver({ type: "deleted" }));
+  expect(host.textContent).not.toMatch(/白の勝ち|青の勝ち|青1|白1/);
+});
+
+it("keeps team colours attached to membership, even with misleading nicknames and reordered ranks", async () => {
+  const result = standings("wins");
+  const exchange = result.exchange!;
+  const names = new Map([["青1", "白っぽい人"], ["白1", "青い空"]]);
+  for (const row of [...result.rows, ...exchange.players]) row.name = names.get(row.name) ?? row.name;
+  Object.assign(exchange.pairs![0], { blue: "白っぽい人", white: "青い空" });
+  result.rows.reverse();
+  await visit(snapshot(null, false, 2, result));
+  expect(matchupRows(host)).toEqual([
+    ["白っぽい人（900点）", "勝ち", "青い空（850点）"],
+    ["青2（800点）", "勝ち", "白2（750点）"],
+    ["青3（500点）", "勝ち", "白3（1,000点）"],
+  ]);
+  const table = find(".exchange-matchups");
+  expect(Array.from(table.querySelectorAll("tbody .exchange-verdict"), el => el.getAttribute("data-exchange-team")))
+    .toEqual(["blue", "blue", "white"]);
+  expect(Array.from(table.querySelectorAll("td[aria-label]"), el => el.getAttribute("aria-label")))
+    .toEqual(["青の勝ち", "青の勝ち", "白の勝ち"]);
+  expect(table.querySelectorAll('[data-exchange-team="blue"] .lucide-arrow-left')).toHaveLength(2);
+  expect(table.querySelectorAll('[data-exchange-team="white"] .lucide-arrow-right')).toHaveLength(1);
+  expect(Array.from(table.querySelectorAll("[data-winner=true] bdi"), el => el.textContent))
+    .toEqual(["白っぽい人", "青2", "白3"]);
+  for (const row of host.querySelectorAll(".live-ranking tbody tr")) {
+    const name = row.querySelector("bdi")!.textContent;
+    expect(row.querySelector(".exchange-team")?.getAttribute("data-exchange-team"))
+      .toBe(exchange.players.find(player => player.name === name)!.team);
+  }
+});
+
+it("does not display an unpublished result or disclose individual marks to a visitor", async () => {
+  await visit(snapshot(null, false, 2, standings("wins", Date.now() + 1)));
+  expect(find("#live-results")).toBeNull();
+  await deliver(snapshot(null, false, 3, { ...standings("wins"), participant: false }));
+  expect(host.textContent).not.toMatch(/勝ち|対戦表|青1|白1/);
+  expect(button("このルームの履歴")).toBeUndefined();
+});
+
+it("highlights the player's pair even without an individual ranking row", async () => {
+  const result = standings("wins");
+  result.rows = result.rows.filter(row => !row.me);
+  result.receipt = "withdrawn";
+  const exchange = result.exchange!;
+  exchange.unrankedName = "青1";
+  exchange.players[0] = { team: "blue", name: "青1", status: "withdrawn" };
+  exchange.pairs![0].outcome = "white";
+  exchange.outcome = "white";
+  exchange.values = { blue: 1, white: 2 };
+  await visit(snapshot(null, false, 2, result));
+  const summary = find('section[aria-labelledby=live-results]');
+  expect(summary.querySelector(".exchange-matchups tr.bg-pine-tint")?.textContent).toContain("青1（記録なし）");
+  expect(summary.querySelector("ul")?.textContent).toContain("青1（棄権）自分");
+  expect(summary.querySelector("ul .exchange-team")?.getAttribute("data-exchange-team")).toBe("blue");
+});
+
+it("distinguishes a valid zero from a missing score, a drawn pair from a void pair, and a void match", async () => {
+  const result = standings("wins");
+  const exchange = result.exchange!;
+  exchange.values = { blue: 0, white: 0 };
+  exchange.outcome = "draw";
+  exchange.pairs!.forEach((pair, i) => { pair.outcome = i ? "void" : "draw"; });
+  exchange.players = [
+    { name: "青1", team: "blue", status: "accepted", score: 0 },
+    { name: "白1", team: "white", status: "accepted", score: 0 },
+    { name: "青2", team: "blue", status: "withdrawn" },
+    { name: "白2", team: "white", status: "empty" },
+    { name: "青3", team: "blue", status: "missing" },
+    { name: "白3", team: "white", status: "missing" },
+  ];
+  result.rows = result.rows.filter(row => row.name.endsWith("1")).map(row => ({ ...row, score: 0 }));
+  await visit(snapshot(null, false, 2, result));
+  expect(host.textContent).toContain("引き分け青0勝白0勝");
+  expect(find(".exchange-matchups svg")).toBeNull();
+  expect(find(".exchange-verdict[data-exchange-team], .exchange-score svg, [data-winner=true]")).toBeNull();
+  expect(matchupRows(host)).toEqual([
+    ["青1（0点）", "引き分け", "白1（0点）"],
+    ["青2（記録なし）", "不成立", "白2（記録なし）"],
+    ["青3（記録なし）", "不成立", "白3（記録なし）"],
+  ]);
+  expect(host.textContent).toMatch(/青2（棄権）.*白2（正打なし）.*青3（未提出）/);
+  exchange.mode = "total";
+  exchange.pairs = undefined;
+  exchange.outcome = "blue";
+  exchange.players[1] = { name: "白1", team: "white", status: "missing" };
+  await deliver(snapshot(null, false, 3, { ...result, rows: result.rows.slice(0, 1) }));
+  expect(host.textContent).toContain("青の勝ち青0点白記録なし");
+  expect(find(".exchange-score [data-winner=true]")?.getAttribute("data-exchange-team")).toBe("blue");
+  exchange.outcome = "void";
+  exchange.players = exchange.players.map(p => ({ ...p, status: "missing" }));
+  await deliver(snapshot(null, false, 4, { ...result, receipt: undefined, rows: [] }));
+  expect(host.textContent).toContain("不成立青記録なし白記録なし");
+  expect(find(".exchange-verdict[data-exchange-team], .exchange-score svg, [data-winner=true]")).toBeNull();
+  expect(find(".live-ranking")).toBeNull();
+});

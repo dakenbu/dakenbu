@@ -1,3 +1,4 @@
+import type { ExchangeGame, ExchangeLobby, ExchangeResult, ExchangeTeam } from "./exchange";
 import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC } from "./scoring";
 import type { WordItem } from "./types";
 
@@ -46,12 +47,14 @@ export interface LiveLobby extends RoundInfo {
   seat: "here" | "elsewhere" | null;
   seatVersion?: number;
   ready: boolean;
-  roster?: { name: string; ready: boolean; me: boolean; seatVersion?: number }[];
+  roster?: { name: string; ready: boolean; me: boolean; seatVersion?: number; team?: ExchangeTeam; confirmed?: boolean }[];
+  exchange?: ExchangeLobby;
   canStart: boolean;
 }
 
 export interface LiveGame extends RoundInfo {
   kind: "game";
+  exchange?: ExchangeGame;
   startsAt: number;
   endsAt: number;
   participant: boolean;
@@ -65,6 +68,7 @@ export interface LiveGame extends RoundInfo {
 }
 
 export interface LiveResult extends RoundInfo {
+  exchange?: ExchangeResult;
   revealedAt: number;
   total: number;
   participant: boolean;
@@ -99,7 +103,7 @@ export type LiveAction = "join" | "transfer" | "leave" | "away" | "ready";
 export type LiveClientMessage =
   | { type: "auth"; ticket: string }
   | { type: "ping"; sent: number; check?: string }
-  | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string; seatVersion?: number }
+  | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string; seatVersion?: number; team?: ExchangeTeam }
   | { type: "leave"; id: string; seatVersion: number }
   | { type: "progress"; id: string; seq: number; correctKeys: number };
 

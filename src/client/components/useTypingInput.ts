@@ -30,7 +30,8 @@ function matchesPrefix(value: string, prefix: string) {
 
 export function useTypingInput({
   phase, word, kanaBoard, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
-}: TypingBoardProps, overtime: boolean) {
+}: Pick<TypingBoardProps, "phase" | "word" | "kanaBoard" | "onStart" | "onAbort" | "onType" | "onIme" | "onInputBreak" | "mode" | "startedAtMs">,
+overtime: boolean, { focusOnCountdown = overtime }: { focusOnCountdown?: boolean } = {}) {
   const allowFullWidthDigits = mode === "ordered";
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -196,8 +197,8 @@ export function useTypingInput({
 
   // A page-level Space/Enter shortcut bypasses the start button's tap handler.
   useLayoutEffect(() => {
-    if (overtime && phase === "countdown" && !field.current?.disabled) field.current?.focus({ preventScroll: true });
-  }, [phase, overtime]);
+    if (focusOnCountdown && phase === "countdown" && !field.current?.disabled) field.current?.focus({ preventScroll: true });
+  }, [phase, focusOnCountdown]);
 
   useLayoutEffect(() => {
     // Stay focused while the session request is pending, but release the

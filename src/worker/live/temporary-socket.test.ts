@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage } from "../../shared/room-live";
+import type { ExchangeConfig } from "../../shared/exchange";
+import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { PhraseReply } from "../../shared/temporary-entry";
 import { dayAt, type LiveMeasure, type ObserveLive } from "./metrics";
 import { TemporaryLive } from "./temporary";
@@ -88,7 +89,7 @@ function who(i: number) {
 }
 
 async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive,
-  options?: { displayPhrase?: string; leaseLimit?: number }) {
+  options?: { displayPhrase?: string; leaseLimit?: number }, exchange?: ExchangeConfig) {
   const release = vi.fn(async () => Response.json({ ok: true, validUntil: options?.leaseLimit ?? Date.now() + TEMP_LEASE_TTL }));
   const ctx = {
     blockConcurrencyWhile: (fn: () => Promise<unknown>) => fn(),
@@ -103,7 +104,7 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
   const post = (data: object) => room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
   const entry = options ? { code: "k7m", assignment: "assignment", verifier: "test-verifier" } : undefined;
   const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local",
-    entry, displayPhrase: options?.displayPhrase });
+    entry, displayPhrase: options?.displayPhrase, exchange });
   expect(create.ok).toBe(true);
   expect(release).toHaveBeenCalledExactlyOnceWith("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id: "local", confirm: true }),
@@ -137,6 +138,286 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
   };
   return { host, post, connect, ticket, auth, waiting, release, restart, admit };
 }
+
+it("rejects invalid exchange settings even at the room boundary, before claiming a slot", async () => {
+  const { restart, release } = await setup();
+  const post = restart();
+  for (const teamSize of [1, 11, 3.5]) {
+    const response = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, lease: "invalid",
+      expiresAt: base + TEMP_LIFETIME, exchange: { mode: "wins", teamSize, signupMinutes: 5 } });
+    expect(response.status).toBe(503);
+  }
+  expect(release).not.toHaveBeenCalled();
+});
+
+it.each(["total", "wins"] as const)("restricts %s rosters, starts and results to the entitled sockets and HTTP views", async mode => {
+  const exchange = { mode, teamSize: 2, signupMinutes: 5 };
+  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined, exchange);
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const visitor = await connect(who(5));
+  const players = await Promise.all([1, 2, 3, 4].map(n => connect(who(n))));
+  const director = { ...who(0), host: key.nextHost, id };
+  const peers = [owner, visitor, ...players];
+  const until = async (offset: number) => {
+    while (Date.now() < base + offset) {
+      await vi.advanceTimersByTimeAsync(Math.min(5000, base + offset - Date.now()));
+      for (const peer of peers) peer.ping();
+    }
+  };
+  visitor.receive({ type: "join", id, nickname: "組なし" });
+  expect(visitor.out.some(m => m.type === "error" && m.op === "join")).toBe(true);
+  expect(owner.view.round?.count).toBe(0);
+  for (const [i, player] of players.entries()) {
+    for (let j = 0; j < 3; j++) player.ping();
+    player.receive({ type: "join", id, team: i < 2 ? "blue" : "white", nickname: "選手" + i });
+    player.receive({ type: "ready", id });
+  }
+  const lobby = owner.view.round;
+  if (lobby?.kind !== "lobby") throw new Error("missing exchange lobby");
+  const revision = lobby.exchange!.revision;
+  expect(lobby).toMatchObject({ count: 4, readyCount: 4, canStart: false });
+  expect((await post({ ...who(5), id, op: "confirm", revision })).ok).toBe(false);
+  expect((await post({ ...who(1), id, op: "confirm", revision, tab: who(7).tab })).status).toBe(403);
+  expect((await post({ ...director, op: "start", revision })).ok).toBe(false);
+  for (let i = 1; i <= 4; i++) expect((await post({ ...who(i), id, op: "confirm", revision })).ok).toBe(true);
+  expect(owner.view.round).toMatchObject({ canStart: false });
+  expect((await post({ ...director, op: "confirm", revision })).ok).toBe(true);
+  expect(owner.view.round).toMatchObject({ canStart: true });
+  for (const player of players) {
+    const round = player.view.round;
+    if (round?.kind !== "lobby") throw new Error("missing lobby");
+    expect(round.exchange!.pairs?.length).toBe(mode === "wins" ? 2 : undefined);
+    expect(JSON.stringify(round.roster)).not.toMatch(/seatVersion|memberId|tab/);
+  }
+  expect((await post({ ...director, op: "start" })).ok).toBe(false);
+  expect((await post({ ...director, op: "start", revision, tab: who(7).tab })).status).toBe(403);
+  expect((await post({ ...director, op: "start", revision })).ok).toBe(true);
+  for (const op of ["confirm", "practice", "start", "close"]) expect((await post({ ...director, op, revision })).ok).toBe(false);
+  expect(owner.view.round).toMatchObject({ exchange: { notice: { kind: "start", at: base + 4000 } } });
+  await until(5500);
+  players[0].receive({ type: "progress", id, seq: 1, correctKeys: 2 });
+  expect(peers.some(peer => peer.out.some(m => m.type === "total"))).toBe(false);
+  for (const peer of peers) expect(peer.view.round).not.toHaveProperty("total");
+  const first = players[0].out.find(m => m.type === "pack")!;
+  const { order } = players[0].out.find(m => m.type === "order")!;
+  const wordLogs = [{ wordId: first.words[order[0]].id, correctKeys: 1, missKeys: 4, completed: false, completedAtMs: 60000 }];
+  const send = (i: number, logs: object[] = wordLogs) => post({ ...who(i), op: "scores", id, wordLogs: logs });
+  players[1].receive({ type: "leave", id, seatVersion: players[1].view.round!.seatVersion });
+  await until(63999);
+  expect((await send(1)).status).toBe(425);
+  await until(64000);
+  expect((await send(1, [{ ...wordLogs[0], wordId: "wrong" }])).status).toBe(400);
+  expect(await (await send(2)).json()).toEqual({ receipt: "withdrawn" });
+  expect(await (await send(3, [])).json()).toEqual({ receipt: "empty" });
+  expect((await send(5)).status).toBe(403);
+  await until(67500);
+  expect(await (await send(1)).json()).toEqual({ receipt: "accepted" });
+  // No intermediate counts even while one submission is outstanding.
+  for (const peer of peers) {
+    expect(peer.view.round).not.toHaveProperty("total");
+    expect(peer.view.round).not.toHaveProperty("received");
+    if (peer !== visitor) expect(peer.view.round).toMatchObject({ exchange: { collecting: true } });
+  }
+  for (const proof of [director, who(1), who(4), who(5)]) {
+    const status = await (await post({ ...proof, op: "status" })).json() as { view: LiveView };
+    expect(status.view.round).toMatchObject({ kind: "game" });
+    expect(status.view.round).not.toHaveProperty("total");
+    expect(status.view.round).not.toHaveProperty("received");
+    expect(status.view.result).toBeUndefined();
+  }
+  await until(67999);
+  expect(await (await send(1, [])).json()).toEqual({ receipt: "accepted" });
+  await until(68000);
+  expect((await send(4)).status).toBe(410);
+  await until(68999);
+  expect(await (await post({ ...director, op: "history" })).json()).toEqual({ results: [] });
+  expect(players[0].view.result).toBeUndefined();
+  await until(69000);
+  expect(owner.view.round).toBeNull();
+  const result = owner.view.result!.exchange!;
+  expect(result).toMatchObject({
+    mode, outcome: "blue", values: { blue: mode === "wins" ? 1 : 0, white: 0 },
+    notice: { kind: "result", at: base + 69000, output: "screen" },
+    players: [{ status: "accepted", score: 0 }, { status: "withdrawn" }, { status: "empty" }, { status: "missing" }],
+  });
+  for (const [i, player] of players.entries()) {
+    expect(player.view.result!.exchange).toEqual(i === 0 ? result : { ...result, unrankedName: "選手" + i });
+  }
+  const history = async (i: number) => (await post({ ...who(i), op: "history" })).json();
+  expect(await history(4)).toMatchObject({ results: [{ exchange: { ...result, unrankedName: "選手3" } }] });
+  expect(await history(5)).toEqual({ results: [] });
+  const status = await (await post({ ...who(5), op: "status" })).json();
+  expect(JSON.stringify([visitor.out, status])).not.toMatch(/選手|notice|pairs|roster|wordId|"result"|exchange\.result/);
+  expect((await post({ ...director, op: "close", id: undefined })).ok).toBe(true);
+  expect((await post({ ...who(1), op: "history" })).status).toBe(410);
+});
+
+it("shows the draw only to the confirmed lobby and hides it again on a change of players", async () => {
+  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined,
+    { mode: "wins", teamSize: 2, signupMinutes: 5 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const players = await Promise.all([1, 2, 3, 4, 5].map(n => connect(who(n))));
+  const join = (n: number) => players[n - 1].receive({
+    type: "join", id, team: n <= 2 ? "blue" : "white", nickname: "選手" + n,
+  });
+  const confirm = async (members: number[]) => {
+    const lobby = owner.view.round;
+    if (lobby?.kind !== "lobby") throw new Error("missing exchange lobby");
+    const cmd = { op: "confirm", id, revision: lobby.exchange!.revision };
+    for (const n of members) expect((await post({ ...who(n), ...cmd })).ok).toBe(true);
+    for (const peer of [owner, ...players]) expect(peer.view.round?.exchange).not.toHaveProperty("pairs");
+    expect((await post({ ...who(0), host: key.nextHost, ...cmd })).ok).toBe(true);
+    const next = owner.view.round;
+    if (next?.kind !== "lobby") throw new Error("missing draw");
+    const pairs = next.exchange!.pairs;
+    expect(pairs).toHaveLength(2);
+    for (const n of members) expect(players[n - 1].view.round?.exchange).toMatchObject({ pairs });
+  };
+  [1, 2, 3, 4].forEach(join);
+  await confirm([1, 2, 3, 4]);
+  expect(players[4].view.round?.exchange).not.toHaveProperty("pairs");
+  players[3].receive({ type: "leave", id, seatVersion: players[3].view.round!.seatVersion });
+  for (const peer of [owner, ...players]) expect(peer.view.round?.exchange).not.toHaveProperty("pairs");
+  join(5);
+  await confirm([1, 2, 3, 5]);
+  const status = await (await post({ ...who(4), op: "status" })).json() as { view: LiveView };
+  for (const view of [players[3].view, status.view]) {
+    expect(view.round).not.toHaveProperty("roster");
+    expect(view.round?.exchange).not.toHaveProperty("pairs");
+  }
+});
+
+it.each(["total", "wins"] as const)("keeps the %s lobby open when a playing page closes just before start", async mode => {
+  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined,
+    { mode, teamSize: 2, signupMinutes: 5 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const players = await Promise.all([1, 2, 3, 4].map(n => connect(who(n))));
+  const ready = (peer: FakeSocket) => {
+    for (let j = 0; j < 3; j++) peer.ping();
+    peer.receive({ type: "ready", id });
+  };
+  for (const [i, player] of players.entries()) {
+    player.receive({ type: "join", id, nickname: "同名", team: i < 2 ? "blue" : "white" });
+    ready(player);
+  }
+  const current = () => {
+    const lobby = owner.view.round;
+    if (lobby?.kind !== "lobby") throw new Error("expected lobby");
+    return lobby;
+  };
+  const revision = current().exchange!.revision;
+  const director = { ...who(0), host: key.nextHost, id, revision };
+  for (let i = 1; i <= 4; i++) expect((await post({ ...who(i), id, op: "confirm", revision })).ok).toBe(true);
+  expect((await post({ ...director, op: "confirm" })).ok).toBe(true);
+  const pairs = current().exchange!.pairs;
+  const names = current().roster!.map(row => row.name);
+  const copy = await connect({ ...who(1), tab: who(7).tab });
+  expect(copy.view.round).toMatchObject({ kind: "lobby", seat: "elsewhere" });
+  expect(current().canStart).toBe(true);
+  players[0].closeDelay = 100;
+  players[0].close(1000, "closed");
+  const start = () => post({ ...director, op: "start" });
+  expect((await start()).status).toBe(409);
+  expect(players[0].closeEvents).toBe(0);
+  expect(current().id).toBe(id);
+  const back = await connect(who(1));
+  expect((await start()).status).toBe(409);
+  ready(back);
+  await vi.advanceTimersByTimeAsync(101);
+  expect(current().roster!.map(row => row.name)).toEqual(names);
+  expect(current().exchange!.pairs).toEqual(pairs);
+  expect((await start()).ok).toBe(true);
+  expect(back.view.round).toMatchObject({ kind: "game", canPlay: true });
+  expect(copy.view.round).toMatchObject({ kind: "game", canPlay: false });
+});
+
+it.each(["practice", "confirm", "start"] as const)("rejects %s as soon as the director socket closes, before close delivery", async op => {
+  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined,
+    { mode: "total", teamSize: 2, signupMinutes: 5 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const director = { ...who(0), host: key.nextHost, id };
+  const n = op === "practice" ? 3 : 4;
+  for (let i = 1; i <= n; i++) {
+    const player = await connect(who(i));
+    for (let j = 0; j < 3; j++) player.ping();
+    player.receive({ type: "join", id, nickname: "選手" + i, team: i <= 2 ? "blue" : "white" });
+    player.receive({ type: "ready", id });
+  }
+  const lobby = owner.view.round;
+  if (lobby?.kind !== "lobby") throw new Error("expected lobby");
+  const revision = lobby.exchange!.revision;
+  if (op === "start") {
+    for (let i = 1; i <= n; i++) expect((await post({ ...who(i), op: "confirm", id, revision })).ok).toBe(true);
+    expect((await post({ ...director, op: "confirm", revision })).ok).toBe(true);
+    expect(owner.view.round).toMatchObject({ canStart: true });
+  }
+  owner.closeDelay = 100;
+  owner.close(1000, "leaving");
+  expect(owner.closeEvents).toBe(0);
+  expect((await post({ ...director, op, revision })).status).toBe(403);
+  await vi.advanceTimersByTimeAsync(101);
+  const next = await ticket({ ...who(0), tab: who(7).tab, host: key.nextHost });
+  const returning = await auth(next.ticket);
+  expect(returning.view.round).toMatchObject({ id, kind: "lobby", count: n, exchange: { revision } });
+  expect((await post({ ...director, op, revision })).status).toBe(403);
+});
+
+it("allows only the director to abandon an undersubscribed exchange and collect fresh practice opt-ins", async () => {
+  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined,
+    { mode: "wins", teamSize: 3, signupMinutes: 5 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const guest = await connect(who(1));
+  guest.receive({ type: "join", id, nickname: "選手", team: "blue" });
+  const lobby = owner.view.round;
+  if (lobby?.kind !== "lobby") throw new Error("missing exchange lobby");
+  const req = { op: "practice", id, revision: lobby.exchange!.revision };
+  expect((await post({ ...who(1), ...req })).status).toBe(403);
+  expect((await post({ ...who(0), host: key.nextHost, tab: who(7).tab, ...req })).status).toBe(403);
+  expect(owner.view.round?.id).toBe(id);
+  expect((await post({ ...who(0), host: key.nextHost, ...req })).ok).toBe(true);
+  expect(guest.view.round).toMatchObject({ kind: "lobby", count: 0, seat: null });
+  expect(guest.view.round).not.toHaveProperty("exchange");
+  expect(guest.view.round!.id).not.toBe(id);
+  guest.receive({ type: "join", id, team: "blue" });
+  expect(owner.view.round!.count).toBe(0);
+  guest.receive({ type: "join", id: guest.view.round!.id });
+  expect(owner.view.round!.count).toBe(1);
+});
+
+it("closes at the first millisecond after signup and never counts two ready athletes as a ready exchange", async () => {
+  const events: LiveMeasure[] = [];
+  const { post, ticket, host, auth, connect } = await setup(undefined, async (_, batch) => { events.push(...batch); }, undefined,
+    { mode: "total", teamSize: 2, signupMinutes: 1 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const id = owner.view.round!.id;
+  const players = await Promise.all([1, 2].map(n => connect(who(n))));
+  for (const player of players) {
+    for (let i = 0; i < 3; i++) player.ping();
+    player.receive({ type: "join", id, nickname: "選手", team: "white" });
+    player.receive({ type: "ready", id });
+  }
+  for (let i = 0; i < 12; i++) {
+    await vi.advanceTimersByTimeAsync(5000);
+    for (const peer of [owner, ...players]) peer.ping();
+  }
+  expect(owner.view.round).toMatchObject({ count: 2, readyCount: 2, canStart: false, expiresAt: base + 60000 });
+  expect((await post({ op: "status", ...who(1) })).status).toBe(200);
+  await vi.advanceTimersByTimeAsync(1);
+  for (const peer of [owner, ...players]) expect(peer.out.at(-1)).toEqual({ type: "deleted", missedStart: true });
+  expect((await post({ op: "status", ...who(1) })).status).toBe(410);
+  expect(events.filter(e => e.type === "close")).toMatchObject([{ games: 0, ready: false }]);
+});
 
 const displayPhrase = "がっこう  LabＡ🐾";
 function requestPhrase(peer: FakeSocket, id = peer.view.round!.id) {
@@ -642,6 +923,22 @@ it("excludes a cancelled reservation and unauthenticated disconnects, including 
   await post({ op: "cancel", lease: "local" });
   await vi.advanceTimersByTimeAsync(TEMP_LIFETIME);
   expect(events).toEqual([]);
+});
+
+it("counts a refused team place only once, with no name or team in the metric", async () => {
+  const events: LiveMeasure[] = [];
+  const { connect } = await setup(undefined, async (_, batch) => { events.push(...batch); }, undefined,
+    { mode: "wins", teamSize: 2, signupMinutes: 5 });
+  const members = await Promise.all([1, 2, 3].map(i => connect(who(i))));
+  const id = members[0].view.round!.id;
+  members[0].receive({ type: "join", id, nickname: "選手1" });
+  for (const [i, member] of members.entries()) member.receive({ type: "join", id, team: "blue", nickname: "選手" + i });
+  members[2].receive({ type: "join", id, team: "white", nickname: "選手2" });
+  await vi.advanceTimersByTimeAsync(0);
+  const quality = events.filter(e => e.type === "quality");
+  expect(quality).toMatchObject([{ reason: "full", count: 1 }]);
+  expect(JSON.stringify(quality)).not.toMatch(/選手|blue|white/);
+  expect(members[2].view.round?.count).toBe(3);
 });
 
 it("counts full only when an authenticated manual join is refused", async () => {

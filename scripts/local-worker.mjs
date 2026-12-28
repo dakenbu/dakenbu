@@ -28,7 +28,7 @@ export function liveHeaderChecks() {
   return {
     watch(page) {
       page.on("response", response => {
-        const match = new URL(response.url()).pathname.match(/^\/api\/(?:live\/[^/]+|r\/[^/]+\/live)\/(ticket|status|history|scores|start|close|leave|pack|remove)$/);
+        const match = new URL(response.url()).pathname.match(/^\/api\/(?:live\/[^/]+|r\/[^/]+\/live)\/(ticket|status|history|scores|start|close|leave|pack|remove|confirm|practice)$/);
         if (match && response.ok()) seen.push([match[1], response.headers()]);
       });
     },

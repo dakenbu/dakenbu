@@ -1,3 +1,4 @@
+import type { ExchangeConfig } from "../../shared/exchange";
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../shared/room-live";
 import type { Admission, EntryRoute } from "../../shared/temporary-entry";
 import { randomRequestId as randomLiveId } from "../lib/request-id";
@@ -74,13 +75,14 @@ export function currentHostRoom() {
   return latest;
 }
 
-// Keep the display preference with its receipt, not with the last open
-// form. Recovery sends only the key, never the pack or the passphrase.
+// Keep the invitation preference and any public match settings with their
+// receipt. Recovery sends only the key. Never save the passphrase.
 const receiptKey = "dakenbu_live_receipt";
-let pending: { key: string; until: number; linkFirst?: true } | undefined;
+type MatchSettings = ExchangeConfig & { packId: string };
+let pending: { key: string; until: number; linkFirst?: true; exchange?: MatchSettings } | undefined;
 let memoryOnly = false;
-export function rememberCreation(key?: string, linkFirst = false) {
-  pending = key ? { key, until: Date.now() + TEMP_LIFETIME, linkFirst: linkFirst || undefined } : undefined;
+export function rememberCreation(key?: string, linkFirst = false, exchange?: MatchSettings) {
+  pending = key ? { key, until: Date.now() + TEMP_LIFETIME, linkFirst: linkFirst || undefined, exchange } : undefined;
   try {
     if (pending) sessionStorage.setItem(receiptKey, JSON.stringify(pending));
     else sessionStorage.removeItem(receiptKey);

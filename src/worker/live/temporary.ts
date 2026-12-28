@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
+import { exchangeRules } from "../../shared/exchange-rules";
 import { PHRASE_INTERVAL, roomPhrase, validPhrase, type PhraseReply, type RevealPhrase } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
@@ -108,7 +109,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     });
   }
 
-  private async create({ packId, lease, expiresAt, entry, guest, displayPhrase }: TempCreate) {
+  private async create({ packId, lease, expiresAt, entry, guest, displayPhrase, exchange }: TempCreate) {
+    if (exchange !== undefined && !exchangeRules.validConfig(exchange)) return creationFailed();
     if (displayPhrase !== undefined &&
         (!entry || typeof displayPhrase !== "string" || !validPhrase(displayPhrase) || roomPhrase(displayPhrase) !== displayPhrase)) {
       return creationFailed();
@@ -125,7 +127,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     } catch { return creationFailed(); }
     const now = Date.now();
     if (validUntil === undefined || now >= Math.min(expiresAt, validUntil, sentAt + TEMP_LEASE_TTL)) return creationFailed();
-    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code);
+    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code, exchange);
     this.missedUntil = 0;
     this.entry = entry;
     this.supportsPhraseReveal = displayPhrase !== undefined;
@@ -151,7 +153,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     // mint access. An existing participant can use their original proof.
     const round = room.state.round;
     if (room.closedForEntry || !round) return Response.json({ availability: "closed" });
-    const availability = round.kind === "game" ? "playing" : round.seats.length >= LIVE_CAPACITY ? "full" : "open";
+    const availability = round.kind === "game" ? "playing" : room.exchangeFull || round.seats.length >= LIVE_CAPACITY ? "full" : "open";
     const guest = this.admitted.has(cmd.guest) ? cmd.guest : crypto.randomUUID().replaceAll("-", "");
     this.admitted.add(guest);
     return Response.json({ guest, now, expiresAt: room.inviteDeadline, availability });
@@ -196,6 +198,29 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       const error = room.act(viewer, cmd.id, "leave", now, cmd.seatVersion);
       return error ? problem(error) : snapshot();
     }
+    // A socket can already be closed while its close event is still queued.
+    // Only a currently connected page may confirm a roster or direct an
+    // exchange. Score retries and withdrawals above keep their own deadlines.
+    if (room.isExchange) {
+      const connected: Viewer[] = [];
+      for (const [ws, peer] of this.peers) {
+        if (ws.readyState === WebSocket.OPEN && peer.viewer) connected.push(peer.viewer);
+      }
+      if (!connected.some(page => samePage(page, viewer))) return problem("参加中の画面で操作してください。", 403);
+      if (cmd.op !== "confirm" && !room.isDirector(viewer)) return problem("主催者の画面で操作してください。", 403);
+      // A ready seat can outlive its socket. A second tab for the same
+      // guest cannot receive the typing order on the original page's behalf.
+      const lobby = room.state.round;
+      if (cmd.op === "start" && lobby?.kind === "lobby" && lobby.id === cmd.id &&
+          lobby.seats.some(seat => !connected.some(page =>
+            page.member?.id === seat.memberId && page.tab === seat.tab && page.owner === seat.owner))) {
+        return problem("接続が切れた選手がいます。全員が準備できるまでお待ちください。");
+      }
+    }
+    if (cmd.op === "confirm") {
+      const error = room.confirm(viewer, cmd.id, cmd.revision);
+      return error ? problem(error) : snapshot();
+    }
     if (!viewer.owner) return problem("主催者だけが操作できます。", 403);
     if (cmd.op === "close") {
       const { round } = room.state;
@@ -205,7 +230,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     const error = cmd.op === "pack" ? room.changePack(cmd.id, cmd.packId) :
       cmd.op === "remove" ? room.remove(cmd.id, cmd.seatVersion) :
-      cmd.op === "start" ? room.start(cmd.id, now) : "操作が見つかりません。";
+      cmd.op === "practice" ? room.practice(cmd.id, cmd.revision) :
+      cmd.op === "start" ? room.start(cmd.id, now, cmd.revision) : "操作が見つかりません。";
     return error ? problem(error) : snapshot();
   }
 
@@ -266,7 +292,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     data.viewer = viewer;
     this.meter?.connected(viewer, now);
     data.expires = now + LIVE_HEARTBEAT * 2;
-    room.connect(viewer, now);
+    room.connect(viewer, now, data.expires);
     this.push(room, ws, data, now);
   }
 
@@ -296,7 +322,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     if (msg.type === "ping") {
       data.pings++;
       data.expires = now + LIVE_HEARTBEAT * 2;
-      room.ping(viewer, now);
+      room.ping(viewer, now, data.expires);
       send(ws, { type: "pong", now, sent: msg.sent });
       // A slow HTTP check after a tab switch can use this authenticated
       // socket instead. Echo the marker only to the requesting viewer.
@@ -306,7 +332,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const { state } = room;
     const { round, version } = state;
     if (msg.type === "progress") {
-      if (round?.kind === "game" && round.id === msg.id && room.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) {
+      if (!room.isExchange && round?.kind === "game" && round.id === msg.id &&
+          room.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) {
         for (const [peer, { viewer: who }] of this.peers) {
           if (who && (who.owner || round.players.some(p => p.memberId === who.member?.id))) {
             send(peer, { type: "total", id: round.id, total: room.progress.total, at: now });
@@ -327,7 +354,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     const error = msg.type === "ready" && (data.pack !== msg.id || data.pings < 3)
       ? "お題を読み込んで時計を合わせてください。"
-      : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now)
+      : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now, msg.team)
       : room.act(viewer, msg.id, msg.type, now, msg.seatVersion);
     if (error === FULL) this.meter?.count("full", now);
     if (error) send(ws, { type: "error", message: error, id: msg.id, phase: round.kind, op: msg.type, version });
@@ -449,7 +476,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       return ended(now < this.missedUntil);
     }
     this.expirePhrase(now);
-    this.meter?.checkReady(room.state, now);
+    room.checkReady(now);
     for (const [ws, data] of this.peers) if (data.expires <= now) {
       if (data.viewer) this.meter?.cut(ws, data.viewer, now, data.expires);
       this.drop(ws, 4001, "expired");
@@ -464,7 +491,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     this.schedule();
     if (this.room && this.meter) {
-      this.meter.checkReady(room.state, now);
+      room.checkReady(now);
       if (this.confirmed && (typeof sample === "function" ? sample() : sample) &&
           !(response instanceof Response && response.status === 403)) {
         this.meter.sample(room.state, now);

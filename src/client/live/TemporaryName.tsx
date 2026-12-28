@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { LIVE_CAPACITY, type LiveLobby, type LiveView } from "../../shared/room-live";
+import type { LiveLobby, LiveView } from "../../shared/room-live";
+import type { ExchangeTeam } from "../../shared/exchange";
 import { validLiveName } from "../../shared/temporary-entry";
 import { navigate } from "../lib/router";
 import { Back, entryField, entrySubmit, guardComposition, roomCheckState, StepBar, StepTitle } from "./EntrySteps";
 import { guestNotice } from "./TemporaryRoom";
+import { ExchangePolicy, TeamChoice } from "./ExchangeSetup";
+import { lobbyCapacity, modes } from "./exchange";
 import type { LiveSession } from "./session";
 
 export const reasons = {
@@ -105,9 +108,11 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
   const { round, temporary, nickname, owner, result } = view;
   const { busy, joining, status, hidden, issue } = session.snapshot();
   const lobby = round?.kind === "lobby" ? round : null;
-  const target = useTarget(round?.id ?? "");
+  const exchange = lobby?.exchange;
+  const [team, setTeam] = useState<ExchangeTeam>();
+  const target = useTarget({ id: round?.id ?? "", team });
   const online = status === "online" && !hidden;
-  const full = !!lobby && lobby.count >= LIVE_CAPACITY;
+  const full = !!lobby && lobby.count >= lobbyCapacity(lobby);
   const open = online && !!lobby && !lobby.seat && !full;
   const [draft, setDraft] = useState(open);
   const [error, setError] = useState("");
@@ -136,13 +141,14 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
     // Compare with the last visible recruitment. Several hidden snapshots
     // can cover a pack change, the next round and a full room.
     if (!lobby) setFeedback(undefined);
+    else if (before?.exchange && !lobby.exchange) setFeedback(undefined);
     else if (before && before.id !== lobby.id) {
       const next = before.number !== lobby.number;
       // A new ID within the same round invalidates a pending application
       // even if the pack was changed back while the tab was hidden.
       const pack = before.packId !== lobby.packId ? "changed" : next ? undefined : "restored";
       setFeedback({ next, pack });
-    } else if (open && before?.kind === "lobby" && before.count >= LIVE_CAPACITY) {
+    } else if (open && before?.kind === "lobby" && before.count >= lobbyCapacity(before)) {
       setFeedback(nickname || field.current?.value.trim() ? "available" : "empty");
     } else if (full) setFeedback(current => typeof current === "string" ? undefined : current);
   }, [open, online, round, lobby, full, nickname]);
@@ -169,7 +175,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
     setError("");
     setFeedback(undefined);
     setLeaving(false);
-    session.requestSeat(chosen, nickname ? undefined : name);
+    session.requestSeat(chosen.id, nickname ? undefined : name, undefined, chosen.team);
   }
   const directorOnly = <button className="mt-3 min-h-11 cursor-pointer text-sm font-bold text-pine underline" type="button"
     disabled={!!joining} onClick={back}>進行だけに戻る</button>;
@@ -202,10 +208,13 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
       {round && <div className="my-4 flex flex-wrap items-center justify-between gap-2 border-y border-rule py-3 text-sm">
         <div>
           {temporary?.code && <p>部屋番号 <b className="font-mono text-base">{temporary.code}</b></p>}
-          <p className="font-bold">第{round.number}回　<span>{round.title}</span></p>
+          <p className="font-bold">{exchange ? modes[exchange.mode] : `第${round.number}回`}　<span>{round.title}</span></p>
         </div>
-        {online && lobby && <p>待機 {lobby.count} / {LIVE_CAPACITY}人</p>}
+        {online && lobby && <p>待機 {lobby.count} / {lobbyCapacity(lobby)}人</p>}
       </div>}
+      {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
+        各{exchange.teamSize}人・60秒・1回限り　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
+      </p>}
       <div aria-live="polite" className="space-y-1 text-sm leading-6">
         {online && !owner && lobby && temporary?.hostAway && <p>主催者の再接続を待っています。</p>}
         {online && !owner && lobby && <ClosingSoon session={session} expiresAt={lobby.expiresAt} />}
@@ -225,14 +234,19 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
               onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }}
               readOnly={!!joining} onKeyDown={target.cancel} onInput={() => setError("")} aria-describedby="live-notice" />
           </label>}
+        {exchange && <TeamChoice exchange={exchange} selected={team} disabled={!open || !!joining || busy}
+          choose={next => { target.cancel(); setTeam(next); }} />}
         <p id="live-notice" className="mt-3 text-xs leading-5 text-ink-muted">
-          {!nickname && "受付後は名前を変更できません。"}{guestNotice}
+          {!nickname && "受付後は名前を変更できません。"}{exchange ? <ExchangePolicy mode={exchange.mode} /> : guestNotice}
         </p>
         {(error || applicationError) && <p role="alert" className="mt-2 text-sm text-shu">{error || applicationError}</p>}
-        <button className={entrySubmit} disabled={!open || busy || !!joining} aria-describedby="live-notice" {...target.bind}>
+        <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange && (!team || exchange.counts[team] >= exchange.teamSize)}
+          aria-describedby="live-notice" {...target.bind}>
           {joining ? "確認中…" : actionLabel}
         </button>
-        <p className="mt-3 text-xs leading-5 text-ink-muted">受付後に席が決まります。スタート時に準備OKの人が参加できます。</p>
+        <p className="mt-3 text-xs leading-5 text-ink-muted">{exchange
+          ? "参加は1人1チームです。全員がそろったら名簿を確認してください。主催者の合図で一斉に始まります。"
+          : "受付後に席が決まります。スタート時に準備OKの人が参加できます。"}</p>
       </>}
       {owner ? directorOnly :
         <>

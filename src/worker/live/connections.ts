@@ -8,6 +8,7 @@ export const socketInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ping"), sent: z.number().nonnegative(), check: z.string().regex(/^[a-f0-9]{32}$/).optional() }),
   z.object({ type: z.literal("progress"), id: z.uuid(), seq: z.number().int(), correctKeys: z.number().int() }),
   z.object({ type: z.enum(["join", "transfer", "away", "ready"]), id: z.uuid(),
+    team: z.enum(["blue", "white"]).optional(),
     seatVersion: z.number().int().positive().optional(),
     nickname: z.string().trim().refine(validLiveName).optional() }),
   z.object({ type: z.literal("leave"), id: z.uuid(), seatVersion: z.number().int().positive() }),
