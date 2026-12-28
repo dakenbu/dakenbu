@@ -91,6 +91,7 @@ async function send(page, keys, at) {
 
 async function countdown(page, kana) {
   await page.locator(".start-countdown").waitFor();
+  assert.equal(await page.locator(".world-records").count(), 0);
   for (const seconds of [3, 2, 1]) {
     assert.match(await page.locator(".start-countdown").innerText(), new RegExp(String(seconds)));
     assert.equal(await page.locator(".prompt-japanese, .prompt-guide, .prompt-reading, .next-prompt").count(), 0);
@@ -266,7 +267,61 @@ test("盤外・IME・Shift単独を採点せず、濁点待ちのまま60秒を�
   }]);
 });
 
+for (const [width, done, nearby] of [[320, "ガーンジー島", "ジャージー島"], [1160, "香港", "マカオ"]]) {
+  test(`世界編 ${width}pxで地名の記録を開閉・スクロールしてから開始する`, async t => {
+    const { page, posts } = await visit(t, "world", { width, completed: [done] });
+    const summary = page.locator(".world-records summary");
+    const list = page.locator(".world-records ul");
+    assert.equal(await list.isVisible(), false);
+    await summary.press("Enter");
+    await list.waitFor();
+    await summary.press("Space");
+    await list.waitFor({ state: "hidden" });
+    await summary.click();
+    await list.waitFor();
+    assert.equal(await list.locator("li").count(), 218);
+    const status = name => list.getByText(name, { exact: true }).locator("..").locator("[data-done]");
+    assert.equal(await status(done).innerText(), "打ち終えた");
+    assert.equal(await status(nearby).innerText(), "未達");
+    const color = item => item.evaluate(el => getComputedStyle(el).color);
+    assert.notEqual(await color(status(done)), await color(status(nearby)));
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
+    const longest = list.getByText("セントビンセント及びグレナディーン諸島", { exact: true });
+    await longest.scrollIntoViewIfNeeded();
+    assert.ok(await longest.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth));
+    await screenshot(page, "world-records-" + width);
+    await start(page).evaluate(el => el.scrollIntoView({ block: "center" }));
+    await list.press("Enter");
+    await list.press("Space");
+    await list.press("End");
+    await page.waitForFunction(() => {
+      const el = document.querySelector(".world-records ul");
+      return el && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    });
+    assert.equal(posts.length, 0);
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    await page.route("**/v2/sessions", async route => { await hold; await route.fallback(); }, { times: 1 });
+    try {
+      if (width === 320) {
+        await start(page).click();
+      } else {
+        await list.blur();
+        await start(page).evaluate(el => el.scrollIntoView({ block: "center" }));
+        await page.keyboard.press("Space");
+      }
+      await page.locator(".exercise-start:disabled").waitFor();
+      assert.equal(await page.locator(".world-records").count(), 0);
+    } finally {
+      release();
+    }
+    await countdown(page, false);
+    await assertNoWorldPreview(page);
+  });
+}
+
 async function assertNoWorldPreview(page) {
+  assert.equal(await page.locator(".world-records").count(), 0);
   assert.equal(await page.locator(".next-prompt").count(), 0);
   assert.doesNotMatch(await page.locator(".exercise").textContent(), /次の問題/);
   const footer = await page.locator(".exercise-bottom").textContent();

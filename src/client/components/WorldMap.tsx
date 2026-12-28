@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import atlas from "../../../data/world-map.json";
 import paths01 from "../../../data/world-paths-01.json";
 import paths24 from "../../../data/world-paths-24.json";
@@ -18,6 +19,27 @@ const drawOrder = [
 ];
 const locations: Record<string, number[]> = atlas.loc;
 const total = Object.keys(ids).length;
+const byReading = [...CHALLENGE_WORDS.world].sort((a, b) => a.reading.localeCompare(b.reading, "ja"));
+
+function PlaceRecords({ completed }: { completed: ReadonlySet<string> }) {
+  return (
+    <details className="world-records">
+      <summary>地名ごとの記録</summary>
+      <p>地図は概略のため、近くの印が重なることがあります。</p>
+      <ul tabIndex={0} aria-label="地名ごとの記録（五十音順）">
+        {byReading.map(({ display }) => {
+          const done = completed.has(display);
+          return (
+            <li key={display}>
+              <span>{display}</span>
+              <span data-done={done}>{done ? "打ち終えた" : "未達"}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
 
 // The dense coastlines stay mounted through timer ticks and keystrokes.
 const Land = memo(function Land({ completed }: { completed: ReadonlySet<string> }) {
@@ -35,7 +57,11 @@ const Land = memo(function Land({ completed }: { completed: ReadonlySet<string> 
   </>;
 });
 
-export default memo(function WorldMap({ completed, target }: { completed: ReadonlySet<string>; target?: string }) {
+export default memo(function WorldMap({ completed, target, showRecords }: {
+  completed: ReadonlySet<string>;
+  target?: string;
+  showRecords?: boolean;
+}) {
   const id = target && ids[target];
   const [x, y, size] = id ? locations[id] : [];
   return (
@@ -50,6 +76,7 @@ export default memo(function WorldMap({ completed, target }: { completed: Readon
       </svg>
       <figcaption>
         {completed.size === total ? "世界一周達成！" : "打ち終えた地名"} {completed.size} / {total}問
+        {showRecords && <PlaceRecords completed={completed} />}
       </figcaption>
     </figure>
   );

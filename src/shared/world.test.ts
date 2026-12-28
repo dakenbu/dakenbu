@@ -61,6 +61,26 @@ it("maps all 218 distinct prompts and mixes them in one timed round", () => {
   }
 });
 
+it.each([
+  ["ガーンジー島", "ジャージー島"], ["ジャージー島", "ガーンジー島"],
+  ["香港", "マカオ"], ["マカオ", "香港"],
+])("distinguishes completed %s from nearby %s in reading order", (done, nearby) => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(WorldMap, { completed: new Set([done]), showRecords: true }));
+  const records = host.querySelector("details")!;
+  expect(records.open).toBe(false);
+  expect(records.textContent).toContain("印が重なる");
+  const rows = [...records.querySelectorAll("li")];
+  const names = rows.map(row => row.firstElementChild!.textContent);
+  expect(names).toEqual([...words].sort((a, b) => a.reading.localeCompare(b.reading, "ja")).map(w => w.display));
+  expect(rows[names.indexOf(nearby)].lastElementChild?.textContent).toBe("未達");
+  for (const [i, row] of rows.entries()) {
+    const status = row.lastElementChild!;
+    expect(status.getAttribute("data-done")).toBe(String(names[i] === done));
+    expect(status.textContent).toBe(names[i] === done ? "打ち終えた" : "未達");
+  }
+});
+
 it("keeps storage errors out of the typing loop", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error(); });
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error(); });
@@ -77,11 +97,22 @@ it("shows the next problem only on the two original courses when switching cours
     for (const topic of ["quantum", "world", "physics"] as const) {
       await act(async () => root.render(createElement(ChallengePage, { key: topic, topic, standaloneIcon: "icon" })));
       await act(async () => { await vi.dynamicImportSettled(); });
+      const records = host.querySelector<HTMLDetailsElement>(".world-records");
+      if (topic === "world") {
+        expect(records?.open).toBe(false);
+        records!.querySelector("summary")!.click();
+        expect(records?.open).toBe(true);
+      } else {
+        expect(records).toBeNull();
+      }
       vi.useFakeTimers();
       const start = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("スタート"))!;
       await act(async () => start.click());
+      expect(host.querySelector(".start-countdown")).toBeTruthy();
+      expect(host.querySelector(".world-records")).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
       expect(host.querySelector(".prompt-japanese")?.textContent).toBeTruthy();
+      expect(host.querySelector(".world-records")).toBeNull();
       const preview = host.querySelector(".next-prompt");
       if (topic === "world") {
         expect(preview).toBeNull();
@@ -144,6 +175,7 @@ it.each([false, true])("finishes on the last key after countdown (217th save jus
     expect(host.querySelector(".next-prompt")).toBeNull();
     expect(host.querySelector("figcaption")?.textContent).toContain("世界一周達成");
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(host.querySelector(".world-records")).toBeNull();
     expect(host.querySelector(".challenge-result figcaption")?.textContent).toContain("世界一周達成");
     expect(host.querySelectorAll('.world-map path[fill="#176448"]')).toHaveLength(218);
   } finally {
