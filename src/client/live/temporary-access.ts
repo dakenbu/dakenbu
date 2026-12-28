@@ -1,3 +1,4 @@
+import type { CupConfig } from "../../shared/cup";
 import type { ExchangeConfig } from "../../shared/exchange";
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../shared/room-live";
 import type { Admission, EntryRoute } from "../../shared/temporary-entry";
@@ -79,10 +80,11 @@ export function currentHostRoom() {
 // receipt. Recovery sends only the key. Never save the passphrase.
 const receiptKey = "dakenbu_live_receipt";
 type MatchSettings = ExchangeConfig & { packId: string };
-let pending: { key: string; until: number; linkFirst?: true; exchange?: MatchSettings } | undefined;
+type CupSettings = CupConfig & { packId: string };
+let pending: { key: string; until: number; linkFirst?: true; exchange?: MatchSettings; cup?: CupSettings } | undefined;
 let memoryOnly = false;
-export function rememberCreation(key?: string, linkFirst = false, exchange?: MatchSettings) {
-  pending = key ? { key, until: Date.now() + TEMP_LIFETIME, linkFirst: linkFirst || undefined, exchange } : undefined;
+export function rememberCreation(key?: string, linkFirst = false, exchange?: MatchSettings, cup?: CupSettings) {
+  pending = key ? { key, until: Date.now() + TEMP_LIFETIME, linkFirst: linkFirst || undefined, exchange, cup } : undefined;
   try {
     if (pending) sessionStorage.setItem(receiptKey, JSON.stringify(pending));
     else sessionStorage.removeItem(receiptKey);

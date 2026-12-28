@@ -213,6 +213,11 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
     expect(live).toContain("進行専任の主催者は点差の基準を選べます");
     expect(live).toContain("比較できる相手の分だけ表示");
     expect(live).toContain("同時優勝");
+    expect(live).toContain("「打鍵杯を開く」");
+    expect(live).toContain("4人なら全2回、8人なら全3回、16人なら全4回");
+    expect(live).toContain("負けても順位決定戦");
+    expect(live).toContain("対戦相手がいないときも返答が必要");
+    expect(live).toContain("主催者とその回に打つ選手だけ");
     expect(live).toContain("3秒で次の打者に交代");
     expect(live).toContain("申込時に打順も選びます");
     expect(live).toContain("点差は同じ秒の記録を比べ");

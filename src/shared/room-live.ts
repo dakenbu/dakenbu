@@ -1,3 +1,4 @@
+import type { CupConfig, CupLobby, CupView } from "./cup";
 import type { ExchangeGame, ExchangeLobby, ExchangeResult, ExchangeTeam } from "./exchange";
 import type { RelayView } from "./relay";
 import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC } from "./scoring";
@@ -50,12 +51,14 @@ export interface LiveLobby extends RoundInfo {
   ready: boolean;
   roster?: { name: string; ready: boolean; me: boolean; seatVersion?: number; team?: ExchangeTeam; leg?: number; confirmed?: boolean }[];
   exchange?: ExchangeLobby;
+  cup?: CupLobby;
   canStart: boolean;
 }
 
 export interface LiveGame extends RoundInfo {
   kind: "game";
   exchange?: ExchangeGame;
+  cup?: CupConfig & { collecting?: true };
   startsAt: number;
   endsAt: number;
   participant: boolean;
@@ -86,6 +89,7 @@ export interface LiveView {
   round: LiveLobby | LiveGame | null;
   result?: LiveResult;
   relay?: RelayView;
+  cup?: CupView;
   // closesAt is the scheduled close if no more games start. expiresAt is
   // the latest possible close, shortened once no further start is possible.
   temporary?: {

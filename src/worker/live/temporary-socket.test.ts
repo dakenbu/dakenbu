@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CupConfig, CupSize } from "../../shared/cup";
 import { exchangeTeams, type ExchangeConfig } from "../../shared/exchange";
 import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { PhraseReply } from "../../shared/temporary-entry";
@@ -91,7 +92,7 @@ function who(i: number) {
 }
 
 async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive,
-  options?: { displayPhrase?: string; leaseLimit?: number }, exchange?: ExchangeConfig) {
+  options?: { displayPhrase?: string; leaseLimit?: number }, exchange?: ExchangeConfig, cup?: CupConfig) {
   const release = vi.fn(async () => Response.json({ ok: true, validUntil: options?.leaseLimit ?? Date.now() + TEMP_LEASE_TTL }));
   const exclusive = vi.fn((fn: () => Promise<unknown>) => fn());
   const ctx = {
@@ -109,7 +110,7 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
     : room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
   const entry = options ? { code: "k7m", assignment: "assignment", verifier: "test-verifier" } : undefined;
   const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local",
-    entry, displayPhrase: options?.displayPhrase, exchange });
+    entry, displayPhrase: options?.displayPhrase, exchange, cup });
   expect(create.ok).toBe(true);
   expect(release).toHaveBeenCalledExactlyOnceWith("https://quota.internal/", {
     method: "POST", body: JSON.stringify({ id: "local", confirm: true }),
@@ -903,6 +904,298 @@ it("treats a missed-start report after a sample as a withdrawal and refuses the 
   for (const player of players.slice(0, 2)) expect(player.view.relay!.watch).toBeUndefined();
   await until(62_000);
   expect(owner.view.relay!.watch!.results[0].status).toEqual({ blue: "withdrawn", white: "failed" });
+});
+
+it("rejects invalid or overlapping cup settings inside the room before confirming the lease", async () => {
+  const { restart, release } = await setup();
+  const post = restart();
+  const cup = { size: 4, signupMinutes: 5, replySeconds: 60 };
+  for (const options of [{ cup: { ...cup, size: 6 } }, { cup: { ...cup, replySeconds: 0 } },
+    { cup, exchange: { mode: "total", teamSize: 2, signupMinutes: 5 } }]) {
+    const response = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, lease: "invalid",
+      expiresAt: base + TEMP_LIFETIME, ...options });
+    expect(response.status).toBe(503);
+  }
+  expect(release).not.toHaveBeenCalled();
+});
+
+async function cupSockets(size: CupSize, delay?: "publication" | "score") {
+  const { room, post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined, undefined,
+    { size, signupMinutes: 5, replySeconds: 30 });
+  const key = await ticket({ ...who(0), host });
+  const owner = await auth(key.ticket);
+  const director = { ...who(0), host: key.nextHost };
+  const visitor = await connect(who(20));
+  const players = await Promise.all(Array.from({ length: size }, async (_, i) => ({
+    name: "選手" + i, proof: who(i + 1), socket: await connect(who(i + 1)),
+  })));
+  const until = async (at: number) => {
+    while (Date.now() < at) {
+      await vi.advanceTimersByTimeAsync(Math.min(5000, at - Date.now()));
+      for (const peer of [owner, visitor, ...players.map(p => p.socket)]) if (peer.readyState === FakeSocket.OPEN) peer.ping();
+    }
+  };
+  const lobby = () => {
+    const round = owner.view.round;
+    if (round?.kind !== "lobby" || !round.cup) throw new Error("missing cup lobby");
+    return { id: round.id, revision: round.cup.revision };
+  };
+  const start = () => post({ ...director, op: "start", ...lobby() });
+  const join = ({ socket }: typeof players[number]) => {
+    const { id } = lobby();
+    socket.receive({ type: "join", id });
+    socket.receive({ type: "ready", id });
+  };
+  const { id } = lobby();
+  for (const player of players) {
+    for (let i = 0; i < 3; i++) player.socket.ping();
+    player.socket.receive({ type: "join", id, nickname: player.name });
+    player.socket.receive({ type: "ready", id });
+  }
+  const first = lobby();
+  const confirm = { op: "confirm", ...first };
+  expect((await post({ ...who(20), ...confirm })).ok).toBe(false);
+  expect((await post({ ...players[0].proof, ...confirm, revision: first.revision - 1 })).ok).toBe(false);
+  for (const player of players) expect((await post({ ...player.proof, ...confirm })).ok).toBe(true);
+  expect((await start()).ok).toBe(false);
+  expect(owner.view.round?.cup).not.toHaveProperty("slots");
+  expect((await post({ ...director, ...confirm })).ok).toBe(true);
+  const draw = owner.view.round;
+  if (draw?.kind !== "lobby" || !draw.cup?.slots) throw new Error("missing cup draw");
+  expect([...draw.cup.slots].sort()).toEqual(players.map(p => p.name).sort());
+  expect(visitor.view.round?.cup).not.toHaveProperty("slots");
+  expect((await start()).ok).toBe(true);
+  expect(owner.view.cup?.current?.slots).toEqual(draw.cup.slots);
+  const entrants = () => owner.view.cup!.current!.slots.map(name => {
+    const player = players.find(p => p.name === name);
+    if (!player) throw new Error("expected a full draw");
+    return player;
+  });
+  const status = async (proof: object) => (await (await post({ ...proof, op: "status" })).json<{ view: LiveView }>()).view;
+  const history = async (proof: object) => (await (await post({ ...proof, op: "history" }))
+    .json<{ results: { id: string }[] }>()).results.map(r => r.id);
+  // One correct key and four misses give a valid (rounded) zero and force an actual draw.
+  const submitTies = async (playing: typeof players) => {
+    const round = owner.view.round;
+    if (round?.kind !== "game") throw new Error("missing cup game");
+    await until(round.startsAt + 1500);
+    for (const { socket } of playing) socket.receive({ type: "progress", id: round.id, seq: 1, correctKeys: 1 });
+    await until(round.endsAt);
+    const orders = playing.map(({ socket }) => socket.out.find(m => m.type === "order" && m.id === round.id));
+    const first = orders[0];
+    if (first?.type !== "order") throw new Error("missing cup order");
+    for (const order of orders) expect(order).toMatchObject({ order: first.order });
+    const pack = playing[0].socket.out.find(m => m.type === "pack" && m.id === round.id);
+    if (pack?.type !== "pack") throw new Error("missing cup pack");
+    const wordLogs = [{ wordId: pack.words[first.order[0]].id, correctKeys: 1, missKeys: 4, completed: false, completedAtMs: 60000 }];
+    for (const p of playing) {
+      const command = { ...p.proof, op: "scores", id: round.id, wordLogs };
+      const slow = delay === "score" && p === playing.at(-1);
+      if (slow) await until(round.endsAt + 3999);
+      const response = slow ? await delayedBody(room, command, 1251) : await post(command);
+      expect(await response.json()).toEqual({ receipt: "accepted" });
+    }
+    for (const peer of [owner, visitor, ...players.map(p => p.socket)]) {
+      for (const msg of peer.out) {
+        expect(msg.type).not.toBe("total");
+        if (msg.type === "state" && msg.view.round?.kind === "game") {
+          expect(msg.view.round).not.toHaveProperty("received");
+          expect(msg.view.round).not.toHaveProperty("total");
+        }
+      }
+    }
+    if (delay === "score") return;
+    expect((await status(director)).result).toBeUndefined();
+    if (delay === "publication") return;
+    await until(round.endsAt + 2000);
+  };
+  await submitTies(players);
+  return { room, owner, director, players, visitor, first, until, post, join, start, lobby, entrants, connect, status, history, submitTies };
+}
+
+function delayedBody(room: TemporaryLive, body: object, milliseconds: number) {
+  const request = new Request("https://temporary.internal/command", { method: "POST" });
+  vi.spyOn(request, "json").mockImplementation(async () => {
+    vi.setSystemTime(Date.now() + milliseconds);
+    return body;
+  });
+  return room.fetch(request);
+}
+
+it.each([-1, 0])("uses the synchronous withdrawal path for a cup at the typing cutoff (%i ms)", async offset => {
+  const { room, owner, players, entrants, join, start, post, until } = await cupSockets(4);
+  entrants().forEach(join);
+  expect((await start()).ok).toBe(true);
+  const game = owner.view.round;
+  if (game?.kind !== "game") throw new Error("expected final");
+  const requests = players.map(({ proof, socket }) => ({
+    ...proof, id: game.id, seatVersion: socket.view.round!.seatVersion, op: "leave",
+  }));
+  // Only the RPC used by routes/temporary.ts may withdraw over HTTP.
+  expect((await delayedBody(room, requests[3], 1)).status).toBe(400);
+  expect(players[3].socket.view.round).not.toHaveProperty("receipt", "withdrawn");
+  await until(game.endsAt - 2);
+  for (const body of requests.slice(0, 3)) expect((await post(body)).ok).toBe(true);
+  await until(game.endsAt + offset);
+  expect((await post(requests[3])).ok).toBe(true);
+  const published = game.endsAt + (offset < 0 ? 2000 : 5000);
+  await until(published - 1);
+  expect(owner.view.cup?.ranks).toBeUndefined();
+  await until(published);
+  expect(owner.view.cup?.ranks).toEqual([[], [], [], []]);
+  expect(owner.view.cup?.notice?.at).toBe(published);
+  expect(players[3].socket.view.result?.receipt).toBe(offset < 0 ? "withdrawn" : undefined);
+});
+
+it("does not let a delayed cup opt-out cancel a new seat", async () => {
+  const { owner, entrants, join, lobby, post } = await cupSockets(4);
+  const [player] = entrants();
+  const decline = { ...player.proof, ...lobby(), op: "decline" };
+  join(player);
+  expect((await post(decline)).ok).toBe(false);
+  expect(owner.view.cup?.current?.answers?.[0]).toBe("ready");
+  const seatVersion = player.socket.view.round!.seatVersion;
+  expect((await post({ ...decline, seatVersion })).ok).toBe(true);
+  expect(owner.view.cup?.current?.answers?.[0]).toBe("declined");
+});
+
+it("counts cup reply and host absence windows from publication after reading a status request", async () => {
+  const { room, owner, players, post } = await cupSockets(4, "publication");
+  owner.close(1000, "closed");
+  await Promise.resolve();
+  vi.setSystemTime(base + 66000);
+  const response = await delayedBody(room, { ...players[0].proof, op: "status" }, 250);
+  const at = base + 66250;
+  expect(await response.json()).toMatchObject({ now: at, view: {
+    cup: { notice: { at }, current: { replyBy: at + 30000 } },
+    result: { revealedAt: at }, temporary: { hostAway: true, closesAt: at + 120000 },
+  } });
+  const history = await post({ ...players[0].proof, op: "history" });
+  expect(await history.json()).toMatchObject({ results: [{ revealedAt: at }] });
+});
+
+it("keeps a timely last cup submission even if its body finishes after the planned reveal", async () => {
+  const { status, director } = await cupSockets(4, "score");
+  const view = await status(director);
+  expect(view.result?.rows).toHaveLength(4);
+  expect(view.result?.revealedAt).toBe(base + 69250);
+  expect(view.cup?.current?.replyBy).toBe(base + 99250);
+});
+
+it.each([-1, 1])("uses the server's observed disconnect time, not a later timer, at reply deadline %+i", async offset => {
+  const { owner, entrants, until, join, status, director, connect, lobby, start } = await cupSockets(4);
+  const [player, rival] = entrants();
+  [player, rival].forEach(join);
+  const by = owner.view.cup!.current!.replyBy!;
+  await until(by - 2);
+  vi.setSystemTime(by + offset);
+  player.socket.close(1000, "closed");
+  await Promise.resolve();
+  vi.setSystemTime(by + 50);
+  const view = await status(director);
+  expect(view.cup?.current?.answers?.[0]).toBe(offset < 0 ? "declined" : "preparing");
+  player.socket = await connect(player.proof);
+  for (let i = 0; i < 3; ++i) player.socket.ping();
+  player.socket.receive({ type: "ready", id: lobby().id });
+  expect(owner.view.cup?.current?.answers?.[0]).toBe(offset < 0 ? "declined" : "ready");
+  expect((await start()).ok).toBe(true);
+  if (offset < 0) expect(owner.view.cup?.ranks?.[0]).toEqual([rival.name]);
+  else expect(owner.view.round).toMatchObject({ kind: "game", number: 2, count: 2 });
+});
+
+it("keeps the cup draw on reconnect but does not give bye, declined or visiting pages a private final table", async () => {
+  const { owner, director, players, visitor, first, post, join, start, lobby, entrants, connect, status, history, submitTies } =
+    await cupSockets(4);
+  const second = lobby();
+  const draw = owner.view.cup!;
+  expect(draw.rounds[0].outcomes).toEqual(Array(2).fill(expect.stringMatching(/^draw-(left|right)$/)));
+  const [left, right, bye, out] = entrants();
+  left.socket = await connect(left.proof);
+  for (let i = 0; i < 3; i++) left.socket.ping();
+  const retry = { ...left.proof, op: "scores", id: first.id, wordLogs: [] };
+  expect(await (await post(retry)).json()).toEqual({ receipt: "accepted" });
+  expect(left.socket.view.cup?.rounds).toEqual(draw.rounds);
+  expect((await status(left.proof)).cup?.current).toEqual(draw.current);
+  expect((await post({ ...director, ...first, op: "start" })).ok).toBe(false);
+  const decline = { ...out.proof, ...second, op: "decline" };
+  expect((await post({ ...decline, revision: first.revision })).ok).toBe(false);
+  expect((await post({ ...decline, tab: who(19).tab })).status).toBe(403);
+  expect((await post(decline)).ok).toBe(true);
+  expect((await post(decline)).ok).toBe(true);
+  out.socket.receive({ type: "join", id: second.id });
+  visitor.receive({ type: "join", id: second.id, nickname: "外部" });
+  for (const peer of [out.socket, visitor]) expect(peer.out.some(m => m.type === "error" && m.op === "join")).toBe(true);
+  [left, right, bye].forEach(join);
+  expect((await start()).ok).toBe(true);
+  expect(owner.view.round).toMatchObject({ kind: "game", count: 2, number: 2 });
+  for (const peer of [owner, visitor, out.socket, bye.socket]) {
+    expect(peer.out.some(m => m.type === "order" && m.id === second.id)).toBe(false);
+  }
+  expect((await post({ ...bye.proof, op: "scores", id: second.id, wordLogs: [] })).status).toBe(403);
+  await submitTies([left, right]);
+  const ranks = [[left.name, right.name], [], [bye.name], []];
+  expect(owner.view.cup?.notice).toMatchObject({ output: "common", text: "決勝と順位決定戦が終了しました。" });
+  expect(owner.view.cup?.rounds[1].outcomes).toEqual(["draw", "bye"]);
+  for (const { socket, proof } of players) {
+    expect(socket.view.cup?.ranks).toEqual(ranks);
+    expect((await status(proof)).cup?.ranks).toEqual(ranks);
+    expect(JSON.stringify(socket.view.cup)).not.toMatch(/"score"|"memberId"|"correctKeys"|"tab"/);
+  }
+  for (const proof of [left.proof, right.proof, director]) {
+    expect(await history(proof)).toEqual([second.id, first.id]);
+    expect((await status(proof)).result?.rows.map(row => row.rank)).toEqual([1, 1]);
+  }
+  for (const { proof, socket } of [out, bye]) {
+    expect(await history(proof)).toEqual([first.id]);
+    expect(socket.out.some(m => m.type === "state" && m.view.result?.id === second.id)).toBe(false);
+    expect((await status(proof)).result).toBeUndefined();
+    const copy = await connect(proof);
+    expect(copy.view).toMatchObject({ cup: { ranks } });
+    expect(copy.view.result).toBeUndefined();
+    expect(await history(proof)).toEqual([first.id]);
+  }
+  expect(await history(who(20))).toEqual([]);
+  expect(JSON.stringify([visitor.out, await status(who(20))])).not.toMatch(/選手\d|slots|notice|"ranks"|roster|"result"|"order"|"pack"/);
+  expect((await post({ ...director, op: "close" })).ok).toBe(true);
+  expect((await post({ ...left.proof, op: "history" })).status).toBe(410);
+});
+
+it("rechecks ready pages after the reply cutoff and announces a bye-only cup round at the host signal", async () => {
+  const { room, owner, director, first, until, post, join, start, lobby, entrants, history, submitTies } = await cupSockets(8);
+  const [left, lost, right] = entrants();
+  const second = lobby();
+  [left, lost, right].forEach(join);
+  const replyBy = owner.view.cup!.current!.replyBy!;
+  expect(replyBy).toBe(base + 96_000);
+  await until(replyBy - 1);
+  expect((await start()).ok).toBe(false);
+  await until(replyBy + 100);
+  expect(owner.view.cup!.current!.answers).toEqual(["ready", "ready", "ready", ...Array(5).fill("declined")]);
+  // This socket closes after the start request arrives but before the room can commit it.
+  const request = new Request("https://temporary.internal/command", { method: "POST" });
+  const signal = Date.now() + 100;
+  vi.spyOn(request, "json").mockImplementation(async () => {
+    vi.setSystemTime(signal);
+    lost.socket.closeDelay = 250;
+    lost.socket.close(1000, "closed");
+    return { ...director, ...second, op: "start" };
+  });
+  expect((await room.fetch(request)).ok).toBe(true);
+  expect(lost.socket.closeEvents).toBe(0);
+  expect(owner.view.cup?.rounds[1].outcomes).toEqual(["bye", "bye", "empty", "empty"]);
+  expect(owner.view.cup!.current).toMatchObject({
+    number: 3, replyBy: signal + 30_000, slots: [left.name, right.name, ...Array(6).fill(null)],
+  });
+  expect(owner.view.cup?.notice?.at).toBe(signal);
+  expect(left.socket.out.some(m => m.type === "order" && m.id === second.id)).toBe(false);
+  expect((await post({ ...director, ...second, op: "start" })).ok).toBe(false);
+  const third = lobby();
+  [left, right].forEach(join);
+  expect((await start()).ok).toBe(true);
+  await submitTies([left, right]);
+  expect(owner.view.cup!.ranks).toEqual([[left.name, right.name], ...Array(7).fill([])]);
+  expect(await history(director)).toEqual([third.id, first.id]);
+  expect(await history(lost.proof)).toEqual([first.id]);
 });
 
 it("rejects invalid exchange settings even at the room boundary, before claiming a slot", async () => {

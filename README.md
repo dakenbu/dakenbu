@@ -150,6 +150,12 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 | [1対1の勝ち数](docs/room-live-exchange.md) | 2チーム | 抽選で決まった相手と60秒打ち、チームの勝ち数を競います。 |
 | [打鍵リレー](docs/room-live-relay.md) | 2〜10チーム | 1人60秒ずつ打ち、3秒で交代します。出番を待つ間は累計得点と点差を確認できます。 |
 
+### 個人で競う打鍵杯
+
+`/live` の「[打鍵杯を開く](docs/room-live-cup.md)」から、4人・8人・16人のいずれかを選びます。1対1で60秒ずつ打ち、負けた人も順位決定戦に進めます。4人なら全2回、8人なら全3回、16人なら全4回です。決勝で同点なら同時優勝です。
+
+次の回にも出る人は、発表後に「次も参加する」を押してください。一時ルームを閉じると成績は消えます。
+
 ### ルームで基礎練習をする
 
 招待URLを開き、ニックネームと必要な場合は合言葉を入力します。「基礎練習をする」を選ぶと、英字・ローマ字で合格した級・段位をその名前でルームに記録します。
@@ -220,7 +226,7 @@ npm run dev
 | `/login`、`/dashboard` | 管理者の登録・ログインとルーム管理 |
 | `/r/<slug>`、`/r/<slug>/ranking` | ルームでのプレイと番付 |
 | `/r/<slug>/live` | 全体練習の募集・待機・打鍵・番付と保存した履歴 |
-| `/live`、`/live/<招待ID>` | 全体練習・交流戦の一時ルームの作成、部屋番号と合言葉またはリンクでの参加、履歴の確認 |
+| `/live`、`/live/<招待ID>` | 全体練習・交流戦・打鍵杯の一時ルームの作成、部屋番号と合言葉またはリンクでの参加、履歴の確認 |
 
 公開コースだけをサーバーなしで試すには、`npm ci` の後に `node scripts/pack-physics.mjs` を実行します。
 `dist/physics-preview/` に出力された HTML ファイルをブラウザで直接開けます。
@@ -259,12 +265,15 @@ npm run deploy:dry-run  # デプロイせずにビルドとパッケージング
 `npm run build` の後、試したい方式のコマンドを実行してください。ローカルの Worker と一時データベースを使います。
 
 <details>
-<summary>交流戦の試験コマンド</summary>
+<summary>交流戦・打鍵杯の試験コマンド</summary>
 
 ```bash
 npm run test:exchange   # 各3人、同じ得点で勝者が変わる2方式と、人数不足時の切り替えを確認
 LIVE_PLAYERS=20 npm run test:exchange  # 各10人で両方式を確認
 LIVE_RECOVERY=1 npm run test:exchange  # 切り替え後の全体練習2回と、再接続・別タブ・提出の再試行を確認
+npm run test:cup         # 4人の打鍵杯で順位決定と得点表を確認
+LIVE_PLAYERS=16 LIVE_ENTRY_BROWSER=mixed npm run test:cup  # 16人で4回の対戦を確認
+LIVE_CUP_CASE=byes npm run test:cup  # 打つ組がない回の進行を確認
 npm run test:relay      # 各3人で3区間。3秒交代、観戦、結果、区間別の履歴を確認
 LIVE_PLAYERS=20 npm run test:relay  # 選手20人＋進行専任の主催者で10区間
 LIVE_RECOVERY=1 npm run test:relay  # 主催者も打つ6人戦で通信の遅れ、交代後の再送、アンカーの未提出を確認

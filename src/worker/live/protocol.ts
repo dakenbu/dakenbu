@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CupConfig } from "../../shared/cup";
 import type { ExchangeConfig } from "../../shared/exchange";
 import { LIVE_DURATION, LIVE_MAX_KEYS, TEMP_PACKS } from "../../shared/room-live";
 
@@ -61,6 +62,7 @@ export const temporaryCommand = z.discriminatedUnion("op", [
   guest.extend({ op: z.literal("close"), id: z.uuid().optional() }),
   round.extend({ op: z.literal("start"), revision: revision.optional() }),
   round.extend({ op: z.enum(["confirm", "practice"]), revision }),
+  round.extend({ op: z.literal("decline"), revision, seatVersion: z.number().int().positive().optional() }),
   round.extend({ op: z.literal("pack"), ...presetChoice.shape }),
   temporaryLeave,
   round.extend({ op: z.literal("remove"), seatVersion: z.number().int().positive() }),
@@ -77,7 +79,7 @@ export type NumberedEntry = { code: string; assignment: string; verifier: string
 // Keep the one-time handoff separate from the retained entry/verifier.
 export type TempCreate = {
   op: "create"; lease: string; packId: string; expiresAt: number; guest: string;
-  entry?: NumberedEntry; displayPhrase?: string; exchange?: ExchangeConfig;
+  entry?: NumberedEntry; displayPhrase?: string; exchange?: ExchangeConfig; cup?: CupConfig;
 };
 export type TempAdmit = { op: "admit"; verifier: string; assignment?: string; guest: string };
 export type TempRecover = { op: "recover"; lease: string };

@@ -98,11 +98,11 @@ export function samePage(a: Viewer, b: Viewer) {
   return a.tab === b.tab && a.member?.id === b.member?.id && a.owner === b.owner;
 }
 
-export function connectionLimit(state: RoomState, viewer: Viewer, others: Viewer[], capacity: number, relaySeat = false) {
+export function connectionLimit(state: RoomState, viewer: Viewer, others: Viewer[], capacity: number, rosterSeat = false) {
   // Spectators cannot fill the slots needed by a full roster and its host.
   const round = state.round;
   const seats = round?.kind === "lobby" ? round.seats : round?.players;
-  const priority = relaySeat || viewer.owner || seats?.some(s => s.memberId === viewer.member?.id && s.tab === viewer.tab);
+  const priority = rosterSeat || viewer.owner || seats?.some(s => s.memberId === viewer.member?.id && s.tab === viewer.tab);
   if (others.length >= (priority ? capacity : capacity - LIVE_CAPACITY - 1)) return "busy";
   const same = others.filter(other => viewer.owner ? other.owner : other.member?.id === viewer.member?.id);
   return same.length >= (priority ? 5 : 4) ? "tabs" : null;

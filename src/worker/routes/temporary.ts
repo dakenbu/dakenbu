@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { CUP_SIZES } from "../../shared/cup";
+import { validCupConfig } from "../../shared/cup-rules";
 import { exchangeRules } from "../../shared/exchange-rules";
 import { roomCode, roomPhrase, validPhrase, validRoomCode, WRONG_ENTRY, type EntryCheck } from "../../shared/temporary-entry";
 import { sha256Base64Url, temporaryKey, temporaryNetworkKey } from "../lib/crypto";
@@ -49,10 +51,13 @@ const intent = z.object({ key: temporarySecret });
 const exchange = z.strictObject({
   mode: z.enum(["total", "wins", "relay"]), teamSize: z.number(), teamCount: z.number().optional(), signupMinutes: z.number(),
 }).refine(exchangeRules.validConfig).optional();
+const cup = z.strictObject({
+  size: z.literal(CUP_SIZES), signupMinutes: z.number(), replySeconds: z.number(),
+}).refine(validCupConfig).optional();
 const createInput = z.discriminatedUnion("method", [
-  presetChoice.extend({ ...intent.shape, exchange, method: z.enum(["number", "number-v2"]), passcode: phrase }),
-  presetChoice.extend({ ...intent.shape, exchange, method: z.literal("link"), passcode: z.never().optional() }),
-]);
+  presetChoice.extend({ ...intent.shape, exchange, cup, method: z.enum(["number", "number-v2"]), passcode: phrase }),
+  presetChoice.extend({ ...intent.shape, exchange, cup, method: z.literal("link"), passcode: z.never().optional() }),
+]).refine(value => !value.cup || !value.exchange);
 const admitInput = z.union([
   z.object({ code: z.string().transform(roomCode).refine(validRoomCode), passcode: phrase, guest: temporarySecret }).strict(),
   z.object({ id: z.string().regex(/^[\w-]{22}$/), passcode: phrase, guest: temporarySecret }).strict(),
@@ -111,7 +116,7 @@ temporaryRoutes.post("/create", async c => {
     sent = id;
     const guest = crypto.randomUUID().replaceAll("-", "");
     const created = await send(exports, id, {
-      op: "create", lease, packId: input.packId, expiresAt, guest, entry, exchange: input.exchange,
+      op: "create", lease, packId: input.packId, expiresAt, guest, entry, exchange: input.exchange, cup: input.cup,
       displayPhrase: input.method === "number-v2" ? input.passcode : undefined,
     });
     if (!created.ok) {

@@ -10,7 +10,7 @@ import type { FinishedRound, Game, RoomState, Viewer } from "./round";
 type Lobby = Extract<RoomState["round"], { kind: "lobby" }>;
 const changed = "名簿が変わりました。もう一度確認してください。";
 
-function permutation(size: number) {
+export function permutation(size: number) {
   const order = Array.from({ length: size }, (_, i) => i);
   const sample = new Uint32Array(1);
   for (let i = size - 1; i > 0; --i) {

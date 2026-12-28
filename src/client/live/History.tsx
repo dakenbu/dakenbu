@@ -66,11 +66,11 @@ function HistoryPage({ session, temporary, selected, select, oldest }: HistoryPr
           </span>
           <span className="shrink-0 text-right font-bold tabular-nums text-pine">
             {round.exchange ? <Verdict outcome={round.exchange.outcome} /> : me ? `自分 ${me.rank}位 · ${me.score.toLocaleString()}点` :
-              relay ? "有効記録 " + round.rows.length + "人" : `${round.total.toLocaleString()}打`}
+              relay || view?.cup ? "有効記録 " + round.rows.length + "人" : `${round.total.toLocaleString()}打`}
           </span>
           <ChevronDown size={17} className={open ? "rotate-180" : ""} aria-hidden />
         </button>
-        {open && <div className="mb-4"><Results result={round} relay={relay} past /></div>}
+        {open && <div className="mb-4"><Results result={round} relay={relay} cup={!!view?.cup} past /></div>}
       </div>;
     })}
     {status === "loading" && <p role="status">履歴を読み込み中…</p>}
@@ -91,7 +91,7 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
   const oldest = useRef<number>(undefined);
   if (!visible) return null;
   const { result, historyRevision, view } = session.snapshot();
-  return <section className="live-sheet mt-6" aria-label={view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
+  return <section className="live-sheet mt-6" aria-label={view?.cup ? "打鍵杯の履歴" : view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
     <button type="button" className="flex w-full cursor-pointer items-center gap-2 px-5 py-4 text-sm font-bold hover:text-pine"
       aria-expanded={open} onClick={() => {
         setOpen(!open);
@@ -99,7 +99,7 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
         oldest.current = undefined;
       }}>
       <HistoryIcon size={18} aria-hidden />
-      {view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
+      {view?.cup ? "各回の個人得点表" : view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
       <ChevronDown size={18} className={open ? "ml-auto rotate-180" : "ml-auto"} aria-hidden />
     </button>
     {open && <HistoryPage key={historyRevision} session={session} temporary={temporary}

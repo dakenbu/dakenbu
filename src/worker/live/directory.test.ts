@@ -115,6 +115,47 @@ it("rejects malformed or unsupported exchange settings before allocating a room 
   expect(numbers().length + leases().length + rooms.size).toBe(0);
 });
 
+it("rejects invalid cups, prearranged draws and overlapping competitions before allocating any room", async () => {
+  const { post, numbers, leases, rooms } = setup();
+  const valid = { size: 8, signupMinutes: 5, replySeconds: 60 };
+  for (const cup of [null, {}, "cup", { ...valid, slots: [] }, { ...valid, replySeconds: undefined },
+    ...[2, 4.5, 12, 20, "8"].map(size => ({ ...valid, size })),
+    ...[0, 61, 1.5, "60"].map(signupMinutes => ({ ...valid, signupMinutes })),
+    ...[29, 301, 30.5, "30"].map(replySeconds => ({ ...valid, replySeconds }))]) {
+    expect((await post("create", { ...input, cup })).status).toBe(400);
+  }
+  for (const mode of ["total", "wins", "relay"]) {
+    const exchange = { mode, teamSize: 2, signupMinutes: 15 };
+    expect((await post("create", { ...input, exchange, cup: valid })).status).toBe(400);
+  }
+  expect(numbers().length + leases().length + rooms.size).toBe(0);
+});
+
+it.each([["link", 4, 30], ["number", 8, 60], ["number-v2", 16, 300]] as const)(
+  "keeps %s cup settings fixed through recovery and requires a round and revision to decline",
+  async (method, size, replySeconds) => {
+    const { post, numbers, leases } = setup("1");
+    const cup = { size, signupMinutes: 5, replySeconds };
+    const created = await post("create", { ...input, cup, method, passcode: method === "link" ? undefined : input.passcode });
+    expect(created.status).toBe(201);
+    const room = await created.json<Creation>();
+    expect(await (await post("recover", { key: input.key })).json()).toMatchObject({ id: room.id, guest: room.guest });
+    expect(JSON.stringify([numbers(), leases()])).not.toMatch(/replySeconds|signupMinutes/);
+    const guest = { guest: room.guest, tab: id(99) };
+    const status = await post(room.id + "/status", { ...guest, cup: { size: 16, replySeconds: 90 } });
+    const { view } = await status.json<{ view: { round: { id: string } } }>();
+    expect(view.round).toMatchObject({ expiresAt: base + 300_000, cup: { ...cup, revision: 1 } });
+    expect(view.round).not.toHaveProperty("exchange");
+    expect(view.round).not.toHaveProperty("roster");
+    const decline = (body: object) => post(room.id + "/decline", { ...guest, ...body });
+    for (const revision of [0, undefined, 1.5, "1"]) expect((await decline({ id: view.round.id, revision })).status).toBe(400);
+    expect((await decline({ revision: 1 })).status).toBe(400);
+    for (const seatVersion of [0, -1, null, "3", 1.1]) {
+      expect((await decline({ id: view.round.id, revision: 1, seatVersion })).status).toBe(400);
+    }
+    expect((await decline({ id: view.round.id, revision: 1 })).status).toBe(403);
+  });
+
 it.each([["link", 10, 2], ["number", 3, 6], ["number-v2", 4, 5]] as const)(
   "accepts %s multi-team relays and fixes the field at creation", async (method, teamCount, teamSize) => {
     const { post, numbers, leases } = setup("1");
@@ -225,7 +266,7 @@ it("requires a room-bound admission on every protected operation including invit
   expect(JSON.stringify(numbers())).not.toContain(a.host);
   const round = crypto.randomUUID();
   const stranger = { guest: id(8), tab: id(9), host: a.host, id: round, seatVersion: 2, wordLogs: [], packId: input.packId, revision: 1 };
-  for (const op of ["ticket", "status", "history", "scores", "leave", "start", "remove", "pack", "close", "confirm", "practice"]) {
+  for (const op of ["ticket", "status", "history", "scores", "leave", "start", "remove", "pack", "close", "confirm", "practice", "decline"]) {
     const response = await post(a.id + "/" + op, stranger);
     expect(response.status, op).toBe(401);
     expect(await response.json()).toEqual({ code: "passcode", error: "合言葉を入力してください。" });

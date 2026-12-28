@@ -23,12 +23,13 @@ export function startLimit({ mode, teamSize, signupMinutes }: ExchangeConfig) {
 }
 
 // Only a player taking a seat in an exchange needs the software keyboard.
-export async function loadExchangePrompt() {
-  return (await import("./ExchangePrompt")).ExchangePrompt;
+export async function loadExchangePrompt(cup = false) {
+  const prompts = await import("./ExchangePrompt");
+  return cup ? prompts.CupPrompt : prompts.ExchangePrompt;
 }
 
 export function lobbyCapacity(lobby: LiveLobby) {
-  return lobby.exchange ? lobby.exchange.teamSize * (lobby.exchange.teamCount ?? 2) : LIVE_CAPACITY;
+  return lobby.exchange ? lobby.exchange.teamSize * (lobby.exchange.teamCount ?? 2) : lobby.cup?.size ?? LIVE_CAPACITY;
 }
 
 export function maxTeamSize(teamCount: number) {

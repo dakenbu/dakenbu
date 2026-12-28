@@ -3,13 +3,21 @@ import { keepTypingFocus, type ScheduledPromptProps } from "../components/Typing
 import { TypingInput } from "../components/TypingInput";
 import { useTypingInput } from "../components/useTypingInput";
 
-export function ExchangePrompt({ children, ...board }: ScheduledPromptProps) {
+export function ExchangePrompt(props: ScheduledPromptProps) {
+  return <DuelPrompt {...props} label="交流戦のお題" />;
+}
+
+export function CupPrompt(props: ScheduledPromptProps) {
+  return <DuelPrompt {...props} label="打鍵杯のお題" />;
+}
+
+function DuelPrompt({ children, label, ...board }: ScheduledPromptProps & { label: string }) {
   // Use the same pre-signal IME and held-key guards as timed challenges.
   // Only a tap can open the software keyboard. The server owns the start.
   const { exercise, field, inputProps, focus, compact } = useTypingInput(
     { ...board, onStart: () => {} }, true, { focusOnCountdown: false },
   );
-  return <section ref={exercise} aria-label="交流戦のお題" className="text-center">
+  return <section ref={exercise} aria-label={label} className="text-center">
     <div className={`relative min-h-[calc(var(--stage-cue)+6.75rem)] focus-within:rounded focus-within:outline-2
       focus-within:outline-offset-2 focus-within:outline-pine [&_.tracking-wider]:break-all
       ${compact ? "[&_.tracking-wider]:mt-1 [&_.tracking-wider]:text-lg [&_.room-word]:text-2xl" : ""}`}>

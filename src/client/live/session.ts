@@ -1,6 +1,7 @@
 import {
   LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
+import type { CupCommand } from "../../shared/cup";
 import { exchangeTeams, type ExchangeCommand, type ExchangeNotice, type ExchangeTeam } from "../../shared/exchange";
 import { relayTiming, type RelayNotice, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { computeScoreMetrics } from "../../shared/scoring";
@@ -37,11 +38,15 @@ export interface Attempt {
 // scheduled close. Hide the old standings until we learn what happened.
 function needsDeadlineCheck(view: LiveView, now: number) {
   if (view.temporary?.closesAt === undefined) return false;
-  return view.round?.kind === "lobby" ? now > view.round.expiresAt : now >= view.temporary.closesAt;
+  if (view.round?.kind !== "lobby") return now >= view.temporary.closesAt;
+  // The host's return deadline can end a cup before the (inclusive)
+  // start deadline. Wait for a fresh view to show any results again.
+  return now > view.round.expiresAt || (!!view.round.cup && view.temporary.closesAt < view.round.expiresAt &&
+    now >= view.temporary.closesAt);
 }
 
 function withoutStandings(view: LiveView): LiveView {
-  return { ...view, result: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
+  return { ...view, result: undefined, cup: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
     ...(view.relay && { relay: { ...view.relay, watch: undefined } }) };
 }
 
@@ -106,6 +111,7 @@ interface Screen {
   joinIssue?: boolean;
   missedStart?: boolean;
   missedExchange?: boolean;
+  missedCup?: boolean;
   exchangeNotice?: ExchangeNotice;
   relayBoard?: RelayScoreboard;
   relayNotice?: RelayNotice;
@@ -171,6 +177,7 @@ export class LiveSession {
         this.lastSnapshotAt = 0;
         return this.patch({ status, view: undefined, result: undefined, run: undefined, attempt: undefined, previous: undefined,
           historyRevision: undefined, issue: undefined, paused: false, joining: undefined, moved: false, missedStart,
+          missedCup: !!missedStart && !!this.screen.view?.round?.cup,
           missedExchange: !!missedStart && !!this.screen.view?.round?.exchange });
       }
       if (temporary && status !== "online") {
@@ -250,7 +257,7 @@ export class LiveSession {
     // The team selector already reports a full side from the live counters.
     // Do not repeat a stale rejection when the player changes sides or a seat opens.
     const round = this.screen.view?.round;
-    if (round?.kind === "lobby" && round.exchange && round.count < lobbyCapacity(round) &&
+    if (round?.kind === "lobby" && (round.exchange || round.cup) && round.count < lobbyCapacity(round) &&
         this.screen.joinIssue && this.screen.issue?.includes("満員")) this.screen.issue = undefined;
     if (this.screen.view?.temporary && (changes.view || "joining" in changes)) {
       this.link.access?.recordApplication(!!this.screen.view.nickname || !!this.screen.joining);
@@ -408,7 +415,7 @@ export class LiveSession {
         this.readySent || this.pack?.id !== id || !this.link.clock.ready) return;
     if (document.hidden) return this.visibility();
     if (seat && (!this.screen.relayBoard || this.screen.hidden)) return;
-    if ((seat || lobby?.exchange) && !this.exchangePrompt) {
+    if ((seat || lobby?.exchange || lobby?.cup) && !this.exchangePrompt) {
       if (!this.loadingPrompt) void this.prepareExchange(id);
       return;
     }
@@ -421,10 +428,10 @@ export class LiveSession {
   private async prepareExchange(id: string) {
     this.loadingPrompt = true;
     try {
-      this.exchangePrompt = await loadExchangePrompt();
+      this.exchangePrompt = await loadExchangePrompt(!!this.screen.view?.round?.cup);
     } catch {
       const { round: lobby, relay } = this.screen.view ?? {};
-      if (!this.stopped && ((lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && lobby.exchange) ||
+      if (!this.stopped && ((lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && (lobby.exchange || lobby.cup)) ||
           (relay?.id === id && waitingSeat(relay)?.seat === "here"))) {
         this.patch({ paused: true, issue: "入力欄を読み込めませんでした。「待機に戻る」で再試行し、直らない場合は開始前にページを再読み込みしてください。" });
       }
@@ -500,7 +507,7 @@ export class LiveSession {
       case "total": {
         const view = this.screen.view;
         const game = view?.round;
-        if (view && game?.kind === "game" && !game.exchange && msg.id === game.id && msg.at >= this.lastSnapshotAt &&
+        if (view && game?.kind === "game" && !game.exchange && !game.cup && msg.id === game.id && msg.at >= this.lastSnapshotAt &&
             game.total !== undefined && msg.total > game.total) {
           this.patch({ view: { ...view, round: { ...game, total: msg.total } } });
         }
@@ -541,7 +548,20 @@ export class LiveSession {
     // newer version, even if a clock recalibration moved slightly backwards.
     this.retentionTime = Math.max(this.retentionTime, now, this.now());
     if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view.relay || view.round?.exchange?.mode === "relay") {
+    if (view.cup || view.round?.cup) {
+      // A place in the original draw authorizes the bracket, never another
+      // round's ranking. Only the current host sees every score sheet.
+      if (!view.temporary || (!view.owner && !view.cup?.me)) {
+        const initial = view.round?.kind === "lobby" && view.round.number === 1;
+        view = view.temporary ? withoutStandings(view) : { ...view, result: undefined, cup: undefined };
+        // Keep initial registration available. Later rounds are private:
+        // fall back to the closed-entry screen if a frame lacks authority.
+        if (!initial) view = { ...view, round: null };
+      } else if (view.result && ((!view.owner && !view.result.participant) ||
+          now < view.result.revealedAt || this.retentionTime >= view.result.revealedAt + LIVE_RETENTION)) {
+        view = { ...view, result: undefined };
+      }
+    } else if (view.relay || view.round?.exchange?.mode === "relay") {
       // Relay standings and personal tables have separate audiences.
       view = { ...view, result: undefined };
       if (!view.temporary || (!view.owner && !view.relay?.me)) view.relay = undefined;
@@ -602,7 +622,7 @@ export class LiveSession {
           : "待機は受け付けられていません。募集内容を確認して、もう一度お申し込みください。";
       }
     }
-    if (round?.kind === "game" && !round.exchange && old?.round?.kind === "game" && round.id === old.round.id &&
+    if (round?.kind === "game" && !round.exchange && !round.cup && old?.round?.kind === "game" && round.id === old.round.id &&
         round.total !== undefined && old.round.total !== undefined) round.total = Math.max(round.total, old.round.total);
     changes.view = view;
     // Closing recruitment or expiring the public reveal does not change
@@ -640,6 +660,9 @@ export class LiveSession {
       if (old.round.count >= lobbyCapacity(old.round) && round.count < lobbyCapacity(round)) changes.issue = undefined;
       else if (!view.owner && old.round.count < lobbyCapacity(old.round) && round.count >= lobbyCapacity(round) &&
           !this.screen.issue?.includes("満員") && !changes.issue) changes.issue = undefined;
+      if (old.round.cup && !round.cup) {
+        changes.issue = "打鍵杯の募集を取りやめました。同じ部屋で全体練習をする方は、改めてお申し込みください。";
+      }
       if (old.round.exchange && !round.exchange) {
         changes.issue = "交流戦の募集を取りやめました。同じ部屋で全体練習をする方は、改めてお申し込みください。";
       }
@@ -708,7 +731,7 @@ export class LiveSession {
     const startMs = game.exchange?.mode === "relay"
       ? this.link.clock.latestLocal(game.startsAt)
       : this.link.clock.local(game.startsAt);
-    if (performance.now() >= startMs || (game.exchange && !this.exchangePrompt)) return this.skip(game.id);
+    if (performance.now() >= startMs || ((game.exchange || game.cup) && !this.exchangePrompt)) return this.skip(game.id);
     const prompts = this.pack.words;
     const words = this.order.order.map(index => prompts[index]);
     this.seq = this.correct = this.misses = 0;
@@ -718,7 +741,7 @@ export class LiveSession {
     this.patch({
       run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id),
         ...(game.exchange?.mode === "relay" && { relayGame: game }),
-        prompt: game.exchange ? this.exchangePrompt : undefined },
+        prompt: game.exchange || game.cup ? this.exchangePrompt : undefined },
       previous: this.lastRecord(game.id), attempt: undefined, result: undefined, paused: false,
     });
   }
@@ -796,14 +819,14 @@ export class LiveSession {
       if (due >= 0 && status === "online" &&
           this.link.send({ type: "relay-progress", id: game.id, ...this.samples[due] })) this.samples.splice(0, due + 1);
     }
-    if (run && !game.exchange && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
+    if (run && !game.exchange && !game.cup && run.count >= 3 && local >= this.nextProgress && now < game.endsAt) {
       this.nextProgress = local + 1000;
       this.link.send({ type: "progress", id: game.id, seq: ++this.seq, correctKeys: this.correct });
     }
     // Repair lost collection/reveal notifications over the authenticated HTTP
     // path. No alternate timer, play session or submission window is created.
-    const watching = !game.participant && !view?.owner && !view?.relay;
-    const collecting = game.received !== undefined || game.exchange?.collecting ||
+    const watching = !game.participant && !view?.owner && !view?.relay && !view?.cup;
+    const collecting = game.received !== undefined || game.exchange?.collecting || game.cup?.collecting ||
       view?.relay?.watch?.board.phase === "finalizing";
     const expected = watching && status === "online" ? game.endsAt + LIVE_GRACE + 1000 :
       game.revealAt ?? (collecting ? game.endsAt + LIVE_GRACE : game.endsAt);
@@ -933,32 +956,41 @@ export class LiveSession {
     }
   }
 
-  manage = (command: "create" | "start" | "close" | "pack" | "remove" | ExchangeCommand,
+  cup = (op: CupCommand["op"], id: string, revision: number, seatVersion?: number) => {
+    const round = this.screen.view?.round;
+    if (round?.kind !== "lobby" || !round.cup) return;
+    return this.manage({ op, id, revision, seatVersion });
+  };
+
+  manage = (command: "create" | "start" | "close" | "pack" | "remove" | ExchangeCommand | CupCommand,
     options: { packId?: string; saveHistory?: boolean; seatVersion?: number } = {}) => this.task(async signal => {
     const op = typeof command === "string" ? command : command.op;
     const view = this.screen.view;
-    if (!view || this.screen.joining || (!view.owner && op !== "confirm")) return;
+    if (!view || this.screen.joining || (!view.owner && op !== "confirm" && op !== "decline")) return;
     const round = view.round;
     if (typeof command !== "string") {
       // Bind a click to the exact roster the player saw, even if the room
       // switched back to practice between pointerdown and pointerup.
-      if (!view.temporary || round?.kind !== "lobby" || !round.exchange || this.screen.hidden ||
+      if (!view.temporary || round?.kind !== "lobby" || !(round.exchange || round.cup) || this.screen.hidden ||
           this.screen.status !== "online" || this.screen.cancellingSeat || view.temporary.hostingElsewhere) return;
-      if (command.id !== round.id || command.revision !== round.exchange.revision) {
-        this.patch({ issue: "名簿が変わりました。所属と名前をもう一度確認してください。" });
+      if (op === "decline" && (!round.cup || !view.cup?.me || view.cup.current?.replyClosed)) return;
+      if (command.id !== round.id || command.revision !== (round.cup ?? round.exchange)!.revision) {
+        this.patch({ issue: round.cup ? "参加状況が変わりました。対戦表と名前をもう一度確認してください。" :
+          "名簿が変わりました。所属と名前をもう一度確認してください。" });
         return;
       }
       const full = round.count === lobbyCapacity(round);
       if (op === "confirm" && (!full || round.seat === "elsewhere" || (!view.owner && round.seat !== "here"))) return;
       if ((op === "practice" && full) || (op === "start" && !round.canStart)) return;
-    } else if (op === "start" && round?.exchange) return;
+    } else if (op === "start" && (round?.exchange || round?.cup)) return;
     if (op === "start" || op === "close" || op === "pack" || op === "practice") this.phrase?.setBlocked(true);
     const identity = this.identity;
     const epoch = this.visibilityEpoch;
     const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {
-      version: view.version, id: round?.id, ...(typeof command === "string" ? options : { revision: command.revision }),
+      version: view.version, id: round?.id, ...(typeof command === "string" ? options : { revision: command.revision,
+        ...(command.op === "decline" && { seatVersion: command.seatVersion }) }),
     }, signal).catch(err => {
-      if (op === "start" && view.temporary && !this.stopped && this.screen.view?.round?.kind === "lobby" &&
+      if ((op === "start" || op === "decline") && view.temporary && !this.stopped && this.screen.view?.round?.kind === "lobby" &&
           this.screen.view.round.id === view.round?.id && !(err instanceof ApiError && err.status < 500)) this.reconnect();
       throw err;
     });
@@ -1067,7 +1099,7 @@ export class LiveSession {
     // A slow uplink on earlier pings can put the displayed time ahead.
     // While the leg might still be open, let the room decide on arrival.
     const relay = game.exchange?.mode === "relay";
-    const now = relay ? this.link.clock.lowerBound() : this.now();
+    const now = relay || game.cup ? this.link.clock.lowerBound() : this.now();
     if (game.seatVersion === undefined || now >= game.endsAt || this.leaveSent) return;
     this.leaving = { id, seatVersion: game.seatVersion,
       ...(relay && outcome === "missed" && { missed: true }) };

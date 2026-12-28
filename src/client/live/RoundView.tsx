@@ -8,7 +8,7 @@ import { TeamLabel } from "./TeamLabel";
 import type { Attempt, LiveSession } from "./session";
 
 function Total({ game }: { game: LiveGame }) {
-  if (game.exchange) return null;
+  if (game.exchange || game.cup) return null;
   if (game.count === 2) return <>2人で挑戦中</>;
   if (game.total === undefined) return null;
   return <>みんなで 約<span className="font-mono">{game.total.toLocaleString()}</span>打（速報）</>;
@@ -36,11 +36,11 @@ export function Outcome({ attempt, previous = false, missedHint = "" }: {
   </p>;
 }
 
-export function Results({ result, attempt, past = false, temporary = false, announce = false, relay }: {
-  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView;
+export function Results({ result, attempt, past = false, temporary = false, announce = false, relay, cup = false }: {
+  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView; cup?: boolean;
 }) {
   const unique = useId();
-  const id = past ? unique : "live-results";
+  const id = past || cup ? unique : "live-results";
   const tableId = past ? unique + "-ranking" : "live-ranking";
   const received = result.rows.length;
   const own = !past && attempt?.id === result.id ? attempt : undefined;
@@ -54,15 +54,17 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   const showOutcome = result.participant && outcome?.outcome !== "accepted";
   const missedHint = !temporary ? "" : result.receipt === "withdrawn" ? "今回は棄権扱いです。" :
     !result.receipt ? "今回の集計には入りませんでした。" : "";
-  return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id}>
+  return <section className="live-sheet p-4 sm:px-7 sm:py-6" aria-labelledby={id} data-cup-score={cup ? result.number : undefined}>
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-      <h2 id={id} className="text-lg font-bold">{relay ? "個人得点表" : exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
+      <h2 id={id} className="text-lg font-bold">{relay || cup ? "個人得点表" : exchange ? "交流戦の結果" : past ? "この回の番付" : "今回の番付"}</h2>
       <span className="break-all text-sm text-ink-muted">{exchange ? `各${exchange.teamSize}人` : `第${result.number}${relay ? "区" : "回"}`}　{result.title}</span>
     </div>
     {exchange && <ExchangeSummary exchange={exchange} mine={mine?.name ?? exchange.unrankedName} announce={!past && announce} />}
+    {cup && <p className="my-3 text-sm text-ink-muted">{received
+      ? "この回の得点順です。打鍵杯の順位は対戦ごとの勝敗で決まります。" : "有効な記録はありません。"}</p>}
     {relay && <p className="mb-4 text-sm">{!received && "有効な記録はありません。"}</p>}
-    {!relay && (!exchange || showOutcome) && <div className="my-5 text-center" role="status">
-      {exchange ? null : received ? <>
+    {!relay && ((!exchange && !cup) || showOutcome) && <div className="my-5 text-center" role="status">
+      {exchange || cup ? null : received ? <>
         <p className="text-2xl font-bold text-pine sm:text-3xl">{received}人で
           <strong className="mx-1.5 font-mono text-4xl sm:text-5xl">{result.total.toLocaleString()}</strong>打
         </p>
@@ -116,7 +118,7 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   }, [session]);
   const own = attempt?.id === game.id ? attempt : game.receipt ? { id: game.id, outcome: game.receipt } : undefined;
   const involved = game.participant || view?.owner;
-  const ended = now >= game.endsAt || game.received !== undefined || game.exchange?.collecting;
+  const ended = now >= game.endsAt || game.received !== undefined || game.exchange?.collecting || game.cup?.collecting;
   // Regular rooms keep the manager's projector free of personal prompts.
   // A temporary host can also move their directing role during a game.
   const guidePlayer = view?.temporary ? !ended : !view?.owner;
@@ -136,11 +138,11 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
     {ended ? <div role="status">
       <div className="stage-head" />
       <h2 className="stage-cue text-3xl font-bold text-pine">{relay ? "打鍵リレー" : involved ? "そこまで！" : "練習が終わりました"}</h2>
-      <p className="mt-4 text-xl font-bold">{relay ? "現在の区間を確認しています…" : "集計中"}{involved && !game.exchange && `　${game.received ?? 0}人／${game.count}人`}</p>
+      <p className="mt-4 text-xl font-bold">{relay ? "現在の区間を確認しています…" : "集計中"}{involved && !game.exchange && !game.cup && `　${game.received ?? 0}人／${game.count}人`}</p>
     </div> : <>
       <div className="stage-head">
         {countdown <= 0 && <h2 className="text-xl font-bold">{exchangeNotice?.kind === "start" ? "交流戦・対戦中" :
-          relay ? "打鍵リレー" : game.exchange ? "交流戦" : "練習中"}</h2>}
+          relay ? "打鍵リレー" : game.cup ? "対戦中" : game.exchange ? "交流戦" : "練習中"}</h2>}
       </div>
       <div className="stage-cue">
         {countdown > 0 ? <GroupStartCue seconds={countdown} count={game.count} /> :
@@ -148,7 +150,7 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
             {Math.ceil((game.endsAt - now) / 1000)}<span className="ml-1 text-xl">秒</span>
           </p>}
       </div>
-      {involved && !game.exchange && countdown <= 0 && <p className="mt-5 text-lg font-bold"><Total game={game} /></p>}
+      {involved && !game.exchange && !game.cup && countdown <= 0 && <p className="mt-5 text-lg font-bold"><Total game={game} /></p>}
       <div className="mx-auto mt-7 h-1 max-w-sm bg-rule" aria-hidden>
         <div className="h-full bg-pine" style={{ width: `${100 * (1 - seconds * 1000 / (game.endsAt - game.startsAt))}%` }} />
       </div>
@@ -168,10 +170,10 @@ export function RoundView({ game, session }: { game: LiveGame; session: LiveSess
   if (!run) return <Watch game={game} session={session} />;
   const relay = game.exchange?.mode === "relay";
   return <section className="live-sheet typing-stage live-stage" data-long={run.title.length > 14}
-    aria-label={relay ? "打鍵リレーの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
+    aria-label={game.cup ? "打鍵杯の打鍵画面" : relay ? "打鍵リレーの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
     <div className="live-round-heading">
       <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
-      {status === "online" ? <p className="text-pine">{game.exchange
+      {status === "online" ? <p className="text-pine">{game.cup ? `全${Math.log2(game.cup.size)}回` : game.exchange
         ? <>{game.exchange.team && <TeamLabel team={game.exchange.team} />}{exchangeNotice?.kind === "start" && "・対戦中"}</>
         : <Total game={game} />}</p> :
         <p className="w-full text-center text-sm font-bold text-shu" role="status">

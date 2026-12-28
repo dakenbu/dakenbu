@@ -5,6 +5,7 @@ import { validLiveName } from "../../shared/temporary-entry";
 import { navigate } from "../lib/router";
 import { Back, entryField, entrySubmit, guardComposition, roomCheckState, StepBar, StepTitle } from "./EntrySteps";
 import { guestNotice } from "./TemporaryRoom";
+import { CupPolicy, cupTitle } from "./CupSetup";
 import { ExchangePolicy, LegChoice, TeamChoice } from "./ExchangeSetup";
 import { lobbyCapacity, modes } from "./exchange";
 import type { LiveSession } from "./session";
@@ -109,6 +110,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
   const { busy, joining, status, hidden, issue } = session.snapshot();
   const lobby = round?.kind === "lobby" ? round : null;
   const exchange = lobby?.exchange;
+  const cup = lobby?.cup;
   const [team, setTeam] = useState<ExchangeTeam>();
   const [leg, setLeg] = useState<number>();
   const relay = exchange?.mode === "relay";
@@ -143,7 +145,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
     // Compare with the last visible recruitment. Several hidden snapshots
     // can cover a pack change, the next round and a full room.
     if (!lobby) setFeedback(undefined);
-    else if (before?.exchange && !lobby.exchange) setFeedback(undefined);
+    else if ((before?.exchange && !lobby.exchange) || (before?.cup && !lobby.cup)) setFeedback(undefined);
     else if (before && before.id !== lobby.id) {
       const next = before.number !== lobby.number;
       // A new ID within the same round invalidates a pending application
@@ -210,10 +212,13 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
       {round && <div className="my-4 flex flex-wrap items-center justify-between gap-2 border-y border-rule py-3 text-sm">
         <div>
           {temporary?.code && <p>部屋番号 <b className="font-mono text-base">{temporary.code}</b></p>}
-          <p className="font-bold">{exchange ? modes[exchange.mode] : `第${round.number}回`}　<span>{round.title}</span></p>
+          <p className="font-bold">{cup ? cupTitle(cup) : exchange ? modes[exchange.mode] : `第${round.number}回`}　<span>{round.title}</span></p>
         </div>
         {online && lobby && <p>待機 {lobby.count} / {lobbyCapacity(lobby)}人</p>}
       </div>}
+      {cup && lobby && <p className="mb-3 text-sm font-bold text-pine">
+        1対1・各回60秒　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに初戦を開始
+      </p>}
       {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
         {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : "60秒・1回限り"}　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに開始
       </p>}
@@ -241,7 +246,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         {relay && <LegChoice exchange={exchange} team={team} leg={leg} disabled={!open || !!joining || busy}
           choose={next => { target.cancel(); setLeg(next); }} />}
         <p id="live-notice" className="mt-3 text-xs leading-5 text-ink-muted">
-          {!nickname && "受付後は名前を変更できません。"}{exchange ? <ExchangePolicy mode={exchange.mode} teamCount={exchange.teamCount} /> : guestNotice}
+          {!nickname && "受付後は名前を変更できません。"}{cup ? <CupPolicy config={cup} /> : exchange ? <ExchangePolicy mode={exchange.mode} teamCount={exchange.teamCount} /> : guestNotice}
         </p>
         {(error || applicationError) && <p role="alert" className="mt-2 text-sm text-shu">{error || applicationError}</p>}
         <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange &&
@@ -251,6 +256,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         </button>
         <p className="mt-3 text-xs leading-5 text-ink-muted">{relay
           ? "参加は1人1区間です。打順と所属を確認してお申し込みください。試合が始まると変更できません。"
+          : cup ? "全員がそろったら名簿を確認してください。初戦の相手はそのあとに決まります。"
           : exchange
           ? "参加は1人1チームです。全員がそろったら名簿を確認してください。主催者の合図で一斉に始まります。"
           : "受付後に席が決まります。スタート時に準備OKの人が参加できます。"}</p>

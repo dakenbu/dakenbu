@@ -1,0 +1,150 @@
+.cup-board {
+  container: cup / inline-size;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 84px;
+}
+.cup-board [data-own=true] {
+  background-color: var(--color-pine-tint);
+  color: var(--color-pine-dark);
+}
+.cup-board :is(.cup-player, .cup-roster, .cup-places) small {
+  display: inline-block;
+  margin-inline-start: .5em;
+  font-weight: 700;
+  color: var(--color-pine);
+}
+.cup-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  column-gap: 1.5rem;
+}
+.cup-roster li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-inline: .5rem;
+  min-height: 2.5rem;
+  gap: .25rem .625rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.cup-roster li > strong { flex: 1 1 7rem; padding-block: .375rem; }
+.cup-preview {
+  margin-top: .75rem;
+  padding: .75rem;
+  background-color: var(--color-pine-tint);
+  border-block: 1px solid var(--color-pine);
+  text-align: center;
+}
+
+/* The selector follows this reader's matches, including the lower bracket.
+   The draw below it keeps its original order and never removes empty slots. */
+.cup-rounds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.125rem), 1fr));
+  gap: 1px;
+  margin-block: .5rem 1rem;
+  background-color: var(--color-rule-strong);
+  border: 1px solid var(--color-rule-strong);
+}
+.cup-rounds button {
+  padding: .375rem;
+  min-height: 2.75rem;
+  background-color: var(--color-paper-white);
+  font-size: .875rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cup-rounds small { display: block; font-size: .75rem; }
+.cup-rounds button[aria-pressed=true] { background-color: var(--color-pine); color: white; }
+.cup-rounds button:hover { text-decoration: underline; text-underline-offset: .15em; }
+.cup-rounds button:focus-visible { outline: 2px solid currentColor; outline-offset: -4px; }
+
+.cup-draw {
+  margin-top: .5rem;
+  font-size: .875rem;
+  text-align: center;
+  border-top: 1px solid var(--color-ink);
+}
+.cup-draw li {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr) 4.5rem minmax(0, 1fr);
+  align-items: stretch;
+  border-bottom: 1px solid var(--color-rule);
+}
+.cup-match-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .625rem;
+  align-items: center;
+  justify-content: center;
+  padding: .375rem;
+  background-color: var(--color-paper-sub);
+  font-size: .8125rem;
+}
+.cup-match-title > span { color: var(--color-ink-muted); font-size: .75rem; }
+.cup-draw li[data-own=true] .cup-match-title {
+  color: white;
+  background-color: var(--color-pine);
+}
+.cup-draw li[data-own=true] .cup-match-title > span { color: inherit; }
+.cup-duel {
+  align-self: center;
+  font-weight: 700;
+  font-size: .75rem;
+}
+.cup-player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: .125rem;
+  padding: .5rem .25rem;
+}
+.cup-player[data-own=true], .cup-player[data-win=true] { font-weight: 700; }
+.cup-verdict { color: var(--color-ink-muted); font-size: .75rem; }
+.cup-player[data-win=true] .cup-verdict { color: var(--color-pine); }
+.cup-player[data-win=true] bdi { font-size: 1.125em; }
+
+.cup-winner {
+  width: fit-content;
+  max-width: 100%;
+  min-width: min(16rem, 100%);
+  margin: .625rem auto 0;
+  padding: .875rem 1.5rem 1rem;
+  background: var(--color-pine);
+  color: white;
+  text-align: center;
+}
+.cup-winner bdi { margin-top: .25rem; }
+.cup-places {
+  margin-top: .5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  column-gap: 1.5rem;
+  font-size: .875rem;
+}
+.cup-places li {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  column-gap: .625rem;
+  border-bottom: 1px solid var(--color-rule);
+}
+.cup-places li > * { padding-block: .5rem; align-content: center; }
+.cup-places li > strong {
+  text-align: center;
+  background: var(--color-paper-sub);
+}
+.cup-places li[data-own=true] { font-weight: 700; }
+.cup-places li[data-own=true] > strong { background: var(--color-pine); color: white; }
+
+@container cup (width < 34rem) {
+  .cup-draw li { grid-template-columns: minmax(0, 1fr) 3.5rem minmax(0, 1fr); }
+  .cup-match-title { grid-column: 1 / -1; padding-block: .25rem; }
+  .cup-places { display: block; }
+}
+@container cup (width < 14rem) {
+  .cup-draw li { display: block; }
+  .cup-duel { display: block; }
+  .cup-places li { grid-template-columns: 2.75rem minmax(0, 1fr); }
+  .cup-winner { padding-inline: .5rem; }
+}
