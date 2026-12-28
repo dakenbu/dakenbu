@@ -1,6 +1,7 @@
 import { type FormEvent, useLayoutEffect, useRef, useState } from "react";
 import { ROOM_CREATE_RECOVERY_MS } from "../../shared/room-limits";
 import { providerShortName, type AuthUser, type RoomSummary } from "../../shared/types";
+import { OrganizerSettings } from "../tournament/OrganizerSettings";
 import { RoomLinks } from "../components/RoomLinks";
 import { AdminLoadError } from "../components/AdminLoadError";
 import { ApiError, api } from "../lib/api";
@@ -20,6 +21,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
   const wantsWebhook = params.get("next") === "webhook";
+  const showOrganizer = params.get("tab") === "organizer";
   const integrationError = params.get("integration_error");
 
   const [rooms, setRooms] = useState<RoomSummary[]>();
@@ -54,7 +56,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
         return;
       }
       setRooms(res.rooms);
-      if (!res.rooms.length) setShowCreate(true);
+      if (!showOrganizer && !res.rooms.length) setShowCreate(true);
     }).catch(err => {
       if (!request.signal.aborted) setLoadError(err instanceof ApiError ? err.status : 0);
     });
@@ -63,7 +65,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       creation.current?.abort();
       creation.current = null;
     };
-  }, [wantsWebhook, attempt]);
+  }, [wantsWebhook, attempt, showOrganizer]);
 
   const cancelCreate = () => {
     receipt.current = null;
@@ -136,7 +138,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault();
     if (deletingAccount) return;
-    if (!window.confirm("アカウントと管理している全ルーム・スコア履歴を完全に削除します。よろしいですか？")) {
+    if (!window.confirm("アカウントと管理している全ルーム・スコア履歴・大会を削除し、開催中の試合も終了します。よろしいですか？")) {
       return;
     }
     setDeleteError("");
@@ -164,7 +166,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   return (
     <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-2xl font-bold text-[#202622]">{user.name} の管理ルーム</h1>
           <p className="mt-1 text-xs text-[#58605A]">{user.email}</p>
         </div>
@@ -178,6 +180,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           ＋ 新しいルームを作る
         </button>
       </div>
+
+      <OrganizerSettings key={user.id} userId={user.id} expanded={showOrganizer} />
 
       {integrationError && (
         <p className="mt-4 text-sm text-[#B83B2A]" role="alert">
@@ -323,7 +327,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <div>
             <h2 className="text-sm font-bold text-[#202622]">アカウント管理</h2>
             <p className="mt-0.5 text-xs text-[#58605A]">
-              アカウントを削除すると、管理している全ルーム・カスタム問題集・スコア履歴も同時に削除されます。
+              アカウントを削除すると、管理している全ルーム・カスタム問題集・スコア履歴と大会を削除し、開催中の試合も終了します。他の人の大会に出場したときの表示名と成績は残ります。
             </p>
           </div>
           {!showDeleteAccount && (

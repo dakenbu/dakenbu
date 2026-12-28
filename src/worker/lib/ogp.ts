@@ -33,6 +33,8 @@ const pageCards = {
   "/login": "login",
   "/verify-email": "verify-email",
   "/dashboard": "dashboard",
+  "/dashboard/tournaments": "tournaments",
+  "/tournaments/join": "tournament-join",
   "/live": "temporary-live",
 } satisfies Record<FixedPage, Card>;
 
@@ -68,6 +70,8 @@ export function pageOgp(pathname: string): OgpMeta | null {
 
   // Never look up private room data. An invite ID can grant entry, so omit it even from og:url.
   if (page === "invite") return pageMeta("/live", pageCards["/live"]);
+  if (page === "tournament") return pageMeta("/dashboard/tournaments", "tournaments");
+  if (page === "invalid-tournament-invite") return pageMeta("/tournaments/join", "tournament-join");
   if (page === "settings") return pageMeta(path, "settings");
   if (page === "room") return pageMeta(path, roomCards[route.section]);
 

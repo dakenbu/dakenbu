@@ -173,6 +173,8 @@ describe("Slack and X link previews", () => {
   const dynamicPaths = {
     room: roomSections.map(section => "/r/Lab_1" + (section ? "/" + section : "")),
     settings: ["/dashboard/rooms/abc"],
+    tournament: ["/dashboard/tournaments/345f7afb-623b-4b42-b629-8084ff4bc2e6", "/dashboard/tournaments/" + invite],
+    "invalid-tournament-invite": ["/tournaments/join/" + invite],
     invite: ["/live/" + invite, "/live/invalid"],
     passage: catalog.passage.map(({ id }) => "/practice/long-text/" + id),
   } satisfies Record<DynamicPage, string[]>;
@@ -192,7 +194,7 @@ describe("Slack and X link previews", () => {
     }), env);
     expect(res.status).toBe(200);
     expect(res.headers.has("etag")).toBe(false);
-    if (url === "/live" || url.startsWith("/live/")) {
+    if (url === "/live" || url.startsWith("/live/") || url.startsWith("/dashboard/tournaments") || url.startsWith("/tournaments/join")) {
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(res.headers.get("referrer-policy")).toBe("no-referrer");
       expect(res.headers.get("x-robots-tag")).toBe("noindex");
@@ -200,11 +202,14 @@ describe("Slack and X link previews", () => {
     const html = await res.text();
     expect(html).not.toContain("private-token");
     expect(html).not.toContain(invite);
+    expect(html).not.toContain("345f7afb-623b-4b42-b629-8084ff4bc2e6");
     return html;
   }
 
   it.each(paths)("serves a complete card without JavaScript for %s", async path => {
-    const canonical = path.startsWith("/live/") ? "/live" : path;
+    const canonical = path.startsWith("/live/") ? "/live" :
+      path.startsWith("/dashboard/tournaments/") ? "/dashboard/tournaments" :
+      path.startsWith("/tournaments/join/") ? "/tournaments/join" : path;
     let first: string[] | undefined;
     for (const url of [path, path + "/"]) {
       expect(workerRoutes.some(route => route.endsWith("*")
@@ -239,7 +244,11 @@ describe("Slack and X link previews", () => {
     ["/privacy", "プライバシーポリシー", "privacy"],
     ["/login", "ログイン・新規登録", "login"],
     ["/verify-email", "メールアドレスの確認", "verify-email"],
-    ["/dashboard", "管理画面", "dashboard"],
+    ["/dashboard", "管理画面", "dashboard", "?v=3"],
+    ["/dashboard/tournaments", "大会の運営", "tournaments"],
+    ["/dashboard/tournaments/345f7afb-623b-4b42-b629-8084ff4bc2e6/", "大会の運営", "tournaments"],
+    ["/tournaments/join", "大会の受付", "tournament-join"],
+    ["/tournaments/join/" + invite, "大会の受付", "tournament-join"],
     ["/dashboard/rooms/abc", "ルーム設定", "settings"],
     ["/r/lab-1", "ルームでタイピング", "room"],
     ["/r/lab-1/live", "全体練習", "live"],
@@ -257,6 +266,7 @@ describe("Slack and X link previews", () => {
     expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
     if (image === "romaji") expect(metaContent(html, "og:description")).toContain("「じ」は ji でも zi でも正解");
+    if (image === "dashboard") expect(metaContent(html, "og:description")).toContain("大会運営の申請");
     if (image === "temporary-live") {
       expect(metaContent(html, "og:description")).toContain("総得点、3戦マッチ、1対1の勝ち数、打鍵リレー");
       expect(metaContent(html, "og:description")).toContain("個人戦「打鍵杯」");

@@ -980,7 +980,11 @@ test("全体練習でガイドと共有するアイコン用のJSを追加取得
   });
   await page.goto(origin + "/r/lab/live");
   await page.getByRole("heading", { name: "参加者を募集する" }).waitFor();
-  assert.ok(scripts.length > 0 && scripts.length <= 5, scripts.join(" "));
+  // The tournament and the temporary room share their clock and results.
+  // Allow that one live chunk while keeping the budget for all other JS.
+  const shared = scripts.filter(path => /\/live-[^/]+\.js$/.test(path));
+  assert.ok(shared.length <= 1 && scripts.length > shared.length && scripts.length - shared.length <= 5,
+    scripts.join(" "));
 });
 
 test("ルーム設定はログイン後にリンクから先読みし、古い配信ファイルからはタブを保ったまま復帰する", async t => {

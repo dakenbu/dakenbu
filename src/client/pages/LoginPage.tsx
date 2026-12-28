@@ -29,6 +29,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
   const initialMode = params.get("mode") === "register" ? "register" : "login";
+  const tournament = params.get("next") === "tournament";
   const nextTarget = params.get("next") === "webhook" ? "/dashboard?next=webhook" : "/dashboard";
 
   const [mode, setMode] = useState<"login" | "register">(initialMode);
@@ -119,6 +120,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             宛に確認リンクを送りました。メール内のリンクを開いて登録を完了してください。
           </p>
           <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+            {tournament && "このブラウザで登録を完了したら、元の大会のタブに戻ってください。"}
             リンクの有効期限は 30 分です。届かない場合は迷惑メールフォルダもご確認ください。
           </p>
 
@@ -172,7 +174,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             onClick={() => {
               setMode("register");
               setError(null);
-              navigate("/login?mode=register");
+              navigate(tournament ? "/login?mode=register&next=tournament" : "/login?mode=register");
             }}
             className={`-mb-px min-h-11 cursor-pointer border-b-2 py-2 transition ${
               mode === "register"
@@ -180,7 +182,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
                 : "border-transparent font-medium text-ink-muted hover:text-[#202622]"
             }`}
           >
-            <span className="inline-block">ルームを作る</span><span className="inline-block">（新規登録）</span>
+            {tournament ? "新規登録" : <><span className="inline-block">ルームを作る</span><span className="inline-block">（新規登録）</span></>}
           </button>
           <button
             type="button"
@@ -188,7 +190,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             onClick={() => {
               setMode("login");
               setError(null);
-              navigate("/login");
+              navigate(tournament ? "/login?next=tournament" : "/login");
             }}
             className={`-mb-px min-h-11 cursor-pointer whitespace-nowrap border-b-2 py-2 transition ${
               mode === "login"
@@ -201,7 +203,9 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-[#58605A]">
-          ログインすると、ルームの作成やお題の編集、通知の設定ができます。ルームへの参加は登録不要です。
+          {tournament
+            ? "ログインが済んだら、元の大会のタブに戻って「ログインを確認する」を押してください。"
+            : "ログインすると、ルームの作成やお題の編集、通知の設定ができます。大会の運営には申請と承認が必要です。通常のルームと一時ルームには登録せずに参加できます。"}
         </p>
 
         {googleEnabled && (
@@ -302,7 +306,7 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
             {submitting
               ? "処理中…"
               : mode === "register"
-                ? "アカウントを作成してルームを作る"
+                ? tournament ? "アカウントを作成する" : "アカウントを作成してルームを作る"
                 : "ログイン"}
           </button>
         </form>

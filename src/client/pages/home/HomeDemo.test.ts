@@ -263,7 +263,7 @@ it("links to login and explains guest participation on both login and registrati
   const login = 'header nav a[href="/login"]';
   expect(host.querySelector(login)?.textContent).toBe("ログイン");
   click(login);
-  const description = "ログインすると、ルームの作成やお題の編集、通知の設定ができます。ルームへの参加は登録不要です。";
+  const description = "ログインすると、ルームの作成やお題の編集、通知の設定ができます。大会の運営には申請と承認が必要です。通常のルームと一時ルームには登録せずに参加できます。";
   expect(host.querySelector('main form[action="/api/auth/login"]')).toBeTruthy();
   expect(host.querySelector("main p")?.textContent).toBe(description);
   click('header nav a[href="/login?mode=register"]');

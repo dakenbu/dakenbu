@@ -57,8 +57,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function stubOrganizerAccess(userId: string) {
+  vi.spyOn(api, "organizerAccess").mockResolvedValue({
+    userId, status: "none", applicationId: null, requestedAt: null, decidedAt: null,
+  });
+}
+
 async function deletionForm(target: string) {
   if (target === "account") {
+    stubOrganizerAccess("teacher");
     vi.spyOn(api, "listRooms").mockResolvedValue({ rooms: [detail(null).room] });
     await act(async () => root.render(createElement(DashboardPage, {
       user: { id: "teacher", email: "teacher@example.com", name: "先生", plan: "free" },
@@ -523,6 +530,7 @@ it.each(["remove", "replace", "late", "settings"])("keeps an uncertain delivery 
 
 it.each(["cancelled", "invalid_state"])("explains a callback with no matching room on the dashboard (%s)", async reason => {
   history.replaceState({}, "", "/dashboard?integration_error=" + reason);
+  stubOrganizerAccess("user");
   vi.spyOn(api, "listRooms").mockResolvedValue({ rooms: [] });
   await act(async () => root.render(createElement(DashboardPage, {
     user: { id: "user", name: "部員", email: "user@example.org", plan: "free" }, onAccountDeleted: vi.fn(),

@@ -8,10 +8,11 @@ interface NavbarProps {
   user: AuthUser | null;
   onLogout: () => void;
   temporaryRoom?: boolean;
+  tournament?: boolean;
   home?: { focused: boolean; reset: () => void };
 }
 
-export function Navbar({ user, onLogout, home, temporaryRoom }: NavbarProps) {
+export function Navbar({ user, onLogout, home, temporaryRoom, tournament }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const [logout, setLogout] = useState<"idle" | "pending" | "failed">("idle");
   const pending = useRef<AbortController | null>(null);
@@ -53,7 +54,10 @@ export function Navbar({ user, onLogout, home, temporaryRoom }: NavbarProps) {
     if (request.signal.aborted) return;
     setLogout("idle");
     onLogout();
-    navigate("/");
+    // The tournament tab holds the input grant for an in-progress turn.
+    // Reauthentication must not discard or transfer it.
+    if (tournament) window.dispatchEvent(new Event("dakenbu-logout"));
+    else navigate("/");
   };
 
   return (
@@ -100,6 +104,11 @@ export function Navbar({ user, onLogout, home, temporaryRoom }: NavbarProps) {
                 {logout === "pending" ? "処理中…" : "ログアウト"}
               </button>
             </>
+          ) : tournament ? (
+            <a href="/login?next=tournament" target="_blank" rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center font-bold text-pine underline-offset-4 hover:underline">
+              ログイン<span className="sr-only">（別のタブ）</span>
+            </a>
           ) : home ? (
             <>
               {!home.focused && <Link to="#room-guide" className="inline-flex min-h-[44px] items-center gap-1 font-bold text-pine underline-offset-4 hover:underline">

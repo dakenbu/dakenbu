@@ -1,0 +1,131 @@
+import { type FormEvent, useState } from "react";
+import { TEMP_PACKS } from "../../shared/room-live";
+import { roomPhrase, validPhrase, INVALID_PHRASE } from "../../shared/temporary-entry";
+import { DRAFT_LIFETIME, type MatchInput, type TournamentDetail, type TournamentInput, type TournamentMatch } from "../../shared/tournament";
+import { Alert, buttons, Deadlines, field, formatJst, Key, packTitle, panel } from "./parts";
+
+type FormProps<T> = { onSave: (value: T) => void; onCancel: () => void; busy: boolean };
+
+function scheduleInput(time: number | null) {
+  return time === null ? "" : new Date(time + 9 * 3600000).toISOString().slice(0, 16);
+}
+export function scheduledAt(input: string) {
+  return input ? Date.parse(input + ":00+09:00") : null;
+}
+
+export function TournamentForm({ original, now, busy, onSave, onCancel }: FormProps<TournamentInput> & {
+  original?: TournamentDetail; now: number;
+}) {
+  const [schedule, setSchedule] = useState(scheduleInput(original?.scheduledAt ?? null));
+  const [error, setError] = useState("");
+  const time = scheduledAt(schedule);
+  const expiresAt = original?.expiresAt ?? now + DRAFT_LIFETIME;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const name = String(fields.get("name")).trim();
+    const organizerName = String(fields.get("organizerName")).trim();
+    if (!name || !organizerName) return setError("大会名と運営者の表示名を入力してください。");
+    if (time !== null && (!Number.isFinite(time) || time < 0)) return setError("予定日時を確認してください。");
+    setError("");
+    onSave({ name, organizerName, loginRequired: fields.get("participation") === "login", scheduledAt: time });
+  };
+  return <form onSubmit={submit} className={panel} autoComplete="off">
+    <h2 className="text-lg font-bold">{original ? "大会の設定を編集" : "大会を作る"}</h2>
+    <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
+      <label>大会名<input name="name" required maxLength={80} className={field} defaultValue={original?.name} placeholder="春の研究室対抗戦"/></label>
+      <label>運営者の表示名<input name="organizerName" required maxLength={40} className={field} defaultValue={original?.organizerName} placeholder="選手に知らせる名前"/></label>
+      <label>予定日時（任意・日本時間）<input type="datetime-local" value={schedule} className={field} onChange={e => setSchedule(e.target.value)}/></label>
+      <label>参加条件<select name="participation" className={field} defaultValue={original?.loginRequired ? "login" : "guest"}>
+        <option value="guest">ゲスト参加可</option><option value="login">ログイン必須</option>
+      </select></label>
+    </div>
+    <p>予定日時になっても自動では開室しません。最初の開室まで、この設定を変更できます。</p>
+    <p>下書きの期限は作成から90日後です。初めて開室すると、そこから24時間は開催でき、31日後まで結果を閲覧できます。</p>
+    {time !== null && time >= expiresAt && <p role="alert" className="font-bold text-shu">予定日時より先に下書きの期限を迎えます。{formatJst(expiresAt)}（日本時間）より前に開室してください。</p>}
+    <Alert text={error}/>
+    <div className={buttons}>
+      <Key type="submit" primary disabled={busy}>{original ? "設定を保存" : "下書きを作成"}</Key>
+      <Key onClick={onCancel} disabled={busy}>キャンセル</Key>
+    </div>
+  </form>;
+}
+
+export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
+  const [minutes, setMinutes] = useState(String(original?.config.signupMinutes ?? 10));
+  const [error, setError] = useState("");
+  const signupMinutes = Number(minutes);
+  const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name")).trim();
+    if (!name || !valid) return setError("試合名と開始期限を確認してください。");
+    setError("");
+    onSave({ name, passcodeRequired: form.has("passcodeRequired"), packId: String(form.get("packId")),
+      config: { mode: "total", teamSize: Number(form.get("teamSize")), signupMinutes } });
+  };
+  return <form onSubmit={submit} className={panel} autoComplete="off">
+    <h3 className="text-lg font-bold">{original ? "試合を編集" : "試合を追加"}</h3>
+    <p>チーム総得点戦です。青と白の2チームで同時に60秒間打ち、合計得点を競います。</p>
+    <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
+      <label>試合名<input name="name" required maxLength={80} className={field} defaultValue={original?.name} placeholder="第1試合"/></label>
+      <label>1チームの人数<select name="teamSize" className={field} defaultValue={original?.config.mode === "total" ? original.config.teamSize : 2}>
+        {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
+      </select></label>
+      <label>問題集<select className={field} name="packId" defaultValue={original?.packId}>
+        {TEMP_PACKS.map(pack => <option key={pack.id} value={pack.id}>{pack.title}</option>)}
+      </select></label>
+      <label>開始期限（開室から1〜60分）<input className={field} type="number" min={1} max={60} step={1} required value={minutes} onChange={e => setMinutes(e.target.value)}/></label>
+    </div>
+    <label className="flex min-h-11 items-center gap-2 font-bold">
+      <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" defaultChecked={original?.passcodeRequired}/>
+      招待リンクに加えて合言葉を使う
+    </label>
+    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{signupMinutes}分後までです。</>}</p>
+    <Alert text={error}/>
+    <div className={buttons}>
+      <Key type="submit" primary disabled={busy}>{original ? "試合の変更を保存" : "試合を保存"}</Key>
+      <Key onClick={onCancel} disabled={busy}>キャンセル</Key>
+    </div>
+  </form>;
+}
+
+export function description(match: MatchInput) {
+  if (match.config.mode !== "total") return "この方式は準備中です";
+  return "チーム総得点・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
+    " ／ 開室から" + match.config.signupMinutes + "分以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
+}
+
+export function OpenForm({ tournament, match, now, busy, onSave, onCancel }: FormProps<string | undefined> & {
+  tournament: TournamentDetail; match: TournamentMatch; now: number;
+}) {
+  const [error, setError] = useState("");
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const input = event.currentTarget.elements.namedItem("passcode") as HTMLInputElement | null;
+    const passcode = input ? roomPhrase(input.value) : undefined;
+    if (input && !validPhrase(passcode ?? "")) return setError(INVALID_PHRASE);
+    if (input) input.value = "";
+    setError("");
+    onSave(passcode);
+  };
+  return <form className={panel} onSubmit={submit} autoComplete="off">
+    <h3 className="text-lg font-bold">「{match.name}」の開室確認</h3>
+    <p>{description(match)}。この試合を開けるのは一度だけです。</p>
+    {tournament.openedAt === null && <>
+      <p className="font-bold text-pine">今開く場合の目安（日本時間）</p>
+      <Deadlines createdAt={tournament.createdAt} openedAt={now}/>
+      <p>接続テストでも、最初の開室から期限を数えます。後から取り消したり、大会名・運営者の表示名・参加条件を変更したりはできません。</p>
+    </>}
+    <p>開室した画面で進行します。募集中に進行画面との通信が2分間途切れると閉室します。</p>
+    {match.passcodeRequired && <label className="block max-w-md font-bold">この試合の合言葉（3〜32文字）
+      <input className={field} name="passcode" type="text" required autoComplete="off"/>
+    </label>}
+    <Alert text={error}/>
+    <div className={buttons}>
+      <Key type="submit" primary disabled={busy}>確認して開室</Key>
+      <Key onClick={onCancel} disabled={busy}>キャンセル</Key>
+    </div>
+  </form>;
+}

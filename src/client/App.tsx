@@ -24,6 +24,12 @@ import { practiceRoute } from "./practice/routes";
 import { trainingPage } from "./training/route";
 import type { KanaSlot } from "./training/kana/history";
 
+const TournamentOrganizerPage = asyncPage("大会の運営画面", async () => ({
+  default: (await import("./tournament/TournamentOrganizerPage")).TournamentOrganizerPage,
+})).Page;
+const TournamentJoinPage = asyncPage("大会の受付", async () => ({
+  default: (await import("./tournament/TournamentJoinPage")).TournamentJoinPage,
+})).Page;
 const RoomLivePage = asyncPage("全体練習", () => import("./live/RoomLivePage")).Page;
 const TemporaryStart = asyncPage("一時ルーム", () => import("./live/TemporaryRoom")).Page;
 const ChallengePage = asyncPage("お題", () => import("./pages/ChallengePage")).Page;
@@ -35,7 +41,8 @@ export function App() {
   // A trip to the home page must not cancel an accepted save or erase.
   // Entering a room ends the personal visit, including queued operations.
   const [personal] = useState<KanaSlot>({});
-  const room = route?.page === "room" || route?.page === "invite" || route?.page === "/live" || route?.page === "settings";
+  const room = route?.page === "room" || route?.page === "invite" || route?.page === "/live" ||
+    route?.page === "settings" || isTournament(route);
   useLayoutEffect(() => {
     if (room) {
       personal.current?.leave();
@@ -57,6 +64,10 @@ export function App() {
   const topic = challengeForPath(path);
   if (topic) return <ChallengePage key={topic} topic={topic} />;
   return <Site route={route} personal={personal} />;
+}
+
+function isTournament(route: PageRoute | null) {
+  return route?.page === "/dashboard/tournaments" || route?.page === "tournament" || route?.page === "/tournaments/join";
 }
 
 function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot }) {
@@ -89,7 +100,8 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
 
   const refresh = useCallback(() => {
     authRequest.current?.abort();
-    // Hide the previous owner's controls while another tab changes the session.
+    // Hide the previous owner's controls while another tab changes the
+    // session. A running tournament verifies its own connection separately.
     setAuthStatus(status => status === "loading" ? "loading" : "refreshing");
     const request = new AbortController();
     authRequest.current = request;
@@ -132,6 +144,10 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
       document.title = "メールアドレスの確認 | 打鍵部";
     } else if (page === "/dashboard") {
       document.title = "管理画面 | 打鍵部";
+    } else if (page === "/dashboard/tournaments" || page === "tournament") {
+      document.title = "大会の運営 | 打鍵部";
+    } else if (page === "/tournaments/join" || page === "invalid-tournament-invite") {
+      document.title = "大会の受付 | 打鍵部";
     } else if (page === "settings") {
       document.title = "ルーム設定 | 打鍵部";
     } else if (page === "/live" || page === "invite") {
@@ -217,6 +233,17 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
       return <VerifyEmailPage onAuthSuccess={changeUser} />;
     }
 
+    if (page === "invalid-tournament-invite" || (route?.page === "tournament" && !route.id)) {
+      return <p role="alert" className="p-10 text-center">この大会のリンクは使えません。正しいリンクを開いてください。</p>;
+    }
+
+    if (page === "/dashboard/tournaments" || page === "tournament" || page === "/tournaments/join") {
+      const loading = <p role="status" className="p-10 text-center text-ink-muted">大会を読み込み中…</p>;
+      const id = route?.page === "tournament" ? route.id : undefined;
+      if (page === "/tournaments/join") return <TournamentJoinPage />;
+      return authStatus !== "loading" ? <TournamentOrganizerPage key={id ?? "list"} user={user} tournamentId={id} /> : loading;
+    }
+
     if (route?.page === "/dashboard" || route?.page === "settings") {
       if (authLoaded && identity === undefined) {
         return <AdminLoadError message="ログイン状態を確認できませんでした。" retry={refresh} />;
@@ -270,7 +297,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={authLoaded ? user : null} onLogout={signedOutHere} temporaryRoom={page === "/live" || page === "invite"}
+      <Navbar user={authLoaded ? user : null} onLogout={signedOutHere} tournament={isTournament(route)} temporaryRoom={page === "/live" || page === "invite"}
         home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />
       <main className="flex-1">{renderPage()}</main>
       <Footer />

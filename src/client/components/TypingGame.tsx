@@ -75,6 +75,7 @@ export interface ScheduledStart {
   startMs: number; // The shared start mapped to this page's performance clock.
   count: number;
   onMissed: () => void;
+  suspended?: boolean; // Preserve this attempt but hide and disable input during reauthentication.
 }
 
 export type ScheduledPromptProps = Pick<TypingBoardProps, "phase" | "word" | "onType" | "onIme" | "onAbort"> & {
@@ -528,7 +529,7 @@ export function TypingGame({
   }, [checkCountdown, phase]);
 
   useEffect(() => {
-    if (!scheduled || phaseRef.current !== "ready" || finishedRef.current) return;
+    if (!scheduled || scheduled.suspended || phaseRef.current !== "ready" || finishedRef.current) return;
     let hidden = document.hidden;
     let timer: number;
     let decided = false;
@@ -673,7 +674,7 @@ export function TypingGame({
     }
     if (phaseRef.current !== "playing" || finishedRef.current) return;
     const elapsed = now - startTimeRef.current;
-    if (scheduled && (elapsed < 0 || document.hidden || (ScheduledPrompt && source === "repeat"))) return;
+    if (scheduled && (scheduled.suspended || elapsed < 0 || document.hidden || (ScheduledPrompt && source === "repeat"))) return;
     if (usesCountdown && eventMs < startTimeRef.current) return;
     if (!direct && heldBeforeStart.current.has(code)) return;
     if (timedOut(now)) {
@@ -759,6 +760,7 @@ export function TypingGame({
 
   // A Space pressed as soon as history restores must start with the restored method.
   useLayoutEffect(() => {
+    if (scheduled?.suspended) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (kana && (phaseRef.current !== "ready" || unavailable || hasOpenDialog(document))) return;
       if (phaseRef.current === "starting" || (scheduled && (phaseRef.current !== "playing" || e.repeat))) {
@@ -790,6 +792,8 @@ export function TypingGame({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [abortGame, kana, mode, scheduled, startGame, typeKey, unavailable, warnIme]);
+
+  if (scheduled?.suspended) return null;
 
   const durationMs = totalMs();
   const timeLeftMs = Math.max(0, durationMs - elapsedMs);

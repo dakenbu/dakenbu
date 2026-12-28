@@ -19,6 +19,7 @@ import type {
   WordItem,
   WordPackDetail,
 } from "../../shared/types";
+import { organizerStatuses, type OrganizerAccess, type OrganizerRequest } from "../../shared/tournament/organizer";
 import { getJstWeekKey } from "../../shared/scoring";
 import { DEFAULT_NOTIFY_CONFIG } from "../../shared/types";
 import type { ChallengeId } from "../../shared/challenges";
@@ -170,6 +171,14 @@ export const api = {
   // Demo
   getDemoPacks: (signal?: AbortSignal) => requestChecked<{ packs: WordPackDetail[] }>(
     "/api/demo/packs", { signal }, data => Array.isArray(data.packs) && data.packs.every(validPack)),
+
+  // Tournament hosting is an account setting.
+  organizerAccess: (signal: AbortSignal, command?: OrganizerRequest) =>
+    requestChecked<OrganizerAccess>("/api/tournaments/organizer", {
+      signal, credentials: "same-origin", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error",
+      ...(command && { method: "POST", body: JSON.stringify(command) }),
+    }, data => typeof data.userId === "string" && organizerStatuses.includes(data.status) &&
+      (data.status === "none" ? data.applicationId === null : typeof data.applicationId === "string")),
 
   // Admin Rooms
   listRooms: (signal?: AbortSignal) => requestChecked<{ rooms: RoomSummary[] }>(

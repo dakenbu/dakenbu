@@ -1,0 +1,44 @@
+import type { TournamentView } from "../../shared/tournament/live";
+import { Key } from "./parts";
+
+type Entry = TournamentView["roster"][number];
+
+export const fullRoster = (view: TournamentView) =>
+  view.match.config.mode === "total" && view.roster.length === 2 * view.match.config.teamSize;
+
+export function Roster({view, busy, remove}: {
+  view: TournamentView; busy: boolean; remove?: (entry: Entry) => void;
+}) {
+  const count = view.match.config.mode === "total" ? view.match.config.teamSize : 0;
+  return <section className="space-y-3">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+      <h3 className="text-base font-bold">出場名簿</h3>
+      <p>運営者の確認　{view.hostConfirmed ? "済み" : "未確認"}</p>
+    </div>
+    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+      {(["blue", "white"] as const).map(team => {
+        const rows = view.roster.filter(row => row.team === team);
+        return <div key={team} className="min-w-0">
+          <h4 className="border-y border-ink py-2 font-bold">
+            {team === "blue" ? "青チーム" : "白チーム"}　<span className="font-mono">{rows.length} / {count}</span> 人
+          </h4>
+          {!rows.length && <p className="py-3 text-ink-muted">申込待ち</p>}
+          <ul className="divide-y divide-rule">
+            {rows.map(row => <li key={row.seatNumber} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div className="min-w-0">
+                <p className="font-bold">{row.name}{row.self && "（自分）"}{row.organizer && "（運営者）"}</p>
+                {view.role === "director" && row.affiliation && <p className="text-ink-muted">所属　{row.affiliation}</p>}
+                <p className={row.connected && row.confirmed ? "font-bold text-pine" : "text-ink-muted"}>
+                  {!row.connected ? "未接続" : row.confirmed ? "準備OK" : "確認待ち"}
+                </p>
+              </div>
+              {remove && <Key disabled={busy} aria-label={row.name + "の申込を取り消す"} onClick={() => remove(row)}>申込取消</Key>}
+            </li>)}
+          </ul>
+        </div>;
+      })}
+    </div>
+    <p className="text-ink-muted">募集中に選手の接続が切れると、10秒後に席が空きます。戻れなかった場合は、もう一度申し込んでください。</p>
+    <p className="text-ink-muted">{!fullRoster(view) && "全員の申込がそろうと確認できます。"}名簿が変わるたびに、運営者と選手全員の確認が必要です。</p>
+  </section>;
+}

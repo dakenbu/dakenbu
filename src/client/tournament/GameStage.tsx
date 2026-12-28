@@ -1,0 +1,39 @@
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { TypingGame } from "../components/TypingGame";
+import { ExchangePrompt } from "../live/ExchangePrompt";
+import { TeamLabel } from "../live/TeamLabel";
+import { packTitle } from "./parts";
+import type { Turn } from "./turn";
+import "../live/live.css";
+
+// Keep the engine above the two role-specific subtrees. Only the player's
+// authenticated channel can supply an attempt. A director takeover or a
+// session check can unmount either subtree without restarting the engine.
+export function GameStage({turn}: {turn:Turn}) {
+  const {run, suspended, reconnecting} = useSyncExternalStore(turn.subscribe, turn.snapshot);
+  const board = useRef<HTMLElement>(null);
+  const signal = useMemo(() => run && ({
+    startMs:run.startMs, count:run.count, suspended, onMissed:turn.missed,
+  }), [run, suspended, turn]);
+  useLayoutEffect(() => {
+    if (!run || suspended) return;
+    const node = board.current;
+    if (!node) return;
+    const box = node.getBoundingClientRect();
+    if (box.top < 70 || box.bottom > innerHeight) node.scrollIntoView?.({behavior:"instant", block:"start"});
+  }, [run, suspended]);
+  useLayoutEffect(() => () => turn.suspend(), [turn]);
+  if (!run || !signal) return null;
+  const title = packTitle(run.packId);
+  return <div className="live-page mx-auto max-w-4xl" hidden={suspended}>
+    <section ref={board} className="live-sheet typing-stage live-stage" aria-label="交流戦の打鍵画面">
+      {!suspended && <div className="live-round-heading">
+        <h2>チーム総得点　{title}</h2>
+        {reconnecting ? <p role="status" className="text-sm text-shu">接続を確認中です。そのまま打ち続けてください。</p> :
+          <p><TeamLabel team={run.team}/></p>}
+      </div>}
+      <TypingGame words={run.words} scheduled={signal} packTitle={title} scheduledPrompt={ExchangePrompt}
+        onComplete={turn.complete} onAbort={turn.abort}/>
+    </section>
+  </div>;
+}

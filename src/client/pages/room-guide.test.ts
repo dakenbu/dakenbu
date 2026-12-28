@@ -76,6 +76,9 @@ it("explains the temporary host display and disposal independently of the code h
     expect(host.textContent).toContain("タイマーが遅れた場合も期限以降は再表示を受け付けません");
     expect(host.textContent).toContain("データベースやブラウザの保存領域に記録しません");
     expect(host.textContent).not.toContain("合言葉そのものは保存しません");
+    for (const term of ["初回開室から31日", "進行専任", "個人番付", "アカウントと席の対応", "24時間以内", "選手の退会後も"]) {
+      expect(host.textContent).toContain(term);
+    }
   } finally { unmount(); }
 });
 
@@ -189,7 +192,15 @@ it.each(["/guide/room", "/guide/room/"])("explains each tab without requiring a 
       .toBe("ルーム設定ガイド");
     const article = host.querySelector("article")!;
     expect(Array.from(article.querySelectorAll("h2"), h => h.textContent))
-      .toEqual(["作成と招待", "全体練習", "操作回数の制限", "通知設定", "問題集", "基本設定"]);
+      .toEqual(["作成と招待", "全体練習", "大会の運営と参加", "操作回数の制限", "通知設定", "問題集", "基本設定"]);
+    const tournament = article.querySelector("#tournaments")!;
+    expect(tournament.querySelector('a[href="/dashboard?tab=organizer"]')).toBeTruthy();
+    expect(tournament.textContent).toContain("打鍵部が承認");
+    expect(tournament.textContent).toContain("選手として参加するだけなら申請は不要");
+    expect(tournament.querySelector('a[href="/dashboard/tournaments"]')).toBeTruthy();
+    for (const term of ["大会記録あり", "ログインを確認する", "個人番付", "再読み込み", "未保存", "再試行", "31日後", "24時間以内"]) {
+      expect(tournament.textContent).toContain(term);
+    }
     const live = article.querySelector("#live")!.textContent;
     expect(live).toContain("2〜20人");
     expect(live).toContain("3文字の部屋番号");

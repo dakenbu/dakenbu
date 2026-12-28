@@ -1225,6 +1225,14 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
             </button>
           </form>
 
+          <div className="border-b border-rule pb-6">
+            <h3 className="text-sm font-bold">大会の運営</h3>
+            <p className="mt-1 text-sm text-ink-muted">大会運営の申請はアカウントごとに行います。ルームごとの申請は不要です。</p>
+            <Link to="/dashboard?tab=organizer" className="btn-scissor-light mt-3 text-sm">
+              <span className="px-4 py-2">大会運営の申請・確認</span>
+            </Link>
+          </div>
+
           <RankingKeySettings key={room.id} room={room}
             busy={settingsBusy} setBusy={setSettingsBusy} onRefresh={refreshBasicSettings}
             onChange={rankingKeyVersion => setDetail(prev => prev && { ...prev, room: {

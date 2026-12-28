@@ -4,6 +4,7 @@ export const fixedPages = [
   "/demo", "/training", "/practice", "/practice/long-text", "/practice/endurance", "/practice/overtime",
   "/guide/romaji", "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
   "/about", "/terms", "/privacy", "/login", "/verify-email", "/dashboard", "/live",
+  "/dashboard/tournaments", "/tournaments/join",
 ] as const;
 
 export const roomSections = ["", "live", "ranking", "training"] as const;
@@ -23,6 +24,12 @@ export function matchPage(pathname: string) {
   }
   const admin = path.match(/^\/dashboard\/rooms\/([a-zA-Z0-9_-]+)$/);
   if (admin) return { page: "settings", path, roomId: admin[1] } as const;
+  // Broken private links need the same non-identifying card and headers.
+  if (path.startsWith("/dashboard/tournaments/")) {
+    const id = path.match(/^\/dashboard\/tournaments\/([0-9a-f-]{36})$/)?.[1];
+    return { page: "tournament", path, id } as const;
+  }
+  if (path.startsWith("/tournaments/join/")) return { page: "invalid-tournament-invite", path } as const;
   const passage = path.match(/^\/practice\/long-text\/([^/]+)$/);
   if (passage) return { page: "passage", path, id: passage[1] } as const;
 

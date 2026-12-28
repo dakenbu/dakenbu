@@ -22,6 +22,8 @@
     "test:temporary-entry": "node scripts/check-temporary-entry.mjs",
     "test:host-phrase": "node scripts/check-host-phrase.mjs",
     "test:temporary-live": "node scripts/check-temporary-live.mjs",
+    "test:tournament-total": "node scripts/check-tournament-total.mjs",
+    "test:tournament": "node scripts/check-tournament.mjs && node scripts/check-tournament-recovery.mjs && node scripts/check-tournament-auth.mjs && node --test --test-concurrency=1 scripts/tournament/*.mjs",
     "test:exchange": "node scripts/check-exchange.mjs",
     "test:cup": "node scripts/check-cup.mjs",
     "test:series": "node scripts/check-series.mjs",

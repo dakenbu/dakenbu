@@ -179,7 +179,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
     const headers = new Headers(assetRes.headers);
     headers.set("Content-Type", "text/html; charset=UTF-8");
-    if (path === "/live" || path.startsWith("/live/")) {
+    if (path === "/live" || path.startsWith("/live/") || tournamentPage(path)) {
       headers.set("Cache-Control", "no-store");
       headers.set("Referrer-Policy", "no-referrer");
       headers.set("X-Robots-Tag", "noindex");
@@ -197,6 +197,8 @@ for (const route of [
   ...fixedPages.flatMap(path => [path, path + "/"]),
   "/practice/long-text/*",
   "/dashboard/rooms/*",
+  "/dashboard/tournaments/*",
+  "/tournaments/join/*",
   "/live/*",
   "/r/*",
   "/quantum",

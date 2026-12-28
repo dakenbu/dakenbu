@@ -1,9 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isTrainingPath } from "../shared/training-page";
+import { captureInvitation } from "./tournament-invite";
 import { App } from "./App";
 import { trainingPage } from "./training/route";
 import "./index.css";
+
+captureInvitation();
 
 // Fetch early, but let the app start even if the external stylesheet is slow.
 const fonts = document.querySelector<HTMLLinkElement>("#webfonts");
