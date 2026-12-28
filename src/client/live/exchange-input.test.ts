@@ -6,6 +6,7 @@ import type { LiveGame } from "../../shared/room-live";
 import { ExchangePrompt } from "./ExchangePrompt";
 import { RoundView } from "./RoundView";
 import { LiveSession } from "./session";
+import { RoomClock } from "./clock";
 
 const words = [
   { id: "one", display: "時計台", reading: "とけいだい" },
@@ -32,7 +33,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function render(exchange = true) {
+function render(exchange = true, unlock = startMs) {
   const game: LiveGame = {
     id: "round", number: 1, packId: "daily", title: "日常", count: 6, kind: "game",
     startsAt: Date.now() + startMs, endsAt: Date.now() + startMs + 60000,
@@ -40,7 +41,7 @@ function render(exchange = true) {
     exchange: exchange ? { mode: "total", teamSize: 3, signupMinutes: 10, team: "white" } : undefined,
   };
   const session = new LiveSession("x".repeat(22), true);
-  const run = { id: game.id, count: 6, title: game.title, words, startMs, onMissed: vi.fn(),
+  const run = { id: game.id, count: 6, title: game.title, words, startMs: unlock, submitBy: startMs + 64_000, onMissed: vi.fn(),
     prompt: exchange ? ExchangePrompt : undefined };
   const state = { ...session.snapshot(), status: "online" as const, run };
   vi.spyOn(session, "snapshot").mockReturnValue(state);
@@ -99,6 +100,29 @@ it("opens the keyboard only on request and preserves the field through the signa
   advance(60000);
   expect(finish).toHaveBeenCalledOnce();
   expect(finish.mock.calls[0][0]).toMatchObject({ durationMs: 60000, correctKeys: 2, missKeys: 0 });
+});
+
+it("keeps prompts and input locked on a slow uplink and still accepts the final second", () => {
+  const clock = new RoomClock();
+  const base = Date.now();
+  for (const sent of [-660, -440, -220]) clock.measure(sent, base + sent + 210, sent + 220);
+  expect(clock.local(base + startMs)).toBe(3900);
+  const unlock = clock.latestLocal(base + startMs);
+  const { judge, finish } = render(true, unlock);
+  tap();
+  advance(3999);
+  type("t");
+  expect(judge).not.toHaveBeenCalled();
+  expect(host.innerHTML).not.toMatch(/時計台|とけいだい|tokeidai|青空|あおぞら/);
+  advance(Math.ceil(unlock) - 3999);
+  expect(host.textContent).toContain("時計台");
+  type("t");
+  advance(59_999);
+  type("o");
+  expect(judge).toHaveBeenCalledTimes(2);
+  advance(51);
+  expect(finish).toHaveBeenCalledOnce();
+  expect(finish.mock.calls[0][0]).toMatchObject({ durationMs: 60_000, correctKeys: 2, missKeys: 0 });
 });
 
 it("does not withdraw the player when Escape is pressed in the field during countdown", () => {

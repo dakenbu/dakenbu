@@ -121,16 +121,17 @@ export class RelayObservation {
       return;
     }
     const { board } = relay.watch;
-    // A post-leg frame can beat the typing component's last callback.
-    // Retain the scores, but consume no cue until the keyboard closes.
-    const notice = typing ? undefined : relay.watch.notice;
+    // A snapshot can beat the last keyboard callback or a focus change.
+    // Cancel the old cue but only consume a new one after the transition,
+    // if it is still present, timely and consistent with the latest board.
+    const notice = typing || switching ? undefined : relay.watch.notice;
     const timed = this.forClock(relay, board, now);
     this.pairDeadline = Infinity;
     // A switch hides the comparison, but snapshots received while waiting
     // for confirmation still advance the same clocks as on any other tab.
     const field = timed.multi ? this.forField(relay, timed, Math.floor(now)) : timed;
     const display = switching && field.focus ? { ...field, focus: undefined } : field;
-    if (notice && !switching && current(notice, relay, display, now)) {
+    if (notice && current(notice, relay, display, now)) {
       if (notice.version > this.seen) {
         this.cancel();
         this.active = notice;

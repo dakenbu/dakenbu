@@ -63,3 +63,8 @@ export class RoomClock {
   now() { return performance.now() + this.offset; }
   local(serverMs: number) { return serverMs - this.offset; }
 }
+
+export function durationLabel(ms: number) {
+  const seconds = Math.floor(ms / 1000) % 60;
+  return `${Math.floor(ms / 60000)}分${seconds ? seconds + "秒" : ""}`;
+}

@@ -175,6 +175,7 @@ it("shows a comeback, the other team's MVP, individual scores and the most impro
   expect(host.querySelector("[data-series-announced='3'] h2")?.textContent).toBe("3戦マッチの結果");
   expect(host.querySelector("[data-winner=true]")?.textContent).toContain("7,600点");
   expect(host.textContent).toContain("100点差で逆転勝ち");
+  expect(host.textContent).toContain("表彰の対象は3戦すべてに記録がある選手です。0点も記録に含みます。");
   expect(host.querySelector("[data-series-award=mvp]")?.textContent).toContain("白なぎ合計 3,000点");
   expect(host.querySelector("[data-series-award=mvp]")?.textContent).toContain("1,000点、1,050点、950点");
   const player = host.querySelector("[data-series-award=comeback][data-own=true]")!;
@@ -192,8 +193,13 @@ it("shows all joint recipients, and suppresses absent prizes and an unauthorized
   expect(host.querySelectorAll("[data-series-award=mvp]")).toHaveLength(2);
   expect(host.textContent).toContain("共同受賞");
   expect(host.textContent).not.toContain("殊勲賞");
+  series.awards = { mvps: [], comebacks: [] };
+  show();
+  expect(host.textContent).toContain("今回は表彰がありません");
+  expect(host.querySelector(".series-prize")).toBeNull();
   series.awards = undefined;
   show();
+  expect(host.textContent).not.toContain("表彰");
   expect(host.textContent).not.toContain("MVP");
   expect(host.textContent).toContain("青の勝ち");
   series.awards = awards;

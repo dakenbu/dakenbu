@@ -53,16 +53,20 @@ const guest = z.object({
 });
 const round = guest.extend({ id: z.uuid() });
 const revision = z.number().int().positive();
-export const temporaryLeave = round.extend({
+const temporaryLeave = round.extend({
   op: z.literal("leave"), seatVersion: z.number().int().positive(), missed: z.literal(true).optional(),
 });
-export type TempLeave = z.infer<typeof temporaryLeave>;
+const temporaryDecline = round.extend({
+  op: z.literal("decline"), revision, seatVersion: z.number().int().positive().optional(),
+});
+export const temporaryWithdrawal = z.discriminatedUnion("op", [temporaryLeave, temporaryDecline]);
+export type TempWithdrawal = z.infer<typeof temporaryWithdrawal>;
 export const temporaryCommand = z.discriminatedUnion("op", [
   guest.extend({ op: z.enum(["ticket", "status", "history"]) }),
   guest.extend({ op: z.literal("close"), id: z.uuid().optional() }),
   round.extend({ op: z.literal("start"), revision: revision.optional() }),
   round.extend({ op: z.enum(["confirm", "practice"]), revision }),
-  round.extend({ op: z.literal("decline"), revision, seatVersion: z.number().int().positive().optional() }),
+  temporaryDecline,
   round.extend({ op: z.literal("pack"), ...presetChoice.shape }),
   temporaryLeave,
   round.extend({ op: z.literal("remove"), seatVersion: z.number().int().positive() }),

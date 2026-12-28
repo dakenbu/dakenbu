@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { TEMP_LIFETIME, TEMP_PACKS } from "../../shared/room-live";
+import { LiveMeter } from "./metrics";
 import { action, submit } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
 
 const base = Date.UTC(2026, 11, 21, 2);
 const end = base + TEMP_LIFETIME;
 const [daily, academic] = TEMP_PACKS;
-const setup = (expiresAt = end) => {
-  const room = new TemporaryPractice(daily.id, base, expiresAt);
+const setup = (expiresAt = end, meter?: LiveMeter) => {
+  const room = new TemporaryPractice(daily.id, base, expiresAt, meter);
   const host = room.viewer("guest-host", "host-tab", true);
   const one = room.viewer("guest-1", "tab-1", false);
   const two = room.viewer("guest-2", "tab-2", false);
@@ -74,6 +75,23 @@ describe("temporary practice", () => {
     expect(room.deadline).toBe(room.lastStart + offset);
     room.advance(room.lastStart + offset);
     expect(room.view(late).round?.kind).toBe(offset < 0 ? "lobby" : undefined);
+    expect(room.read(one).results).toHaveLength(1);
+  });
+
+  it.each([-500, 0])("decides whether to recruit from the last arrival despite a 600 ms body delay (%i ms)", offset => {
+    const { room, one, two, id, logs, endsAt, late } = nearCutoff();
+    room.advance(endsAt);
+    expect(submit(room.state, id, one, room.pack, logs, endsAt)).toEqual({ receipt: "accepted" });
+    const arrived = room.lastStart - 1000 + offset;
+    const processed = arrived + 600;
+    expect(room.advance(processed, undefined, arrived)).toBe(true);
+    expect(submit(room.state, id, two, room.pack, logs, arrived)).toEqual({ receipt: "accepted" });
+    expect(room.closedForEntry).toBe(offset === 0);
+    expect(room.advance(room.lastStart + offset)).toBe(true);
+    const view = room.view(late);
+    expect(view.round?.kind).toBe(offset < 0 ? "lobby" : undefined);
+    expect(view.temporary?.closed).toBe(offset === 0);
+    expect(room.inviteDeadline).toBe(offset < 0 ? room.expiresAt : view.temporary?.closesAt);
     expect(room.read(one).results).toHaveLength(1);
   });
 
@@ -397,6 +415,29 @@ describe("temporary practice", () => {
     room.join(host, id, "主催者", base + 5);
     expect(room.start(id, base + 6)).toBe("自分の準備を待つか、待機を取り消してください。");
     expect(room.view(host).round).toMatchObject({ count: 3, readyCount: 2 });
+  });
+
+  it("measures readiness only once an ordinary host resolves a seat on another tab", () => {
+    const meter = new LiveMeter("temporary", { waitUntil() {} }, async () => {});
+    const { room, host, one, two } = setup(end, meter);
+    const id = room.state.round!.id;
+    room.connect(host, base);
+    room.join(host, id, "主催者", base);
+    room.disconnect(host, base + 1);
+    const moved = room.viewer(host.member!.id, "new", true);
+    room.connect(moved, base + 2);
+    for (const player of [one, two]) {
+      room.join(player, id, player.tab, base + 3);
+      room.act(player, id, "ready", base + 4);
+    }
+    const lobby = room.view(moved).round;
+    if (lobby?.kind !== "lobby") throw new Error("expected lobby");
+    expect(lobby).toMatchObject({ readyCount: 2, seat: "elsewhere", canStart: false });
+    room.checkReady(base + 4);
+    expect(room.state.series?.firstReady).toBeUndefined();
+    expect(room.remove(id, lobby.seatVersion!)).toBeUndefined();
+    room.checkReady(base + 5);
+    expect(room.state.series?.firstReady).toBe(base + 5);
   });
 
   it("confirms that the new host tab released its own seat, separately from removing a guest", () => {

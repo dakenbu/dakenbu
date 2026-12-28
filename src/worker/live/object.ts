@@ -113,7 +113,10 @@ export class RoomLive extends DurableObject<AppBindings> {
       if (command.op === "reconcile") return this.reconcile(command.operation);
       if (command.op === "revoke") return this.revoke(command.session, now);
       if (this.pause) return error("ルームの状態を確認中です。", 503);
-      return this.run(now, () => this.command(command, now));
+      // Give everyone the full countdown from the accepted signal. A
+      // submission still belongs to the instant the request arrived.
+      const at = command.op === "start" ? Date.now() : now;
+      return this.run(at, () => this.command(command, at));
     });
   }
 

@@ -585,6 +585,38 @@ it("lets an accepted last game finish while the host is away and starts the retu
   expect(room.advance(final + 120_000)).toBe(false);
 });
 
+it.each([
+  { closed: false, ready: true },
+  { closed: true, ready: true },
+  { closed: true, ready: false },
+])("uses the host's transferred seat at the signal (replies closed $closed, ready $ready)", ({ closed, ready }) => {
+  const { room, host, players, first, reveal, lobby, game, accept, revision, visitor } = setup(4, true);
+  first();
+  expect(room.view(visitor).round).toBeNull();
+  let now = reveal();
+  expect(room.view(visitor).round).toBeNull();
+  if (closed) now += 29_999;
+  for (const player of players) accept(player, now);
+  if (closed) expect(room.advance(++now)).toBe(true);
+  const { id, seatVersion } = lobby();
+  expect(lobby().canStart).toBe(true);
+  room.disconnect(host, now + 1);
+  const current = room.viewer(host.member!.id, "reloaded", true);
+  room.connect(current, now + 2);
+  expect(lobby(current)).toMatchObject({ seat: "elsewhere", canStart: false });
+  expect(room.start(id, now + 2, revision())).toMatch(/席をこのタブに移して/);
+  expect(room.act(current, id, "transfer", now + 3, seatVersion)).toBeUndefined();
+  expect(lobby(current).ready).toBe(false);
+  expect(lobby(current).canStart).toBe(closed);
+  // The last status seen by the host can still say "preparing" when
+  // the ready message reaches the room just before the signal.
+  if (ready) expect(room.act(current, id, "ready", now + 4)).toBeUndefined();
+  expect(lobby(current).canStart).toBe(true);
+  expect(room.start(id, now + 4, revision())).toBeUndefined();
+  expect(game().players.find(s => s.memberId === host.member!.id)?.tab).toBe(ready ? current.tab : undefined);
+  expect(room.view(visitor).round).toBeNull();
+});
+
 it("only advertises the next start to the host page that can currently direct it", () => {
   const { room, host, first, reveal, who, accept, lobby } = setup();
   first();

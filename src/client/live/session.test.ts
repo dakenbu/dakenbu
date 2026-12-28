@@ -254,10 +254,41 @@ it.each([true, false])("gives a late player a next-round hint only while another
   expect(final).toContain(receipt ? "今回は棄権扱いです。" : "今回の集計には入りませんでした。");
 });
 
+function slowUplink() {
+  // Six measurements replace the initial calibration. Uplink 210 ms,
+  // downlink 10 ms: the midpoint is 100 ms ahead of the room.
+  for (let i = 0; i < 6; i++) {
+    const sent = performance.now();
+    vi.advanceTimersByTime(220);
+    socket.deliver({ type: "pong", sent, now: start + sent + 210 });
+  }
+}
+
+it("lets the server decide a last-second withdrawal if an earlier slow uplink put the estimate ahead", () => {
+  announce();
+  playToEnd(1370);
+  slowUplink();
+  expect(performance.now()).toBe(63_950);
+  session.abort();
+  expect(socket.packets.filter(p => p.type === "leave")).toEqual([{ type: "leave", id: game.id, seatVersion: 1 }]);
+});
+
+it.each([2010, 5950])("does not start early or skip an on-time order at %i ms on an asymmetric link", at => {
+  slowUplink();
+  vi.advanceTimersByTime(2010 - performance.now());
+  socket.deliver({ type: "state", now: start + 2000, view: { version: 3, owner: false,
+    round: { ...game, startsAt: start + 6000, endsAt: start + 66_000 } } });
+  vi.advanceTimersByTime(at - performance.now());
+  socket.deliver({ type: "order", id: game.id, version: 3, order: [0] });
+  expect(session.snapshot().attempt).toBeUndefined();
+  expect(session.snapshot().run?.startMs).toBeCloseTo(6010.4);
+  expect(socket.sent).not.toContain("leave");
+});
+
 it("retains the locked board on the original page across transport loss and ignores late frames", async () => {
   announce();
   const run = session.snapshot().run;
-  expect(run?.startMs).toBe(4000);
+  expect(run?.startMs).toBeCloseTo(4000.4);
   socket.onclose?.({ code: 1006 });
   expect(session.snapshot().status).toBe("reconnecting");
   expect(session.snapshot().run).toBe(run);
@@ -295,15 +326,18 @@ it("starts exactly once if a lost start response is repaired before order and an
   socket.deliver({ type: "state", now: start, view: { version: 3, owner: true, round: { ...lobby, ready: true } } });
   const view = { version: 4, owner: true, round: game };
   vi.mocked(api.live).mockRejectedValueOnce(new TypeError("connection interrupted"))
-    .mockResolvedValueOnce({ now: start + 100, view });
+    .mockImplementationOnce(async () => {
+      vi.advanceTimersByTime(100);
+      return { now: start + 100, view };
+    });
   await session.manage("start");
   expect(vi.mocked(api.live).mock.calls.at(-1)?.[1]).toBe("status");
   expect(session.snapshot().run).toBeUndefined();
   expect(session.snapshot().issue).toBeUndefined();
-  vi.advanceTimersByTime(460);
+  vi.advanceTimersByTime(360);
   socket.deliver({ type: "order", id: "one", version: 4, order: [0] });
   const run = session.snapshot().run;
-  expect(run?.startMs).toBe(4000);
+  expect(run?.startMs).toBeCloseTo(4000.39);
   socket.deliver({ type: "state", now: start, view });
   calibrate();
   expect(session.snapshot().run).toBe(run);
@@ -706,6 +740,21 @@ it.each([
   expect(session.snapshot().issue).toBeUndefined();
 });
 
+it("explains a replaced practice pack without cancelling a newer application", async () => {
+  const { view } = await temporaryReveal();
+  session.requestSeat("two");
+  expect(session.snapshot().joining).toBe("two");
+  const round = { ...lobby, id: "three", packId: "other", seat: null, count: 0, readyCount: 0 };
+  socket.deliver({ type: "state", now: start, view: { ...view, version: 7, round } });
+  expect(session.snapshot().joining).toBeUndefined();
+  expect(session.snapshot().issue).toContain("問題集が変わりました");
+  session.requestSeat("three");
+  socket.deliver({ type: "error", op: "join", id: "three", requestedId: "two", phase: "lobby",
+    version: 7, message: "募集が変わりました。" });
+  expect(session.snapshot().issue).toBeUndefined();
+  expect(session.snapshot().joining).toBe("three");
+});
+
 async function temporaryReveal(owner = false) {
   unmount();
   const slug = "u".repeat(22);
@@ -766,7 +815,8 @@ it.each(["last start", "closed"] as const)("checks the scheduled close without l
     owner: true, version: 8, temporary: { ...temporary, closesAt: hardLimit },
     round: { ...game, id: "two", number: 2, startsAt: cutoff + 4000, endsAt: cutoff + 64000 },
   } });
-  expect(session.snapshot()).toMatchObject({ status: "online", hidden: false, run: { id: "two", startMs: 4100 } });
+  expect(session.snapshot()).toMatchObject({ status: "online", hidden: false, run: { id: "two" } });
+  expect(session.snapshot().run?.startMs).toBeCloseTo(4100.41);
   expect(session.snapshot().view?.temporary?.closesAt).toBe(hardLimit);
   expect(session.snapshot().result).toBeUndefined();
 });

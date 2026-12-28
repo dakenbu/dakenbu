@@ -229,6 +229,26 @@ it.each(["server", "timer"])("closes a pending decline on the %s cutoff without 
   expect(resume).toHaveBeenCalledOnce();
 });
 
+it("warns the host without promising a forfeit while readiness may be in flight", () => {
+  view.owner = true;
+  const round = lobby();
+  view.round = round;
+  round.seat = "here";
+  round.canStart = true;
+  const current = view.cup!.current!;
+  current.replyClosed = true;
+  current.answers![2] = "preparing";
+  show();
+  expect(host.textContent).toContain("あなたも準備中です。出場する場合は「準備OK」を待ってください。");
+  expect(host.textContent).not.toContain("自分は辞退して");
+  expect(button("準備OKの人で第2回をスタート")?.disabled).toBe(false);
+  round.ready = true;
+  current.answers![2] = "ready";
+  show();
+  expect(host.textContent).not.toContain("あなたも準備中");
+  expect(button("第2回をスタート")?.disabled).toBe(false);
+});
+
 it("warns a host after the reply deadline about players who are no longer ready", () => {
   view.owner = true;
   const round = lobby();
@@ -238,7 +258,8 @@ it("warns a host after the reply deadline about players who are no longer ready"
   view.cup!.current!.replyBy = Date.now() - 1;
   round.canStart = true;
   show();
-  expect(host.textContent).toContain("今始めると、準備中の1人は辞退扱い");
+  expect(host.textContent).toContain("開始時点で準備中の人は辞退扱い");
+  expect(host.textContent).not.toContain("あなたも準備中");
   expect(button("第2回をスタート")?.disabled).toBe(false);
 });
 

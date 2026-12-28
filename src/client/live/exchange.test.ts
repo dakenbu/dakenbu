@@ -323,6 +323,19 @@ it("tells invitees how long the three games and both breaks take before they joi
   expect(host.textContent).toContain("殊勲賞");
 });
 
+it("drops the chosen team when the host switches to practice before signup", async () => {
+  const initial = lobby();
+  const vacant = { ...initial, roster: undefined, seat: null, count: 4,
+    exchange: { ...initial.exchange!, counts: { blue: 2, white: 2 } } };
+  await visit(snapshot(vacant));
+  find("[name=nickname]").value = "ふじ";
+  await act(async () => find("[name=team][value=blue]").click());
+  await deliver(snapshot({ ...vacant, id: "practice", count: 0, readyCount: 0, exchange: undefined }, false, 2));
+  expect(host.querySelector("[name=team]")).toBeNull();
+  await click("参加して待機");
+  expect(Socket.current.packets.at(-1)).toEqual({ type: "join", id: "practice", nickname: "ふじ" });
+});
+
 it("asks for a team before joining, with no automatic switch when the chosen side fills", async () => {
   const initial = lobby();
   const vacant = { ...initial, roster: undefined, seat: null, count: 4,

@@ -17,7 +17,7 @@ import {
   startRound, viewFor, type FinishedRound, type Game, type RoomState, type Viewer,
 } from "./round";
 
-function preset(id: string, now: number) {
+export function preset(id: string, now: number) {
   const pack = PRESET_PACKS.find(p => p.id === id)!;
   return freezePack({
     id, title: pack.title, words: pack.words.map((word, i) => ({ ...word, id: id + "-w-" + (i + 1) })),
@@ -87,11 +87,10 @@ export class TemporaryPractice {
   get exchangeFull() { return this.exchange?.filled ?? this.cup?.filled; }
 
   checkReady(now: number) {
-    if (!this.meter) return;
+    if (!this.meter || this.directorSeatElsewhere()) return;
     const lobby = this.state.round;
     const match = this.exchange ?? this.cup;
-    if (match && (lobby?.kind !== "lobby" || this.directorSeatElsewhere() ||
-        match.startError(lobby, match.revision))) return;
+    if (match && (lobby?.kind !== "lobby" || match.startError(lobby, match.revision))) return;
     this.meter.checkReady(this.state, now);
   }
 
@@ -190,7 +189,7 @@ export class TemporaryPractice {
     const before = state.round?.kind === "lobby" ? state.round.seats : undefined;
     // Never seal a game while processing a score that arrived in time.
     // Publication, the next lobby and host absence use the processing clock.
-    advance(state, (this.cup || this.series) && state.round?.kind === "game" ? scoreArrivedAt : now, (result, game) => {
+    advance(state, state.round?.kind === "game" ? scoreArrivedAt : now, (result, game) => {
       this.notices.clear();
       this.meter?.reveal(game);
       // Count subsequent replies and breaks from actual publication.
@@ -229,7 +228,9 @@ export class TemporaryPractice {
     if (!lobby) return this.readOnly;
     // Until collection ends, each missing receipt pushes the earliest
     // possible reveal later. A reveal at the cutoff cannot reopen a lobby.
-    if (lobby.kind === "game" && !lobby.revealAt && !this.closedForEntry && now + AFTER_COLLECTION >= this.lastStart) {
+    // This score can still fix an earlier reveal if reading it took time.
+    if (lobby.kind === "game" && !lobby.revealAt && !this.closedForEntry &&
+        (now >= this.lastStart || scoreArrivedAt + AFTER_COLLECTION >= this.lastStart)) {
       this.readOnly = true;
       state.version++;
     }
@@ -464,7 +465,9 @@ export class TemporaryPractice {
   start(id: string, now: number, revision?: number) {
     if (now > this.lastStart) return "スタートの受付を終了しました。";
     if ((this.cup || this.isSeries) && !this.director?.online) return "主催者の接続を確認してください。";
-    if (!this.cupStarted && this.directorSeatElsewhere()) return LOBBY_BLOCKERS.elsewhere;
+    if (this.directorSeatElsewhere()) {
+      return this.cupStarted ? "自分の席をこのタブに移してからスタートしてください。" : LOBBY_BLOCKERS.elsewhere;
+    }
     const lobby = this.state.round;
     if (lobby?.kind === "lobby" && lobby.id === id) {
       if (this.series && !this.series.canResume(now)) return "5分間の休憩が終わるまでお待ちください。";
@@ -552,7 +555,6 @@ export class TemporaryPractice {
       if (lobby?.kind === "lobby" && view.round.seat === "elsewhere") {
         view.round.seatVersion = lobby.seats.find(s => s.memberId === viewer.member?.id)?.seatVersion;
       }
-      if (this.directorSeatElsewhere()) view.round.canStart = false;
     }
     if (viewer.owner && lobby?.kind === "lobby" && view.round?.kind === "lobby") {
       view.round.roster?.forEach((row, i) => { row.seatVersion = lobby.seats[i].seatVersion; });
@@ -594,6 +596,8 @@ export class TemporaryPractice {
     this.relay?.project(viewer, view);
     this.cup?.project(viewer, view, this.isDirector(viewer));
     this.series?.project(viewer, view);
+    // Later cup rounds can otherwise override this after replies close.
+    if (view.round?.kind === "lobby" && this.directorSeatElsewhere()) view.round.canStart = false;
     return view;
   }
 

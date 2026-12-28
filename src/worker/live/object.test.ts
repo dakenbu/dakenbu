@@ -64,9 +64,14 @@ function fixture(initial: RoomState = { version: 0 }, sql?: SqlStorage, observeL
   const reload = (paused = false) => { object = load(paused); };
   const upgrade = () => object.fetch(new Request("https://live.internal/", { headers: { Upgrade: "websocket" } }));
   const flush = async () => { while (pending.length) await pending.shift(); };
-  const command = async (body: LiveCommand) => object.fetch(new Request("https://live.internal/command", {
-    method: "POST", body: JSON.stringify(body),
-  }));
+  const command = async (body: LiveCommand, readMs = 0) => {
+    const request = new Request("https://live.internal/command", { method: "POST", body: JSON.stringify(body) });
+    if (readMs) vi.spyOn(request, "json").mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + readMs);
+      return body;
+    });
+    return object.fetch(request);
+  };
   const issue = async (viewer: Viewer) => {
     const response = await command({ op: "ticket", viewer });
     expect(response.status).toBe(200);
@@ -221,7 +226,7 @@ describe("normal live observation from committed transitions", () => {
       expect(response.status).toBe(200);
       expect(await response.text()).not.toMatch(/series|firstReady/);
     };
-    const begin = async () => {
+    const begin = async (readMs = 0) => {
       const id = f.state().round!.id;
       for (const person of ["A", "B"]) {
         const peer = f.add();
@@ -230,7 +235,7 @@ describe("normal live observation from committed transitions", () => {
         for (let i = 0; i < 3; i++) await f.message(peer.ws, { type: "ping", sent: i });
         await f.message(peer.ws, { type: "ready", id });
       }
-      expect((await f.command({ op: "start", viewer: admin, id })).status).toBe(200);
+      expect((await f.command({ op: "start", viewer: admin, id }, readMs)).status).toBe(200);
       expect((await f.command({ op: "start", viewer: admin, id })).status).toBe(409);
     };
     return { ...f, events, create, begin };
@@ -325,6 +330,13 @@ describe("normal live observation from committed transitions", () => {
       { type: "reveal", seats: 2, missing: 2 },
       { type: "close", games: 1, ready: true },
     ]);
+  });
+
+  it("gives everyone four seconds after reading a delayed start command", async () => {
+    const f = observed();
+    await f.create();
+    await f.begin(850);
+    expect(f.state().round).toMatchObject({ kind: "game", startsAt: base + 4850 });
   });
 
   it("returns the start command without waiting for its observation or the opening observation", async () => {

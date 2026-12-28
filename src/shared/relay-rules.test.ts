@@ -218,9 +218,16 @@ describe("handoff, collection and final standings", () => {
     const legs = race(), [first, second] = legs;
     both(first, 58, 20, 10);
     update(first, "blue", 59, 21);
-    const atEnd = relayBoard(legs, 60_000);
+    const { endsAt } = first.progress.timing;
+    const packet = { team: "white", second: 59, correctKeys: 15, missKeys: 0 } as const;
+    expect(relayProgress(first.progress, endsAt - 1, packet)).toMatchObject({
+      second: 59, values: { blue: 210, white: 150 },
+    });
+    const atEnd = relayBoard(legs, endsAt);
     expect(atEnd.board).toEqual({ phase: "collecting", leg: 1, second: 58, values: { blue: 200, white: 100 } });
-    update(first, "white", 59, 15, 60_000);
+    first.progress = relayProgress(first.progress, endsAt, packet);
+    expect(first.progress.samples.white[59]).toBeUndefined();
+    expect(first.progress.second).toBe(58);
     both(second, 1, 1, 2);
     publish(first, 65_000, 181, missing);
     expect(relayBoard(legs, 64_999, atEnd).board).toBe(atEnd.board);

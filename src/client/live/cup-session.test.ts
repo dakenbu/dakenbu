@@ -99,6 +99,26 @@ it("binds confirmation to the full, current roster and drops clicks after a swit
   expect(socket.sent.some(p => p.type === "join")).toBe(false);
 });
 
+it("keeps a playing director ready if the next-round decline misses the deadline", async () => {
+  const view = waiting();
+  view.owner = true;
+  Object.assign(view.round!, { seat: "here", seatVersion: 7, ready: true, canStart: true, count: 4, readyCount: 4 });
+  view.cup!.current!.answers!.fill("ready");
+  const session = await visit(view);
+  session.leave();
+  expect(socket.sent.some(p => p.type === "leave")).toBe(false);
+  vi.mocked(api.temporary).mockRejectedValueOnce(new ApiError("この回の参加受付は終了しました。", 409));
+  await session.cup("decline", "next", 6, 7);
+  expect(session.snapshot().issue).toContain("受付は終了");
+  view.cup!.current!.replyClosed = true;
+  socket.state({ ...view, version: 2 });
+  expect(session.snapshot().cancellingSeat).toBe(false);
+  vi.mocked(api.temporary).mockResolvedValueOnce({ view: { ...view, version: 3 }, now: Date.now() });
+  await session.cup("start", "next", 6);
+  expect(api.temporary).toHaveBeenLastCalledWith(slug + "/start",
+    expect.objectContaining({ id: "next", revision: 6 }), expect.any(AbortSignal));
+});
+
 it("sends only a current entrant's decline, with the round and revision they saw", async () => {
   const session = await visit(waiting());
   await session.cup("decline", "first", 5);

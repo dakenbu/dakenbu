@@ -21,6 +21,7 @@ function Launch({ lobby, cup, session, disabled, beforeStart }: StartProps) {
       void session.cup("start", id, revision);
     }}>
     <Play size={15} fill="currentColor" aria-hidden />
+    {lobby.number > 1 && lobby.canStart && lobby.seat === "here" && !lobby.ready && "準備OKの人で"}
     {lobby.number === 1 ? "打鍵杯をスタート" : `第${lobby.number}回をスタート`}
   </button>;
 }
@@ -194,8 +195,11 @@ function Waiting({ session, cup, lobby, beforeStart, closed }: BoardProps & { lo
     </p>
     {view?.temporary?.hostAway && <p>主催者の再接続を待っています。返答期限は変わりません。</p>}
     {view?.owner && <div className="mx-auto max-w-sm">
-      {lobby.canStart && !hasPair && <p>打つ組がありません。スタートと同時に結果を発表します。</p>}
-      {lobby.canStart && preparing > 0 && <p className="font-bold text-shu">今始めると、準備中の{preparing}人は辞退扱いになります。</p>}
+      {lobby.canStart && !hasPair && <p>このまま打つ組がなければ、スタートと同時に結果を発表します。</p>}
+      {lobby.canStart && preparing > 0 && <p className="font-bold text-shu">
+        開始時点で準備中の人は辞退扱いになります。
+        {answer === "preparing" && "あなたも準備中です。出場する場合は「準備OK」を待ってください。"}
+      </p>}
       <Launch {...props} />
     </div>}
   </div>;

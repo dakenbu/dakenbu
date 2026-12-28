@@ -240,6 +240,9 @@ export function SeriesBoard(props: BoardProps) {
     {!game && <Own series={series} result={view.result} />}
     {lobby && series.resumeAt && !series.cancelled && <Break key={lobby.id} {...props} lobby={lobby} />}
     {final && series.awards && <>
+      <p className="mt-5 text-sm text-ink-muted">{series.awards.mvps.length
+        ? "表彰の対象は3戦すべてに記録がある選手です。0点も記録に含みます。"
+        : "3戦すべてに記録がある選手がいないため、今回は表彰がありません。"}</p>
       <Prize winners={series.awards.mvps} me={series.me} mvp />
       <Prize winners={series.awards.comebacks} me={series.me} />
     </>}

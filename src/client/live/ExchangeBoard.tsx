@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, Play, Trophy } from "lucide-react";
-import { exchangeTeams, type ExchangeLobby, type ExchangePair, type ExchangeOutcome, type ExchangeResult, type ExchangeTeam, type TeamNumbers } from "../../shared/exchange";
+import { ArrowLeft, ArrowRight, Play } from "lucide-react";
+import { exchangeTeams, type ExchangeLobby, type ExchangePair, type ExchangeOutcome, type ExchangeResult } from "../../shared/exchange";
 import type { LiveLobby } from "../../shared/room-live";
 import { HostSeat, useTarget } from "./TemporaryName";
 import { exchangeTitle, lobbyCapacity, modes, outcomes, teamNames, teams } from "./exchange";
-import { TeamLabel, Verdict } from "./TeamLabel";
+import { ScoreBands, TeamLabel, Verdict } from "./TeamLabel";
 import type { LiveSession } from "./session";
 
 type BoardProps = {
@@ -100,25 +100,7 @@ function Matchups({ pairs, mine, players }: {
   </div>;
 }
 
-// Scores stay in equal columns until the room announces a winner.
-export function ScoreBands({ values, outcome, wins = false, noRecord = [] }: {
-  values: TeamNumbers; outcome?: ExchangeOutcome; wins?: boolean; noRecord?: ExchangeTeam[];
-}) {
-  return <div className="exchange-score mt-4 flex" data-long={Math.max(values.blue, values.white) >= 10000}>
-    {teams.map(team => <div key={team} data-exchange-team={team} data-winner={outcome === team}
-      className="exchange-band grid min-w-0 flex-1 content-center gap-1.5 py-4">
-      <p className="exchange-score-name flex items-center justify-center gap-1.5 font-bold">
-        {outcome === team && <Trophy size="1.1em" aria-hidden />}
-        {teamNames[team]}
-      </p>
-      {(!noRecord.includes(team) || wins) && <p className="text-sm sm:text-base">
-        <strong className="mr-1 font-mono leading-none">{values[team].toLocaleString()}</strong>
-        {wins ? "勝" : "点"}
-      </p>}
-      {noRecord.includes(team) && <p className="text-sm">記録なし</p>}
-    </div>)}
-  </div>;
-}
+export { ScoreBands } from "./TeamLabel";
 
 export function ExchangeSummary({ exchange, mine, announce }: {
   exchange: ExchangeResult; mine?: string; announce: boolean;

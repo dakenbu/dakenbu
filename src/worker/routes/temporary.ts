@@ -39,7 +39,7 @@ export function networkBucket(address: string) {
 function send(exports: Cloudflare.Exports, id: string,
   command: TempCommand | TempCreate | TempCancel | TempConfirmed | TempAdmit | TempRecover): Promise<Response> {
   const room = exports.TemporaryLive.getByName(id);
-  if (command.op === "leave") return room.withdraw(command);
+  if (command.op === "leave" || command.op === "decline") return room.withdraw(command);
   return room.fetch("https://temporary.internal/command", {
     method: "POST", body: JSON.stringify(command),
     headers: command.op === "scores" ? { [SCORE_PAGE]: scorePage(command) } : undefined,

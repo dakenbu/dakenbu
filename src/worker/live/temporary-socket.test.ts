@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CupConfig, CupSize } from "../../shared/cup";
 import { exchangeTeams, type ExchangeConfig } from "../../shared/exchange";
 import { LIVE_BUSY, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW, type LiveServerMessage, type LiveView } from "../../shared/room-live";
@@ -7,7 +7,7 @@ import type { WordPlayLog } from "../../shared/types";
 import { wordKeystrokeRanges } from "../../shared/word-typing";
 import { dayAt, type LiveMeasure, type ObserveLive } from "./metrics";
 import { TemporaryLive } from "./temporary";
-import { SCORE_PAGE, scorePage, TEMP_LEASE_TTL, temporaryLeave } from "./protocol";
+import { SCORE_PAGE, scorePage, TEMP_LEASE_TTL, temporaryWithdrawal } from "./protocol";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -105,8 +105,8 @@ async function setup(expiresAt = base + TEMP_LIFETIME, observeLive?: ObserveLive
   } as unknown as DurableObjectState;
   const room = new TemporaryLive(ctx, { observeLive } as never);
   const url = "https://temporary.internal/";
-  const post = async (data: object) => "op" in data && data.op === "leave"
-    ? room.withdraw(temporaryLeave.parse(data))
+  const post = async (data: object) => "op" in data && (data.op === "leave" || data.op === "decline")
+    ? room.withdraw(temporaryWithdrawal.parse(data))
     : room.fetch(new Request(url, { method: "POST", body: JSON.stringify(data) }));
   const entry = options ? { code: "k7m", assignment: "assignment", verifier: "test-verifier" } : undefined;
   const create = await post({ op: "create", guest: who(0).guest, packId: TEMP_PACKS[0].id, expiresAt, lease: "local",
@@ -420,10 +420,12 @@ it.each([37_200, 37_999, 38_000, Infinity])("compares only authorised pairs whil
   expect(focus().team).toBe("white");
   expect(owner.view.version).toBe(version);
   const counts = players.map(p => p.out.length);
-  owner.receive(select);
-  expect(players.map(p => p.out.length)).toEqual(counts);
+  for (const team of ["blue", "red", "green", "blue"]) {
+    owner.receive({ ...select, team });
+    expect(players.map(p => p.out.length)).toEqual(counts);
+    expect(focus().team).toBe(team);
+  }
   expect(owner.view.version).toBeGreaterThan(version);
-  expect(focus().team).toBe("blue");
   expect(focus().pairs).toContainEqual(pair);
   const read = async (proof: object) => (await (await post({ op: "status", ...proof })).json<{ view: LiveView }>()).view;
   expect((await read(director)).relay!.watch!.board.focus).toEqual(focus());
@@ -1161,6 +1163,49 @@ it.each([-1, 0])("uses the synchronous withdrawal path for a cup at the typing c
   expect(players[3].socket.view.result?.receipt).toBe(offset < 0 ? "withdrawn" : undefined);
 });
 
+it.each([-1, 0])("decides a cup decline before the socket expires (reply cutoff %+i ms)", async offset => {
+  const { room, owner, entrants, until, join, lobby, connect, status, post } = await cupSockets(4);
+  const [player] = entrants();
+  join(player);
+  const by = owner.view.cup!.current!.replyBy!;
+  const command = { ...player.proof, ...lobby(), op: "decline", seatVersion: player.socket.view.round!.seatVersion };
+  await until(by - 4900);
+  vi.setSystemTime(by + offset);
+  const reply = post(command);
+  // The command must take effect at arrival, before response delivery or
+  // the next heartbeat. The socket expires 5.1 s after the deadline.
+  expect(owner.view.cup?.current?.answers?.[0]).toBe(offset < 0 ? "declined" : "ready");
+  vi.setSystemTime(by + offset + 5200);
+  expect((await reply).status).toBe(offset < 0 ? 200 : 409);
+  await status(player.proof);
+  player.socket = await connect(player.proof);
+  for (let i = 0; i < 3; ++i) player.socket.ping();
+  player.socket.receive({ type: "ready", id: command.id });
+  const view = await status(player.proof);
+  expect(view.cup?.current?.answers?.[0]).toBe(offset < 0 ? "declined" : "ready");
+  // A second request through the internal stream cannot bypass the RPC.
+  expect((await delayedBody(room, command, 10)).status).toBe(400);
+});
+
+it.each([-1, 0, 1])("distinguishes explicit declines from a timeout without a ready seat (%i ms)", async offset => {
+  const { owner, entrants, until, lobby, post } = await cupSockets(4);
+  const [pending, preparing] = entrants();
+  const current = lobby();
+  preparing.socket.receive({ type: "join", id: current.id });
+  const by = owner.view.cup!.current!.replyBy!;
+  await until(by - 5);
+  expect(owner.view.cup?.current?.answers?.slice(0, 2)).toEqual(["pending", "preparing"]);
+  const requests = [pending, preparing].map(p => ({
+    ...p.proof, ...current, op: "decline", seatVersion: p.socket.view.round!.seatVersion,
+  }));
+  vi.setSystemTime(by + offset);
+  for (const request of requests) expect((await post(request)).status).toBe(offset < 0 ? 200 : 409);
+  vi.setSystemTime(by + 2);
+  // A retry only acknowledges a decline made before the cutoff.
+  for (const request of requests) expect((await post(request)).status).toBe(offset < 0 ? 200 : 409);
+  expect(owner.view.cup?.current?.answers?.slice(0, 2)).toEqual(["declined", "declined"]);
+});
+
 it("does not let a delayed cup opt-out cancel a new seat", async () => {
   const { owner, entrants, join, lobby, post } = await cupSockets(4);
   const [player] = entrants();
@@ -1468,9 +1513,9 @@ it("shows the draw only to the confirmed lobby and hides it again on a change of
   }
 });
 
-it.each(["total", "wins", "relay"] as const)("keeps the %s lobby open when a playing page closes just before start", async mode => {
-  const { post, ticket, host, auth, connect } = await setup(undefined, undefined, undefined,
-    { mode, teamSize: 2, signupMinutes: 5 });
+async function confirmedTeams(mode: "total" | "wins" | "relay") {
+  const { post, ticket, host, auth, connect, room } = await setup(undefined, undefined, undefined,
+    { mode, teamSize: 2, signupMinutes: 1 });
   const key = await ticket({ ...who(0), host });
   const owner = await auth(key.ticket);
   const id = owner.view.round!.id;
@@ -1493,6 +1538,41 @@ it.each(["total", "wins", "relay"] as const)("keeps the %s lobby open when a pla
   const director = { ...who(0), host: key.nextHost, id, revision };
   for (let i = 1; i <= 4; i++) expect((await post({ ...who(i), id, op: "confirm", revision })).ok).toBe(true);
   expect((await post({ ...director, op: "confirm" })).ok).toBe(true);
+  const until = async (offset: number) => {
+    while (Date.now() < base + offset) {
+      await vi.advanceTimersByTimeAsync(Math.min(5000, base + offset - Date.now()));
+      for (const peer of [owner, ...players]) peer.ping();
+    }
+  };
+  return { room, post, connect, owner, players, director, ready, current, until, id };
+}
+
+describe.each(["total", "wins"] as const)("%s command times", mode => {
+  it.each([0, 1])("checks start after reading the signal at deadline + %i ms", async offset => {
+    const { room, owner, until, director } = await confirmedTeams(mode);
+    await until(59_999);
+    const response = await delayedBody(room, { ...director, op: "start" }, offset + 1);
+    if (offset) expect(response.status).toBe(410);
+    else {
+      expect(response.status).toBe(200);
+      expect(owner.view.round).toMatchObject({ kind: "game", startsAt: base + 64_000 });
+    }
+  });
+
+  it("keeps a score received just before cutoff while reading its body", async () => {
+    const { room, post, players, until, director, id } = await confirmedTeams(mode);
+    expect((await post({ ...director, op: "start" })).ok).toBe(true);
+    const pack = players[0].out.find(m => m.type === "pack")!;
+    const { order } = players[0].out.find(m => m.type === "order")!;
+    const wordLogs = [{ wordId: pack.words[order[0]].id, correctKeys: 1, missKeys: 0, completed: false, completedAtMs: 60_000 }];
+    await until(67_999);
+    const response = await delayedBody(room, { ...who(1), op: "scores", wordLogs, id }, 1100);
+    expect(await response.json()).toEqual({ receipt: "accepted" });
+  });
+});
+
+it.each(["total", "wins", "relay"] as const)("keeps the %s lobby open when a playing page closes just before start", async mode => {
+  const { post, connect, players, director, current, ready, id } = await confirmedTeams(mode);
   const pairs = current().exchange!.pairs;
   const names = current().roster!.map(row => row.name);
   const copy = await connect({ ...who(1), tab: who(7).tab });

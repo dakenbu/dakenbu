@@ -130,6 +130,13 @@ describe("cumulative points and awards", () => {
     expect(withZero.awards?.comebacks.map(p => p.name)).toEqual(["青1"]);
   });
 
+  it("can award MVP to a lower total when the top scorer misses the last game", () => {
+    const games = [game(1500, 900), game(1500, 900), new Map([["b2", accepted(900)]])];
+    const result = scoreSeries(sixPlayers, games);
+    expect(result.values.blue).toBe(5700);
+    expect(result.awards?.mvps).toEqual([{ team: "blue", name: "青2", scores: [900, 900, 900], total: 2700 }]);
+  });
+
   it("distinguishes a valid zero, a scoreless tie and no records across all three games", () => {
     const none = game();
     const zero = game(0);

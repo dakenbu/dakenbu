@@ -1,3 +1,4 @@
+import { durationLabel } from "./clock";
 import { exchangeTeamNames, type ExchangeConfig, type ExchangeNotice } from "../../shared/exchange";
 import { relayTiming } from "../../shared/relay";
 import { seriesDeadline } from "../../shared/series-rules";
@@ -9,20 +10,15 @@ export const teams = ["blue", "white"] as const;
 export const teamNames = exchangeTeamNames;
 export const outcomes = { blue: "青の勝ち", white: "白の勝ち", draw: "引き分け", void: "不成立" };
 
-function minutes(ms: number) {
-  const seconds = Math.floor(ms / 1000) % 60;
-  return `${Math.floor(ms / 60000)}分${seconds ? seconds + "秒" : ""}`;
-}
-
 export function relayDuration(teamSize: number) {
-  return minutes(relayTiming(0, teamSize).endsAt);
+  return durationLabel(relayTiming(0, teamSize).endsAt);
 }
 
 export function startLimit({ mode, teamSize, signupMinutes }: ExchangeConfig) {
-  if (mode === "series") return minutes(Math.min(signupMinutes * 60_000, seriesDeadline(0, 1)));
+  if (mode === "series") return durationLabel(Math.min(signupMinutes * 60_000, seriesDeadline(0, 1)));
   if (mode !== "relay") return signupMinutes + "分";
   const anchor = relayTiming(LIVE_LEAD, teamSize).startsAt;
-  return minutes(Math.min(signupMinutes * 60_000, TEMP_START_WINDOW - anchor));
+  return durationLabel(Math.min(signupMinutes * 60_000, TEMP_START_WINDOW - anchor));
 }
 
 // Only a player taking a seat in an exchange needs the software keyboard.

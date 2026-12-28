@@ -18,6 +18,7 @@ import { RelayObservation } from "./relay-commentary";
 
 interface Run extends ScheduledStart {
   id: string;
+  submitBy: number;
   words: WordItem[];
   title: string;
   prompt?: Awaited<ReturnType<typeof loadExchangePrompt>>;
@@ -677,6 +678,11 @@ export class LiveSession {
       if (old.round.count >= lobbyCapacity(old.round) && round.count < lobbyCapacity(round)) changes.issue = undefined;
       else if (!view.owner && old.round.count < lobbyCapacity(old.round) && round.count >= lobbyCapacity(round) &&
           !this.screen.issue?.includes("満員") && !changes.issue) changes.issue = undefined;
+      if (this.screen.joining === old.round.id && round.id !== old.round.id &&
+          old.round.number === round.number && !old.round.cup && !old.round.exchange && !changes.issue) {
+        changes.joinIssue = true;
+        changes.issue = "問題集が変わりました。内容を確認して、もう一度お申し込みください。";
+      }
       if (old.round.cup && !round.cup) {
         changes.issue = "打鍵杯の募集を取りやめました。同じ部屋で全体練習をする方は、改めてお申し込みください。";
       }
@@ -745,10 +751,13 @@ export class LiveSession {
   private lock(game: LiveGame) {
     if (!game.canPlay || this.leaving?.id === game.id || this.screen.run?.id === game.id || this.screen.attempt?.id === game.id ||
         !this.link.clock.ready || this.pack?.id !== game.id || this.order?.id !== game.id) return;
-    const startMs = game.exchange?.mode === "relay"
-      ? this.link.clock.latestLocal(game.startsAt)
-      : this.link.clock.local(game.startsAt);
+    // Midpoint estimates can run ahead of the room on a slow uplink.
+    // Lock the same conservative start for both prompts and input.
+    const startMs = this.link.clock.latestLocal(game.startsAt);
     if (performance.now() >= startMs || ((game.exchange || game.cup) && !this.exchangePrompt)) return this.skip(game.id);
+    // The safer unlock time does not move the room's submission cutoff.
+    // Freeze its estimate too, so a resync cannot extend this attempt.
+    const submitBy = this.link.clock.local(game.endsAt + LIVE_GRACE);
     const prompts = this.pack.words;
     const words = this.order.order.map(index => prompts[index]);
     this.seq = this.correct = this.misses = 0;
@@ -756,7 +765,7 @@ export class LiveSession {
     this.started = false;
     this.nextProgress = startMs + 1000;
     this.patch({
-      run: { id: game.id, title: game.title, words, startMs, count: game.count, onMissed: () => this.skip(game.id),
+      run: { id: game.id, title: game.title, words, startMs, submitBy, count: game.count, onMissed: () => this.skip(game.id),
         ...(game.exchange?.mode === "relay" && { relayGame: game }),
         prompt: game.exchange || game.cup ? this.exchangePrompt : undefined },
       previous: this.lastRecord(game.id), attempt: undefined, result: undefined, paused: false,
@@ -1092,6 +1101,8 @@ export class LiveSession {
   leave = () => {
     const lobby = this.screen.view?.round;
     if (lobby?.kind !== "lobby" || lobby.seat !== "here" || lobby.seatVersion === undefined || this.leaveSent) return;
+    // Returning cup entrants use the confirmed decline, never a lobby leave.
+    if (lobby.cup && lobby.number > 1) return;
     this.readySent = false;
     const target = this.leaving = { id: lobby.id, seatVersion: lobby.seatVersion };
     this.seatDeadline = performance.now() + 8000;
@@ -1116,10 +1127,9 @@ export class LiveSession {
     const pending = outcome === "withdrawn" && this.screen.view?.temporary;
     this.patch({ run: undefined, previous: this.lastRecord(id), attempt: { id, outcome: pending ? "withdrawing" : outcome } });
     // A slow uplink on earlier pings can put the displayed time ahead.
-    // While the leg might still be open, let the room decide on arrival.
+    // While the game might still be open, let the room decide on arrival.
     const relay = game.exchange?.mode === "relay";
-    const now = relay || game.cup || game.exchange?.mode === "series" ? this.link.clock.lowerBound() : this.now();
-    if (game.seatVersion === undefined || now >= game.endsAt || this.leaveSent) return;
+    if (game.seatVersion === undefined || this.link.clock.lowerBound() >= game.endsAt || this.leaveSent) return;
     this.leaving = { id, seatVersion: game.seatVersion,
       ...(relay && outcome === "missed" && { missed: true }) };
     this.leaveSent = this.screen.status === "online" && this.link.send({ type: "leave", ...this.leaving });
@@ -1163,7 +1173,7 @@ export class LiveSession {
     const { score } = computeScoreMetrics(correctKeys, missKeys);
     const local = performance.now();
     const game = run.relayGame ?? this.screen.view?.round;
-    const deadline = Math.min(run.startMs + durationMs + LIVE_GRACE,
+    const deadline = Math.min(run.submitBy, run.startMs + durationMs + LIVE_GRACE,
       game?.kind === "game" ? local + (game.endsAt + LIVE_GRACE - this.lastSnapshotAt) : Infinity);
     const expiresAt = deadline + LIVE_RETENTION;
     if (local >= expiresAt) return this.patch({ run: undefined, attempt: undefined });

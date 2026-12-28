@@ -8,8 +8,8 @@ import type { AppBindings } from "../lib/env";
 import { connectionLimit, samePage, send, sendPack, temporarySocketInput, type Connection, type Ticket } from "./connections";
 import { constantTimeEqual } from "../lib/crypto";
 import {
-  directoryRequest, quotaRequest, SCORE_PAGE, scorePage, statusOnly, TEMP_LEASE_TTL, temporaryLeave, temporarySecret,
-  type NumberedEntry, type TempAdmit, type TempLeave,
+  directoryRequest, quotaRequest, SCORE_PAGE, scorePage, statusOnly, TEMP_LEASE_TTL, temporaryWithdrawal, temporarySecret,
+  type NumberedEntry, type TempAdmit, type TempWithdrawal,
   type TempCancel, type TempCommand, type TempConfirmed, type TempCreate, type TempRecover,
 } from "./protocol";
 import { LiveMeter } from "./metrics";
@@ -77,10 +77,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   // The Worker sends this small, validated command as a single RPC. Apply
   // it in arrival order with socket messages, before another event can
-  // freeze the leg. There is no request stream or network wait in the DO.
-  withdraw(input: TempLeave): Response {
+  // freeze a leg or expire a cup reply. There is no request stream to wait for.
+  withdraw(input: TempWithdrawal): Response {
     const now = Date.now();
-    const command = temporaryLeave.safeParse(input);
+    const command = temporaryWithdrawal.safeParse(input);
     if (!command.success) return problem("送信内容を確認してください。", 400);
     return this.event(now, room => this.command(room, command.data, now));
   }
@@ -99,12 +99,13 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const receive = async () => {
       const command = await request.json<TempCreate | TempCancel | TempConfirmed | TempCommand | TempAdmit | TempRecover>();
       // A delayed request body must not backdate publication or the host's
-      // signal. Keep the arrival timestamp for submissions and replies.
+      // signal. Keep the arrival timestamp for submissions.
       const multiRound = this.room?.isCup || this.room?.isSeries;
-      const now = relayRoom || multiRound ? Date.now() : arrivedAt;
-      this.expirePhrase(Date.now());
+      const now = Date.now();
+      this.expirePhrase(now);
       if (relayRoom && relayRoom !== this.room) return ended(now < this.missedUntil);
-      if ((relayRoom && command.op === "scores") || ((relayRoom || multiRound) && command.op === "leave")) {
+      if (command.op === "decline" || (relayRoom && command.op === "scores") ||
+          ((relayRoom || multiRound) && command.op === "leave")) {
         // The public route sends withdrawals through withdraw() synchronously.
         // Do not let a delayed JSON body issue a second, backdated withdrawal.
         // Relay scores likewise require the reservation in relayScore().
@@ -131,9 +132,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
         return Response.json({ host: this.host, guest: this.creator, code: this.entry?.code });
       }, false);
       if (command.op === "admit") return this.event(now, room => this.admit(room, command, now), false);
-      const received = multiRound ? arrivedAt : now;
-      return this.event(now, room => this.command(room, command, now, received), true,
-        command.op === "scores" ? received : now);
+      return this.event(now, room => this.command(room, command, now, arrivedAt), true,
+        command.op === "scores" ? arrivedAt : now);
     };
     // Keep creation and the existing non-relay protocol serialized. A
     // relay's timer, sockets and next order never wait for a command body.
@@ -273,7 +273,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       }
     }
     if (cmd.op === "confirm" || cmd.op === "decline") {
-      const error = cmd.op === "decline" ? room.decline(viewer, cmd.id, cmd.revision, received, cmd.seatVersion)
+      const error = cmd.op === "decline" ? room.decline(viewer, cmd.id, cmd.revision, now, cmd.seatVersion)
         : room.confirm(viewer, cmd.id, cmd.revision);
       return error ? problem(error) : snapshot();
     }

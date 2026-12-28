@@ -149,6 +149,7 @@ it.each([["link", 4, 30], ["number", 8, 60], ["number-v2", 16, 300]] as const)(
     expect(view.round).toMatchObject({ expiresAt: base + 300_000, cup: { ...cup, revision: 1 } });
     expect(view.round).not.toHaveProperty("exchange");
     expect(view.round).not.toHaveProperty("roster");
+    const withdrawals = vi.spyOn(TemporaryLive.prototype, "withdraw");
     const decline = (body: object) => post(room.id + "/decline", { ...guest, ...body });
     for (const revision of [0, undefined, 1.5, "1"]) expect((await decline({ id: view.round.id, revision })).status).toBe(400);
     expect((await decline({ revision: 1 })).status).toBe(400);
@@ -156,6 +157,7 @@ it.each([["link", 4, 30], ["number", 8, 60], ["number-v2", 16, 300]] as const)(
       expect((await decline({ id: view.round.id, revision: 1, seatVersion })).status).toBe(400);
     }
     expect((await decline({ id: view.round.id, revision: 1 })).status).toBe(403);
+    expect(withdrawals).toHaveBeenCalledExactlyOnceWith({ ...guest, op: "decline", id: view.round.id, revision: 1 });
   });
 
 it.each([["link", 10, 2], ["number", 3, 6], ["number-v2", 4, 5]] as const)(

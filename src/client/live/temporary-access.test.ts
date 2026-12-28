@@ -87,6 +87,25 @@ it("limits late guests to the server's remaining duration and sweeps other expir
   expect(new TemporaryAccess("late").proof.guest).not.toBe(late.proof.guest);
 });
 
+it("never restores a late admission after the conservative local cutoff", () => {
+  const id = "end-of-invite";
+  const base = Date.UTC(2026, 11, 21);
+  const guest = "9".repeat(32);
+  vi.useFakeTimers({ now: base + 27000 });
+  const access = new TemporaryAccess(id);
+  const asked = Date.now();
+  vi.advanceTimersByTime(3000);
+  access.grant({ id, guest, now: base + 30000, expiresAt: base + TEMP_LIFETIME }, "passcode", asked);
+  access.recordApplication(true);
+  access.limit(base + TEMP_LIFETIME, base + 30000);
+  vi.setSystemTime(base + TEMP_LIFETIME - 3001);
+  expect(TemporaryAccess.hasAdmission(id)).toBe(true);
+  expect(new TemporaryAccess(id).proof.guest).toBe(guest);
+  vi.advanceTimersByTime(1);
+  expect(TemporaryAccess.hasAdmission(id)).toBe(false);
+  expect(sessionStorage.getItem("dakenbu_temporary_" + id)).toBeNull();
+});
+
 it("clips host credentials at creation, rotation and an earlier read-only deadline", () => {
   const local = Date.UTC(2026, 11, 21);
   vi.useFakeTimers({ now: local });

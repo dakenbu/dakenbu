@@ -468,6 +468,31 @@ describe("multiple team relay observation", () => {
     expect(slow.update(rankedField(33), 34_001)?.focus?.target?.kind).toBe("catch");
   });
 
+  it.each(["current", "expired", "changed"] as const)("rechecks an unseen common cue after changing focus (%s)", condition => {
+    const stop = vi.fn(), play = vi.fn(() => stop);
+    const screen = new RelayObservation(play);
+    const first = white(30);
+    first.relay!.watch!.notice = { ...announce(first, 1), leaders: ["white"] };
+    screen.update(first, 30_100);
+    screen.update(first, 30_990, false, true);
+    expect(stop).toHaveBeenCalledOnce();
+    const pending = white(31);
+    const cue = { ...announce(pending, 2), leaders: ["white" as const], expiresAt: 31_500 };
+    pending.relay!.watch!.notice = cue;
+    screen.update(pending, 31_040, false, true);
+    expect(screen.notice).toBeUndefined();
+    expect(play).toHaveBeenCalledOnce();
+    const ack = rankedField(31);
+    ack.version++;
+    ack.relay!.watch!.notice = cue;
+    if (condition === "changed") ack.relay!.watch!.board.multi!.leaders = ["white", "blue"];
+    const at = condition === "expired" ? 31_500 : 31_080;
+    screen.update(ack, at);
+    screen.update(ack, at + 1);
+    expect(screen.notice).toEqual(condition === "current" ? cue : undefined);
+    expect(play).toHaveBeenCalledTimes(condition === "current" ? 2 : 1);
+  });
+
   it("does not re-announce a cancelled leader group or route a private comparison to the sink", () => {
     const stop = vi.fn(), play = vi.fn(() => stop);
     const screen = new RelayObservation(play);

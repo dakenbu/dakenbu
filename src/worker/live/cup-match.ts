@@ -95,6 +95,7 @@ export class CupMatch {
   decline(lobby: Lobby, viewer: Viewer, revision: number, now: number, seatVersion?: number) {
     const me = viewer.member?.id;
     if (!me || !this.waiting || !this.slots?.includes(me) || revision !== this.revision) return ended;
+    // Acknowledge retries of explicit declines, even after the cutoff.
     if (this.waiting.declined.has(me)) return;
     if (!this.acceptsReply(now)) return ended;
     const index = lobby.seats.findIndex(s => s.memberId === me);
@@ -112,7 +113,7 @@ export class CupMatch {
       if (id === null) return null;
       if (this.waiting!.declined.has(id)) return "declined";
       const seat = lobby.seats.find(s => s.memberId === id);
-      if (!seat) return "pending";
+      if (!seat) return this.waiting!.expired ? "declined" : "pending";
       return seat.unreadySince === null ? "ready" : "preparing";
     });
   }
@@ -144,10 +145,9 @@ export class CupMatch {
     if (!wait.expired && now >= wait.until) {
       check(wait.until);
       wait.expired = true;
+      // A timeout has the same bracket outcome as a decline, but is not
+      // an earlier request that a late first decline can acknowledge.
       lobby.seats = lobby.seats.filter(s => s.unreadySince === null);
-      for (const id of this.slots!) {
-        if (id !== null && !lobby.seats.some(s => s.memberId === id)) wait.declined.add(id);
-      }
       this.state.version++;
     }
     check(now);

@@ -180,7 +180,8 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
     setError("");
     setFeedback(undefined);
     setLeaving(false);
-    session.requestSeat(chosen.id, nickname ? undefined : name, undefined, chosen.team, relay ? chosen.leg : undefined);
+    session.requestSeat(chosen.id, nickname ? undefined : name, undefined,
+      exchange ? chosen.team : undefined, relay ? chosen.leg : undefined);
   }
   const directorOnly = <button className="mt-3 min-h-11 cursor-pointer text-sm font-bold text-pine underline" type="button"
     disabled={!!joining} onClick={back}>進行だけに戻る</button>;
