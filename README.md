@@ -168,7 +168,7 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 
 ### 大会を運営する
 
-1つの大会に複数の試合を用意できます。試合ごとに、チーム総得点、1対1の勝ち数、打鍵リレー（2〜10チーム）から方式を選べます。結果は試合ごとに残り、大会全体の総合順位は付きません。
+1つの大会に複数の試合を用意できます。試合ごとに、チーム総得点、1対1の勝ち数、打鍵リレー（2〜10チーム）、打鍵杯（4・8・16人）から方式を選べます。結果は試合ごとに残り、大会全体の総合順位は付きません。
 
 1. **運営を申請する**　ログインし、管理画面の「大会の運営」から利用目的を送ります。ルームを持っていなくても申請できます。審査結果は同じ画面で確認します。
 2. **試合を用意する**　承認後に「大会一覧へ」から大会を作り、「ゲスト参加可」か「ログイン必須」を選びます。試合を追加し、人数、問題集、開始期限を決めます。
@@ -339,10 +339,14 @@ npm run test:tournament  # 大会運営の申請、受付、認証、進行の�
 ```bash
 npm run test:tournament-total  # 同じ大会で60秒を2試合。認証確認の一時失敗、提出の応答消失、保存失敗からの再試行を確認
 TOURNAMENT_MODE=wins npm run test:tournament-total  # 対戦表、勝ち数、兼任時の閲覧範囲、再試合
+npm run test:tournament-cup  # 初戦の抽選、再読込、同時優勝と閉室後の得点表
+CUP_DECLINE=1 LIVE_HOST_PLAYER=0 npm run test:tournament-cup  # 他の選手が辞退し、最終回が不戦だけで終わる場合
 npm run test:tournament-relay  # 青と白で各2人。兼任者の出番と交代、速報、区間ごとの閲覧範囲と保存
 LIVE_LEGS=10 npm run test:tournament-relay  # 2チームで10区間、各60秒と交代3秒を実時間で確認
 LIVE_TEAMS=3 LIVE_HOST_PLAYER=0 npm run test:tournament-relay  # 3チームの順位と注目チームの切替
 LIVE_TEAMS=10 LIVE_HOST_PLAYER=0 npm run test:tournament-relay  # 20人で第2区の再準備と全員分の保存を確認
+LIVE_PLAYERS=8 npm run test:tournament-cup  # 8人、運営者も選手として全3回に出場
+LIVE_PLAYERS=16 LIVE_HOST_PLAYER=0 npm run test:tournament-cup  # 16人、全4回の対戦と同時優勝
 LIVE_PLAYERS=20 LIVE_TRACE=1 npm run test:tournament-total  # 各10人で開始時刻と全員の得点を照合
 LIVE_PLAYERS=20 TOURNAMENT_MODE=wins npm run test:tournament-total  # 10組の対戦表と勝ち数を確認
 ```
@@ -501,7 +505,7 @@ D1 のマイグレーションと型生成には Wrangler を使います。DB �
 - [0019](drizzle/0019_room_notifications.sql) で、通知先と通知条件をまとめて管理する版番号を追加します。旧画面では通知先や条件の変更、解除ができないので再読み込みしてください。移行前、または設定変更前に開始した Slack・Discord 認可や Teams 連携コードは使えません。最新の設定を確認して連携をやり直してください。
 - [0020](drizzle/0020_room_creation_requests.sql) で、応答を受け取れなかったルーム作成を照合できるようにします。作成から24時間を過ぎた控えは定期処理で削除します。通常ルームの初回入室は全体練習と同じく10分間、同じ操作で参加情報を再取得できます。いずれも同じ入力画面で再試行してください。画面を離れた後は、先にルーム一覧や入室状態を確認してください。
 
-大会運営の申請と承認には [0021_tournament_organizers.sql](drizzle/0021_tournament_organizers.sql) が必要です。既存のアカウントも最初は未承認です。[自分で設置したサイトでの審査と復旧手順](docs/room-live-tournament-organizer-operations.md)を確認してください。
+大会運営の申請と承認には [0021_tournament_organizers.sql](drizzle/0021_tournament_organizers.sql) が必要です。各回の開始と途中発表には [0022_tournament_rounds.sql](drizzle/0022_tournament_rounds.sql) も使います。既存のアカウントも最初は未承認です。[自分で設置したサイトでの審査と復旧手順](docs/room-live-tournament-organizer-operations.md)を確認してください。
 
 `wrangler.jsonc` の移行 `v4` で `TournamentLive` と `TournamentLedger` を追加し、毎分の定期処理で大会の期限や未処理の通知を確認します。
 

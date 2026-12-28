@@ -431,3 +431,13 @@ it("rotates only the confirmed candidate and preserves both proofs across login 
   expect(restored.seated(response(true,3),account)).toBe(true);
   expect(restored.seat?.returnProof).toBe(proven.nextReturnProof);
 });
+
+it("uses a new in-memory input proof for the next round, retaining it across repeated preparation",()=>{
+  const access=issue();
+  const original=access.prepareInput(5)!.inputProof;
+  expect(access.prepareInput(5)?.inputProof).toBe(original);
+  const next=access.prepareInput(6)!.inputProof;
+  expect(next).not.toBe(original);
+  expect(access.prepareInput(6)?.inputProof).toBe(next);
+  expect(JSON.stringify(sessionStorage)).not.toContain(next);
+});

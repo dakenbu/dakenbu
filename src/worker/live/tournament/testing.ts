@@ -101,8 +101,8 @@ export async function setup(dual = true, required = true, ownerLifetime = 7_200_
   for (const [i, login] of logins.entries()) {
     const known = required || login === owner;
     if (known) expect(await room.register(login)).toBeUndefined();
-    const entry = room.lobby.add({ ...scope, action: "apply", name: "参加者" + i, team:
-        config.mode === "relay" ? teams[i % teams.length] : i < size/2 ? "blue" : "white",
+    const entry = room.lobby.add({ ...scope, action: "apply", name: "参加者" + i,
+      ...(config.mode !== "cup" && {team:config.mode === "relay" ? teams[i % teams.length] : i < size/2 ? "blue" : "white"}),
       ...(config.mode === "relay" && {leg:Math.floor(i / teams.length)+1}),
       affiliation: "private", accepted: true, operationId: id(), screenProof: id(), returnProof: id(),
       noticeVersion: 1, receipt: id() }, known ? login : null);

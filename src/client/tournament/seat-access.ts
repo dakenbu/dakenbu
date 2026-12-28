@@ -113,10 +113,16 @@ export class SeatAccess {
     return !!(this.requiresLogin && login.userId && this.userId && login.userId !== this.userId);
   }
 
-  prepareInput() {
+  private preparedRevision?: number;
+
+  prepareInput(revision?: number) {
     if (!this.seat) return;
     // The HTTP confirmation can finish before the roster frame arrives.
     // A second click must keep the proof already bound at the start signal.
+    if (revision !== undefined && revision !== this.preparedRevision) {
+      this.seat.inputProof = crypto.randomUUID();
+      this.preparedRevision = revision;
+    }
     this.seat.inputProof ??= crypto.randomUUID();
     return this.current;
   }

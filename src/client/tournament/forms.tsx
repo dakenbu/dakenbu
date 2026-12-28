@@ -1,5 +1,6 @@
 import { type FormEvent, useState } from "react";
 import { modes, startLimit } from "../live/exchange";
+import { CUP_SIZES, type CupSize } from "../../shared/cup";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { roomPhrase, validPhrase, INVALID_PHRASE } from "../../shared/temporary-entry";
 import { enabledForTournament, DRAFT_LIFETIME, type MatchInput, type TournamentDetail, type TournamentInput, type TournamentMatch } from "../../shared/tournament";
@@ -54,8 +55,10 @@ export function TournamentForm({ original, now, busy, onSave, onCancel }: FormPr
 
 export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
   const initial = original?.config;
-  const [mode, setMode] = useState<"total" | "wins" | "relay">(
-    initial?.mode === "wins" || initial?.mode === "relay" ? initial.mode : "total");
+  const [mode, setMode] = useState<"total" | "wins" | "relay" | "cup">(
+    initial && initial.mode !== "series" ? initial.mode : "total");
+  const [cupSize, setCupSize] = useState<CupSize>(initial?.mode === "cup" ? initial.size : 4);
+  const [reply, setReply] = useState(String(initial?.mode === "cup" ? initial.replySeconds : 60));
   const [teamCount, setCount] = useState(initial?.mode === "relay" ? initial.teamCount ?? 2 : 2);
   const [size, setSize] = useState(initial && initial.mode !== "cup" ? initial.teamSize : 2);
   const count = mode === "relay" ? teamCount : 2;
@@ -70,9 +73,13 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name")).trim();
     if (!name || !valid) return setError("試合名と開始期限を確認してください。");
+    const replySeconds = Number(reply);
+    if (mode === "cup" && (!Number.isInteger(replySeconds) || replySeconds < 30 || replySeconds > 300)) {
+      return setError("次の回への回答時間は30〜300秒で指定してください。");
+    }
     setError("");
     onSave({ name, passcodeRequired: form.has("passcodeRequired"), packId: String(form.get("packId")),
-      config: { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
+      config: mode === "cup" ? {mode, size:cupSize, signupMinutes, replySeconds} : { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
     <h3 className="text-lg font-bold">{original ? "試合を編集" : "試合を追加"}</h3>
@@ -81,9 +88,11 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
         <option value="total">チーム総得点</option>
         <option value="wins">1対1の勝ち数</option>
         <option value="relay">打鍵リレー</option>
+        <option value="cup">打鍵杯（個人戦）</option>
       </select>
     </label>
-    {mode === "relay" ? <p>各チームから1人ずつ60秒打ち、3秒で交代します。合計20人までです。申込時に打順を選びます。</p> :
+    {mode === "cup" ? <p>1対1で60秒打ち、負けても順位決定戦に進めます。全{Math.log2(cupSize)}回です。次の回ごとに出欠を確認し、運営者が開始します。</p> :
+    mode === "relay" ? <p>各チームから1人ずつ60秒打ち、3秒で交代します。合計20人までです。申込時に打順を選びます。</p> :
     <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
       "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>}
     <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
@@ -92,9 +101,15 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
         onChange={e => setCount(Number(e.target.value))}>
         {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}チーム</option>)}
       </select></label>}
-      <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => setSize(Number(e.target.value))}>
+      {mode === "cup" ? <>
+        <label>出場人数<select name="size" className={field} value={cupSize} onChange={e => setCupSize(Number(e.target.value) as CupSize)}>
+          {CUP_SIZES.map(n => <option key={n} value={n}>{n}人</option>)}
+        </select></label>
+        <label>次の回への回答時間（30〜300秒）<input name="replySeconds" type="number" min={30} max={300}
+          required className={field} value={reply} onChange={e => setReply(e.target.value)}/></label>
+      </> : <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => setSize(Number(e.target.value))}>
         {Array.from({length:max-1}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
-      </select></label>
+      </select></label>}
       <label>問題集<select className={field} name="packId" defaultValue={original?.packId}>
         {TEMP_PACKS.map(pack => <option key={pack.id} value={pack.id}>{pack.title}</option>)}
       </select></label>
@@ -104,7 +119,7 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
       <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" defaultChecked={original?.passcodeRequired}/>
       招待リンクに加えて合言葉を使う
     </label>
-    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
+    <p>合言葉は開室時に決めます。{valid && <>開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
       <Key type="submit" primary disabled={busy}>{original ? "試合の変更を保存" : "試合を保存"}</Key>
@@ -114,7 +129,9 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
 }
 
 export function description(match: MatchInput) {
-  if (match.config.mode === "cup" || !enabledForTournament(match.config)) return "この方式は準備中です";
+  if (match.config.mode === "cup") return "打鍵杯・"+match.config.size+"人 ／ "+packTitle(match.packId)+
+    " ／ 開室から"+match.config.signupMinutes+"分以内に初戦開始 ／ 返答は各回"+match.config.replySeconds+"秒 ／ 合言葉"+(match.passcodeRequired?"あり":"なし");
+  if (!enabledForTournament(match.config)) return "この方式は準備中です";
   return modes[match.config.mode] + (match.config.mode === "relay" ? "・" + (match.config.teamCount ?? 2) + "チーム" : "") + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
     " ／ 開室から" + startLimit(match.config) + "以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
 }

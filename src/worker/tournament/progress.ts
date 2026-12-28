@@ -27,16 +27,16 @@ export function heartbeat(db: D1Database, request: Parameters<TournamentRecords[
 export function disconnected(db: D1Database, request: Parameters<TournamentRecords["disconnected"]>[0]) {
   return readState(db, request, [
     `UPDATE tournament_rooms AS r SET connection_version=:connectionVersion
-      ${transition} AND r.phase='lobby' AND :connectionVersion>coalesce(r.connection_version,0)`,
+      ${transition} AND r.phase IN ('lobby','break') AND :connectionVersion>coalesce(r.connection_version,0)`,
   ]);
 }
 
 // The director's login is checked independently of the complete set of input
 // logins. A login used for both roles is valid. Duplicate seats are not.
-const authenticatedRoster = `
-  json_array_length(:playerKeys)=CASE WHEN t.login_required=1 THEN m.player_count ELSE :ownerPlays END
+const authenticatedRoster = (count = "m.player_count", owner = ":ownerPlays") => `
+  json_array_length(:playerKeys)=CASE WHEN t.login_required=1 THEN ${count} ELSE ${owner} END
   AND (SELECT count(DISTINCT l.user_id)=json_array_length(:playerKeys)
-         AND count(CASE WHEN l.user_id=t.owner_id THEN 1 END)=:ownerPlays
+         AND count(CASE WHEN l.user_id=t.owner_id THEN 1 END)=${owner}
        FROM json_each(:playerKeys) j
        JOIN room_live_logins l ON l.login_key=j.value AND l.user_id IS NOT NULL AND l.expires_at>${NOW}
        JOIN tournament_connections c ON c.login_key=l.login_key AND c.tournament_id=t.id
@@ -59,15 +59,50 @@ export function start(db: D1Database, request: FirstStart) {
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+:closeAfterMs)),
         owner_plays=:ownerPlays,progress_seq=:sequence,progress_operation=:operationId
       ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND r.phase='lobby'
-        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay')
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
         AND ${startDuration}
-        AND ${NOW}<=m.start_deadline AND ${authenticatedRoster}`,
-      replay: `${active} AND ${organizer} AND ${authenticatedRoster}` },
+        AND ${NOW}<=m.start_deadline AND ${authenticatedRoster()}`,
+      replay: `${active} AND ${organizer} AND ${authenticatedRoster()}` },
     rememberLiveOperation,
   ], `${holder} AND ${decided} AND r.phase='playing' AND ${startDuration} AND r.room_deadline=min(m.opened_at+${TEMP_LIFETIME},
       max(m.opened_at+${TEMP_START_WINDOW},r.started_at+:closeAfterMs))
     AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion AND r.owner_plays=:ownerPlays`);
+}
+
+// Store only the control transition. Individual scores and bracket state
+// stay in the room until the entire competition can be published.
+const cupRounds = "CASE json_extract(m.settings_json,'$.config.size') WHEN 4 THEN 2 WHEN 8 THEN 3 WHEN 16 THEN 4 END";
+const multiple = "json_extract(m.settings_json,'$.config.mode')='cup'";
+
+export function intermission(db: D1Database, request: Parameters<TournamentRecords["intermission"]>[0]) {
+  return readState(db, request, [
+    `UPDATE tournament_rooms AS r SET phase='break',break_at=${NOW},absent_at=${NOW}+${HOST_GRACE},
+      room_deadline=m.opened_at+${TEMP_START_WINDOW+1},roster_version=roster_version+1,
+      progress_seq=:sequence,progress_operation=:operationId
+      ${transition} AND r.phase='playing' AND ${step} AND ${unusedOperation} AND ${multiple}
+        AND r.round_number=:roundNumber AND r.round_number<${cupRounds}`,
+    rememberLiveOperation,
+  ], `${decided} AND r.phase='break' AND r.round_number=:roundNumber`);
+}
+
+export function resume(db: D1Database, request: Parameters<TournamentRecords["resume"]>[0]) {
+  const fields = { ...request, ...request.session };
+  const roster = authenticatedRoster(":readyCount", ":ownerPresent");
+  return readState(db, fields, [
+    { commit: `UPDATE tournament_rooms AS r SET phase='playing',break_at=NULL,absent_at=NULL,
+        round_number=:roundNumber,connection_version=:connectionVersion,
+        room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+${TEMP_FINISH_WINDOW})),
+        progress_seq=:sequence,progress_operation=:operationId
+      ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND ${multiple}
+        AND r.phase='break' AND r.round_number+1=:roundNumber AND :roundNumber<=${cupRounds}
+        AND r.roster_version=:rosterVersion AND :connectionVersion>=r.connection_version
+        AND :readyCount BETWEEN :ownerPresent AND m.player_count AND :ownerPresent<=r.owner_plays
+        AND ${roster}`,
+      replay: `${active} AND ${organizer} AND ${roster}` },
+    rememberLiveOperation,
+  ], `${holder} AND ${decided} AND r.phase='playing' AND r.round_number=:roundNumber
+    AND r.connection_version=:connectionVersion AND r.roster_version=:rosterVersion`);
 }
 
 export const SAVE_CHECK_MS = 5_000;

@@ -16,6 +16,10 @@ export type FirstStart = Progress & Director & {
   playerKeys: string[]; // all authenticated players including owner if playing
   closeAfterMs: number; // required time from D1 start, capped at S + 62 minutes
 };
+export type NextStart = Progress & Director & {
+  roundNumber: number; rosterVersion: number; connectionVersion: number;
+  readyCount: number; ownerPresent: boolean; playerKeys: string[];
+};
 export type Recipient = {
   id: string; role: "guest" | "player" | "director"; userId?: string; session?: LiveSession;
   proofHash?: string; controlGeneration?: number;
@@ -30,10 +34,11 @@ export type Snapshot = Scope & HeldControl & {
   reservedUntil: number; openedAt: number | null; startDeadline: number | null; startedAt: number | null;
   expiresAt: number; absentAt: number | null; roomDeadline: number | null;
   controlGeneration: number; presenceSeq: number; progressSeq: number; progressOperation: string | null;
+  roundNumber: number; breakAt: number | null;
   attempt: number; checkAt: number | null; choice: number; publishedAt: number | null; outcome: MatchOutcome | null;
 };
 export type Reply<T = Snapshot> = ({ status: "ok" } & T) | { status: "denied" | "unknown" };
-export type Close = (Progress & Director & { reason: "manual"; phase: "lobby" | "playing" | "published" })
+export type Close = (Progress & Director & { reason: "manual"; phase: "lobby" | "playing" | "break" | "published" })
   | (Progress & Director & { reason: "abort"; choice: number })
   | (Scope & { reason: "lost" | "quota" | "deadline" });
 export interface TournamentRecords {
@@ -54,6 +59,8 @@ export interface TournamentRecords {
   // Invalidate an unresolved progress request before accepting a competing operation.
   fence(request: Progress & { choice?: number }): Promise<Reply>;
   start(request: FirstStart): Promise<Reply>;
+  intermission(request: Progress & { roundNumber: number }): Promise<Reply>;
+  resume(request: NextStart): Promise<Reply>;
   collecting(request: Progress): Promise<Reply>;
   publish(request: Progress & { attempt: number; result: MatchResult | null }): Promise<Reply>; // null = void
   fail(request: Scope & { attempt: number }): Promise<Reply>; // fence an unacknowledged attempt after checkAt

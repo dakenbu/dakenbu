@@ -19,7 +19,7 @@ export function close(db: D1Database, request: Close) {
   const fields = manual ? { choice: null, phase: null, ...request, ...request.session } : { ...request, operationId: null };
   const guard = manual
     ? `${active} AND ${director} AND r.progress_seq+1=:sequence AND ${unusedOperation} AND
-        ((:reason='manual' AND r.phase=:phase AND r.phase IN ('lobby','playing','published'))
+        ((:reason='manual' AND r.phase=:phase AND r.phase IN ('lobby','playing','break','published'))
           OR (:reason='abort' AND r.phase='failed' AND r.choice=:choice))`
     : "(:reason IN ('lost','quota') OR " + NOW + ">=" + deadline + ")";
   const update = `UPDATE tournament_matches AS m SET
@@ -37,7 +37,7 @@ export function close(db: D1Database, request: Close) {
   ], manual
     ? `m.closed_at IS NOT NULL AND m.close_operation=:operationId AND t.owner_id=:userId
         AND ((:reason='manual' AND :phase='published' AND m.published_at IS NOT NULL)
-          OR (:reason='manual' AND :phase IN ('lobby','playing') AND m.reason='manual')
+          OR (:reason='manual' AND :phase IN ('lobby','playing','break') AND m.reason='manual')
           OR (:reason='abort' AND m.reason='abort'))`
     : "m.closed_at IS NOT NULL");
 }

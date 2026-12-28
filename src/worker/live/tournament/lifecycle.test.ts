@@ -24,7 +24,7 @@ const scope = scopeExample;
 const identity = { userId: "operator", session: { key: "login", expires: base + 90 * 60_000 } };
 const snapshot: Snapshot = {
   ...scope, now: base, remainingMs: 120_000, tournament: tournamentExample, match: matchExample, ownerId: identity.userId,
-  phase: "lobby", reservedUntil: base + 30_000, openedAt: base, startDeadline: base + 3_600_000, startedAt: null,
+  phase: "lobby", roundNumber:1, breakAt:null, reservedUntil: base + 30_000, openedAt: base, startDeadline: base + 3_600_000, startedAt: null,
   expiresAt: base + 86_400_000, absentAt: base + 120_000, roomDeadline: base + 3_600_001, controlGeneration: 1,
   heldControlGeneration: 1, presenceSeq: 0, progressSeq: 0, progressOperation: null, attempt: 0, checkAt: null, choice: 0,
   publishedAt: null, outcome: null,

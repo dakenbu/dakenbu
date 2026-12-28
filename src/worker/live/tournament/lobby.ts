@@ -1,3 +1,4 @@
+import { cupDraw, cupRosterKey } from "../../../shared/cup-rules";
 import { exchangeTeams, type ExchangePair, type ExchangeTeam } from "../../../shared/exchange";
 import { exchangeRules } from "../../../shared/exchange-rules";
 import { permutation } from "../exchange-match";
@@ -96,6 +97,8 @@ export class Lobby {
   private nextNumber = 1;
   private readonly draws = new Map<string, ExchangePair[]>();
   private readonly entrants = new Map<string, string>();
+  private readonly cupDraws = new Map<string, string[]>();
+  slots?: string[];
   pairs?: ExchangePair[];
   revision = 1;
   connectionVersion = 1;
@@ -140,7 +143,10 @@ export class Lobby {
     return exchangeTeams(config.mode === "relay" ? config.teamCount : 2);
   }
 
-  get full() { return this.players.length === this.teams.length * this.teamSize; }
+  get full() {
+    const { config } = this.info.match;
+    return this.players.length === (config.mode === "cup" ? config.size : this.teams.length * this.teamSize);
+  }
 
   get ready() {
     return this.full && this.actors().every(actor => connected(actor) && actor.confirmed &&
@@ -157,6 +163,14 @@ export class Lobby {
       this.entrants.set(key, memberId);
       return { name: names[i], memberId, team };
     });
+    if (this.info.match.config.mode === "cup") {
+      const ids = entries.map(p => p.memberId);
+      const key = cupRosterKey(ids);
+      const draw = this.cupDraws.get(key) ?? cupDraw(ids, permutation(ids.length));
+      this.cupDraws.set(key, draw);
+      this.slots = draw.map(id => names[ids.indexOf(id)]);
+      return;
+    }
     const key = exchangeRules.rosterKey(entries);
     const draw = this.draws.get(key) ?? exchangeRules.draw(entries, permutation(this.teamSize));
     this.draws.set(key, draw);
@@ -165,6 +179,7 @@ export class Lobby {
 
   private changed() {
     this.pairs = undefined;
+    this.slots = undefined;
     this.revision++;
     for (const actor of this.actors()) {
       actor.confirmed = false;
@@ -176,15 +191,16 @@ export class Lobby {
     if (this.missingProofs.has(cmd.returnProof)) return deny();
     if (this.players.some(player => (login && player.login?.userId === login.userId) ||
       player.returnProof === cmd.returnProof || player.screenProof === cmd.screenProof)) return deny("conflict");
-    if (!this.teams.includes(cmd.team)) return deny();
+    const cup = this.info.match.config.mode === "cup";
+    if (cup ? cmd.team !== undefined : !cmd.team || !this.teams.includes(cmd.team)) return deny();
     if (this.info.match.config.mode === "relay") {
       if (!cmd.leg || !Number.isInteger(cmd.leg) || cmd.leg < 1 || cmd.leg > this.teamSize) return deny();
       if (this.players.some(p => p.team === cmd.team && p.leg === cmd.leg)) return deny("occupied");
     } else if (cmd.leg !== undefined) return deny();
-    if (this.players.filter(player => player.team === cmd.team).length >= this.teamSize) return deny("full");
+    if (cup ? this.full : this.players.filter(player => player.team === cmd.team).length >= this.teamSize) return deny("full");
     const player: Player = {
       kind: "player", login, number: this.nextNumber++, version: 1, seenUntil: 0, confirmed: false,
-      name: cmd.name, affiliation: cmd.affiliation, team: cmd.team, leg: cmd.leg,
+      name: cmd.name, affiliation: cmd.affiliation, team: cmd.team ?? "blue", leg: cmd.leg,
       screenProof: cmd.screenProof, returnProof: cmd.returnProof, releaseAt: Date.now() + FIRST_CONNECTION_MS,
     };
     this.players.push(player);
@@ -208,7 +224,8 @@ export class Lobby {
       actor.inputProof = cmd.inputProof;
     }
     actor.confirmed = true;
-    if (this.info.match.config.mode === "wins" && this.ready && !this.pairs) this.draw();
+    const {mode} = this.info.match.config;
+    if (this.ready && ((mode === "wins" && !this.pairs) || (mode === "cup" && !this.slots))) this.draw();
     return ok;
   }
 
@@ -270,7 +287,7 @@ export class Lobby {
       ...(director && { invite: this.invite }),
       ...(this.pairs && this.ready && { pairs: this.pairs }),
       roster: this.players.map((player, i) => ({
-        seatNumber: player.number, name: names[i], team: player.team, ...(player.leg && {leg:player.leg}), connected: connected(player),
+        seatNumber: player.number, name: names[i], ...(this.info.match.config.mode !== "cup" && {team:player.team}), ...(player.leg && {leg:player.leg}), connected: connected(player),
         confirmed: player.confirmed, self: player === actor, organizer: player.login?.userId === this.ownerId,
         ...(director && player.affiliation && { affiliation: player.affiliation }),
       })),

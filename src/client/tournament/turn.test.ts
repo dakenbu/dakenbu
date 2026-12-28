@@ -311,3 +311,40 @@ it("rejects a replacement screen and a late initial signal", async()=>{
   expect(second.snapshot().notice).toContain("間に合いません");
   second.clear();
 });
+
+it("starts a fresh cup round after a receipt or bye without replaying an earlier round",()=>{
+  const match={...matchExample,config:{mode:"cup",size:8,signupMinutes:15,replySeconds:60} as const};
+  const cup={...match.config,rounds:[],players:[],current:{number:1,slots:["葵","茜"]}};
+  const first={...playing,match,cup};
+  sync(first);
+  expect(turn.snapshot().run?.cup).toBe(1);
+  sync({...first,game:{...game,receipt:"accepted"}});
+  expect(turn.snapshot().run).toBeUndefined();
+  sync({...first,phase:"break",revision:2,game:undefined});
+  sync({...first,revision:2,game:undefined});
+  expect(turn.snapshot().run).toBeUndefined();
+  sync({...first,revision:3,game:{...playing.game!,roundId:"final"},cup:{...cup,current:{...cup.current,number:3}}},
+    {...seat,inputProof:"third"});
+  const attempt=turn.snapshot().run;
+  expect(attempt?.cup).toBe(3);
+  sync(first);
+  expect(turn.snapshot().run).toBe(attempt);
+});
+
+it("keeps the original time for a prepared relay runner when the handoff frame arrives late",async()=>{
+  const match={...matchExample,config:{mode:"relay",teamSize:2,signupMinutes:5} as const};
+  const roster=[{...playing.roster[0],leg:2}];
+  const race={leg:1,firstStartsAt:origin-59_000};
+  sync({...playing,match,roster,race,game:undefined});
+  expect(turn.snapshot().run).toBeUndefined();
+  await advance(9000);
+  sync({...playing,match,roster,race:{...race,leg:2}});
+  expect(turn.snapshot().run?.startMs).toBe(clock.latestLocal(game.startsAt));
+  key("t");
+  expect(host.querySelector(".tracking-wider span")?.textContent).toBe("t");
+  const send=vi.spyOn(transport,"live").mockResolvedValue(accepted);
+  await advance(55050);
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toMatchObject({action:"scores",roundId:game.roundId,
+    wordLogs:[{completedAtMs:60000,correctKeys:1}]});
+});

@@ -1,0 +1,78 @@
+import type { CupRow, CupStanding } from "../../shared/tournament/cup";
+import type { TournamentView } from "../../shared/tournament/live";
+import { CupBracket, CupPlaces, previousVerdict } from "../live/cup-bracket";
+import "../live/cup.css";
+import { buttons, formatJst, Key } from "./parts";
+
+const label = {missing:"未提出",empty:"正打なし",withdrawn:"棄権",bye:"不戦",declined:"辞退"};
+
+function Scores({players = [], self}: {players?:CupRow[]; self?: number}) {
+  if (!players.length) return null;
+  return <section className="mt-4">
+    <h3 className="text-base font-bold">各回の個人得点表</h3>
+    {[...new Set(players.map(p=>p.round))].map(n => <details className="border-b border-rule" key={n}>
+      <summary className="cursor-pointer py-3 font-bold">第{n}回の個人得点</summary>
+      <ol className="divide-y divide-rule">
+        {players.filter(p=>p.round===n).map(p=><li key={p.number} data-own={p.number===self}
+          className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+          <span><span className="mr-3 font-mono">{p.number}</span><bdi>{p.name}</bdi>{p.number===self && "（自分）"}</span>
+          {p.status==="accepted" ? <strong>{p.score.toLocaleString("ja-JP")} 点</strong> :
+            <span className="text-ink-muted">{label[p.status]}</span>}
+        </li>)}
+      </ol>
+    </details>)}
+  </section>;
+}
+
+export function CupResults({result, individualsOnly, self}: {
+  result:CupStanding; individualsOnly?:boolean; self?:number;
+}) {
+  const me = result.players?.find(p=>p.number===self)?.name;
+  const cup = {...result,me};
+  return <div className="cup-board">
+    {!individualsOnly && <><CupPlaces cup={cup} embedded/><CupBracket cup={cup}/></>}
+    <Scores players={result.players} self={self}/>
+  </div>;
+}
+
+export function CupLive({view, rowsOnly}: {view:TournamentView; rowsOnly?:boolean}) {
+  const cup = view.cup;
+  if (!cup?.current || view.phase==="lobby") return null;
+  const {number,replyBy} = cup.current;
+  return <div className="cup-board">
+    {!rowsOnly && <>
+      <p role="status" className="text-lg font-bold">打鍵杯　第{number}回 ／ 全{Math.log2(cup.size)}回</p>
+      {replyBy && <p className="mt-1">{cup.current.replyClosed ? "返答を締め切りました。" :
+        "返答と準備は"+formatJst(replyBy)+"（日本時間）までです。"} 運営者の合図で次の回を始めます。</p>}
+      <CupBracket key={number} cup={cup}/>
+    </>}
+    <Scores players={cup.players} self={view.roster.findIndex(p=>p.self)+1}/>
+  </div>;
+}
+
+export function CupReply({view,busy,prepare,decline}: {
+  view:TournamentView; busy:boolean; prepare:()=>void; decline:()=>void;
+}) {
+  const cup = view.cup;
+  if (!cup?.me || !cup.current) return null;
+  const {slots,answers,replyClosed} = cup.current;
+  const index = slots.indexOf(cup.me);
+  const opponent = slots[index ^ 1];
+  const answer = answers?.[index];
+  if (index < 0 || answer==="declined") return <p role="status">この先の出場はありません。対戦表と最終順位を確認できます。</p>;
+  if (view.phase === "playing") return opponent ? null : <p>今回は不戦です。次の発表をお待ちください。</p>;
+  if (!answers) return null;
+  const previous = previousVerdict(cup.rounds.at(-1),cup.me);
+  const solo = !opponent || answers[index ^ 1]==="declined";
+  return <div className="space-y-2">
+    {previous && <p>前の回　{previous}</p>}
+    <p className="font-bold text-pine">{solo ? "次の相手は空席です。不戦でも参加の返答が必要です。" :
+      <>次の相手　<bdi>{opponent}</bdi></>}</p>
+    {answer==="ready" ? <p role="status">準備OK　この画面で合図をお待ちください。</p> :
+      replyClosed ? <p>返答の受付は終了しました。</p> : <p>返答と準備が間に合わないと、辞退になります。</p>}
+    {!replyClosed && <div className={buttons}>
+      {answer!=="ready" && <Key primary disabled={busy} onClick={prepare}>次も参加する</Key>}
+      <Key disabled={busy} onClick={decline}>辞退する</Key>
+    </div>}
+  </div>;
+}

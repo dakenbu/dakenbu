@@ -194,6 +194,8 @@ export class TotalRound {
     return roundRevealAt(this.endsAt, receipts, settled) ?? this.endsAt + LIVE_GRACE;
   }
 
+  get empty() { return !this.entries.length; }
+
   has(player: Player) { return this.entries.some(entry => entry.player === player); }
 
   canSample(player: Player) {

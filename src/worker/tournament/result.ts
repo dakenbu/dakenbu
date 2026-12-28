@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cupResult } from "./cup-result";
 import { raceResult } from "./relay-result";
 import { exchangeOutcome } from "../../shared/exchange-rules";
 import { HOST_GRACE } from "../../shared/tournament";
@@ -50,7 +51,7 @@ const result = z.strictObject({
 export async function publish(
   db: D1Database, request: Parameters<TournamentRecords["publish"]>[0],
 ): ReturnType<TournamentRecords["publish"]> {
-  const parsed = z.union([result, raceResult]).nullable().safeParse(request.result);
+  const parsed = z.union([result, raceResult, cupResult]).nullable().safeParse(request.result);
   if (!parsed.success) return { status: "denied" };
   const fields = { ...request, result: parsed.data };
   return readState(db, fields, [
@@ -59,13 +60,15 @@ export async function publish(
       FROM tournaments t JOIN tournament_rooms r ON r.tournament_id=t.id AND r.generation=t.generation
       WHERE ${scope} AND m.id=r.match_id AND m.tournament_id=t.id AND ${active}
         AND r.phase='saving' AND r.attempt=:attempt AND r.progress_seq+1=:sequence AND m.outcome IS NULL AND ${unusedOperation}
-        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay')
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup')
+        AND (json_extract(m.settings_json,'$.config.mode')<>'cup' OR
+          (:result IS NOT NULL AND json_extract(:result,'$.size')=m.player_count AND json_array_length(:result,'$.rounds')=r.round_number))
         AND (:result IS NULL OR json_extract(m.settings_json,'$.config.mode')=
-          CASE WHEN json_extract(:result,'$.mode')='relay' THEN 'relay'
+          CASE WHEN json_extract(:result,'$.mode') IN ('cup','relay') THEN json_extract(:result,'$.mode')
             WHEN json_type(:result,'$.pairs')='array' THEN 'wins' ELSE 'total' END)
         AND (json_extract(:result,'$.mode') IS NOT 'relay' OR
           json_extract(m.settings_json,'$.config.teamSize')=(SELECT max(json_extract(value,'$.leg')) FROM json_each(:result,'$.players')))
-        AND (:result IS NULL OR json_array_length(:result,'$.players')=m.player_count)`,
+        AND (:result IS NULL OR json_extract(:result,'$.mode')='cup' OR json_array_length(:result,'$.players')=m.player_count)`,
     rememberLiveOperation,
     `UPDATE tournament_rooms AS r SET phase='published',check_at=NULL,
       absent_at=m.published_at+${HOST_GRACE},progress_seq=:sequence,progress_operation=:operationId

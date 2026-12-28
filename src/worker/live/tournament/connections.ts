@@ -78,6 +78,7 @@ export class Connections {
             connected(found) || version !== (found.kind === "player" ? found.version : found.controlGeneration)) return deny();
           clearTimeout(timer);
           if (found.socket) this.drop(found, "replaced");
+          this.room.progress.cutoff();
           actor = found;
           found.socket = socket;
           if (found.kind === "player") {
@@ -129,6 +130,7 @@ export class Connections {
   }
 
   drop(actor: Actor, type?: Stop) {
+    if (!this.room.stopped) this.room.progress.cutoff();
     const socket = actor.socket;
     if (socket && actor.kind === "player" && this.room.progress.lobby && !this.room.stopped) {
       // Silence is detected at its original deadline even if a wake-up was

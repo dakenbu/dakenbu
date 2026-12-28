@@ -37,7 +37,7 @@ export function RunningRelay({link, rowsOnly}: {link:Link; rowsOnly?:boolean}) {
   const relay: RelayView = {
     id:view.matchId, teamCount, teamSize, leg:race.leg, firstStartsAt:race.firstStartsAt, watch:race.watch,
     lineup:mapTeams(teams, team => roster.filter(r => r.team === team).sort((a,b)=>a.leg!-b.leg!).map(r => r.name)),
-    ...(me && {me: {team:me.team, leg:me.leg!, ready:me.confirmed, seat:"here", seatVersion:view.revision}}),
+    ...(me && {me: {team:me.team!, leg:me.leg!, ready:me.confirmed, seat:"here", seatVersion:view.revision}}),
   };
   return <>
     {!rowsOnly && <RelayBoard relay={relay} board={race.watch.board} session={{

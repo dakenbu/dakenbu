@@ -2,6 +2,7 @@
 // crypto.randomUUID(). invite and exchange are opaque to the browser. The
 // room routes them by a tournamentId prefix, never put them in an API URL.
 import type { MatchInput, MatchResult, TournamentInput } from "./index";
+import type { CupProgress } from "./cup";
 import type { RaceView, RelayMessage } from "./relay";
 import type { ExchangePair, ExchangeTeam } from "../exchange";
 import type { LiveReceipt } from "../room-live";
@@ -28,7 +29,7 @@ export type LiveCommand =
   | (Control & { action: "self"; screenProof: string })
   | (Reception & { action: "info" })
   | (Reception & { action: "apply"; operationId: string; returnProof: string; noticeVersion: number;
-      accepted: true; name: string; team: ExchangeTeam; leg?: number; affiliation?: string; passcode?: string })
+      accepted: true; name: string; team?: ExchangeTeam; leg?: number; affiliation?: string; passcode?: string })
   | (Reception & { action: "apply-status"; operationId: string; returnProof: string })
   | (LiveScope & { action: "return" | "return-status"; operationId: string; returnProof: string;
       nextReturnProof: string; screenProof: string; inputProof?: string })
@@ -36,10 +37,11 @@ export type LiveCommand =
   | ((Control | Seat) & { action: "confirm"; revision: number })
   | (Control & { action: "remove"; revision: number; seatNumber: number })
   | (Control & { action: "start"; revision: number; operationId: string })
-  | (Control & { action: "close"; operationId: string; phase: "lobby" | "playing" | "published" })
+  | (Control & { action: "close"; operationId: string; revision?: number; phase: "lobby" | "playing" | "break" | "published" })
   | (Control & { action: "abort" | "retry"; operationId: string; choice: number; confirmed: true })
   | (Control & { action: "operation-status"; operationId: string; operation: "start" | "close" | "retry" | "abort";
-      choice?: number; phase?: "lobby" | "playing" | "published" })
+      choice?: number; phase?: "lobby" | "playing" | "break" | "published" })
+  | (Seat & { action: "decline"; revision: number; confirmed: true })
   | (Seat & { action: "leave" })
   | (Seat & { action: "withdraw"; roundId: string; inputProof: string })
   | (Seat & { action: "scores"; roundId: string; inputProof: string; operationId: string; wordLogs: WordPlayLog[] });
@@ -60,12 +62,12 @@ export type LiveReply =
 
 export interface TournamentView extends RoomInfo {
   role: "director" | "player";
-  phase: "lobby" | "playing" | "saving" | "checking" | "failed" | "published";
+  phase: "lobby" | "playing" | "break" | "saving" | "checking" | "failed" | "published";
   revision: number;
   closesAt: number;
   hostConfirmed: boolean;
   canStart: boolean;
-  roster: Array<{ seatNumber: number; name: string; team: ExchangeTeam; leg?: number;
+  roster: Array<{ seatNumber: number; name: string; team?: ExchangeTeam; leg?: number;
     connected: boolean; confirmed: boolean; self: boolean; organizer: boolean;
     affiliation?: string }>; // Only director sees the declaration.
   pairs?: ExchangePair[]; // The confirmed draw. Never include input or account identifiers.
@@ -74,6 +76,7 @@ export interface TournamentView extends RoomInfo {
   game?: { roundId: string; startsAt: number; endsAt: number; receipt?: LiveReceipt;
     words?: WordItem[]; order?: number[] }; // only on authenticated original input page
   race?: RaceView;
+  cup?: CupProgress;
   result?: MatchResult | { outcome: "void" }; // only after publication
 }
 

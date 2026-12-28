@@ -8,7 +8,7 @@ import { disconnectReason, live, pause } from "./transport";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
 type Run = {
-  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team: ExchangeTeam; leg?:number;
+  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team?: ExchangeTeam; cup?: number; leg?:number;
 };
 type Screen = {
   run?: Run;
@@ -35,6 +35,8 @@ export class Turn {
   private deadline?: number;
   private reported?: (cause: Disconnect) => void;
   private finished = false;
+  private revision?: number;
+  private prepared?: {revision:number; screen:string; input:string};
   private sample?: Link["race"];
   private sent = 0;
   private correct = 0;
@@ -75,6 +77,7 @@ export class Turn {
 
   clear() {
     this.finished = true;
+    this.prepared = undefined;
     this.sending?.abort();
     window.clearTimeout(this.deadline);
     this.waiting = this.round = this.pending = this.sending = this.seat = this.reported = undefined;
@@ -90,12 +93,27 @@ export class Turn {
 
   sync(seat: Seat, link: Link, report: (cause: Disconnect) => void) {
     const {view, clock} = link;
+    if (view?.match.config.mode === "cup" && view.revision !== this.revision) {
+      if (this.revision !== undefined && view.revision < this.revision) return;
+      this.clear();
+      this.finished = false;
+      this.revision = view.revision;
+    }
     if (this.finished) return;
     if (!view) {
       if (this.state.run) this.show({...this.state, reconnecting:true});
       return;
     }
-    if (view.phase === "lobby") return;
+    // A delayed game frame can still start this document's prepared
+    // input, on the original clock. A different page never inherits it.
+    const self = view.roster.find(p => p.seatNumber === seat.seatNumber);
+    if (view.phase === "lobby" || view.phase === "break" ||
+        (view.phase === "playing" && view.race && self?.leg && self.leg > view.race.leg)) {
+      this.prepared = self?.confirmed && seat.inputProof ?
+        {revision:view.revision,screen:seat.screenProof,input:seat.inputProof} : undefined;
+      return;
+    }
+    if (view.cup && view.phase === "playing" && !view.game && !this.round) return;
     this.sample = link.race;
     if (view.race && view.phase === "playing" && !view.game && !this.round) return;
     // The room enters saving at time-up, before clients necessarily
@@ -103,7 +121,6 @@ export class Turn {
     const collecting = this.round && (view.phase === "saving" || view.phase === "checking");
     if (view.phase !== "playing" && !collecting) return this.clear();
     const game = view.game;
-    const self = view.roster.find(p => p.seatNumber === seat.seatNumber);
     if (this.round && (game?.roundId !== this.round.id || seat.inputProof !== this.round.inputProof ||
         seat.screenProof !== this.round.screenProof)) return this.clear();
     if (game?.receipt) {
@@ -147,7 +164,9 @@ export class Turn {
     const submitBy = clock.local(game.endsAt + LIVE_GRACE);
     const prompts = game.words;
     const words = game.order.map(index => prompts[index]);
-    if (!(startMs > performance.now()) || !Number.isFinite(startMs) ||
+    const prepared = this.prepared?.revision === view.revision && this.prepared.screen === seat.screenProof &&
+      this.prepared.input === seat.inputProof;
+    if (!(startMs + (prepared ? LIVE_DURATION : 0) > performance.now()) || !Number.isFinite(startMs) ||
         game.endsAt - game.startsAt !== LIVE_DURATION || words.some(word => !word)) {
       this.clear();
       this.show({notice:"開始の合図に間に合いませんでした。結果の発表をお待ちください。"});
@@ -157,7 +176,7 @@ export class Turn {
     this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
       Math.max(0, Math.ceil(submitBy - performance.now())));
     this.show({run:{startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
-      words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg}});
+      words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg, ...(view.cup && {cup:view.cup.current?.number})}});
   }
 
   missed = () => this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");

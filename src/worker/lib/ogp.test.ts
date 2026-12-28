@@ -245,10 +245,10 @@ describe("Slack and X link previews", () => {
     ["/login", "ログイン・新規登録", "login"],
     ["/verify-email", "メールアドレスの確認", "verify-email"],
     ["/dashboard", "管理画面", "dashboard", "?v=3"],
-    ["/dashboard/tournaments", "大会の運営", "tournaments"],
-    ["/dashboard/tournaments/345f7afb-623b-4b42-b629-8084ff4bc2e6/", "大会の運営", "tournaments"],
-    ["/tournaments/join", "大会の受付", "tournament-join"],
-    ["/tournaments/join/" + invite, "大会の受付", "tournament-join"],
+    ["/dashboard/tournaments", "大会の運営", "tournaments", "?v=2"],
+    ["/dashboard/tournaments/345f7afb-623b-4b42-b629-8084ff4bc2e6/", "大会の運営", "tournaments", "?v=2"],
+    ["/tournaments/join", "大会の受付", "tournament-join", "?v=2"],
+    ["/tournaments/join/" + invite, "大会の受付", "tournament-join", "?v=2"],
     ["/dashboard/rooms/abc", "ルーム設定", "settings"],
     ["/r/lab-1", "ルームでタイピング", "room"],
     ["/r/lab-1/live", "全体練習", "live"],
@@ -264,6 +264,8 @@ describe("Slack and X link previews", () => {
     const html = await preview(path, "Slackbot-LinkExpanding 1.0");
     expect(metaContent(html, "og:title")).toBe(title + "｜打鍵部");
     expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
+    if (image === "tournaments") expect(metaContent(html, "og:description")).toContain("交流戦や打鍵杯");
+    if (image === "tournament-join") expect(metaContent(html, "og:description")).toContain("記録の扱い");
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");
     if (image === "romaji") expect(metaContent(html, "og:description")).toContain("「じ」は ji でも zi でも正解");
     if (image === "dashboard") expect(metaContent(html, "og:description")).toContain("大会運営の申請");

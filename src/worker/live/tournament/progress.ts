@@ -1,19 +1,21 @@
-import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD, TEMP_FINISH_WINDOW } from "../../../shared/room-live";
+import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD, TEMP_FINISH_WINDOW, TEMP_START_WINDOW } from "../../../shared/room-live";
 import { relayTiming } from "../../../shared/relay";
+import { Cup } from "./cup";
 import { Race } from "./relay";
 import { teamsWithoutRecords, type MatchResult } from "../../../shared/tournament";
 import type { LiveReply, TournamentView } from "../../../shared/tournament/live";
 import type { Progress, Snapshot } from "../../tournament/ports";
 import { SAVE_CHECK_MS } from "../../tournament/progress";
 import { within } from "./lease";
-import { connected, directorOf, type Actor, type Holder } from "./lobby";
+import { connected, directorOf, type Actor, type Holder, type Player } from "./lobby";
 import { closed, deny, ok, pending, type Command } from "./protocol";
 import type { Room } from "./room";
 import { TotalRound } from "./total";
 
 type Manual = Extract<Command, { action: "start" | "close" | "abort" | "retry" | "operation-status" }>;
 type Decision = { step: Progress; controlGeneration: number; action: Exclude<Manual["action"], "operation-status">;
-  choice?: number; revision?: number; phase?: "lobby" | "playing" | "published";
+  choice?: number; revision?: number; phase?: "lobby" | "playing" | "break" | "published";
+  ready?: Player[];
   uncertain?: boolean; resolving?: Promise<LiveReply> };
 type History = { decision: Decision; reply: LiveReply };
 function matches(cmd: Manual, decision: Decision) {
@@ -31,6 +33,8 @@ const REQUIRED = LIVE_LEAD + LIVE_DURATION + LIVE_GRACE + LIVE_AFTER_COLLECTION;
 export class TournamentProgress {
   round?: TotalRound;
   race?: Race;
+  private multi?: Cup;
+  private announcing?: Progress;
 
   inputRound(id: string) { return this.race ? this.race.round(id) : this.round; }
 
@@ -52,13 +56,24 @@ export class TournamentProgress {
   constructor(private room: Room) {}
 
   get lobby() { return this.state === "lobby"; }
+  // Seal eligibility before a socket handler can replace its evidence
+  // of presence at the exact reply deadline.
+  cutoff() { if (this.state === "break") this.multi?.tick(Date.now()); }
+
+  answer(actor: Player, cmd: Extract<Command,{action:"confirm"|"decline"}>) {
+    if (this.decision || this.state !== "break" || !this.multi || cmd.revision !== this.room.lobby.revision) return deny("changed");
+    const response = this.multi.answer(actor,cmd);
+    this.room.changed();
+    return response;
+  }
+
   get signup() { return this.lobby && this.decision?.action !== "start"; }
 
   // Deliberately outside the manual command queue: the connection update
   // must race the start write in D1, not wait behind its response.
   async disconnected(connectionVersion: number) {
     const decision = this.decision;
-    if (this.room.stopped || !this.lobby || decision?.action !== "start") return;
+    if (this.room.stopped || (!this.lobby && this.state !== "break") || decision?.action !== "start") return;
     const sent = Date.now();
     const status = await within(this.room.records.disconnected({ ...this.room.scope, connectionVersion }));
     if (this.room.stopped || this.decision !== decision) return;
@@ -73,13 +88,25 @@ export class TournamentProgress {
   view(actor: Actor, view: TournamentView) {
     if (this.state === "lobby") {
       if (this.decision) view.canStart = false;
+      const {config} = view.match;
+      const {slots,ready} = this.room.lobby;
+      if (config.mode === "cup" && slots && ready) {
+        view.cup = {...config, rounds:[], players:[], current:{number:1,slots}};
+      }
       return view;
     }
     view.phase = this.state;
     view.canStart = false;
     delete view.invite;
     delete view.pairs;
-    if (this.race) {
+    if (this.multi && this.state !== "published") {
+      this.multi.project(actor,view);
+      if (this.state === "break") {
+        view.startBy = this.room.snapshot.openedAt! + TEMP_START_WINDOW;
+        view.canStart = actor.kind === "director" && !this.decision && !!this.multi.selection();
+      } else if (this.round && !this.round.empty &&
+          (actor.kind === "director" || this.round.has(actor))) view.game = this.round.view(actor);
+    } else if (this.race) {
       if (this.state !== "published") this.race.project(actor, view);
     } else if (this.round) view.game = this.round.view(actor);
     if (this.state === "failed" && actor.kind === "director") view.choice = this.room.snapshot.choice;
@@ -87,6 +114,7 @@ export class TournamentProgress {
       const result = this.candidate;
       const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
       view.result = !result ? { outcome: "void" } :
+        result.mode === "cup" ? this.multi!.published(actor,result) :
         result.mode === "relay" ? this.race!.published(actor, result) :
         dual ? { outcome: result.outcome, values: result.values,
           ...(result.pairs ? { pairs: result.pairs } : { noRecord: teamsWithoutRecords(result) }) } : result;
@@ -133,22 +161,34 @@ export class TournamentProgress {
       this.decision = { ...missing, uncertain: true };
       return this.resolve();
     }
-    if (cmd.action === "start" && (!this.signup || !lobby.ready || cmd.revision !== lobby.revision ||
-      (lobby.info.match.config.mode === "wins" && !lobby.pairs) ||
-      lobby.players.some(player => !player.inputProof))) return deny("changed");
+    let ready: Player[] | undefined;
+    if (cmd.action === "start") {
+      const {mode} = lobby.info.match.config;
+      if (cmd.revision !== lobby.revision) return deny("changed");
+      if (this.state === "break") {
+        ready = this.multi?.selection();
+        if (!ready) return deny("changed");
+      } else if (!this.signup || !lobby.ready || (mode === "wins" && !lobby.pairs) ||
+        (mode === "cup" && !lobby.slots)) return deny("changed");
+    }
     if (cmd.action === "close" && (cmd.phase !== this.state ||
-      cmd.phase === "playing" && (!this.round || Date.now() >= (this.race?.endsAt ?? this.round.endsAt)))) return deny("changed");
+      (this.multi && this.multi.number > 1 && cmd.phase !== "published" && cmd.revision !== lobby.revision) ||
+      cmd.phase === "playing" && (!this.round || this.round.empty || Date.now() >= (this.race?.endsAt ?? this.round.endsAt)))) return deny("changed");
     if ("choice" in cmd && (this.state !== "failed" || this.candidate === undefined ||
       cmd.choice !== room.snapshot.choice || !cmd.confirmed)) return deny("changed");
 
     const step = this.step(cmd.operationId);
-    const decision: Decision = { action: cmd.action, step, controlGeneration: cmd.controlGeneration,
+    const decision: Decision = { action: cmd.action, step, controlGeneration: cmd.controlGeneration, ready,
       ...("choice" in cmd && { choice: cmd.choice }),
       ...("revision" in cmd && { revision: cmd.revision }), ...("phase" in cmd && { phase: cmd.phase }) };
     this.decision = decision;
     const progress = { ...step, ...directorOf(holder) };
     const sent = Date.now();
-    const task = cmd.action === "start" ? records.start({
+    const task = cmd.action === "start" && ready ? records.resume({
+      ...progress, roundNumber:this.multi!.number, rosterVersion:lobby.revision, connectionVersion:lobby.connectionVersion,
+      playerKeys:ready.flatMap(p => p.login ? [p.login.session.key] : []), readyCount:ready.length,
+      ownerPresent:ready.some(p => p.login?.userId === lobby.ownerId),
+    }) : cmd.action === "start" ? records.start({
       ...progress, rosterVersion: lobby.revision, connectionVersion: lobby.connectionVersion,
       playerKeys: lobby.players.flatMap(player => player.login ? [player.login.session.key] : []),
       ownerPlays: lobby.players.some(player => player.login?.userId === lobby.ownerId), closeAfterMs: TEMP_FINISH_WINDOW + this.anchorOffset,
@@ -202,7 +242,12 @@ export class TournamentProgress {
       if (config.mode === "relay") {
         this.race = new Race(this.room, signal, this.room.now() - signal, config.teamSize, () => this.wake());
         this.round = this.race.first;
-      } else this.round = new TotalRound(this.room, signal, this.room.now(), () => this.wake());
+      } else {
+        if (config.mode === "cup") this.multi ??= new Cup(this.room,config);
+        const participants = this.multi?.begin(decision.ready ?? this.room.lobby.players);
+        this.round?.dispose();
+        this.round = new TotalRound(this.room, signal, this.room.now(), () => this.wake(),participants);
+      }
       this.setState("playing");
       this.wake();
     } else if (decision.action === "retry" && result.phase === "saving") {
@@ -251,14 +296,54 @@ export class TournamentProgress {
     }, Math.max(0, delay));
   }
 
+  private async announce() {
+    const {room,multi} = this;
+    const uncertain = !!this.announcing;
+    const step = this.announcing ??= this.step(crypto.randomUUID());
+    const sent = Date.now();
+    // A lost reply may follow a successful announcement. Resolve that
+    // same sequence before issuing another break or opening the next round.
+    const info = uncertain ? await within(room.records.fence(step)) :
+      await within(room.records.intermission({...step,roundNumber:multi!.number}));
+    if (room.stopped) return;
+    if (info?.status !== "ok") {
+      if (info?.status === "denied" && room.snapshot.progressSeq >= step.sequence) this.announcing = undefined;
+      return 1000;
+    }
+    if (info.phase === "closed") { room.stop(); return; }
+    room.update(info,sent);
+    if (info.phase !== "break" || info.progressOperation !== step.operationId || info.breakAt === null) {
+      if (info.progressSeq >= step.sequence) this.announcing = undefined;
+      return 1000;
+    }
+    if (info.remainingMs <= Date.now()-sent) { room.schedule(0); return 1000; }
+    this.announcing = undefined;
+    room.lobby.revision++;
+    for (const player of room.lobby.players) {
+      player.confirmed = false;
+      player.inputProof = player.preparedAt = undefined;
+    }
+    multi!.pause(sent - (info.now - info.breakAt));
+    this.setState("break");
+    return 0;
+  }
+
   private async advance(): Promise<number | undefined> {
     const { room, round } = this;
     if (room.stopped || !round || this.state === "published" || this.state === "failed") return;
     const at = Date.now();
+    if (this.state === "break") return this.multi!.tick(at) - at;
     const next = this.race && !this.race.finished ? this.race.advance(at) : Infinity;
     if (this.state === "playing") {
       const end = this.race?.endsAt ?? round.endsAt;
-      if (at < end) return Math.min(end, next) - at;
+      if (!round.empty && at < end) return Math.min(end, next) - at;
+      if (this.multi) {
+        if (!room.available || this.decision) return 1000;
+        const reveal = round.empty ? at : round.revealAt(at);
+        if (at < reveal) return reveal - at;
+        this.candidate = this.multi.score(round);
+        if (this.candidate === undefined) return this.announce();
+      }
       this.setState("saving");
     }
     if (!room.available) return 1000;

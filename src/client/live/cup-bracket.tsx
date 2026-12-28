@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Trophy } from "lucide-react";
 import type { CupAnswer, CupOutcome, CupRound, CupSize, CupSlots, CupView } from "../../shared/cup";
 import { cupBand } from "../../shared/cup-rules";
@@ -77,14 +77,15 @@ export function DrawList({ size, draw, me }: { size: CupSize; draw: Draw; me?: s
   </ol>;
 }
 
-export function CupBracket({ cup }: { cup: CupView }) {
+export function CupBracket({ cup }: { cup: Pick<CupView, "rounds"|"current"|"me"|"size"> }) {
+  const heading = useId();
   const { me, size, current, rounds } = cup;
   const [past, setPast] = useState<number>();
   const latest = current ?? rounds.at(-1);
   if (!latest) return null;
   const draw = rounds.find(round => round.number === past) ?? latest;
-  return <section className="mt-5" aria-labelledby="cup-draw-heading">
-    <h3 id="cup-draw-heading" className="text-base font-bold">対戦表</h3>
+  return <section className="mt-5" aria-labelledby={heading}>
+    <h3 id={heading} className="text-base font-bold">対戦表</h3>
     {latest.number > 1 && <div className="cup-rounds" role="group" aria-label="対戦表の回を選ぶ">
       {[...rounds, ...(current ? [current] : [])].map(round => {
         const index = me ? round.slots.indexOf(me) : -1;
@@ -99,14 +100,14 @@ export function CupBracket({ cup }: { cup: CupView }) {
   </section>;
 }
 
-export function CupPlaces({ cup }: { cup: CupView }) {
+export function CupPlaces({ cup, embedded }: { cup: Pick<CupView, "rounds"|"ranks"|"me">; embedded?: boolean }) {
   const { ranks, rounds, me } = cup;
   if (!ranks) return null;
   const leaders = ranks[0];
   const placed = ranks.flat();
   const unranked = rounds[0].slots.filter((name): name is string => name !== null && !placed.includes(name));
   return <>
-    <h2 id="live-results" className="text-center text-lg font-bold">打鍵杯の結果</h2>
+    <h2 id={embedded ? undefined : "live-results"} className="text-center text-lg font-bold">打鍵杯の結果</h2>
     <div className="cup-winner">
       <p className="flex items-center justify-center gap-2 font-bold">
         {!!leaders.length && <Trophy size={20} aria-hidden />}

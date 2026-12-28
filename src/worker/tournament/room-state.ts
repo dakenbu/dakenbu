@@ -37,6 +37,7 @@ export async function readState(
     r.absent_at AS absentAt,r.room_deadline AS roomDeadline,coalesce(r.control_generation,0) AS controlGeneration,
     ${heldControl},coalesce(r.presence_seq,0) AS presenceSeq,coalesce(r.progress_seq,0) AS progressSeq,
     coalesce(r.progress_operation,m.close_operation) AS progressOperation,coalesce(r.attempt,0) AS attempt,
+    coalesce(r.round_number,1) AS roundNumber,r.break_at AS breakAt,
     r.check_at AS checkAt,coalesce(r.choice,0) AS choice,m.published_at AS publishedAt,m.outcome
     FROM tournaments t JOIN tournament_matches m ON m.tournament_id=t.id
     LEFT JOIN tournament_rooms r ON r.match_id=m.id AND r.tournament_id=t.id

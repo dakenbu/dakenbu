@@ -96,6 +96,7 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
   const {info, login} = details;
   const { tournament, match } = info;
   const required = organizer || tournament.loginRequired;
+  const cup = match.config.mode === "cup";
   const race = match.config.mode === "relay" ? match.config : undefined;
   const teams = exchangeTeams(race?.teamCount);
   const apply = (event: FormEvent<HTMLFormElement>) => {
@@ -107,7 +108,7 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     const affiliation = String(form.get("affiliation") ?? "").trim();
     const passcode = roomPhrase(String(form.get("passcode") ?? ""));
     if (!validLiveName(name)) return request.setError("表示名は1〜24文字で入力してください。");
-    if (!team) return request.setError("チームを選んでください。");
+    if (!cup && !team) return request.setError("チームを選んでください。");
     if ([...affiliation].length > 80 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(affiliation)) {
       return request.setError("所属は80文字以内で入力してください。");
     }
@@ -119,7 +120,7 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     setWarning(!access.canReload);
     const command = {
       ...proof, action:"apply" as const, operationId:crypto.randomUUID(), returnProof:access.applicationProof!,
-      noticeVersion:info.noticeVersion, accepted:true as const, name, team, ...(race && {leg:Number(form.get("leg"))}),
+      noticeVersion:info.noticeVersion, accepted:true as const, name, ...(!cup && {team}), ...(race && {leg:Number(form.get("leg"))}),
       ...(affiliation && { affiliation }), ...(match.passcodeRequired && { passcode }),
     };
     void request.run(command, reply => {
@@ -161,8 +162,12 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     </div>
     <div className="space-y-2 border-y border-rule py-4">
       <h3 className="font-bold">申し込む前にご確認ください</h3>
-      <p>表示名とチームは運営者と申込中の選手に見えます。{required && "重複した申込を防ぎ、同じ席に戻れるように、ログインしたアカウントと席を照合します。"}所属の申告は運営者が確認し、閉室時に破棄します。参加資格は運営者にご確認ください。</p>
-      {race ? <>
+      <p>表示名{!cup && "とチーム"}は運営者と申込中の選手に見えます。{required && "重複した申込を防ぎ、同じ席に戻れるように、ログインしたアカウントと席を照合します。"}所属の申告は運営者が確認し、閉室時に破棄します。参加資格は運営者にご確認ください。</p>
+      {cup ? <>
+        <p>1対1で各回60秒打ちます。途中の同点はくじで次の組を決め、最後の回は同順位です。次の回には毎回、発表から回答期限までに参加の返答と準備が必要です。</p>
+        <p>完了すると試合内の番号、表示名、各回の得点・提出状況、対戦表と抽選結果、各組の判定、最終順位を保存します。全員に順位が付かずに終わることもあります。途中で中止すると個人成績は残りません。</p>
+        <p>対戦表・判定と順位は全員に、個人得点表はその回に打つ選手と進行専任の運営者に発表します。不戦の回の個人得点表は見られません。兼任者が全員の記録を確認できるのは閉室後です。閉室後の閲覧は運営者に限ります。</p>
+      </> : race ? <>
         <p>打順と表示名を選手と運営者に知らせます。出番以外はチームの速報から個人得点を推測できます。出場中は速報を表示しません。</p>
         <p>完了後は試合内の番号、表示名、チーム、打順、各区間の得点と提出状況、累計、勝敗や順位を保存します。中止・不成立では選手記録は残りません。</p>
         <p>個人得点表を見られるのは進行専任の運営者とその区間の出場者です。運営者も出場する場合、閉室まで管理画面の保存結果はチームの集計と勝敗・順位に限ります。閉室後は運営者だけが閲覧できます。</p>
@@ -180,9 +185,9 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
       </label>
       <fieldset disabled={!consent || request.busy} className="grid min-w-0 grid-cols-1 gap-4 font-bold sm:grid-cols-2">
         <label>表示名（1〜24文字）<input className={field} name="name" required/></label>
-        <label>チーム<select className={field} name="team" required defaultValue="">
+        {!cup && <label>チーム<select className={field} name="team" required defaultValue="">
           <option value="" disabled>選択してください</option>{teams.map(t => <option value={t} key={t}>{exchangeTeamNames[t]}</option>)}
-        </select></label>
+        </select></label>}
         {race && <label>打順<select className={field} name="leg" required defaultValue="">
           <option value="" disabled>選択してください</option>
           {Array.from({length:race.teamSize}, (_,i) => <option key={i} value={i+1}>第{i+1}区</option>)}

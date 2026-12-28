@@ -3,6 +3,7 @@ import type { LiveReply, LiveScope, Seat } from "../../shared/tournament/live";
 import { soundEngine } from "../lib/sound";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, LoginInNewTab, panel } from "./parts";
+import { CupLive, CupReply } from "./Cup";
 import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -142,7 +143,7 @@ function PlayingSeat({ access, seat, onDisconnect, onLeave, combined, retrying }
   };
   const prepare = () => {
     if (!canPrepare || !link.clock.ready) return;
-    const credentials = access.prepareInput();
+    const credentials = access.prepareInput(view.revision);
     if (!credentials) return;
     void soundEngine.prepare();
     void request.run({ ...credentials, action: "confirm", revision: view.revision }, () => {}, handleEnd);
@@ -169,6 +170,14 @@ function PlayingSeat({ access, seat, onDisconnect, onLeave, combined, retrying }
           }
         }}>参加を取り消す</Key>
       </div>
+    </>}
+    {view.cup && view.phase !== "lobby" && <>
+      <CupReply view={view} busy={request.busy || !link.clock.ready} prepare={prepare} decline={()=>{
+        if (confirm("これ以降の出場を辞退しますか？ 順位が付かなくなります。取り消せません。")) {
+          void request.run({...seat,action:"decline",revision:view.revision,confirmed:true},()=>{},handleEnd);
+        }
+      }}/>
+      <CupLive view={view} rowsOnly={!!combined}/>
     </>}
     {view.race && self && <>
       {self.leg! > view.race.leg && <>

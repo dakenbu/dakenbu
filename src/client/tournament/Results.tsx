@@ -1,3 +1,4 @@
+import { CupResults } from "./Cup";
 import { RelayResults } from "./Relay";
 import { teamsWithoutRecords, type TotalPlayer, type MatchResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
@@ -24,6 +25,7 @@ export function Results({ result, individualsOnly, self }: {
 }) {
   if (result.outcome === "void") return individualsOnly ? null :
     <p className="text-base font-bold">不成立（競技終了）　有効な記録がありません。</p>;
+  if (result.mode === "cup") return <CupResults result={result} individualsOnly={individualsOnly} self={self}/>;
   if (result.mode === "relay") return <RelayResults result={result} individualsOnly={individualsOnly} self={self}/>;
   const {values, outcome, players, pairs} = result;
   const noRecord = teamsWithoutRecords(result);

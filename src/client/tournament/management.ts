@@ -24,6 +24,7 @@ export function matchStatus(match: TournamentMatch) {
     case "checking": return "確認中";
     case "failed": return "未保存";
     case "playing": return "競技中";
+    case "break": return "次の回の準備中";
     case "published": return "発表済み";
     default: return "募集中";
   }

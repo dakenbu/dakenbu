@@ -5,6 +5,7 @@ import { siteOrigin } from "../lib/site";
 import { Application } from "./Application";
 import { type Disconnect, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, panel } from "./parts";
+import { CupLive } from "./Cup";
 import { RunningRelay } from "./Relay";
 import { Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -67,9 +68,9 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
     return true;
   };
   const close = () => {
-    if (view.phase !== "lobby" && view.phase !== "playing" && view.phase !== "published") return;
+    if (view.phase !== "lobby" && view.phase !== "playing" && view.phase !== "break" && view.phase !== "published") return;
     if (view.phase !== "published" && !confirm("「" + view.match.name + "」を中止して閉室しますか？ 成績は残りません。この試合のルームは開き直せません。")) return;
-    void action.run({ ...control, action: "close", phase: view.phase, operationId: crypto.randomUUID() }, () => onEnd("closed"), handleEnd);
+    void action.run({ ...control, action: "close", phase: view.phase, ...(view.cup && {revision:view.revision}), operationId: crypto.randomUUID() }, () => onEnd("closed"), handleEnd);
   };
   const decide = (decision: "retry" | "abort") => {
     if (view.phase !== "failed" || view.choice === undefined) return;
@@ -84,7 +85,7 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         <h2 className="mt-1 text-xl font-bold">{view.match.name}</h2>
         {view.phase === "lobby" ? <p>開始期限　{formatJst(view.startBy)}（日本時間）</p> :
           <p>閉室予定　{formatJst(view.closesAt)}（日本時間）</p>}
-        {["lobby", "failed", "published"].includes(view.phase) && <p>進行画面との通信が2分間途切れると閉室します。</p>}
+        {["lobby", "break", "failed", "published"].includes(view.phase) && <p>進行画面との通信が2分間途切れると閉室します。</p>}
       </div>
       {view.phase === "lobby" && <>
         <div className="space-y-3 border-y border-rule py-4">
@@ -115,8 +116,20 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
           </button>
         </>}
       </>}
+      {view.cup && <CupLive view={view}/>}
+      {view.phase === "break" && <>
+        <p>次の回の開始期限　{formatJst(view.startBy)}（日本時間）</p>
+        <div className={buttons}>
+          <Key primary disabled={action.busy || !view.canStart} onClick={() => void action.run({ ...control, action:"start",
+            revision:view.revision, operationId:crypto.randomUUID() }, () => link.refresh?.(), handleEnd)}>
+            第{view.cup?.current?.number}回を始める
+          </Key>
+          <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
+        </div>
+      </>}
       {view.phase === "playing" && <>
-        {view.race ? <RunningRelay link={link}/> :
+        {view.race ? <RunningRelay link={link}/> : view.cup ?
+          <p role="status">対戦相手がいる組だけが打ちます。集計と発表をお待ちください。</p> :
           <p role="status">競技中です。全員が60秒間打ったあと、提出された記録を確認します。</p>}
         <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
       </>}

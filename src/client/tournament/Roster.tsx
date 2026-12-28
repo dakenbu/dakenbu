@@ -2,28 +2,31 @@ import { exchangeTeams } from "../../shared/exchange";
 import { TeamLabel } from "../live/TeamLabel";
 import type { TournamentView } from "../../shared/tournament/live";
 import { Matchups } from "../live/ExchangeBoard";
+import { DrawList } from "../live/cup-bracket";
 import { Key } from "./parts";
 
 type Entry = TournamentView["roster"][number];
 
 export const fullRoster = (view: TournamentView) =>
-  view.match.config.mode !== "cup" && view.roster.length === (view.match.config.teamCount ?? 2) * view.match.config.teamSize;
+  view.match.config.mode === "cup" ? view.roster.length === view.match.config.size : view.roster.length === (view.match.config.teamCount ?? 2) * view.match.config.teamSize;
 
 export function Roster({view, busy, remove}: {
   view: TournamentView; busy: boolean; remove?: (entry: Entry) => void;
 }) {
-  const count = view.match.config.mode !== "cup" ? view.match.config.teamSize : 0;
+  const {config} = view.match;
+  const teams = config.mode === "cup" ? [undefined] : exchangeTeams(config.mode === "relay" ? config.teamCount : 2);
+  const count = config.mode === "cup" ? config.size : config.teamSize;
   return <section className="space-y-3">
     <div className="flex flex-wrap items-baseline justify-between gap-x-4">
       <h3 className="text-base font-bold">出場名簿</h3>
       <p>運営者の確認　{view.hostConfirmed ? "済み" : "未確認"}</p>
     </div>
-    <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-      {exchangeTeams(view.match.config.mode === "relay" ? view.match.config.teamCount : 2).map(team => {
+    <div className={config.mode === "cup" ? "" : "grid grid-cols-1 gap-5 sm:grid-cols-2"}>
+      {teams.map(team => {
         const rows = view.roster.filter(row => row.team === team).sort((a,b) => (a.leg ?? 0) - (b.leg ?? 0));
-        return <div key={team} className="min-w-0">
+        return <div key={team ?? "cup"} className="min-w-0">
           <h4 className="border-y border-ink py-2 font-bold">
-            <TeamLabel team={team}/>チーム　<span className="font-mono">{rows.length} / {count}</span> 人
+            {team ? <><TeamLabel team={team}/>チーム</> : "打鍵杯"}　<span className="font-mono">{rows.length} / {count}</span> 人
           </h4>
           {!rows.length && <p className="py-3 text-ink-muted">申込待ち</p>}
           <ul className="divide-y divide-rule">
@@ -41,6 +44,11 @@ export function Roster({view, busy, remove}: {
         </div>;
       })}
     </div>
+    {config.mode === "cup" && (view.cup?.current
+      ? <div className="cup-board"><h4 className="font-bold">初戦の対戦表</h4>
+        <DrawList size={config.size} draw={view.cup.current}
+          me={view.roster.find(row=>row.self || (view.role==="director" && row.organizer))?.name}/></div>
+      : <p>全員が名簿を確認すると初戦の対戦表が決まります。同じ顔ぶれでは抽選をやり直しません。</p>)}
     {view.match.config.mode === "wins" && (view.pairs
       ? <Matchups pairs={view.pairs} mine={view.roster.find(row => row.self || (view.role === "director" && row.organizer))?.name}/>
       : <p>全員が名簿を確認すると、くじで対戦相手が決まります。</p>)}

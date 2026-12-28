@@ -12,7 +12,7 @@ const match = { tournamentId: id, matchId: id };
 const scope = { ...match, generation: positive };
 const operation = { operationId: id };
 const opening = { ...match, ...operation, generation: z.number().int().nonnegative(), controlProof: id };
-const phase = z.enum(["lobby", "playing", "published"]);
+const phase = z.enum(["lobby", "playing", "break", "published"]);
 const screen = { screenProof: id };
 const admission = { ...scope, ...screen, receipt: id };
 const holder = { ...scope, controlGeneration: positive, controlProof: id };
@@ -37,7 +37,7 @@ export const liveCommand = z.union([
   z.strictObject({ action: z.literal("info"), ...admission }),
   z.strictObject({ action: z.literal("apply"), ...admission, ...operation, returnProof: id,
     noticeVersion: positive, accepted: z.literal(true), name: z.string().trim().refine(value => validLiveName(value) && !/\p{Cc}/u.test(value)),
-    team: z.enum(EXCHANGE_TEAMS), leg: positive.max(10).optional(), passcode,
+    team: z.enum(EXCHANGE_TEAMS).optional(), leg: positive.max(10).optional(), passcode,
     affiliation: z.string().trim().refine(value => [...value].length <= 80 &&
       !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)).optional() }),
   z.strictObject({ action: z.literal("apply-status"), ...admission, ...operation, returnProof: id }),
@@ -53,11 +53,12 @@ export const liveCommand = z.union([
     choice: positive, confirmed: z.literal(true) }),
   z.strictObject({ action: z.literal("withdraw"), ...player, roundId: id, inputProof: id }),
   z.strictObject({ action: z.literal("scores"), ...player, ...operation, roundId: id, inputProof: id, wordLogs: liveWordLogs }),
-  z.strictObject({ action: z.literal("close"), ...director, ...operation, phase }),
+  z.strictObject({ action: z.literal("close"), ...director, ...operation, revision:positive.optional(), phase }),
   z.strictObject({ action: z.literal("operation-status"), ...director, ...operation, operation: z.literal("start") }),
   z.strictObject({ action: z.literal("operation-status"), ...director, ...operation, operation: z.literal("close"), phase }),
   z.strictObject({ action: z.literal("operation-status"), ...director, ...operation,
     operation: z.enum(["abort", "retry"]), choice: positive }),
+  z.strictObject({ action: z.literal("decline"), ...player, ...revision, confirmed:z.literal(true) }),
   z.strictObject({ action: z.literal("leave"), ...player }),
 ]) satisfies z.ZodType<LiveCommand>;
 

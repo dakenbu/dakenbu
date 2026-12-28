@@ -123,6 +123,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         failures = 0;
         window.clearTimeout(expected);
         const transition = view.phase === "lobby" ? view.startBy :
+          view.phase === "break" ? view.cup?.current?.replyBy :
           view.phase === "playing" && view.race ? relayTiming(view.race.firstStartsAt, view.race.leg).endsAt :
           view.phase === "playing" ? view.game?.endsAt :
           view.phase === "saving" && view.game ? view.game.endsAt + LIVE_GRACE + 1000 : undefined;
@@ -133,7 +134,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         expected = window.setTimeout(resync, Math.ceil(Math.min(lifetime, next)));
         // The director can confirm the roster or start as soon as the
         // lobby is visible. Its clock is independent of any playing seat.
-        if (access.role === "director" && view.phase === "lobby" && !clock.ready) return;
+        if (access.role === "director" && (view.phase === "lobby" || view.phase === "break") && !clock.ready) return;
         emit({clock, view, reconnecting:false, race:send, refresh:() => { if (view === latest) resync(); }});
       };
       timer = window.setTimeout(reconnect, LIVE_HEARTBEAT * 2);
