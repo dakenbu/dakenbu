@@ -34,8 +34,8 @@ const screenshot = async (page, name) => {
   }
 };
 
-async function visit(t, course, { blocked = false, width = 1160, height = 880, completed = [] } = {}) {
-  const page = await browser.newPage({ locale: "ja-JP", viewport: { width, height }, serviceWorkers: "block" });
+async function visit(t, course, { blocked = false, width = 1160, height = 880, completed = [], hasTouch = false } = {}) {
+  const page = await browser.newPage({ locale: "ja-JP", viewport: { width, height }, hasTouch, serviceWorkers: "block" });
   page.setDefaultTimeout(6500);
   const errors = [], posts = [], visits = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -269,16 +269,22 @@ test("盤外・IME・Shift単独を採点せず、濁点待ちのまま60秒を�
 
 for (const [width, done, nearby] of [[320, "ガーンジー島", "ジャージー島"], [1160, "香港", "マカオ"]]) {
   test(`世界編 ${width}pxで地名の記録を開閉・スクロールしてから開始する`, async t => {
-    const { page, posts } = await visit(t, "world", { width, completed: [done] });
+    const longestName = "セントビンセント及びグレナディーン諸島";
+    const hasTouch = width === 320;
+    const { page, posts } = await visit(t, "world", { width, hasTouch, completed: [done, longestName] });
     const summary = page.locator(".world-records summary");
     const list = page.locator(".world-records ul");
     assert.equal(await list.isVisible(), false);
+    assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), hasTouch);
+    if (hasTouch) assert.ok((await summary.boundingBox()).height >= 44, "閉じた地名別記録の高さ");
     await summary.press("Enter");
     await list.waitFor();
     await summary.press("Space");
     await list.waitFor({ state: "hidden" });
-    await summary.click();
+    if (hasTouch) await summary.tap();
+    else await summary.click();
     await list.waitFor();
+    if (hasTouch) assert.ok((await summary.boundingBox()).height >= 44, "開いた地名別記録の高さ");
     assert.equal(await list.locator("li").count(), 218);
     const status = name => list.getByText(name, { exact: true }).locator("..").locator("[data-done]");
     assert.equal(await status(done).innerText(), "打ち終えた");
@@ -286,9 +292,29 @@ for (const [width, done, nearby] of [[320, "ガーンジー島", "ジャージ�
     const color = item => item.evaluate(el => getComputedStyle(el).color);
     assert.notEqual(await color(status(done)), await color(status(nearby)));
     assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth));
-    const longest = list.getByText("セントビンセント及びグレナディーン諸島", { exact: true });
+    assert.equal(await status(longestName).innerText(), "打ち終えた");
+    const longest = list.getByText(longestName, { exact: true });
     await longest.scrollIntoViewIfNeeded();
     assert.ok(await longest.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth));
+    const rows = await list.locator("li").evaluateAll(items => items.map(item => {
+      const [name, state] = item.children;
+      const range = document.createRange();
+      range.selectNodeContents(state);
+      const rects = [...range.getClientRects()];
+      const box = state.getBoundingClientRect();
+      return {
+        name: name.textContent, left: box.left,
+        singleLine: rects.length > 0 && rects.every(r => r.top < rects[0].bottom && r.bottom > rects[0].top),
+        fits: name.getBoundingClientRect().right <= box.left &&
+          [name, state, item].every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+      };
+    }));
+    for (const row of rows) {
+      assert.ok(row.singleLine, row.name + "の状態語が1行");
+      assert.equal(row.left, rows[0].left, row.name + "の状態列の左端");
+      assert.ok(row.fits, row.name + "と状態語が各列に収まる");
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await screenshot(page, "world-records-" + width);
     await start(page).evaluate(el => el.scrollIntoView({ block: "center" }));
     await list.press("Enter");

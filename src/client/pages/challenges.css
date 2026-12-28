@@ -206,12 +206,15 @@
 .world-map svg { display: block; width: 100%; height: var(--map-height); margin: auto }
 .world-records { max-width: 440px; margin-inline: auto }
 .world-records summary { width: fit-content; margin: auto; padding: 6px; cursor: pointer }
+@media (pointer: coarse) {
+  .world-records summary { min-height: 44px }
+}
 .world-records :is(summary, ul):focus-visible { outline: 2px solid var(--pine); outline-offset: 2px }
 .world-records p { color: var(--mute); font-weight: 500; text-align: left }
 .world-records ul { max-height: min(32svh, 240px); overflow-y: auto; margin-block: 8px; border-block: 1px solid var(--line) }
-.world-records li { display: grid; grid-template-columns: minmax(0, 1fr) 5em; gap: 8px; padding: 6px; text-align: left; font-size: 14px; color: var(--ink); overflow-wrap: anywhere }
+.world-records li { display: grid; grid-template-columns: minmax(0, 1fr) 5.5em; gap: 8px; padding: 6px; text-align: left; font-size: 14px; color: var(--ink); overflow-wrap: anywhere }
 .world-records li + li { border-top: 1px solid var(--line) }
-.world-records [data-done] { text-align: right; color: var(--mute); font-weight: 500 }
+.world-records [data-done] { white-space: nowrap; text-align: right; color: var(--mute); font-weight: 500 }
 .world-records [data-done=true] { color: var(--pine); font-weight: 700 }
 .challenge[data-topic=world] :is(.topic-title, .stage-title) { word-break: normal; overflow-wrap: anywhere }
 .challenge[data-topic=world] .prompt-japanese[data-long=true] { font-size: clamp(19px, 3.8vw, 34px); line-height: 1.25 }
