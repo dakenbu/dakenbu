@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import type { Control, LiveReply, Reception, TournamentView } from "../../shared/tournament/live";
-import { copyToClipboard } from "../lib/clipboard";
+import { useInviteCopy } from "../lib/clipboard";
 import { siteOrigin } from "../lib/site";
 import { Application } from "./Application";
 import { type Disconnect, useRoom } from "./connection";
@@ -15,11 +15,13 @@ import { disconnectReason } from "./transport";
 import { useOperation } from "./use-operation";
 
 function Invite({ value }: {value:string}) {
-  const [copied, setCopied] = useState<boolean>();
+  const { copied, copy, Icon } = useInviteCopy();
   const url = siteOrigin() + "/tournaments/join#" + value;
   return <div className="space-y-2">
     <div className={buttons}>
-      <Key primary onClick={() => void copyToClipboard(url).then(setCopied)}>招待リンクをコピー</Key>
+      <Key primary onClick={() => void copy(url)}>
+        <span className="inline-flex items-center gap-2"><Icon size={16} aria-hidden />招待リンクをコピー</span>
+      </Key>
       {copied && <span role="status">コピーしました。</span>}
     </div>
     {copied === false && <label className="block">このリンクを選択してコピーしてください。

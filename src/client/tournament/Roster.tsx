@@ -1,7 +1,7 @@
 import { exchangeTeams } from "../../shared/exchange";
 import { TeamLabel } from "../live/TeamLabel";
 import type { TournamentView } from "../../shared/tournament/live";
-import { Matchups } from "../live/ExchangeBoard";
+import { Matchups } from "../live/Matchups";
 import { DrawList } from "../live/cup-bracket";
 import { Key } from "./parts";
 

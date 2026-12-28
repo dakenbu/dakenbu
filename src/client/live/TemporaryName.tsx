@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import type { LiveLobby, LiveView } from "../../shared/room-live";
 import type { ExchangeTeam } from "../../shared/exchange";
 import { validLiveName } from "../../shared/temporary-entry";
@@ -9,6 +9,9 @@ import { CupPolicy, cupTitle } from "./CupSetup";
 import { ExchangePolicy, LegChoice, TeamChoice } from "./ExchangeSetup";
 import { lobbyCapacity, modes, seriesFormat } from "./exchange";
 import type { LiveSession } from "./session";
+import { useTarget } from "./use-target";
+
+export { useTarget } from "./use-target";
 
 export const reasons = {
   expired: "準備が間に合わず待機を取り消しました。",
@@ -24,43 +27,6 @@ export function stepCount(session: LiveSession) {
 
 export function capacityNotice(issue?: string) {
   return issue?.includes("満員") ? "直前に満員になりました。" : "今回は満員です。";
-}
-
-// A pointer can go down before a pack change and come up after it.
-// Never substitute the newly displayed recruitment for the one chosen.
-export function useTarget<T>(id: T) {
-  const pressed = useRef<T | undefined>(undefined);
-  const cancel = () => { pressed.current = undefined; };
-  const pointer = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    const release = (event: Event) => {
-      if (pointer.current && (pointer.current.disabled || !pointer.current.contains(event.target as Node))) cancel();
-      pointer.current = null;
-    };
-    window.addEventListener("pointerup", release, true);
-    return () => window.removeEventListener("pointerup", release, true);
-  }, []);
-  return {
-    bind: {
-      onPointerDown(event: PointerEvent<HTMLButtonElement>) {
-        if (event.button !== 0) return;
-        pointer.current = event.currentTarget;
-        pressed.current = id;
-      },
-      onPointerCancel: cancel,
-      onBlur: cancel,
-      onKeyDown(event: KeyboardEvent) {
-        if (!event.repeat && !event.nativeEvent.isComposing && event.keyCode !== 229 &&
-            (event.key === "Enter" || event.key === " ")) pressed.current = id;
-      },
-    },
-    consume: () => {
-      const request = pressed.current ?? id;
-      pressed.current = undefined;
-      return request;
-    },
-    cancel,
-  };
 }
 
 function ClosingSoon({ session, expiresAt }: { session: LiveSession; expiresAt: number }) {

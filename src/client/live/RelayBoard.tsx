@@ -1,9 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
-import { ScoreBands } from "./ExchangeBoard";
 import { MultiRelayBoard, type RelayMonitor } from "./MultiRelayBoard";
-import { useTarget } from "./TemporaryName";
-import { TeamLabel, Verdict } from "./TeamLabel";
+import { useTarget } from "./use-target";
+import { ScoreBands, TeamLabel, Verdict } from "./TeamLabel";
 import { teamNames, teams } from "./exchange";
 import type { LiveSession } from "./session";
 

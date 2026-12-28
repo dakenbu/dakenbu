@@ -4,7 +4,7 @@
 
 [基本仕様の第4稿](room-live-tournament-organizer-proposal.md)と[並行実装計画](room-live-tournament-organizer-implementation-plan.md)に沿って、大会を作り、①チーム総得点戦を複数回行い、終了後に結果を読み直して削除するところまでを対象にした。[使い方](room-live-tournament-organizer.md)と[消去・復旧手順](room-live-tournament-organizer-operations.md)を別にまとめた。
 
-大会に追加できる方式は①のみ。②〜⑥を指定した要求は管理APIでも拒否する。既存の一時ルームでは①〜⑥を引き続き利用できる。
+この監査の時点では、大会に追加できる方式は①だけだった。②〜⑥を追加した後の検証は[大会の運営　6方式の確認](room-live-tournament-organizer-formats.md)に記載した。
 
 [独立監査の判定と修正](#独立監査)・[最終確認](#最終確認)・[保証範囲と残件](#保証範囲と残件)
 

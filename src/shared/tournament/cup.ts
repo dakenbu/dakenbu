@@ -1,8 +1,9 @@
 import type { CupRound, CupSize, CupView } from "../cup";
 import type { ExchangeRecord } from "../exchange";
 
-export type CupRow = { number: number; name: string; round: number } &
-  (ExchangeRecord | { status: "bye" | "declined" });
+export type CupRow = { number: number; name: string; round: number } & (
+  ExchangeRecord | { status: "bye" | "declined" }
+);
 
 export type CupStanding = {
   mode: "cup";

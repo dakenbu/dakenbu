@@ -2,7 +2,7 @@ import { CupResults } from "./Cup";
 import { RelayResults } from "./Relay";
 import { teamsWithoutRecords, type MatchResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
-import { Matchups } from "../live/ExchangeBoard";
+import { Matchups } from "../live/Matchups";
 import { ScoreBands, Verdict } from "../live/TeamLabel";
 import "../live/live.css";
 

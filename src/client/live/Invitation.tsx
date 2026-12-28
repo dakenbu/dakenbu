@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
-import { Check, Copy, Hash, KeyRound, Link2 } from "lucide-react";
-import { copyToClipboard } from "../lib/clipboard";
+import { Hash, KeyRound, Link2 } from "lucide-react";
+import { useInviteCopy } from "../lib/clipboard";
 
 // The first two choices create the same protected room. Only the host's
 // preferred way of sharing it differs.
@@ -58,22 +57,17 @@ export function InviteChoices({ selected, disabled, choose }: {
 }
 
 export function Invite({ path, choice }: { path: string; choice?: InviteChoice }) {
-  const [copied, setCopied] = useState<boolean>();
+  const { copied, copy, Icon } = useInviteCopy();
   const url = location.origin + path;
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(undefined), 2500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
   const style = choice
     ? `${choice === "number" ? "btn-keycap-light" : "btn-keycap"} text-sm font-bold`
     : "btn-scissor-light text-xs sm:text-sm";
   const label = choice ? "招待リンク" : "招待URL";
   return <div className="min-w-0">
     <button type="button" className={style}
-      onClick={async () => setCopied(await copyToClipboard(url))}>
+      onClick={() => void copy(url)}>
       <span className="inline-flex items-center gap-2 px-3 py-2">
-        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+        <Icon size={16} aria-hidden />
         {copied ? "コピーしました" : label + "をコピー"}
       </span>
     </button>

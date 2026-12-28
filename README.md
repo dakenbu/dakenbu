@@ -350,11 +350,12 @@ LIVE_PLAYERS=8 npm run test:tournament-cup  # 8人、運営者も選手として
 LIVE_PLAYERS=16 LIVE_HOST_PLAYER=0 npm run test:tournament-cup  # 16人、全4回の対戦と同時優勝
 LIVE_PLAYERS=20 LIVE_TRACE=1 npm run test:tournament-total  # 各10人で開始時刻と全員の得点を照合
 LIVE_PLAYERS=20 TOURNAMENT_MODE=wins npm run test:tournament-total  # 10組の対戦表と勝ち数を確認
+LIVE_PLAYERS=20 LIVE_HOST_PLAYER=0 npm run test:tournament-series  # 運営専任で3戦60件の個人得点を照合
 ```
 
 </details>
 
-3戦マッチでは、5分の休憩を2回挟みます。
+3戦マッチでは、5分の休憩を2回挟みます。[方式ごとの確認結果](docs/room-live-tournament-organizer-formats.md)と[一般提供前の確認項目](TODO.md#交流戦打鍵杯の一般提供前)も参照してください。
 
 ### ページごとの共有カード
 
