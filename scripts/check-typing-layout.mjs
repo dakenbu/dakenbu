@@ -603,7 +603,7 @@ test("使い方で選んだ応援は指定した練習だけに保存し、進�
   assert.ok(sample.height >= 44 && sample.y + sample.height <= (await dialog.locator("footer").boundingBox()).y);
   assert.equal(await dialog.evaluate(el => el.scrollTop), 0);
   assert.ok(await dialog.getByRole("group", { name: "応援の声" }).locator("button[aria-describedby]")
-    .evaluateAll(items => items.length === 5 && items.every(el => el.offsetHeight >= 44)));
+    .evaluateAll(items => items.length === 6 && items.every(el => el.offsetHeight >= 44)));
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")).cheerStyle === "heckle");
   const progress = await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")));
   assert.ok(progress.cheer && !progress.guide);

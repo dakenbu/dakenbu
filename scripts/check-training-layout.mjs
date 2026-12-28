@@ -139,7 +139,7 @@ test("フォントが届く前にトップを開き、基礎練習を一度だ�
   assert.equal(audio().length, 1);
 });
 
-test("使い方では声を選ぶ前から5人の特徴を1行ずつ読める", async t => {
+test("使い方では「文字のみ」の隣に試聴が現れても、下の男女各3人は動かず特徴を1行ずつ読める", async t => {
   const page = await practiceBrowser({ width: 320, height: 568 });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -147,21 +147,63 @@ test("使い方では声を選ぶ前から5人の特徴を1行ずつ読める", 
   await page.getByRole("button", { name: "応援機能をオンにする" }).click();
   await page.getByRole("switch", { name: "応援", exact: true }).click();
   const choices = page.getByRole("group", { name: "応援の声" });
-  for (const [width, height] of [[320, 568], [390, 844], [1280, 720]]) {
-    await page.setViewportSize({ width, height });
+  const buttons = choices.getByRole("button");
+  const textOnly = choices.getByRole("button", { name: "文字のみ" });
+  const maleC = choices.getByRole("button", { name: "男性C", exact: true });
+  const preview = choices.getByRole("button", { name: /を試聴$/ });
+
+  async function measure(width) {
+    assert.equal(await page.getByRole("dialog").evaluate(el => el.scrollTop), 0);
+    assert.equal(await buttons.first().textContent(), "文字のみ");
+    assert.ok(await buttons.evaluateAll(items => items.every(button =>
+      button.getBoundingClientRect().height >= 44 && button.scrollWidth <= button.clientWidth
+      && button.scrollHeight <= button.clientHeight)));
     const notes = await choices.locator("button[aria-describedby]").evaluateAll(buttons => buttons.map(button => {
       const note = document.getElementById(button.getAttribute("aria-describedby"));
       const footer = button.closest("dialog").querySelector("footer");
       const fits = button.contains(note) && note.offsetHeight > 0
         && note.offsetHeight <= parseFloat(getComputedStyle(note).lineHeight) + 1
-        && button.scrollWidth <= button.clientWidth
         && button.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top;
       return [button.getAttribute("aria-label"), note.textContent, fits];
     }));
     assert.deepEqual(notes, [
-      ["男性A", "低めで穏やか", true], ["男性B", "張りのある声", true],
+      ["男性A", "低めで穏やか", true], ["男性B", "張りのある声", true], ["男性C", "高めで爽やか", true],
       ["女性A", "高めで明るい", true], ["女性B", "やわらかな声", true], ["女性C", "元気で軽快", true],
     ], `幅${width}pxでの応援の声`);
+    return choices.locator("button[aria-pressed]").evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
+  }
+
+  for (const style of ["ふつう", "ヤジあり"]) {
+    await page.getByRole("button", { name: style, exact: true }).click();
+    for (const [width, height] of [[320, 568], [390, 844], [1280, 720]]) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await preview.count(), 0);
+      assert.equal(await textOnly.getAttribute("aria-pressed"), "true");
+      assert.equal(await maleC.getAttribute("aria-pressed"), "false");
+      const before = await measure(width);
+      const [text, ...voices] = before;
+      assert.equal(voices.length, 6);
+      const men = voices.slice(0, 3), women = voices.slice(3);
+      assert.ok(text.left === men[0].left && text.right === men[0].right && text.bottom <= men[0].top);
+      for (const [a, b, c] of [men, women]) {
+        assert.ok(a.top === b.top && b.top === c.top && a.right <= b.left && b.right <= c.left);
+      }
+      for (const [i, man] of men.entries()) {
+        assert.ok(man.left === women[i].left && man.right === women[i].right && man.bottom <= women[i].top);
+      }
+
+      await maleC.click();
+      assert.equal(await textOnly.getAttribute("aria-pressed"), "false");
+      assert.equal(await maleC.getAttribute("aria-pressed"), "true");
+      assert.equal(await buttons.nth(1).textContent(), "男性Cを試聴");
+      assert.equal(await preview.getAttribute("aria-pressed"), null);
+      const sample = await preview.evaluate(button => button.getBoundingClientRect().toJSON());
+      assert.ok(sample.top === text.top && sample.bottom === text.bottom && text.right <= sample.left);
+      assert.ok(sample.left === men[1].left && sample.right === men[2].right);
+      assert.deepEqual(await measure(width), before, `${style}・幅${width}pxで男性Cを選んだ後の位置`);
+      await textOnly.click();
+      assert.equal(await preview.count(), 0);
+    }
   }
 });
 
@@ -192,6 +234,35 @@ test("使い方でヤジの声を選ぶと基礎練習に引き継ぎ、試聴�
   await button("練習設定").click();
   for (const name of ["ヤジあり", "男性A"]) assert.equal(await button(name).getAttribute("aria-pressed"), "true");
   assert.equal(audio().length, 1);
+});
+
+test("使い方で耐久の声を男性Cに切り替え、通常とヤジの試聴を使い分ける", async t => {
+  const page = await practiceBrowser({ width: 1280, height: 1024 });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const speaker = "45c5d3723c9c42f598e4776dcfd5f02d";
+  await page.goto("http://localhost/");
+  await button("応援機能をオンにする").click();
+  await button("耐久練習").click();
+  await page.getByRole("switch", { name: "応援", exact: true }).click();
+  await button("男性A").click();
+  await button("男性C").click();
+  for (const [style, id] of [["ふつう", "good-0"], ["ヤジあり", "heckle-0"]]) {
+    await button(style).click();
+    const clip = page.waitForResponse(new RegExp(`/${id}-.*\\.mp3$`));
+    await button("男性Cを試聴").click();
+    const response = await clip;
+    assert.ok(response.ok());
+    assert.ok((await response.body()).equals(readFileSync(join("src/client/audio/cheers", speaker, id + ".mp3"))), id);
+    await page.locator('.voice-preview[aria-busy="false"]').waitFor();
+    assert.equal(await page.getByText("試聴できませんでした。").count(), 0);
+  }
+  await page.reload();
+  await button("応援機能をオンにする").click();
+  assert.equal(await page.getByRole("switch", { name: "応援", exact: true }).getAttribute("aria-checked"), "false");
+  await button("耐久練習").click();
+  for (const name of ["ヤジあり", "男性C"]) assert.equal(await button(name).getAttribute("aria-pressed"), "true");
 });
 
 test("打鍵音オフでも、試聴のデコードに失敗した後は再クリックで音声要素から再生できる", async t => {

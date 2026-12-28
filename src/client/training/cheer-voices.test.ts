@@ -422,15 +422,25 @@ describe("応援の話者と音声", () => {
     ]);
   });
 
-  it.each(["男性A", "男性B", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
+  it.each(["男性A", "男性B", "男性C", "女性A", "女性B", "女性C"])("同梱の%sは専用120本を含む全台詞を収録している", name => {
     const voice = voices.find(item => item.name === name);
     expect(voice).toBeDefined();
     expect(lines.filter(line => !voice!.clips.has(line.id)).map(line => line.id)).toEqual([]);
     expect(voice!.clips.size).toBe(431);
   });
 
+  it("男性Cの全台詞と通常・ヤジの試聴には指定の話者の音源を使う", () => {
+    const id = "45c5d3723c9c42f598e4776dcfd5f02d";
+    const voice = voices.find(item => item.name === "男性C")!;
+    expect(voice).toMatchObject({ id, description: "高めで爽やか" });
+    const folder = `/src/client/audio/cheers/${id}/`;
+    expect(voice.clips).toEqual(new Map(lines.map(line => [line.id, folder + line.id + ".mp3"])));
+    expect(previewClip(voice)).toBe(folder + "good-0.mp3");
+    expect(previewClip(voice, "heckle")).toBe(folder + "heckle-0.mp3");
+  });
+
   it.each([
-    ["男性A", "good-0"], ["男性B", "good-0"],
+    ["男性A", "good-0"], ["男性B", "good-0"], ["男性C", "good-0"],
     ["女性A", "done-5"], ["女性B", "done-5"], ["女性C", "done-5"],
   ])("%s の試聴には %s を使う", (name, id) => {
     const clips = new Map([["good-0", "short.mp3"], ["done-5", "long.wav"]]);
@@ -468,12 +478,12 @@ describe("応援の話者と音声", () => {
   });
 
   it("フォルダ名によらず男性、女性、その他の順に表示名で並べ、音声との対応を保つ", () => {
-    const labels = ["女性C", "あおい", "男性B", "女性A", "男性A", "女性B"];
+    const labels = ["女性C", "あおい", "男性B", "女性A", "男性A", "女性B", "男性C"];
     const voices = collectVoices(lines,
       Object.fromEntries(labels.map((name, i) => [`${i}/name.txt`, name])),
       Object.fromEntries(labels.map((_, i) => [`${i}/good-0.mp3`, `${i}.mp3`])),
     );
-    expect(voices.map(v => v.name)).toEqual(["男性A", "男性B", "女性A", "女性B", "女性C", "あおい"]);
+    expect(voices.map(v => v.name)).toEqual(["男性A", "男性B", "男性C", "女性A", "女性B", "女性C", "あおい"]);
     expect(voices.find(v => v.id === "2")?.clips.get("good-0")).toBe("2.mp3");
   });
 

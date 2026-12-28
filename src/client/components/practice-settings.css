@@ -104,17 +104,25 @@
 .cheer-style .settings-choices { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .cheer-style .settings-note, .cheer-pace .settings-note { margin: 6px 0 0 }
 .drill-voices { margin-top: 6px }
-.drill-voices .settings-choices button { padding-block: 5px }
-.voice-preview {
-  display: inline-flex;
+.drill-voices button { min-height: 44px; padding-block: 5px }
+.drill-voices .voice-sample { grid-column: span 2; display: grid; grid-template-rows: 1fr auto }
+/* Keep the status outside the button's accessible name, within its tap area. */
+.drill-voices .voice-preview {
+  grid-area: 1 / 1 / -1;
+  display: grid;
+  grid-template-rows: subgrid;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  margin-top: 6px;
-  font-weight: 600;
+  padding-block: 1px;
   color: var(--color-pine);
 }
-.voice-preview:hover { text-decoration: underline }
+.drill-voices .voice-preview:hover { text-decoration: underline }
+.drill-voices [role=status] {
+  grid-area: 2 / 1;
+  position: relative;
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.6;
+}
 @media (pointer: coarse) {
   .practice-tools button { min-width: 44px; min-height: 44px; margin-block: -2px }
   .cheer-pace button { min-height: 44px }
@@ -123,7 +131,7 @@
   .practice-tools { gap: 8px; font-size: 12px }
   .practice-settings { --gutter: 16px }
   .settings-choices { gap: 6px }
-  .drill-voices .settings-choices button { min-height: 44px; padding-block: 1px }
+  .drill-voices button { padding-block: 1px }
   .keyboards button { padding-block: 16px 8px; font-size: 12px }
   .keyboards svg { top: 2px; right: 3px; width: 12px }
 }

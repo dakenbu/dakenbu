@@ -76,6 +76,25 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
         <div className="drill-voices" role="group" aria-label={time ? "応援とお知らせの声" : "応援の声"}>
           <div className="settings-choices">
             <button type="button" aria-pressed={!voice} onClick={() => changeCheer({ cheerVoice: null })}>文字のみ</button>
+            <div className="voice-sample">
+              {voice && sample && <>
+                <button type="button" className="voice-preview" aria-busy={preview === "loading"} onClick={() => {
+                  if (preview === "loading") return;
+                  soundEngine.stopPreview();
+                  player.play(sample, {
+                    kind: "preview",
+                    onLoading: busy => setPreview(busy ? "loading" : "idle"),
+                    onError: () => setPreview("failed"),
+                  });
+                }}>
+                  <span className="flex items-center justify-center gap-1.5"><Volume2 size={15} aria-hidden />{voice.name}を試聴</span>
+                </button>
+                <span role="status" className="text-xs text-ink-muted">
+                  {preview === "loading" && "読み込み中…"}
+                  {preview === "failed" && <span className="text-shu">試聴できませんでした。</span>}
+                </span>
+              </>}
+            </div>
             {voices.map(item => {
               const note = item.description ? `${voiceNote}-${item.id}` : undefined;
               return (
@@ -87,21 +106,6 @@ export function useCheerSettings({ cheer, cheerStyle = "normal", voice, player, 
               );
             })}
           </div>
-          {voice && sample && <div className="flex flex-wrap items-center gap-x-2">
-            <button type="button" className="voice-preview" aria-busy={preview === "loading"} onClick={() => {
-              if (preview === "loading") return;
-              soundEngine.stopPreview();
-              player.play(sample, {
-                kind: "preview",
-                onLoading: busy => setPreview(busy ? "loading" : "idle"),
-                onError: () => setPreview("failed"),
-              });
-            }}><Volume2 size={15} aria-hidden />{voice.name}を試聴</button>
-            <span role="status" className="text-xs text-ink-muted">
-              {preview === "loading" && "読み込み中…"}
-              {preview === "failed" && <span className="text-shu">試聴できませんでした。</span>}
-            </span>
-          </div>}
         </div>
       )}
     </>
