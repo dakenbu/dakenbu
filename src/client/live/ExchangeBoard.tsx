@@ -59,7 +59,7 @@ function MatchResult({ outcome }: { outcome?: ExchangeOutcome }) {
   </span>;
 }
 
-function Matchups({ pairs, mine, players }: {
+export function Matchups({ pairs, mine, players }: {
   pairs: (ExchangePair & { outcome?: ExchangeOutcome })[]; mine?: string; players?: ExchangeResult["players"];
 }) {
   function player(name: string, won: boolean) {
@@ -81,7 +81,7 @@ function Matchups({ pairs, mine, players }: {
         <tr>
           <th scope="col" className="exchange-band py-2 text-base" data-exchange-team="blue">{teamNames.blue}</th>
           <th scope="col" className="w-16 bg-paper-sub text-xs text-ink-muted sm:w-20 sm:text-sm">
-            {players ? "勝敗" : <span className="sr-only">組み合わせ</span>}
+            {pairs.some(pair => pair.outcome) ? "勝敗" : <span className="sr-only">組み合わせ</span>}
           </th>
           <th scope="col" className="exchange-band py-2 text-base" data-exchange-team="white">{teamNames.white}</th>
         </tr>

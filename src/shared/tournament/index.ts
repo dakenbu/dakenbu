@@ -1,5 +1,5 @@
 import type { CupConfig } from "../cup";
-import type { ExchangeConfig, ExchangeRecord } from "../exchange";
+import type { ExchangeConfig, ExchangeRecord, ExchangeScore } from "../exchange";
 import { TEMP_LIFETIME } from "../room-live";
 
 const DAY = 86_400_000;
@@ -37,6 +37,8 @@ export interface TotalResult {
   // genuine zero is a score, including when the other side has no record.
   noRecord?: TotalPlayer["team"][];
   players?: TotalPlayer[];
+  // In a wins match values are wins, never points. Only display names cross the room boundary.
+  pairs?: ExchangeScore["pairs"];
 }
 
 export function teamsWithoutRecords({ players, noRecord }: TotalResult) {
@@ -61,7 +63,7 @@ export const matchOutcomeLabel: Record<MatchOutcome, string> = {
 };
 
 export function enabledForTournament(config: MatchConfig): boolean {
-  return config.mode === "total";
+  return config.mode === "total" || config.mode === "wins";
 }
 
 export interface TournamentSummary extends TournamentInput {

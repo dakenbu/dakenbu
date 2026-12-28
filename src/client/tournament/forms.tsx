@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from "react";
+import { modes } from "../live/exchange";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { roomPhrase, validPhrase, INVALID_PHRASE } from "../../shared/temporary-entry";
-import { DRAFT_LIFETIME, type MatchInput, type TournamentDetail, type TournamentInput, type TournamentMatch } from "../../shared/tournament";
+import { enabledForTournament, DRAFT_LIFETIME, type MatchInput, type TournamentDetail, type TournamentInput, type TournamentMatch } from "../../shared/tournament";
 import { Alert, buttons, Deadlines, field, formatJst, Key, packTitle, panel } from "./parts";
 
 type FormProps<T> = { onSave: (value: T) => void; onCancel: () => void; busy: boolean };
@@ -52,6 +53,7 @@ export function TournamentForm({ original, now, busy, onSave, onCancel }: FormPr
 }
 
 export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
+  const [mode, setMode] = useState<"total" | "wins">(original?.config.mode === "wins" ? "wins" : "total");
   const [minutes, setMinutes] = useState(String(original?.config.signupMinutes ?? 10));
   const [error, setError] = useState("");
   const signupMinutes = Number(minutes);
@@ -63,14 +65,21 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
     if (!name || !valid) return setError("試合名と開始期限を確認してください。");
     setError("");
     onSave({ name, passcodeRequired: form.has("passcodeRequired"), packId: String(form.get("packId")),
-      config: { mode: "total", teamSize: Number(form.get("teamSize")), signupMinutes } });
+      config: { mode, teamSize: Number(form.get("teamSize")), signupMinutes } });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
     <h3 className="text-lg font-bold">{original ? "試合を編集" : "試合を追加"}</h3>
-    <p>チーム総得点戦です。青と白の2チームで同時に60秒間打ち、合計得点を競います。</p>
+    <label className="block font-bold">試合方式
+      <select name="mode" className={field} value={mode} onChange={e => setMode(e.target.value === "wins" ? "wins" : "total")}>
+        <option value="total">チーム総得点</option>
+        <option value="wins">1対1の勝ち数</option>
+      </select>
+    </label>
+    <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
+      "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>
     <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
       <label>試合名<input name="name" required maxLength={80} className={field} defaultValue={original?.name} placeholder="第1試合"/></label>
-      <label>1チームの人数<select name="teamSize" className={field} defaultValue={original?.config.mode === "total" ? original.config.teamSize : 2}>
+      <label>1チームの人数<select name="teamSize" className={field} defaultValue={original && original.config.mode !== "cup" ? original.config.teamSize : 2}>
         {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
       </select></label>
       <label>問題集<select className={field} name="packId" defaultValue={original?.packId}>
@@ -92,8 +101,8 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
 }
 
 export function description(match: MatchInput) {
-  if (match.config.mode !== "total") return "この方式は準備中です";
-  return "チーム総得点・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
+  if (match.config.mode === "cup" || !enabledForTournament(match.config)) return "この方式は準備中です";
+  return modes[match.config.mode] + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
     " ／ 開室から" + match.config.signupMinutes + "分以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
 }
 

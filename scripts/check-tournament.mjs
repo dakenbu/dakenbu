@@ -29,7 +29,7 @@ try {
   await manage(other,id,undefined,404);
   await manage(other,id,{op:"delete",confirmed:true},404);
   await manage(owner,id,{op:"add",listVersion:initial.listVersion,
-    input:{...matchExample,config:{...matchExample.config,mode:"wins"}}},400);
+    input:{...matchExample,config:{...matchExample.config,mode:"unsupported"}}},400);
   const edit = {op:"edit",version:initial.version,input:{...tournamentExample,name:"冬の交流戦・午後"}};
   const edited = await manage(owner,id,edit);
   await manage(owner,id,edit,409);

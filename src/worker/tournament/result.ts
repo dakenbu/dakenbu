@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { exchangeOutcome } from "../../shared/exchange-rules";
 import { HOST_GRACE } from "../../shared/tournament";
 import { active, scope } from "./conditions";
 import { rememberLiveOperation, unusedOperation } from "./operations";
@@ -11,7 +12,11 @@ const player = {
   name: z.string().min(1).max(80).refine(name => !/\p{Cc}/u.test(name)),
   team: z.enum(["blue", "white"]),
 };
+const pair = z.strictObject({
+  blue: player.name, white: player.name, outcome: z.enum(["blue", "white", "draw", "void"]),
+});
 const result = z.strictObject({
+  pairs: z.array(pair).min(2).max(10).optional(),
   outcome: z.enum(["blue", "white", "draw"]),
   values: z.strictObject({ blue: z.int().nonnegative(), white: z.int().nonnegative() }),
   players: z.array(z.discriminatedUnion("status", [
@@ -20,10 +25,27 @@ const result = z.strictObject({
   ])).min(4).max(20),
 }).refine(({ players }) => new Set(players.map(p => p.number)).size === players.length &&
   players.every(p => p.number <= players.length) && players.some(p => p.status === "accepted") &&
-  players.filter(p => p.team === "blue").length * 2 === players.length);
+  players.filter(p => p.team === "blue").length * 2 === players.length)
+  .refine(({ players, pairs, outcome, values }) => {
+    if (!pairs) return true;
+    const remaining = new Map(players.map(p => [p.name, p]));
+    if (remaining.size !== players.length) return false;
+    const wins = { blue: 0, white: 0 };
+    for (const match of pairs) {
+      const blue = remaining.get(match.blue), white = remaining.get(match.white);
+      if (blue?.team !== "blue" || white?.team !== "white" ||
+        exchangeOutcome(blue.status === "accepted" ? blue.score : undefined,
+          white.status === "accepted" ? white.score : undefined) !== match.outcome) return false;
+      remaining.delete(match.blue);
+      remaining.delete(match.white);
+      if (match.outcome === "blue" || match.outcome === "white") wins[match.outcome]++;
+    }
+    return !remaining.size && wins.blue === values.blue && wins.white === values.white &&
+      exchangeOutcome(wins.blue, wins.white) === outcome;
+  });
 
-// Scoring and all competition rules stay in the live room. Only accept
-// the allowlisted shape, with exactly the configured number of players.
+// Publication accepts only the room's allowlisted candidate, tied to
+// the original format and roster size, never a client-provided result.
 export async function publish(
   db: D1Database, request: Parameters<TournamentRecords["publish"]>[0],
 ): ReturnType<TournamentRecords["publish"]> {
@@ -36,7 +58,9 @@ export async function publish(
       FROM tournaments t JOIN tournament_rooms r ON r.tournament_id=t.id AND r.generation=t.generation
       WHERE ${scope} AND m.id=r.match_id AND m.tournament_id=t.id AND ${active}
         AND r.phase='saving' AND r.attempt=:attempt AND r.progress_seq+1=:sequence AND m.outcome IS NULL AND ${unusedOperation}
-        AND json_extract(m.settings_json,'$.config.mode')='total'
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins')
+        AND (:result IS NULL OR json_extract(m.settings_json,'$.config.mode')=
+          CASE WHEN json_type(:result,'$.pairs')='array' THEN 'wins' ELSE 'total' END)
         AND (:result IS NULL OR json_array_length(:result,'$.players')=m.player_count)`,
     rememberLiveOperation,
     `UPDATE tournament_rooms AS r SET phase='published',check_at=NULL,

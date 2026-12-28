@@ -55,7 +55,7 @@ export function start(db: D1Database, request: FirstStart) {
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+:closeAfterMs)),
         owner_plays=:ownerPlays,progress_seq=:sequence,progress_operation=:operationId
       ${transition} AND ${director} AND ${step} AND ${unusedOperation} AND r.phase='lobby'
-        AND json_extract(m.settings_json,'$.config.mode')='total'
+        AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
         AND :closeAfterMs=${TEMP_FINISH_WINDOW} AND ${NOW}<=m.start_deadline AND ${authenticatedRoster}`,
       replay: `${active} AND ${organizer} AND ${authenticatedRoster}` },

@@ -2,6 +2,7 @@
 // crypto.randomUUID(). invite and exchange are opaque to the browser. The
 // room routes them by a tournamentId prefix, never put them in an API URL.
 import type { MatchInput, TotalResult, TournamentInput } from "./index";
+import type { ExchangePair } from "../exchange";
 import type { LiveReceipt } from "../room-live";
 import type { WordItem, WordPlayLog } from "../types";
 
@@ -66,6 +67,7 @@ export interface TournamentView extends RoomInfo {
   roster: Array<{ seatNumber: number; name: string; team: "blue" | "white";
     connected: boolean; confirmed: boolean; self: boolean; organizer: boolean;
     affiliation?: string }>; // Only director sees the declaration.
+  pairs?: ExchangePair[]; // The confirmed draw. Never include input or account identifiers.
   invite?: string; // director only, during signup
   choice?: number; // director only, when failed
   game?: { roundId: string; startsAt: number; endsAt: number; receipt?: LiveReceipt;

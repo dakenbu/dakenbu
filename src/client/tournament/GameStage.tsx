@@ -28,7 +28,7 @@ export function GameStage({turn}: {turn:Turn}) {
   return <div className="live-page mx-auto max-w-4xl" hidden={suspended}>
     <section ref={board} className="live-sheet typing-stage live-stage" aria-label="交流戦の打鍵画面">
       {!suspended && <div className="live-round-heading">
-        <h2>チーム総得点　{title}</h2>
+        <h2>{run.wins ? "1対1の勝ち数" : "チーム総得点"}　{title}</h2>
         {reconnecting ? <p role="status" className="text-sm text-shu">接続を確認中です。そのまま打ち続けてください。</p> :
           <p><TeamLabel team={run.team}/></p>}
       </div>}

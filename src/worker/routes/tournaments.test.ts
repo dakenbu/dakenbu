@@ -203,7 +203,7 @@ describe("tournament management HTTP", () => {
     const { id } = await create();
     const cases = [
       { passcode: "forbidden" }, { packId: "custom" }, { config: { ...matchExample.config, teamSize: 11 } },
-      { config: { ...matchExample.config, mode: "wins" } }, { config: { ...matchExample.config, signupMinutes: 61 } },
+      { config: { ...matchExample.config, mode: "unsupported" } }, { config: { ...matchExample.config, signupMinutes: 61 } },
     ];
     for (const patch of cases) await rejected(400, id, { op: "add", listVersion: 1, input: { ...matchExample, ...patch } });
     await rejected(400, id, { op: "delete", confirmed: false });

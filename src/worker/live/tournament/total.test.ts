@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD } from "../../../shared/room-live";
 import { matchExample, scopeExample as scope, tournamentExample } from "../../../shared/tournament/examples";
 import type { Control, Seat } from "../../../shared/tournament/live";
+import { readOwned } from "../../tournament/queries";
 import { tournamentRecords } from "../../tournament";
 import type { Identity, Snapshot } from "../../tournament/ports";
 import { NOW } from "../../tournament/sql";
@@ -59,7 +60,7 @@ function localDB() {
 beforeEach(() => { vi.useFakeTimers({ now: time }); });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); database.close(); });
 
-async function setup(dual = true, required = true, ownerLifetime = 7_200_000) {
+async function setup(dual = true, required = true, ownerLifetime = 7_200_000, match = matchExample) {
   const db = localDB();
   const records = tournamentRecords(db);
   const account = (userId: string): Identity => ({ userId, session: { key: id(), expires: time + offset + 7_200_000 } });
@@ -76,7 +77,7 @@ async function setup(dual = true, required = true, ownerLifetime = 7_200_000) {
     .run(scope.tournamentId, owner.userId, id(), tournamentExample.name, tournamentExample.organizerName, Number(required),
       time + offset, time + offset + 86400000);
   database.prepare("INSERT INTO tournament_matches(id,tournament_id,position,settings_json,signup_ms,player_count) VALUES(?,?,1,?,3600000,4)")
-    .run(scope.matchId, scope.tournamentId, JSON.stringify(matchExample));
+    .run(scope.matchId, scope.tournamentId, JSON.stringify(match));
   const command = { ...scope, ...owner, proofHash: id(), operationId: id() };
   expect((await records.reserve({ ...command, previousGeneration: 0, version: 1, matchVersion: 1 })).status).toBe("ok");
   const info = await records.confirm({ ...command, quotaConfirmed: true });
@@ -122,8 +123,89 @@ async function setup(dual = true, required = true, ownerLifetime = 7_200_000) {
     const now = Date.now();
     return round.submit(cmd, login, now, round.pin(arrivalOf(cmd), now));
   };
-  return { db, room, records, lease, owner, logins, finish, control, direct, start, view, seats, submit, make, state, result };
+  return { db, room, records, lease, owner, logins, finish, control, direct, start, view, seats, submit, make, state, result, connected };
 }
+
+const wins = { ...matchExample, config: { mode: "wins", teamSize: 2, signupMinutes: 60 } } as const;
+
+it.each([true, false])("keeps the draw across reconfirmation and reinstating a roster (login %s)", async required => {
+  const { room, control, direct, view, connected, start } = await setup(true, required, undefined, wins);
+  const { lobby } = room;
+  const confirm = () => direct({ ...control, action: "confirm", revision: lobby.revision });
+  lobby.holder.confirmed = false;
+  expect(view().pairs).toBeUndefined();
+  expect(await confirm()).toEqual({ status: "ok" });
+  const initial = view().pairs!;
+  expect(initial).toHaveLength(2);
+  expect(view(2).pairs).toEqual(initial);
+  expect(initial.map(pair => pair.blue).sort()).toEqual(["参加者0", "参加者1"]);
+  expect(initial.map(pair => pair.white).sort()).toEqual(["参加者2", "参加者3"]);
+  const former = lobby.players[2];
+  lobby.remove(former);
+  expect(view().pairs).toBeUndefined();
+  expect(lobby.pairs).toBeUndefined();
+  const player = lobby.add({ ...scope, action: "apply", name: former.name, team: former.team,
+    accepted: true, operationId: id(), screenProof: id(), returnProof: id(), noticeVersion: 1, receipt: id() }, former.login);
+  if ("status" in player) throw new Error("seat");
+  expect(view().pairs).toBeUndefined();
+  expect(await direct(start)).toMatchObject({ status: "denied" });
+  lobby.players.forEach(p => { connected(p); p.inputProof = id(); });
+  expect(await confirm()).toEqual({ status: "ok" });
+  expect(view(1).pairs).toEqual(initial);
+  expect(await confirm()).toEqual({ status: "ok" });
+  expect(view().pairs).toEqual(initial);
+  room.stop();
+});
+
+it("uses the actual pairings, keeps a draw despite a different points winner, and restricts a dual director until closure", async () => {
+  const { db, owner, direct, control, view, start, submit, make, result } = await setup(true, true, undefined, wins);
+  await direct({ ...control, action: "confirm", revision: start.revision });
+  const draw = view().pairs!;
+  expect(await direct(start)).toEqual({ status: "ok" });
+  const commands = draw.flatMap(({ blue, white }, i) =>
+    [make(Number(blue.slice(-1)), i ? 1 : 3), make(Number(white.slice(-1)), i ? 5 : 2)]);
+  await advance(keysClose);
+  for (const cmd of commands) expect((await submit(cmd)).status).toBe("scores");
+  expect((await submit(commands[0])).status).toBe("scores");
+  expect(view(0).result).toBeUndefined();
+  await advance(5001);
+  const summary = { outcome:"draw", values:{blue:1,white:1},
+    pairs:draw.map((pair, i) => ({...pair, outcome: i ? "white" : "blue"})) };
+  expect(view().result).toEqual(summary);
+  expect(view(0).result).toMatchObject(summary);
+  expect(JSON.parse(String(result().result_json))).toEqual(view(0).result);
+  expect(String(result().result_json)).not.toMatch(/private|login|Proof|wordId|correctKeys|account:/);
+  const stored = async () => {
+    const res = await readOwned(db, owner, scope.tournamentId);
+    if (!("tournament" in res)) throw new Error(res.code);
+    return res.tournament.matches[0].result;
+  };
+  expect(await stored()).toEqual(summary);
+  const full = view(0).result;
+  expect(await direct({ ...control, action: "close", phase: "published", operationId: id() })).toEqual({status:"closed"});
+  expect(await stored()).toEqual(full);
+});
+
+it.each([true, false])("separates a zero-point win from a void contest (submitted %s)", async valid => {
+  const { room, direct, control, view, start, submit, make, result } = await setup(false, false, undefined, wins);
+  await direct({ ...control, action: "confirm", revision: start.revision });
+  const draw = view().pairs!;
+  await direct(start);
+  const zero = make(0, 1, 30);
+  await advance(keysClose);
+  if (valid) await submit(zero, null);
+  await advance(5001);
+  if (valid) {
+    expect(view().result).toMatchObject({ outcome:"blue", values:{blue:1,white:0},
+      pairs:draw.map(pair => ({...pair, outcome:pair.blue==="参加者0" ? "blue" : "void"})) });
+    expect(result().outcome).toBe("completed");
+  } else {
+    expect(result().result_json).toBeNull();
+    expect(view(1).result).toEqual({outcome:"void"});
+    expect(result().outcome).toBe("void");
+  }
+  room.stop();
+});
 
 async function restoreSeat(room: Room, seat: Seat, identity: Identity) {
   const { returnProof, screenProof, inputProof } = seat;

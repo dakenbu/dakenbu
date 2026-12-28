@@ -7,7 +7,7 @@ import { disconnectReason, live, pause } from "./transport";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
 type Run = {
-  startMs: number; count: number; words: WordItem[]; packId: string; team: "blue" | "white";
+  startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team: "blue" | "white";
 };
 type Screen = {
   run?: Run;
@@ -134,7 +134,7 @@ export class Turn {
     this.round = {id:game.roundId, inputProof:seat.inputProof, screenProof:seat.screenProof, submitBy};
     this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
       Math.max(0, Math.ceil(submitBy - performance.now())));
-    this.show({run:{startMs, count:view.roster.length, words, packId:view.match.packId, team:self.team}});
+    this.show({run:{startMs, count:view.roster.length, words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team}});
   }
 
   missed = () => this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");

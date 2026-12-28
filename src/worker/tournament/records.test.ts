@@ -366,6 +366,26 @@ describe("authenticated start and time boundaries", () => {
 });
 
 describe("atomic result and closure", () => {
+  it("checks wins candidates against the selected mode, both rosters and every pair", async () => {
+    const records = await collectingRoom();
+    const candidate: TotalResult = { ...result, values:{ blue:1, white:0 }, pairs:[
+      { blue:"A", white:"C", outcome:"blue" }, { blue:"B", white:"D", outcome:"void" },
+    ] };
+    const tryResult = (data: TotalResult) => records.publish({ ...publish, result:data });
+    expect(await tryResult(candidate)).toEqual({ status:"denied" });
+    await db.prepare("UPDATE tournament_matches SET settings_json=json_set(settings_json,'$.config.mode','wins')").run();
+    const [one,two] = candidate.pairs!;
+    for (const invalid of [result, { ...candidate, outcome:"draw" as const },
+      { ...candidate, values:{ blue:100, white:0 } },
+      { ...candidate, pairs:[one,one] }, { ...candidate, pairs:[one] },
+      { ...candidate, pairs:[{ ...one, accountId:"secret" },two] },
+      { ...candidate, pairs:[one,{ ...two, outcome:"white" as const }] },
+      { ...candidate, pairs:[{ ...one, blue:"unknown" },two] }]) {
+      expect(await tryResult(invalid)).toEqual({ status:"denied" });
+    }
+    expect(await tryResult(candidate)).toMatchObject({ status:"ok", phase:"published" });
+  });
+
   it("never exposes a partial verdict, and automatic publication survives director logout", async () => {
     const records = await collectingRoom();
     expect(await records.close({ ...progress(2, "manual"), ...director, reason: "manual", phase: "playing" })).toEqual({ status: "denied" });

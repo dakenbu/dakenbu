@@ -41,7 +41,8 @@ const f = await fixture(`
 `);
 const { db, origin, manage } = f;
 const browsers = [];
-const participants = Number(process.env.LIVE_PLAYERS ?? 4);
+const wins = process.env.TOURNAMENT_MODE === "wins";
+const participants = Number(process.env.LIVE_PLAYERS ?? (wins ? 6 : 4));
 assert.ok(Number.isInteger(participants) && participants>=4 && participants<=20 && participants%2===0);
 const errors = new Set();
 let active = 0;
@@ -150,6 +151,7 @@ async function play(host,tour,owner,second,round) {
     assert.ok(!client.page.url().includes("#"));
   }
   await until(()=>host.view.director.roster.length===participants && host.view.director.roster.every(r=>r.connected),"all roster sockets");
+  assert.equal(host.view.director.pairs, undefined);
   await action(page,"運営者として名簿を確認");
   for(const client of players) await action(client.page,"名簿を確認して準備OK");
   if (round===1) {
@@ -157,6 +159,15 @@ async function play(host,tour,owner,second,round) {
       "last player must synchronize before confirming the roster");
   }
   await until(()=>host.view.director.canStart,"start enabled");
+  const draw = host.view.director.pairs;
+  if (wins) {
+    assert.equal(draw.length,participants/2);
+    await until(()=>players.every(p=>p.view.player.pairs),"draw");
+    for (const p of players) {
+      assert.deepEqual(p.view.player.pairs,draw);
+      await p.page.getByRole("table",{name:"対戦表"}).first().waitFor();
+    }
+  } else assert.equal(draw,undefined);
   if (round===2) {
     // Deliberately roll back publication. Saving must remain private
     // until the director explicitly retries the same candidate.
@@ -227,7 +238,12 @@ async function play(host,tour,owner,second,round) {
   assert.equal(!!announced.result.players,round===2);
   const winner=round===1?"blue":"white";
   const expected={blue:0,white:0};
-  counts.forEach((keys,i)=>expected[i%2?"white":"blue"]+=keys*10);
+  if (wins) {
+    expected[winner]=participants/2;
+    assert.deepEqual(announced.result.pairs,draw.map(pair=>({...pair,outcome:winner})));
+    assert.deepEqual(host.view.director.result,announced.result);
+    if (round===1) assert.deepEqual(Object.keys(announced.result).sort(),["outcome","pairs","values"]);
+  } else counts.forEach((keys,i)=>expected[i%2?"white":"blue"]+=keys*10);
   assert.deepEqual(announced.result.values,expected);
   assert.equal(announced.result.outcome,winner);
   for (const client of players) {
@@ -285,10 +301,17 @@ try {
   const tour=await f.plan(owner,{loginRequired:true,teamSize:participants/2});
   const host=await device(owner,0);
   await host.page.goto(origin+"/dashboard/tournaments/"+tour.id);
+  if (wins) {
+    await action(host.page,"編集");
+    await host.page.locator('select[name="mode"]').selectOption("wins");
+    await action(host.page,"試合の変更を保存");
+    await until(async()=> (await manage(other,tour.id)).matches[0].config.mode==="wins","wins selected");
+  }
   await play(host,tour,owner,other,1);
   await action(host.page,"再試合を追加");
   await until(async()=> (await manage(other,tour.id)).matches.length===2,"new match");
   const next=await manage(other,tour.id);
+  assert.equal(next.matches[1].config.mode,wins ? "wins" : "total");
   assert.equal(next.matches[1].result,null);
   assert.equal(next.matches[1].status,"pending");
   assert.notEqual(next.matches[0].id,next.matches[1].id);

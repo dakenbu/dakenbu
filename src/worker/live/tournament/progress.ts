@@ -68,13 +68,15 @@ export class TournamentProgress {
     view.phase = this.state;
     view.canStart = false;
     delete view.invite;
+    delete view.pairs;
     if (this.round) view.game = this.round.view(actor);
     if (this.state === "failed" && actor.kind === "director") view.choice = this.room.snapshot.choice;
     if (this.state === "published") {
       const result = this.candidate;
       const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
       view.result = !result ? { outcome: "void" } :
-        dual ? { outcome: result.outcome, values: result.values, noRecord: teamsWithoutRecords(result) } : result;
+        dual ? { outcome: result.outcome, values: result.values,
+          ...(result.pairs ? { pairs: result.pairs } : { noRecord: teamsWithoutRecords(result) }) } : result;
     }
     return view;
   }
@@ -119,6 +121,7 @@ export class TournamentProgress {
       return this.resolve();
     }
     if (cmd.action === "start" && (!this.signup || !lobby.ready || cmd.revision !== lobby.revision ||
+      (lobby.info.match.config.mode === "wins" && !lobby.pairs) ||
       lobby.players.some(player => !player.inputProof))) return deny("changed");
     if (cmd.action === "close" && (cmd.phase !== this.state ||
       cmd.phase === "playing" && (!this.round || Date.now() >= this.round.endsAt))) return deny("changed");

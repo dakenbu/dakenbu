@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { LIVE_GRACE, LIVE_HEARTBEAT } from "../../shared/room-live";
+import { enabledForTournament } from "../../shared/tournament";
 import type { Control, LiveDown, LiveUp, Seat, TournamentView } from "../../shared/tournament/live";
 import { RoomClock } from "../live/clock";
 import { sameRoom } from "./seat-access";
@@ -11,7 +12,7 @@ type Credential = Control | Seat;
 
 export function validState(access: Credential, data: TournamentView) {
   return !!data && data.role === access.role && sameRoom(access, data) && Array.isArray(data.roster) &&
-    data.match?.config.mode === "total" && Number.isSafeInteger(data.revision) && Number.isFinite(data.closesAt);
+    !!data.match?.config && enabledForTournament(data.match.config) && Number.isSafeInteger(data.revision) && Number.isFinite(data.closesAt);
 }
 
 // One channel per role. Closing the organizer channel must not interrupt

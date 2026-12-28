@@ -196,17 +196,18 @@ export class TotalRound {
   result(): TotalResult | null {
     this.frozen = true;
     const config = this.room.lobby.info.match.config;
-    if (config.mode !== "total") throw new Error("Unsupported tournament match");
+    if (config.mode !== "total" && config.mode !== "wins") throw new Error("Unsupported tournament match");
     const records = new Map<string, ExchangeRecord>();
-    const lineup = this.entries.map(({ evidence, name, player }, i) => {
-      const memberId = String(i + 1);
+    const lineup = this.entries.map(({ evidence, name, player }) => {
+      const memberId = name;
       records.set(memberId, evidence?.receipt === "accepted" ? { status: "accepted", score: evidence.score! } :
         { status: evidence?.receipt ?? "missing" });
       return { memberId, name, team: player.team };
     });
-    const { outcome, values } = exchangeRules.score(config, lineup, records);
+    // The draw contains the unique, frozen labels produced by labels().
+    const { outcome, values, pairs } = exchangeRules.score(config, lineup, records, this.room.lobby.pairs);
     if (outcome === "void") return null;
-    return { outcome, values: { blue: values.blue, white: values.white },
+    return { outcome, values: { blue: values.blue, white: values.white }, ...(pairs && { pairs }),
       players: lineup.map(({ memberId, name, team }, i) => ({ number: i + 1, name, team, ...records.get(memberId)! })) };
   }
 

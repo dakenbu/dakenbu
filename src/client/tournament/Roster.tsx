@@ -1,15 +1,16 @@
 import type { TournamentView } from "../../shared/tournament/live";
+import { Matchups } from "../live/ExchangeBoard";
 import { Key } from "./parts";
 
 type Entry = TournamentView["roster"][number];
 
 export const fullRoster = (view: TournamentView) =>
-  view.match.config.mode === "total" && view.roster.length === 2 * view.match.config.teamSize;
+  view.match.config.mode !== "cup" && view.roster.length === 2 * view.match.config.teamSize;
 
 export function Roster({view, busy, remove}: {
   view: TournamentView; busy: boolean; remove?: (entry: Entry) => void;
 }) {
-  const count = view.match.config.mode === "total" ? view.match.config.teamSize : 0;
+  const count = view.match.config.mode !== "cup" ? view.match.config.teamSize : 0;
   return <section className="space-y-3">
     <div className="flex flex-wrap items-baseline justify-between gap-x-4">
       <h3 className="text-base font-bold">出場名簿</h3>
@@ -38,6 +39,9 @@ export function Roster({view, busy, remove}: {
         </div>;
       })}
     </div>
+    {view.match.config.mode === "wins" && (view.pairs
+      ? <Matchups pairs={view.pairs} mine={view.roster.find(row => row.self || (view.role === "director" && row.organizer))?.name}/>
+      : <p>全員が名簿を確認すると、くじで対戦相手が決まります。</p>)}
     <p className="text-ink-muted">募集中に選手の接続が切れると、10秒後に席が空きます。戻れなかった場合は、もう一度申し込んでください。</p>
     <p className="text-ink-muted">{!fullRoster(view) && "全員の申込がそろうと確認できます。"}名簿が変わるたびに、運営者と選手全員の確認が必要です。</p>
   </section>;

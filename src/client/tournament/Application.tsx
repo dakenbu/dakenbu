@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { TEMP_LIFETIME } from "../../shared/room-live";
 import { INVALID_PHRASE, roomPhrase, validLiveName, validPhrase } from "../../shared/temporary-entry";
-import { TOURNAMENT_NOTICE_VERSION, type TournamentSession } from "../../shared/tournament";
+import { enabledForTournament, TOURNAMENT_NOTICE_VERSION, type TournamentSession } from "../../shared/tournament";
 import type { Reception, RoomInfo } from "../../shared/tournament/live";
 import { description } from "./forms";
 import { Alert, buttons, field, formatJst, Key, panel } from "./parts";
@@ -61,7 +61,7 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
       }
       const {info} = result;
       if (!sameRoom({tournamentId, matchId, generation}, info) || info.noticeVersion !== TOURNAMENT_NOTICE_VERSION ||
-        info.match.config.mode !== "total") return stale();
+        !enabledForTournament(info.match.config)) return stale();
       if (organizer || info.tournament.loginRequired) {
         auth = await tournamentSession(signal);
         if (signal.aborted) return;
@@ -159,8 +159,8 @@ export function Application({proof, organizer: shared, onSeated, onGuest, onCanc
     <div className="space-y-2 border-y border-rule py-4">
       <h3 className="font-bold">申し込む前にご確認ください</h3>
       <p>表示名とチームは運営者と申込中の選手に見えます。{required && "重複した申込を防ぎ、同じ席に戻れるように、ログインしたアカウントと席を照合します。"}所属の申告は運営者が確認し、閉室時に破棄します。参加資格は運営者にご確認ください。</p>
-      <p>試合が完了すると、表示名、試合内の番号とチーム、得点、提出状況、チームの合計得点と勝敗を保存します。中止・不成立では選手の記録を残しません。</p>
-      <p>チームの結果と個人番付を運営者と出場者に発表します。運営者が出場する場合、閉室まで進行画面と大会ページにはチームの結果だけを表示し、個人番付は選手席に表示します。閉室後に閲覧できるのは運営者だけです。</p>
+      <p>試合が完了すると、表示名、試合内の番号とチーム、得点、提出状況、{match.config.mode === "wins" ? "対戦表、各組の判定、チームの勝ち数と勝敗" : "チームの合計得点と勝敗"}を保存します。中止・不成立では選手の記録を残しません。</p>
+      <p>チームの結果と個人番付を運営者と出場者に発表します。運営者が出場する場合、閉室まで進行画面と大会ページには{match.config.mode === "wins" ? "対戦表と各組の判定、チームの勝ち数と勝敗" : "チームの結果"}だけを表示し、個人番付は選手席に表示します。閉室後に閲覧できるのは運営者だけです。</p>
       <p>閲覧は<strong>{formatJst(info.viewUntil)}</strong>まで、消去は{formatJst(info.eraseBy)}までです（日本時間）。運営者の削除や退会で早く終了する場合があります。選手が退会しても表示名と成績は残ります。</p>
       <p>削除のご相談は運営者の{tournament.organizerName}さんへ、招待を受けたときと同じ方法でご連絡ください。削除は大会単位です。</p>
     </div>

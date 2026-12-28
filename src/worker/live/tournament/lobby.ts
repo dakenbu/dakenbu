@@ -1,3 +1,6 @@
+import type { ExchangePair } from "../../../shared/exchange";
+import { exchangeRules } from "../../../shared/exchange-rules";
+import { permutation } from "../exchange-match";
 import { LIVE_HEARTBEAT, TEMP_LIFETIME } from "../../../shared/room-live";
 import { ERASE_WITHIN, TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import type { Control, LiveReply, RoomInfo, Seat, TournamentView } from "../../../shared/tournament/live";
@@ -88,6 +91,9 @@ export class Lobby {
   readonly invite: string;
   private readonly missingProofs = new Set<string>();
   private nextNumber = 1;
+  private readonly draws = new Map<string, ExchangePair[]>();
+  private readonly entrants = new Map<string, string>();
+  pairs?: ExchangePair[];
   revision = 1;
   connectionVersion = 1;
 
@@ -123,7 +129,7 @@ export class Lobby {
 
   private get teamSize() {
     const config = this.info.match.config;
-    return config.mode === "total" ? config.teamSize : 0;
+    return config.mode === "total" || config.mode === "wins" ? config.teamSize : 0;
   }
 
   get full() { return this.players.length === 2 * this.teamSize; }
@@ -133,7 +139,24 @@ export class Lobby {
       (actor.kind === "director" || !!actor.inputProof));
   }
 
+  // A room-local random ID keeps the draw independent of seating order and
+  // account IDs. A returning guest can only be identified by their label.
+  private draw() {
+    const names = labels(this.players);
+    const entries = this.players.map(({ login, team }, i) => {
+      const key = login ? "account:" + login.userId : "guest:" + names[i];
+      const memberId = this.entrants.get(key) ?? crypto.randomUUID();
+      this.entrants.set(key, memberId);
+      return { name: names[i], memberId, team };
+    });
+    const key = exchangeRules.rosterKey(entries);
+    const draw = this.draws.get(key) ?? exchangeRules.draw(entries, permutation(this.teamSize));
+    this.draws.set(key, draw);
+    this.pairs = exchangeRules.displayPairs(entries, draw);
+  }
+
   private changed() {
+    this.pairs = undefined;
     this.revision++;
     for (const actor of this.actors()) {
       actor.confirmed = false;
@@ -171,6 +194,7 @@ export class Lobby {
       actor.inputProof = cmd.inputProof;
     }
     actor.confirmed = true;
+    if (this.info.match.config.mode === "wins" && this.ready && !this.pairs) this.draw();
     return ok;
   }
 
@@ -230,6 +254,7 @@ export class Lobby {
       ...this.info, role: actor.kind, phase: "lobby", revision: this.revision, closesAt,
       hostConfirmed: this.holder.confirmed, canStart: director && this.ready,
       ...(director && { invite: this.invite }),
+      ...(this.pairs && this.ready && { pairs: this.pairs }),
       roster: this.players.map((player, i) => ({
         seatNumber: player.number, name: names[i], team: player.team, connected: connected(player),
         confirmed: player.confirmed, self: player === actor, organizer: player.login?.userId === this.ownerId,

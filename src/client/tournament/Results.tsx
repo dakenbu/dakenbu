@@ -1,5 +1,6 @@
 import { teamsWithoutRecords, type TotalPlayer, type TotalResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
+import { Matchups } from "../live/ExchangeBoard";
 import { ScoreBands, TeamLabel, Verdict } from "../live/TeamLabel";
 import "../live/live.css";
 
@@ -22,14 +23,15 @@ export function Results({ result, individualsOnly, self }: {
 }) {
   if (result.outcome === "void") return individualsOnly ? null :
     <p className="text-base font-bold">不成立（競技終了）　両チームとも有効な記録がありません。</p>;
-  const {values, outcome, players} = result;
+  const {values, outcome, players, pairs} = result;
   const noRecord = teamsWithoutRecords(result);
   return <div className="space-y-4">
     {!individualsOnly && <div className="text-center">
-      <p className="font-bold text-ink-muted">チーム総得点</p>
+      <p className="font-bold text-ink-muted">{pairs ? "1対1の勝ち数" : "チーム総得点"}</p>
       <p className="mt-2 text-2xl font-bold"><Verdict outcome={outcome} headline/></p>
-      <ScoreBands values={values} outcome={outcome} noRecord={noRecord}/>
+      <ScoreBands values={values} outcome={outcome} wins={!!pairs} noRecord={pairs ? [] : noRecord}/>
     </div>}
+    {!individualsOnly && pairs && <Matchups pairs={pairs} players={players} mine={players?.find(p => p.number === self)?.name}/>}
     {players && <section>
       <h3 className="border-b border-ink pb-2 text-base font-bold">個人番付</h3>
       <ol className="divide-y divide-rule">

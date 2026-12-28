@@ -29,7 +29,7 @@ const summaries = `SELECT t.id,t.name,t.organizer_name AS organizerName,t.schedu
   ORDER BY t.created_at DESC,t.id`;
 
 // A competing owner has the same view on every device. If the role is
-// unknown, emit only the allowlisted team totals until D1 confirms closure.
+// unknown, emit only the allowed summary until D1 confirms closure.
 const matches = `SELECT m.id,m.settings_json AS settings,m.version,
     coalesce(r.generation,m.generation) AS generation,
     CASE WHEN m.closed_at IS NOT NULL THEN 'closed'
@@ -42,6 +42,9 @@ const matches = `SELECT m.id,m.settings_json AS settings,m.version,
       ELSE r.phase END AS phase,
     CASE WHEN m.outcome='completed' AND m.published_at IS NOT NULL THEN
       CASE WHEN m.closed_at IS NOT NULL OR r.owner_plays=0 THEN m.result_json
+        WHEN json_extract(m.settings_json,'$.config.mode')='wins' THEN
+          json_object('outcome',json_extract(m.result_json,'$.outcome'),
+            'values',json_extract(m.result_json,'$.values'), 'pairs',json_extract(m.result_json,'$.pairs'))
         ELSE json_object('outcome',json_extract(m.result_json,'$.outcome'),
           'values',json_object('blue',json_extract(m.result_json,'$.values.blue'),
             'white',json_extract(m.result_json,'$.values.white')),

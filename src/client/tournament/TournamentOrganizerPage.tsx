@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import type { Control, LiveCommand, LiveReply, LiveScope, TournamentView } from "../../shared/tournament/live";
-import type { TournamentDetail, TournamentMatch, TournamentSummary } from "../../shared/tournament";
+import { enabledForTournament, type TournamentDetail, type TournamentMatch, type TournamentSummary } from "../../shared/tournament";
 import { Link } from "../lib/router";
 import { type Disconnect } from "./connection";
 import { Director } from "./Director";
@@ -301,7 +301,7 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
               (match.status === "closed" || (!directing && match.phase === "published")) &&
               <Results result={match.result}/>}
             {match.status === "closed" && match.outcome && t.status === "active" && !ended &&
-              match.config.mode === "total" && <div className={buttons}>
+              enabledForTournament(match.config) && <div className={buttons}>
               <Key disabled={busy} onClick={() => void owner.update({op:"add", listVersion:t.listVersion, input:rematch(match)})}>再試合を追加</Key>
               <p className="text-ink-muted">設定だけを複製します。名簿、招待リンク、合言葉、成績は引き継ぎません。</p>
             </div>}

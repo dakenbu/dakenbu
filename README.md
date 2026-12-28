@@ -168,7 +168,7 @@ UTF-8 の CSV ファイルを選ぶか、CSV、TSV、Markdown 表を貼り付け
 
 ### 大会を運営する
 
-1つの大会に複数の試合を用意できます。チーム総得点で競います。結果は試合ごとに残り、大会全体の総合順位は付きません。
+1つの大会に複数の試合を用意できます。試合ごとに、チーム総得点か1対1の勝ち数を選べます。結果は試合ごとに残り、大会全体の総合順位は付きません。
 
 1. **運営を申請する**　ログインし、管理画面の「大会の運営」から利用目的を送ります。ルームを持っていなくても申請できます。審査結果は同じ画面で確認します。
 2. **試合を用意する**　承認後に「大会一覧へ」から大会を作り、「ゲスト参加可」か「ログイン必須」を選びます。試合を追加し、人数、問題集、開始期限を決めます。
@@ -338,7 +338,9 @@ npm run test:tournament  # 大会運営の申請、受付、認証、進行の�
 
 ```bash
 npm run test:tournament-total  # 同じ大会で60秒を2試合。認証確認の一時失敗、提出の応答消失、保存失敗からの再試行を確認
+TOURNAMENT_MODE=wins npm run test:tournament-total  # 対戦表、勝ち数、兼任時の閲覧範囲、再試合
 LIVE_PLAYERS=20 LIVE_TRACE=1 npm run test:tournament-total  # 各10人で開始時刻と全員の得点を照合
+LIVE_PLAYERS=20 TOURNAMENT_MODE=wins npm run test:tournament-total  # 10組の対戦表と勝ち数を確認
 ```
 
 </details>
