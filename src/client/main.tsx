@@ -5,6 +5,8 @@ import { captureInvitation } from "./tournament-invite";
 import { App } from "./App";
 import { trainingPage } from "./training/route";
 import "./index.css";
+// Bundle the shared input here to save a request while keeping useTypingInput lazy.
+import "./components/TypingInput";
 
 captureInvitation();
 
