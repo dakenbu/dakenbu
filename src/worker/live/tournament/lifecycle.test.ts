@@ -1,3 +1,4 @@
+import { TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TEMP_LIFETIME } from "../../../shared/room-live";
 import { matchExample, scopeExample, tournamentExample } from "../../../shared/tournament/examples";
@@ -26,7 +27,7 @@ const snapshot: Snapshot = {
   ...scope, now: base, remainingMs: 120_000, tournament: tournamentExample, match: matchExample, ownerId: identity.userId,
   phase: "lobby", roundNumber:1, breakAt:null, reservedUntil: base + 30_000, openedAt: base, startDeadline: base + 3_600_000, startedAt: null,
   expiresAt: base + 86_400_000, absentAt: base + 120_000, roomDeadline: base + 3_600_001, controlGeneration: 1,
-  heldControlGeneration: 1, presenceSeq: 0, progressSeq: 0, progressOperation: null, attempt: 0, checkAt: null, choice: 0,
+  heldControlGeneration: 1, controlVacant: 0, presenceSeq: 0, progressSeq: 0, progressOperation: null, attempt: 0, checkAt: null, choice: 0,
   publishedAt: null, outcome: null,
 };
 const active = { status: "ok" as const, ...snapshot };
@@ -255,7 +256,7 @@ it("does not replay a delayed grant, retries a failed presence update with the s
   const records = {
     inspect: vi.fn().mockResolvedValue(active),
     authorize: vi.fn().mockImplementation(({ sequence }: { sequence: number }) => Promise.resolve({
-      status: "ok", now: base, sequence, remainingMs: 120_000, heldControlGeneration: 1, allowed: ["director"],
+      status: "ok", now: Date.now(), sequence, remainingMs: 120_000, controlGeneration: 1, heldControlGeneration: 1, controlVacant: 0, allowed: ["director"],
     })),
     heartbeat: vi.fn().mockResolvedValueOnce({ status: "unknown" }).mockResolvedValue({ ...active, presenceSeq: 1 }),
   };
@@ -268,19 +269,36 @@ it("does not replay a delayed grant, retries a failed presence update with the s
   holder.socket = socket;
   let finish!: (data: unknown) => void;
   const late = new Promise(resolve => { finish = resolve; });
-  records.authorize.mockImplementationOnce(() => late);
+  let requestedAt = 0;
+  records.authorize.mockImplementationOnce(() => {
+    requestedAt = Date.now();
+    return late;
+  });
   await vi.advanceTimersByTimeAsync(510);
+  expect(records.authorize).toHaveBeenCalledTimes(1);
   expect(send).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(510);
+  for (const elapsed of [2999, 3000, 3499]) {
+    await vi.advanceTimersByTimeAsync(requestedAt + elapsed - Date.now());
+    expect(records.authorize).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  }
+  await vi.advanceTimersByTimeAsync(1);
+  expect(records.authorize.mock.calls.map(([request]) => request.sequence)).toEqual([1, 2]);
   expect(send).toHaveBeenCalledTimes(1);
-  finish({ status: "ok", now: base, sequence: 1, remainingMs: 120_000, heldControlGeneration: 1, allowed: ["director"] });
+  expect(JSON.parse(send.mock.calls[0][0])).toEqual({
+    type: "state", sequence: 1, now: Date.now(), view: room.view(holder, Date.now() + 120_000),
+  });
+  finish({ status: "ok", now: base, sequence: 1, remainingMs: 120_000, controlGeneration: 1, heldControlGeneration: 1, controlVacant: 0, allowed: ["director"] });
   await vi.advanceTimersByTimeAsync(0);
   expect(send).toHaveBeenCalledTimes(1);
   room.ping(holder, socket, 42, base);
   await vi.advanceTimersByTimeAsync(0);
   expect(records.heartbeat).toHaveBeenCalledTimes(2);
   expect(records.heartbeat.mock.calls[0]).toEqual(records.heartbeat.mock.calls[1]);
-  await vi.advanceTimersByTimeAsync(8979);
+  expect(records.heartbeat.mock.calls[0][0]).toMatchObject({ sequence: 1 });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(send.mock.calls[1][0])).toMatchObject({ type: "pong", sent: 42 });
+  await vi.advanceTimersByTimeAsync(base + 9999 - Date.now());
   expect(holder.socket).toBe(socket);
   await vi.advanceTimersByTimeAsync(1);
   expect(holder.socket).toBeUndefined();
@@ -321,7 +339,7 @@ it("bounds missed lookups without reissuing refused proofs, blocking known seats
   }, snapshot, "invite");
   const id = () => crypto.randomUUID();
   const original = { ...scope, action: "apply" as const, team: "blue" as const, name: "葵", accepted: true as const,
-    receipt: id(), returnProof: id(), screenProof: id(), operationId: id(), noticeVersion: 1 };
+    receipt: id(), returnProof: id(), screenProof: id(), operationId: id(), noticeVersion: TOURNAMENT_NOTICE_VERSION };
   const restore = { ...scope, action: "return" as const, screenProof: id(), operationId: id(),
     returnProof: original.returnProof, nextReturnProof: id() };
   const missing = { ...restore, returnProof: restore.nextReturnProof, nextReturnProof: id() };
@@ -344,7 +362,7 @@ it("bounds missed lookups without reissuing refused proofs, blocking known seats
   expect(lobby.players).toHaveLength(1);
 });
 
-it("expires both the one-use login exchange and the independent reception receipt at their exact deadlines", async () => {
+function loginAdmission() {
   const app = { userId: "player", session: { key: "player-login", expires: identity.session.expires } };
   const lobby = new Lobby(scope, identity.userId, {
     ...identity, kind: "director", controlGeneration: 1, proofHash: "proof", source: "open",
@@ -357,13 +375,115 @@ it("expires both the one-use login exchange and the independent reception receip
   const admission = new Admission(lobby, allowed);
   const screenProof = crypto.randomUUID();
   const invite = { action: "invite" as const, invite: lobby.invite, screenProof };
-  const entry = await admission.run(invite, app);
-  if (entry.status !== "admitted") throw new Error("expected a reception receipt");
   const exchange = async () => {
     const login = await admission.run(invite, null);
     if (login.status !== "login") throw new Error("expected a login exchange");
     return { action: "exchange" as const, exchange: login.exchange, screenProof, operationId: crypto.randomUUID() };
   };
+  return { app, allowed, admission, screenProof, invite, exchange };
+}
+
+function pauseAuthorization(allowed: Permission) {
+  let entered!: () => void, resume!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const paused = new Promise<void>(resolve => { resume = resolve; });
+  vi.spyOn(allowed, "authorize").mockImplementationOnce(async (_, work) => {
+    entered();
+    await paused;
+    return work();
+  });
+  return { waiting, resume };
+}
+
+it("recovers only the original login exchange when issuance wins during concurrent status checks", async () => {
+  const { app, allowed, admission, exchange } = loginAdmission();
+  const request = await exchange();
+  const query = { ...request, action: "exchange-status" as const };
+  const original = pauseAuthorization(allowed);
+  const pending = admission.run(request, app);
+  await original.waiting;
+  const checks = [];
+  for (const [cmd, login] of [
+    [query, app], [query, app], [{ ...query, operationId: crypto.randomUUID() }, app],
+    [query, { ...app, session: { ...app.session, key: "other-login" } }],
+    [query, { ...app, userId: "other" }],
+  ] as const) {
+    const gate = pauseAuthorization(allowed);
+    checks.push({ gate, result: admission.run(cmd, login) });
+    await gate.waiting;
+  }
+  original.resume();
+  const issued = await pending;
+  expect(issued.status).toBe("admitted");
+  for (const { gate } of checks) gate.resume();
+  expect(await Promise.all(checks.map(check => check.result))).toEqual([
+    issued, issued, ...Array(3).fill(expect.objectContaining({ status: "denied" })),
+  ]);
+  expect(await admission.run(request, app)).toMatchObject({ reason: "consumed" });
+  expect(await admission.run(query, app)).toEqual(issued);
+});
+
+it("honors registration and authorization failures without losing a concurrent exchange", async () => {
+  const { app, allowed, admission, exchange } = loginAdmission();
+  const request = await exchange();
+  const query = { ...request, action: "exchange-status" as const };
+  const pending = { status: "pending" as const, retryMs: 1000 };
+  const refused = { status: "denied" as const, reason: "login-required" as const };
+  vi.spyOn(allowed, "register").mockResolvedValueOnce(pending);
+  expect(await admission.run(query, app)).toEqual(pending);
+  vi.spyOn(allowed, "authorize").mockResolvedValueOnce(refused);
+  expect(await admission.run(query, app)).toEqual(refused);
+
+  let issued: Awaited<ReturnType<Admission["run"]>> | undefined;
+  vi.spyOn(allowed, "register").mockImplementationOnce(async () => {
+    issued = await admission.run(request, app);
+    return undefined;
+  });
+  const recovered = await admission.run(query, app);
+  expect(recovered.status).toBe("admitted");
+  expect(recovered).toEqual(issued);
+  vi.spyOn(allowed, "authorize").mockResolvedValueOnce(pending).mockResolvedValueOnce(refused);
+  expect(await admission.run(query, app)).toEqual(pending);
+  expect(await admission.run(query, app)).toEqual(refused);
+  expect(await admission.run(query, app)).toEqual(issued);
+});
+
+it("fences an in-flight exchange when the authorized status check wins", async () => {
+  const { app, allowed, admission, exchange } = loginAdmission();
+  const request = await exchange();
+  const gate = pauseAuthorization(allowed);
+  const pending = admission.run(request, app);
+  await gate.waiting;
+  expect(await admission.run({ ...request, action: "exchange-status" }, app)).toMatchObject({ reason: "expired" });
+  gate.resume();
+  expect(await pending).toMatchObject({ reason: "expired" });
+});
+
+it.each(["apply", "receipt deadline", "exchange deadline", "logout"])(
+  "rechecks a previously issued receipt after authorization overlaps %s", async event => {
+    const { app, allowed, admission, exchange, screenProof } = loginAdmission();
+    const request = await exchange();
+    if (event === "exchange deadline") vi.setSystemTime(base + 599_999);
+    const issued = await admission.run(request, app);
+    if (issued.status !== "admitted") throw new Error("expected admission");
+    const gate = pauseAuthorization(allowed);
+    const pending = admission.run({ ...request, action: "exchange-status" }, app);
+    await gate.waiting;
+    if (event === "apply") {
+      const proof = { ...scope, screenProof, receipt: issued.receipt };
+      expect((await admission.run({ ...proof, action: "info" }, app)).status).toBe("info");
+      expect((await admission.run({ ...proof, action: "apply", name: "葵", team: "blue", accepted: true,
+        noticeVersion: TOURNAMENT_NOTICE_VERSION, operationId: crypto.randomUUID(), returnProof: crypto.randomUUID() }, app)).status).toBe("seated");
+    } else if (event === "logout") admission.prune(app.session.key);
+    else vi.setSystemTime(base + (event === "receipt deadline" ? 300_000 : 600_000));
+    gate.resume();
+    expect(await pending).toEqual({ status: "denied", reason: "expired" });
+  });
+
+it("expires both the one-use login exchange and the independent reception receipt at their exact deadlines", async () => {
+  const { app, admission, screenProof, invite, exchange } = loginAdmission();
+  const entry = await admission.run(invite, app);
+  if (entry.status !== "admitted") throw new Error("expected a reception receipt");
   const before = await exchange(), atDeadline = await exchange();
   expect(before.exchange).not.toBe(atDeadline.exchange);
   const info = { action: "info" as const, ...scope, screenProof, receipt: entry.receipt };
@@ -399,3 +519,54 @@ it("fences a missing reservation rather than reserving again after a read timeou
     expect(records.confirm).not.toHaveBeenCalled();
   } finally { database.close(); }
 });
+
+function deferredReply<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it.each(["takeover", "authorization", "other login", "unknown"] as const)(
+  "handles a late registration reply during director transfer (%s)", async path => {
+    const registration = deferredReply<unknown>();
+    const transfer = deferredReply<void>();
+    const grant = deferredReply<void>();
+    const next = { ...active, controlGeneration: 2, heldControlGeneration: 2 };
+    const records = {
+      inspect: async () => ({ ...active, now: Date.now() }),
+      register: () => registration.promise,
+      takeover: async () => {
+        const now = Date.now();
+        await transfer.promise;
+        return { ...next, now };
+      },
+      authorize: vi.fn(async ({ sequence }: { sequence: number }) => {
+        const now = Date.now();
+        await grant.promise;
+        return { ...next, now, sequence, allowed: ["director"] };
+      }),
+    };
+    const room = new Room(scope, records as unknown as TournamentRecords, { available: true, check: async () => {} } as unknown as Lease,
+      snapshot, { ...identity, kind: "director", controlGeneration: 1, proofHash: "proof", source: "open",
+        operationId: "open", pingSequence: 0, seenUntil: 0, confirmed: false }, "invite", undefined, () => {});
+    const successor = { ...identity, session: { ...identity.session, key: "successor" } };
+    const lookup = room.register(path === "other login" ?
+      { ...identity, session: { ...identity.session, key: "other" } } : successor);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await lookup).toMatchObject({ status: "pending" });
+
+    const reply = room.run({ identity: successor, command: { ...scope, action: "takeover",
+      operationId: "takeover", controlGeneration: 1, controlProof: "next" } });
+    if (path !== "takeover") transfer.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(records.authorize).toHaveBeenCalledTimes(path === "takeover" ? 0 : 1);
+    registration.resolve(path === "unknown" ? { status: "unknown" } : { status: "denied", loginInvalidAt: Date.now() });
+    await vi.advanceTimersByTimeAsync(1);
+    transfer.resolve();
+    grant.resolve();
+    const blocked = path === "takeover" || path === "authorization";
+    expect(await reply).toMatchObject(blocked ? { status: "denied", reason: "login-required" } : { status: "opened" });
+    expect(room.lobby.holder.session.key).toBe(blocked ? identity.session.key : successor.session.key);
+    expect(room.revocation(successor.session.key)).toBeUndefined();
+    room.stop();
+  });

@@ -391,7 +391,7 @@ async function competition(ownerPlays: boolean) {
     expect(await records.register({ ...scope, ...player })).toMatchObject({ status: "ok" });
   }
   const started = await records.start({ ...director, sequence: 1, operationId: "start", ownerPlays,
-    playerKeys: players.map(player => player.session.key), rosterVersion: 5, connectionVersion: 6, closeAfterMs: 120_000 });
+    playerKeys: players.map(player => player.session.key), rosterVersion: 5, connectionVersion: 6, connectedUntil: origin + 10_000, closeAfterMs: 120_000 });
   expect(started).toMatchObject({ status: "ok", phase: "playing", absentAt: null });
   await fixture.clock(origin + 64_000);
   expect(await records.collecting({ ...scope, sequence: 2, operationId: "collect" })).toMatchObject({

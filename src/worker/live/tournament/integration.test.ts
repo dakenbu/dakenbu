@@ -1,4 +1,6 @@
+import { TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import { migrateTestDatabase } from "../../db/migrate.test-helper";
+import { NOW } from "../../tournament/sql";
 import { build } from "esbuild";
 import { Miniflare, type MiniflareOptions } from "miniflare";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -65,6 +67,23 @@ async function post(command: object, login = "", from = origin) {
     headers: { Origin: from, Cookie: login, "Content-Type": "application/json" } });
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   return await res.json() as LiveReply;
+}
+
+// Each authorization samples D1 independently, possibly in the same millisecond.
+// Validate that sample before comparing the entire stable seat response.
+async function postSeatOperation(command: object, login = "") {
+  const d1Now = () => db.prepare(`SELECT ${NOW} AS ms`).first<number>("ms");
+  const before = await d1Now();
+  const reply = await post(command, login);
+  if (reply.status !== "seated") return reply; // One concurrent return is denied.
+  const after = await d1Now();
+  const { checkedAt, ...seat } = reply;
+  expect(Number.isSafeInteger(checkedAt)).toBe(true);
+  expect(checkedAt).toBeGreaterThanOrEqual(before!);
+  expect(checkedAt).toBeLessThanOrEqual(after!);
+  expect(Number.isSafeInteger(seat.expiresAt)).toBe(true);
+  expect(checkedAt).toBeLessThan(seat.expiresAt);
+  return seat;
 }
 
 function internal(path: "notice" | "status", request: object) {
@@ -138,7 +157,7 @@ async function admit(control: Control, invite: string, login: string, team: "blu
   const { tournamentId, matchId, generation, receipt } = entry;
   const proof = { tournamentId, matchId, generation, receipt, screenProof };
   expect(await post({ ...proof, action: "info" }, login)).toMatchObject({ status: "info" });
-  return { ...proof, action: "apply", name: "葵", team, accepted: true, noticeVersion: 1, passcode,
+  return { ...proof, action: "apply", name: "葵", team, accepted: true, noticeVersion: TOURNAMENT_NOTICE_VERSION, passcode,
     affiliation: "非公開の所属", returnProof: id(), operationId: id() };
 }
 
@@ -170,21 +189,25 @@ it("separates required login, invitation, consent, proof rotation and the single
   const lookup = { ...exchange, action: "exchange-status" };
   expect(await post(lookup, user)).toEqual(admitted);
   expect(await post({ ...lookup, operationId: id() }, user)).toMatchObject({ status: "denied" });
+  expect(await post({ ...lookup, screenProof: id() }, user)).toMatchObject({ status: "denied" });
+  expect(await post(lookup, await cookie("user"))).toMatchObject({ status: "denied" });
+  expect(await post(lookup, await cookie("second"))).toMatchObject({ status: "denied" });
   const proof = { ...scope, receipt: admitted.receipt, screenProof };
-  const attempt = { ...proof, action: "apply", name: "葵", team: "blue", accepted: true, noticeVersion: 1, passcode,
+  const attempt = { ...proof, action: "apply", name: "葵", team: "blue", accepted: true, noticeVersion: TOURNAMENT_NOTICE_VERSION, passcode,
     affiliation: "非公開の所属", returnProof: id(), operationId: id() };
   expect(await post(attempt, user)).toMatchObject({ reason: "changed" });
   const info = { ...proof, action: "info" };
   expect(await post({ ...info, screenProof: id() }, user)).toMatchObject({ status: "denied" });
   const details = await post(info, user);
-  expect(details).toMatchObject({ status: "info", info: { tournament: { loginRequired: true } } });
+  expect(details).toMatchObject({ status: "info", info: { noticeVersion: TOURNAMENT_NOTICE_VERSION, tournament: { loginRequired: true } } });
   expect(JSON.stringify(details)).not.toMatch(/roster|ownerId|invite|あいう/);
   expect(await post({ ...attempt, accepted: false }, user)).toMatchObject({ status: "denied" });
   expect(await post({ ...attempt, passcode: "違います" }, user)).toMatchObject({ reason: "wrong-passcode" });
-  const data = await post(attempt, user);
+  const data = await postSeatOperation(attempt, user);
   const player = seat(data, attempt);
-  expect(await post({ ...proof, action: "apply-status", operationId: attempt.operationId,
-    returnProof: attempt.returnProof }, user)).toEqual(data);
+  expect(await post(lookup, user)).toEqual({ status: "denied", reason: "expired" });
+  expect(await postSeatOperation({ ...proof, action: "apply-status", operationId: attempt.operationId,
+    returnProof: attempt.returnProof }, user)).toStrictEqual(data);
   expect(await post(attempt, user)).toMatchObject({ reason: "consumed" });
   const duplicate = await admit(control, invite, user, "white", passcode);
   expect(await post(duplicate, user)).toMatchObject({ reason: "conflict" });
@@ -198,9 +221,9 @@ it("separates required login, invitation, consent, proof rotation and the single
   const next = await cookie("user");
   expect(await post(restore, owner)).toMatchObject({ reason: "wrong-user" });
   expect(await post(restore)).toMatchObject({ reason: "login-required" });
-  const resumed = await post(restore, next);
+  const resumed = await postSeatOperation(restore, next);
   expect(resumed).toMatchObject({ status: "seated", seatNumber: 1, seatVersion: 2 });
-  expect(await post({ ...restore, action: "return-status" }, next)).toEqual(resumed);
+  expect(await postSeatOperation({ ...restore, action: "return-status" }, next)).toStrictEqual(resumed);
   expect(await post({ ...restore, screenProof: id() }, next)).toMatchObject({ status: "denied" });
   expect(await post({ ...player, action: "ticket" }, user)).toMatchObject({ status: "denied" });
   const current = seat(resumed, { screenProof: restore.screenProof, returnProof: restore.nextReturnProof });
@@ -305,14 +328,14 @@ it("serializes simultaneous openings, opposite takeover attempts, and duplicated
   const invite = director.view().invite!;
   expect(await post({ ...holder, action: "practice", revision: 1 }, owner)).toMatchObject({ status: "denied" });
   const registration = await admit(holder, invite, "", "blue");
-  expect(await post(registration)).toMatchObject({ status: "seated" });
+  expect(await postSeatOperation(registration)).toMatchObject({ status: "seated" });
   const returns = [0, 1].map(() => ({ ...scope, action: "return", returnProof: registration.returnProof,
     screenProof: id(), nextReturnProof: id(), operationId: id() }));
-  const outcomes = await Promise.all(returns.map(request => post(request)));
+  const outcomes = await Promise.all(returns.map(request => postSeatOperation(request)));
   expect(outcomes.map(reply => reply.status).sort()).toEqual(["denied", "seated"]);
   const index = outcomes.findIndex(reply => reply.status === "seated");
   const restore = returns[index];
-  expect(await post({ ...restore, action: "return-status" })).toEqual(outcomes[index]);
+  expect(await postSeatOperation({ ...restore, action: "return-status" })).toStrictEqual(outcomes[index]);
   const role = seat(outcomes[index], { screenProof: restore.screenProof, returnProof: restore.nextReturnProof });
   const playing = await connect(role, "");
   const replacements = [0, 1].map(() => ({ ...scope, action: "takeover", controlGeneration: 1,
@@ -385,15 +408,15 @@ it.each(["return", "return-status"])("fences a missing application and rotation 
   // The first valid application must still get seat 1. Its first rotation
   // is in transit when the next document looks up the new proof.
   const apply = await admit(control, invite, login, "blue");
-  expect(await post(apply, login)).toMatchObject({ status: "seated", seatNumber: 1, seatVersion: 1 });
+  expect(await postSeatOperation(apply, login)).toMatchObject({ status: "seated", seatNumber: 1, seatVersion: 1 });
   const delayed = { ...lookup(apply.returnProof), action: "return" };
   expect(await post(lookup(delayed.nextReturnProof), login)).toMatchObject({ reason: "invalid" });
   expect(await post(delayed, login)).toMatchObject({ status: "denied" });
   const fallback = { ...lookup(apply.returnProof), action: "return" };
-  const response = await post(fallback, login);
+  const response = await postSeatOperation(fallback, login);
   expect(response).toMatchObject({ status: "seated", seatNumber: 1, seatVersion: 2 });
   expect(await post(delayed, login)).toMatchObject({ status: "denied" });
-  expect(await post({ ...fallback, action: "return-status" }, login)).toEqual(response);
+  expect(await postSeatOperation({ ...fallback, action: "return-status" }, login)).toStrictEqual(response);
   const player = await connect(seat(response, { screenProof: fallback.screenProof,
     returnProof: fallback.nextReturnProof }), login);
   expect(player.view().roster).toHaveLength(1);
@@ -485,17 +508,17 @@ it("checks the owner's live login on each guest receipt use without weakening a 
   const proof = { ...scope, screenProof: invitation.screenProof, receipt: issued.receipt };
   const info = { ...proof, action: "info" };
   const check = { ...proof, action: "apply-status", operationId: id(), returnProof: id() };
-  const apply = { ...check, action: "apply", name: "新規", team: "blue", accepted: true, noticeVersion: 1 };
+  const apply = { ...check, action: "apply", name: "新規", team: "blue", accepted: true, noticeVersion: TOURNAMENT_NOTICE_VERSION };
   for (const command of [{ ...invitation, screenProof: id() }, info, apply, check]) {
     expect(await post(command, owner)).toMatchObject({ status: "denied", reason: "owner" });
   }
   await checkUnavailable([{ ...invitation, screenProof: id() }, info, apply, check], second.cookie);
   expect((await post(info, second.cookie)).status).toBe("info");
-  const guest = await post(apply, second.cookie);
+  const guest = await postSeatOperation(apply, second.cookie);
   expect(guest).toMatchObject({ status: "seated", seatNumber: 1, loginRequired: false });
   expect(await post(check, owner)).toMatchObject({ reason: "owner" });
   await checkUnavailable([check], owner);
-  expect(await post(check, second.cookie)).toEqual(guest);
+  expect(await postSeatOperation(check, second.cookie)).toStrictEqual(guest);
   const guestConnection = await connect(seat(guest, apply), second.cookie);
   expect(guestConnection.view().roster[0].organizer).toBe(false);
 
@@ -503,10 +526,10 @@ it("checks the owner's live login on each guest receipt use without weakening a 
   const dualCheck = { ...scope, action: "apply-status", operationId: dual.operationId, returnProof: dual.returnProof,
     receipt: dual.receipt, screenProof: dual.screenProof };
   expect(await post(dual, second.cookie)).toMatchObject({ reason: "login-required" });
-  const chosen = await post(dual, owner);
+  const chosen = await postSeatOperation(dual, owner);
   expect(chosen).toMatchObject({ status: "seated", seatNumber: 2, loginRequired: true });
   expect(await post(dualCheck, second.cookie)).toMatchObject({ reason: "login-required" });
-  expect(await post(dualCheck, owner)).toEqual(chosen);
+  expect(await postSeatOperation(dualCheck, owner)).toStrictEqual(chosen);
   await expect.poll(() => host.view().roster.map(player => player.organizer)).toEqual([false, true]);
   expect((await post({ ...control, action: "close", phase: "lobby", operationId: id() }, owner)).status).toBe("closed");
 });
@@ -539,7 +562,7 @@ it("never consumes or discloses a required login exchange to an active, retired 
   const proof = { ...scope, receipt: issued.receipt, screenProof: invitation.screenProof };
   const check = { ...proof, action: "apply-status", returnProof: id(), operationId: id() };
   const info = { ...proof, action: "info" };
-  const apply = { ...check, action: "apply", name: "選手", team: "blue", accepted: true, noticeVersion: 1 };
+  const apply = { ...check, action: "apply", name: "選手", team: "blue", accepted: true, noticeVersion: TOURNAMENT_NOTICE_VERSION };
   for (const command of [info, check, apply]) {
     expect(await post(command, second.cookie)).toMatchObject({ status: "denied", reason: "login-required" });
   }

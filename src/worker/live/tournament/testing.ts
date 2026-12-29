@@ -1,3 +1,4 @@
+import { TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import { exchangeTeams } from "../../../shared/exchange";
 import { matchStartDeadline } from "../../../shared/tournament/settings";
 import { readFileSync, readdirSync } from "node:fs";
@@ -7,7 +8,7 @@ import { LIVE_DURATION, LIVE_LEAD } from "../../../shared/room-live";
 import { matchExample, scopeExample as scope, tournamentExample } from "../../../shared/tournament/examples";
 import type { Control, Seat } from "../../../shared/tournament/live";
 import { tournamentRecords } from "../../tournament";
-import type { Identity, Snapshot } from "../../tournament/ports";
+import type { Identity, Snapshot, TournamentRecords } from "../../tournament/ports";
 import { NOW } from "../../tournament/sql";
 import type { Lease } from "./lease";
 import { type Actor, type Holder } from "./lobby";
@@ -70,7 +71,7 @@ afterEach(() => {
   database.close();
 });
 
-export async function setup(dual = true, required = true, ownerLifetime = 7_200_000, match = matchExample) {
+export async function setup(dual = true, required = true, ownerLifetime = 7_200_000, match = matchExample, openingDelay = 0) {
   const db = localDB();
   const records = tournamentRecords(db);
   const account = (userId: string): Identity => ({
@@ -139,10 +140,14 @@ export async function setup(dual = true, required = true, ownerLifetime = 7_200_
   const control: Control = { ...scope, controlProof: holder.proofHash, controlGeneration: 1, role: "director" };
   const finish = vi.fn();
   const lease = { available: true, expired: false, check: async () => {} };
+  if (openingDelay) await advance(openingDelay);
   const room = new Room(scope, records, lease as unknown as Lease, info, holder, "invite", undefined, finish);
   const connected = (actor: Actor) => {
     actor.socket = { send: vi.fn(), close: vi.fn() } as unknown as WebSocket;
-    if (actor.kind === "player") actor.releaseAt = undefined;
+    if (actor.kind === "player") {
+      actor.releaseAt = undefined;
+      actor.connectedAt = actor.preparedAt = Date.now();
+    }
     actor.seenUntil = time + 200_000;
     actor.confirmed = true;
   };
@@ -164,7 +169,7 @@ export async function setup(dual = true, required = true, ownerLifetime = 7_200_
         operationId: id(),
         screenProof: id(),
         returnProof: id(),
-        noticeVersion: 1,
+        noticeVersion: TOURNAMENT_NOTICE_VERSION,
         receipt: id(),
       },
       known ? login : null,
@@ -235,5 +240,20 @@ export async function setup(dual = true, required = true, ownerLifetime = 7_200_
     state,
     result,
     connected,
+  };
+}
+
+export function delayAnnouncement(records: TournamentRecords, delay: "before" | "after" | "lost") {
+  const intermission = records.intermission, fence = records.fence;
+  const wait = () => new Promise<void>((resolve) => setTimeout(resolve, 1000));
+  records.intermission = vi.fn(async (request) => {
+    if (delay === "before") await wait();
+    const result = await intermission(request);
+    if (delay === "after") await wait();
+    return delay === "lost" ? { status: "unknown" as const } : result;
+  });
+  records.fence = async (request) => {
+    await wait();
+    return fence(request);
   };
 }

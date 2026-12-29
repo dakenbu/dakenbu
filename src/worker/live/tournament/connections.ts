@@ -2,6 +2,7 @@ import type { LiveDown, LiveReply } from "../../../shared/tournament/live";
 import type { Identity } from "../../tournament/ports";
 import { connected, loginError, loginOf, RECONNECT_MS, target, type Actor } from "./lobby";
 import { deny, liveUp, ok, reply, closed } from "./protocol";
+import type { RelayDelivery } from "./relay";
 import type { Room } from "./room";
 
 type Stop = "replaced" | "signed-out" | "closed";
@@ -17,16 +18,58 @@ export function controlTransferred(previous: number | undefined, held: number | 
   return previous !== undefined && held !== null && held > previous;
 }
 
+export type PresenceEvidence = { received: number; checkedAt: number; current: () => boolean };
+
 export class Connections {
   private waiting = new Set<WebSocket>();
+  // Only the transport survives silence during authorization. Track each
+  // deadline separately so a completed read cannot extend another one.
+  private checks = new WeakMap<WebSocket, {
+    pending: Set<{ until: number }>;
+    deferred: PresenceEvidence[];
+  }>();
   private revision = 0;
+  private completed = 0;
+  private delivered = new WeakMap<WebSocket, number>();
+  private syncRevision = new WeakMap<WebSocket, number>();
   private sequence = 0;
   private refresh?: ReturnType<typeof setTimeout>;
 
   constructor(private room: Room) {}
 
+  checkPing(actor: Actor, socket: WebSocket, until: number) {
+    const handoff = actor.kind === "player" ? this.room.progress.race?.pendingHandoff(actor) : undefined;
+    // Keep the original cutoff even after the leg starts, but another
+    // approved ping may already have proved presence through that cutoff.
+    const check = {
+      get until() {
+        return handoff !== undefined && actor.seenUntil <= handoff ? Math.min(until, handoff) : until;
+      },
+    };
+    if (check.until <= actor.seenUntil) return;
+    // Evidence lives only as long as the overlapping reads. It cannot
+    // keep the transport open or authorize any outgoing frame.
+    const batch = this.checks.get(socket) ?? { pending: new Set<typeof check>(), deferred: [] };
+    batch.pending.add(check);
+    this.checks.set(socket, batch);
+    return () => {
+      batch.pending.delete(check);
+      if (!batch.pending.size) this.checks.delete(socket);
+      if (Date.now() < check.until) return batch.deferred;
+    };
+  }
+
+  wakeAt(socket: WebSocket, seenUntil: number, now: number) {
+    const pending = this.checks.get(socket)?.pending;
+    if (seenUntil > now || !pending) return seenUntil;
+    let until = seenUntil;
+    for (const check of pending) until = Math.max(until, check.until);
+    return until;
+  }
+
   ticket(actor: Actor): LiveReply {
     if (connected(actor)) return { status: "pending", retryMs: Math.max(200, actor.seenUntil - Date.now()) };
+    if (actor.socket) this.drop(actor);
     const token = crypto.randomUUID();
     actor.ticket = { token, until: Date.now() + 10_000 };
     return { status: "ticket", ticket: token };
@@ -85,20 +128,28 @@ export class Connections {
             found.connectedAt = Date.now();
             found.releaseAt = undefined;
           }
-          found.seenUntil = Date.now() + RECONNECT_MS;
+          // Attendance starts on approval, but silence starts at auth receipt.
+          found.seenUntil = now + RECONNECT_MS;
           this.room.lobby.connectionVersion++;
           this.changed();
           return ok;
-        }).then(result => {
+        }, "presence").then(result => {
           if (result.status !== "ok") {
             ended();
-            stop(socket, result.status === "closed" ? "closed" : undefined);
+            // A refusal can overtake the first frame on a reconnect.
+            const denied = found.kind === "director" && result.status === "denied";
+            stop(socket, result.status === "closed" ? "closed" :
+              denied && result.reason === "login-required" ? "signed-out" :
+              denied && result.reason === "replaced" ? "replaced" : undefined);
           }
         });
         return;
       }
       if (!actor || actor.socket !== socket || !connected(actor)) return;
-      if (message.type === "sync") this.changed();
+      if (message.type === "sync") {
+        this.changed();
+        this.syncRevision.set(socket, this.revision);
+      }
       if (message.type === "sample" || message.type === "focus") {
         const sender = actor;
         void this.room.authorize(target(sender), () => {
@@ -115,13 +166,19 @@ export class Connections {
 
   pong(actor: Actor, socket: WebSocket, sent: number, receivedAt: number, now: number) {
     if (actor.socket !== socket || !connected(actor)) return;
-    actor.seenUntil = Math.max(actor.seenUntil, receivedAt + RECONNECT_MS);
+    this.room.progress.extendPresence(actor, socket, receivedAt + RECONNECT_MS);
     this.send(actor, { type: "pong", sent, now });
   }
 
   private send(actor: Actor, frame: LiveDown) {
-    try { actor.socket?.send(JSON.stringify(frame)); }
-    catch { this.drop(actor); }
+    if (!actor.socket) return false;
+    try {
+      actor.socket.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      this.drop(actor);
+      return false;
+    }
   }
 
   dropDenied(actor: Actor, heldControlGeneration: number | null) {
@@ -130,8 +187,8 @@ export class Connections {
   }
 
   drop(actor: Actor, type?: Stop) {
-    if (!this.room.stopped) this.room.progress.cutoff();
     const socket = actor.socket;
+    if (!this.room.stopped) this.room.progress.cutoff(socket ? actor : undefined);
     if (socket && actor.kind === "player" && this.room.progress.lobby && !this.room.stopped) {
       // Silence is detected at its original deadline even if a wake-up was
       // late. Repeated revocations cannot restart the reconnection window.
@@ -145,6 +202,7 @@ export class Connections {
     if (this.room.progress.lobby) actor.confirmed = false;
     if (this.room.beforeStart && actor.kind === "player") actor.inputProof = undefined;
     if (socket) {
+      this.checks.delete(socket);
       stop(socket, type);
       this.room.lobby.connectionVersion++;
       void this.room.progress.disconnected(this.room.lobby.connectionVersion);
@@ -154,7 +212,8 @@ export class Connections {
 
   expire() {
     for (const actor of this.room.lobby.actors()) {
-      if (actor.socket && !connected(actor)) this.drop(actor);
+      const now = Date.now();
+      if (actor.socket && this.wakeAt(actor.socket, actor.seenUntil, now) <= now) this.drop(actor);
       if (this.room.beforeStart && actor.kind === "player" && !actor.socket &&
         actor.releaseAt !== undefined && actor.releaseAt <= Date.now()) {
         actor.ticket = undefined;
@@ -171,8 +230,13 @@ export class Connections {
     this.waiting.clear();
   }
 
-  // A newer state supersedes all pending sends. Batch only the authorization
-  // query. Serialize each view for its own audience, with no intervening await.
+  // A redraw can use the pending check for the same audience and round.
+  // Never carry it across a change in what that audience may see.
+  private visibility({ phase, game, race, result, pairs, cup }: ReturnType<Room["view"]>) {
+    return JSON.stringify([phase, game?.roundId, !!game?.words, race?.leg,
+      race?.watch?.board.leg, race?.watch?.results.length, !!result, !!pairs, !!cup]);
+  }
+
   changed(delay = 0) {
     if (this.room.stopped) return;
     this.revision++;
@@ -183,12 +247,31 @@ export class Connections {
 
   private async broadcast(revision: number) {
     this.expire();
-    const recipients = this.room.lobby.actors().filter(connected).map(actor =>
-      ({ actor, socket: actor.socket!, who: target(actor) }));
+    const { lobby, snapshot } = this.room;
+    const roster = lobby.revision, connections = lobby.connectionVersion;
+    const recipients = lobby.actors().filter(connected).map(actor => ({
+      actor, socket: actor.socket!, who: target(actor), visibility: this.visibility(this.room.view(actor, 0, {})),
+      version: actor.kind === "player" ? actor.version : actor.controlGeneration,
+    }));
     if (!recipients.length || revision !== this.revision || this.room.stopped) return;
-    const grant = await this.room.grant(recipients.map(r => r.who), 500);
-    if (this.room.stopped || revision !== this.revision) return;
-    if (!grant) return this.changed(500);
+    const grant = await this.room.grant(recipients.map(r => r.who));
+    if (this.room.stopped || revision <= this.completed ||
+      recipients.every(({ socket }) => this.delivered.get(socket) === this.revision)) return;
+    if (!grant) {
+      if (revision === this.revision) this.changed(500);
+      return;
+    }
+    const current = this.revision;
+    if (snapshot.progressSeq !== this.room.snapshot.progressSeq ||
+      snapshot.controlGeneration !== this.room.snapshot.controlGeneration ||
+      roster !== lobby.revision || connections !== lobby.connectionVersion ||
+      recipients.some(({ actor, socket, who, version }) =>
+        actor.socket !== socket || who.id !== target(actor).id ||
+        version !== (actor.kind === "player" ? actor.version : actor.controlGeneration) ||
+        who.session?.key !== loginOf(actor)?.session.key)) {
+      if (revision === current) this.changed();
+      return;
+    }
     // Avoid showing a participant as connected after this very batch has
     // established that their login is no longer valid.
     for (const { actor, socket, who } of recipients) {
@@ -196,18 +279,32 @@ export class Connections {
         this.dropDenied(actor, grant.heldControlGeneration);
       }
     }
-    if (revision !== this.revision) return;
+    if (current !== this.revision) return;
+    // A newer completed broadcast supersedes any slower read.
     const sequence = ++this.sequence;
     let retry = false;
-    for (const { actor, socket, who } of recipients) {
-      if (revision !== this.revision || actor.socket !== socket || !connected(actor) || !this.room.lobby.accepts(actor)) continue;
+    for (const { actor, socket, who, visibility } of recipients) {
+      if (current !== this.revision || actor.socket !== socket || !connected(actor) || !this.room.lobby.accepts(actor)) continue;
+      if (this.delivered.get(socket) === current) continue;
+      // Only the requesting socket needs a grant started after its latest sync.
+      if (revision < (this.syncRevision.get(socket) ?? 0)) continue;
       if (!grant.fresh(who)) { retry = true; continue; }
       if (!grant.allowed(who)) {
         this.dropDenied(actor, grant.heldControlGeneration);
         continue;
       }
-      this.send(actor, { type: "state", sequence, now: grant.now, view: this.room.view(actor, grant.closesAt) });
+      const delivery: RelayDelivery = {};
+      const view = this.room.view(actor, grant.closesAt, delivery);
+      if (visibility !== this.visibility(view)) { retry = true; continue; }
+      if (this.send(actor, { type: "state", sequence, now: grant.now, view })) {
+        this.delivered.set(socket, current);
+        delivery.sent?.();
+      }
     }
+    // A timely ping can restore a socket without changing connectionVersion.
+    // Only the original batch is complete. Its recipients may already have
+    // seen the latest revision, but a restored socket needs its own grant.
+    this.completed = revision;
     if (retry && revision === this.revision) this.changed(500);
   }
 }

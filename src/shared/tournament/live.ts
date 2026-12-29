@@ -56,7 +56,7 @@ export type LiveReply =
   | { status: "login"; exchange: string }
   | (LiveScope & { status: "admitted"; receipt: string })
   | { status: "info"; info: RoomInfo }
-  | (LiveScope & { status: "seated"; seatNumber: number; seatVersion: number; loginRequired: boolean; expiresAt: number })
+  | (LiveScope & { status: "seated"; seatNumber: number; seatVersion: number; loginRequired: boolean; expiresAt: number; checkedAt?: number })
   | { status: "ticket"; ticket: string }
   | { status: "scores"; receipt: LiveReceipt }
   | { status: "ok" | "closed" };
@@ -66,6 +66,7 @@ export interface TournamentView extends RoomInfo {
   phase: "lobby" | "playing" | "break" | "saving" | "checking" | "failed" | "published";
   revision: number;
   closesAt: number;
+  breakTransition?: number; // replyBy or resumeAt on the continuous browser clock
   hostConfirmed: boolean;
   canStart: boolean;
   roster: Array<{ seatNumber: number; name: string; team?: ExchangeTeam; leg?: number;

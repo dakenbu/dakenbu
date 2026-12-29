@@ -26,6 +26,7 @@ export async function authorize(db: D1Database, request: Authorization): ReturnT
       ${tables} WHERE ${scope} AND ${active}`, request).first<HeldControl & { now: number; remainingMs: number; allowed: string }>();
     if (!row) return { status: "denied" };
     return { status: "ok", sequence: request.sequence, now: row.now, remainingMs: row.remainingMs,
+      controlGeneration: row.controlGeneration, controlVacant: row.controlVacant,
       heldControlGeneration: row.heldControlGeneration, allowed: JSON.parse(row.allowed) as string[] };
   } catch {
     return { status: "unknown" };

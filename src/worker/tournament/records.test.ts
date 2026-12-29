@@ -4,7 +4,7 @@ import {
   DRAFT_LIFETIME, ERASE_WITHIN, RESERVATION_MS, RESULT_LIFETIME, TOURNAMENT_LIFETIME, type TotalResult,
 } from "../../shared/tournament";
 import { resultExample } from "../../shared/tournament/examples";
-import { deleteAccountAndRooms, retireLiveLogin } from "../live/logins";
+import { deleteAccountAndRooms, pruneLiveLogins, retireLiveLogin } from "../live/logins";
 import { sqliteFixture } from "../live/storage.test-helper";
 import { TournamentLedger } from "../live/tournament-ledger";
 import { approvedOrganizer, isolatedD1, origin } from "./d1-fixture";
@@ -177,17 +177,23 @@ describe("reservation, connection and director guards", () => {
       { id: "invalid", role: "guest" },
     ];
     const auth = (sequence: number) => records.authorize({ ...room, sequence, targets });
-    expect(await auth(3)).toMatchObject({ status: "ok", allowed: ["new", "player"], sequence: 3, heldControlGeneration: 2 });
+    expect(await auth(3)).toMatchObject({ status: "ok", allowed: ["new", "player"], sequence: 3, controlGeneration: 2, controlVacant: 0, heldControlGeneration: 2 });
     expect(await records.inspect(room)).toMatchObject({ controlGeneration: 2, heldControlGeneration: 2 });
     await logout("player");
     expect(await auth(4)).toMatchObject({ status: "ok", allowed: ["new"], sequence: 4 });
-    expect(await records.register({ ...room, ...player })).toEqual({ status: "denied" });
+    expect(await records.register({ ...room, ...player })).toEqual({ status: "denied", loginInvalidAt: origin });
     await logout(owner.session.key);
     expect(await auth(5)).toMatchObject({ status: "ok", allowed: ["new"], sequence: 5 });
     await logout("next");
-    expect(await auth(6)).toMatchObject({ status: "ok", allowed: [], sequence: 6, heldControlGeneration: null });
+    expect(await auth(6)).toMatchObject({ status: "ok", allowed: [], sequence: 6, controlGeneration: 3, controlVacant: 1, heldControlGeneration: null });
     expect(await records.inspect(room)).toMatchObject({ status: "ok", controlGeneration: 3,
       heldControlGeneration: null, absentAt: origin + 120_000 });
+    const empty = await db.prepare("SELECT control_generation AS controlGeneration,login_key FROM tournament_rooms").first();
+    expect(empty).toEqual({ controlGeneration: 3, login_key: null });
+    for (const sequence of [7, 8]) {
+      expect(await records.authorize({ ...room, sequence, targets: [targets[2]] }))
+        .toMatchObject({ sequence, controlGeneration: 3, controlVacant: 1, heldControlGeneration: null });
+    }
     expect(await pendingTournamentNotices(db)).toHaveLength(3);
   });
 });
@@ -195,7 +201,7 @@ describe("reservation, connection and director guards", () => {
 
 const progress = (sequence: number, operationId: string) => ({ ...room, sequence, operationId });
 const start = {
-  ...progress(1, "start"), ...director, rosterVersion: 4, connectionVersion: 8,
+  ...progress(1, "start"), ...director, rosterVersion: 4, connectionVersion: 8, connectedUntil: origin + 60_002,
   ownerPlays: false, playerKeys: [] as string[], closeAfterMs: 120_000,
 };
 const collecting = progress(2, "collect");
@@ -231,7 +237,7 @@ describe("organizer approval at the room boundary", () => {
 
   it("invalidates an existing director, without invalidating player sockets or the account", async () => {
     const records = await openRoom(false);
-    const ping = { ...room, ...director, sequence: 1, progressSeq: 0 };
+    const ping = { ...room, ...director, sequence: 1, progressSeq: 0, choice: 0 };
     const auth = () => records.authorize({ ...room, sequence: 1, targets: [
       { id: "host", role: "director", ...director },
       { id: "playing", role: "player", ...owner },
@@ -286,6 +292,40 @@ async function collectingRoom() {
 }
 
 describe("authenticated start and time boundaries", () => {
+  it.each([[-1, 1], [-1, 0], [1, -1], [0, 0], [1, 1]])(
+    "preserves logout through cleanup at D1 offset %i ms and Worker offset %i ms",
+    async (d1, worker) => {
+      const records = await collectingRoom();
+      expect(await records.publish(publish)).toMatchObject({ outcome: "completed" });
+      expect(await records.close(lost)).toMatchObject({ phase: "closed" });
+      const expires = origin + 5_000;
+      const viewer = { ...owner, session: { key: "reader", expires } };
+      const read = () => readOwned(db, viewer, "t");
+      const prune = async () => {
+        const clock = vi.spyOn(Date, "now").mockReturnValue(expires + worker);
+        try {
+          await pruneLiveLogins(db);
+        } finally {
+          clock.mockRestore();
+        }
+      };
+      expect(await read()).toMatchObject({ tournament: { matches: [{ result }] } });
+      if (d1 < 0) {
+        await fixture.clock(expires + d1);
+        await prune();
+        expect(await read()).toMatchObject({ tournament: { matches: [{ result }] } });
+      }
+      await retireLiveLogin(db, viewer.session);
+      expect(await read()).toHaveProperty("code");
+
+      await fixture.clock(expires + d1);
+      await prune();
+      expect(await read()).toHaveProperty("code");
+      const row = await db.prepare("SELECT user_id, expires_at FROM room_live_logins WHERE login_key='reader'").first();
+      expect(row).toEqual(d1 < 0 || worker < 0 ? { user_id: null, expires_at: expires } : null);
+    },
+  );
+
   it.each([-1, 0, 1])("checks the first-start boundary at %+i ms", async offset => {
     const records = await openRoom(false, 1);
     await fixture.clock(origin + 60_000 + offset);
@@ -344,7 +384,7 @@ describe("authenticated start and time boundaries", () => {
 
   it("survives 155 seconds of heartbeats including reverse order, one rollback and one lost reply", async () => {
     const records = await openRoom(false);
-    const ping = (sequence: number) => ({ ...room, ...director, sequence, progressSeq: 0 });
+    const ping = (sequence: number) => ({ ...room, ...director, sequence, progressSeq: 0, choice: 0 });
     for (let i = 1; i <= 31; i++) {
       await fixture.clock(origin + i * 5_000);
       const client = i === 23 ? faultyRecords() : i === 24 ? faultyRecords(true) : records;
@@ -415,6 +455,31 @@ describe("atomic result and closure", () => {
       phase: "closed", outcome: offset < 0 ? "completed" : "cancelled",
     });
     expect(await records.close(lost)).toMatchObject({ outcome: offset < 0 ? "completed" : "cancelled" });
+  });
+
+  it("fences both heartbeat writes and replays when saving fails again", async () => {
+    const records = await collectingRoom();
+    const first = origin + FIRST_CHECK_MS;
+    await fixture.clock(first);
+    expect(await records.fail({ ...room, attempt: 1 })).toMatchObject({ choice: 1 });
+    expect(await records.retry({ ...progress(3, "retry"), ...director, choice: 1 }))
+      .toMatchObject({ phase: "saving", progressSeq: 3, choice: 1 });
+    const ping = { ...room, ...director, progressSeq: 3, choice: 1, sequence: 1 };
+    await fixture.clock(first + 1);
+    const absentAt = first + 120_001;
+    expect(await records.heartbeat(ping)).toMatchObject({ heartbeatUpdated: true, absentAt });
+    await fixture.clock(first + SAVE_CHECK_MS);
+    expect(await records.fail({ ...room, attempt: 2 })).toMatchObject({ progressSeq: 3, choice: 2, absentAt });
+    expect.soft(await records.heartbeat(ping)).toEqual({ status: "denied" });
+    expect.soft(await records.heartbeat({ ...ping, sequence: 2 })).toEqual({ status: "denied" });
+    expect(await records.inspect(room)).toMatchObject({ presenceSeq: 1, absentAt });
+    const fresh = { ...ping, sequence: 3, choice: 2 };
+    const renewed = first + SAVE_CHECK_MS + 120_000;
+    expect(await records.heartbeat(fresh)).toMatchObject({ heartbeatUpdated: true, absentAt: renewed });
+    await fixture.clock(first + SAVE_CHECK_MS + 1);
+    const replay = await records.heartbeat(fresh);
+    expect(replay).toMatchObject({ status: "ok", absentAt: renewed });
+    expect(replay).not.toHaveProperty("heartbeatUpdated");
   });
 
   it("keeps the first failure deadline and rejects aborted or delayed retries", async () => {
@@ -697,6 +762,8 @@ describe("competing decisions and first arrival at D1", () => {
     const session = { key: "input-only", expires: origin + 5_000 };
     expect(await records.register({ ...room, ...owner, session })).toMatchObject({ status: "ok" });
     await fixture.clock(session.expires + delta);
+    expect(await records.register({ ...room, ...owner, session })).toMatchObject(delta < 0
+      ? { status: "ok" } : { status: "denied", loginInvalidAt: session.expires + delta });
     const answer = await records.start({ ...start, ownerPlays: true, playerKeys: [session.key] });
     expect(answer.status).toBe(delta < 0 ? "ok" : "denied");
     expect(await records.authorize({ ...room, sequence: 11, targets: [
@@ -713,9 +780,10 @@ describe("competing decisions and first arrival at D1", () => {
     expect(await records.confirm(opening)).toMatchObject({ openedAt: at, startDeadline: at + TEMP_START_WINDOW });
     for (let i = 1; i <= 36; i++) {
       await fixture.clock(at + i * 100_000);
-      expect(await records.heartbeat({ ...room, ...director, sequence: i, progressSeq: 0 })).toMatchObject({ status: "ok" });
+      expect(await records.heartbeat({ ...room, ...director, sequence: i, progressSeq: 0, choice: 0 })).toMatchObject({ status: "ok" });
     }
-    expect(await records.start(start)).toMatchObject({ phase: "playing", roomDeadline: at + TEMP_LIFETIME });
+    expect(await records.start({ ...start, connectedUntil: at + TEMP_START_WINDOW + 10_000 }))
+      .toMatchObject({ phase: "playing", roomDeadline: at + TEMP_LIFETIME });
     await fixture.clock(at + TEMP_LIFETIME - 1);
     expect(await records.inspect(room)).toMatchObject({ remainingMs: 1 });
     await fixture.clock(at + TEMP_LIFETIME);
@@ -1033,7 +1101,7 @@ describe("publication and cleanup after a transport failure", () => {
   it("rejects a stale automatic close after a heartbeat has moved the absence deadline", async () => {
     const records = await openRoom(false);
     await fixture.clock(origin + 119_999);
-    expect(await faultyRecords(true).heartbeat({ ...room, ...director, sequence: 1, progressSeq: 0 }))
+    expect(await faultyRecords(true).heartbeat({ ...room, ...director, sequence: 1, progressSeq: 0, choice: 0 }))
       .toEqual({ status: "unknown" });
     await fixture.clock(origin + 120_000);
     expect(await records.close(automatic)).toEqual({ status: "denied" });
@@ -1512,6 +1580,15 @@ describe("authority at the D1 write, one millisecond before the final read", () 
     return { records, actor };
   }
 
+  it("reports natural expiry to a guest without a generation change or sweep", async () => {
+    const { records } = await lobby(origin + 1);
+    const check = (sequence: number) => records.authorize({ ...room, sequence, targets: [{ role: "guest", id: "g" }] });
+    expect(await check(1)).toMatchObject({ controlGeneration: 1, controlVacant: 0, heldControlGeneration: 1, allowed: ["g"] });
+    await fixture.clock(origin + 1);
+    expect(await check(2)).toMatchObject({ controlGeneration: 1, controlVacant: 1, heldControlGeneration: null, allowed: ["g"] });
+    expect(await records.inspect(room)).toMatchObject({ controlGeneration: 1, controlVacant: 1, heldControlGeneration: null });
+  });
+
   it.each([false, true])("separates the original start from its later replay (expired at write=%s)", async expired => {
     const { records, actor } = await lobby(origin + 1);
     const request = { ...start, ...actor };
@@ -1608,14 +1685,26 @@ describe("authority at the D1 write, one millisecond before the final read", () 
     expect(await crossing().takeover(request)).toMatchObject({ phase: "lobby", controlGeneration: 2 });
     expect(await records.takeover(request)).toEqual({ status: "denied" });
     expect(await records.fenceTakeover(request)).toEqual({ status: "denied" });
-    expect(await records.heartbeat({ ...room, ...director, sequence: 1, progressSeq: 0 })).toEqual({ status: "denied" });
+    expect(await records.heartbeat({ ...room, ...director, sequence: 1, progressSeq: 0, choice: 0 })).toEqual({ status: "denied" });
     expect(await records.inspect(room)).toMatchObject({ controlGeneration: 2, presenceSeq: 0 });
+  });
+
+  it("marks only the heartbeat batch that advanced presence before the read", async () => {
+    const { records, actor } = await lobby(origin + 10_000);
+    const request = { ...room, ...actor, sequence: 1, progressSeq: 0, choice: 0 };
+    expect(await crossing().heartbeat(request)).toMatchObject({
+      heartbeatUpdated: true, presenceSeq: 1, now: origin + 1, absentAt: origin + 120_000,
+    });
+    await fixture.clock(origin + 100);
+    const replay = await records.heartbeat(request);
+    expect(replay).toMatchObject({ presenceSeq: 1, now: origin + 100, absentAt: origin + 120_000 });
+    expect(replay).not.toHaveProperty("heartbeatUpdated");
   });
 
   it("confirms a heartbeat without granting another heartbeat to the expired controller", async () => {
     const { records, actor } = await lobby(origin + 2);
     await fixture.clock(origin + 1);
-    const request = { ...room, ...actor, sequence: 1, progressSeq: 0 };
+    const request = { ...room, ...actor, sequence: 1, progressSeq: 0, choice: 0 };
     expect(await crossing().heartbeat(request)).toMatchObject({ presenceSeq: 1, absentAt: origin + 120_001 });
     expect(await records.heartbeat(request)).toEqual({ status: "denied" });
     expect(await records.heartbeat({ ...request, sequence: 2 })).toEqual({ status: "denied" });

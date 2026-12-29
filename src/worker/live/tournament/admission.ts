@@ -12,7 +12,7 @@ type Receipt = {
   screenProof: string;
   login: Identity | null;
   holder?: Holder;
-  informed: boolean;
+  informedVersion?: number;
   applied?: { operationId: string; player: Player; version: number; statusUntil: number };
 };
 type Exchange = { until: number; screenProof: string; used?: { operationId: string; receipt: string } };
@@ -39,10 +39,12 @@ export class Admission {
 
   constructor(private lobby: Lobby, private permission: Permission, private verifier?: string) {}
 
-  prune(loginKey?: string) {
+  prune(login?: string | ((identity: Identity | null) => boolean)) {
+    const invalid = typeof login === "function" ? login : (identity: Identity | null) =>
+      login !== undefined && identity?.session.key === login;
     const now = Date.now();
     for (const [key, receipt] of this.receipts) {
-      if ((receipt.applied?.statusUntil ?? receipt.until) <= now || (loginKey && receipt.login?.session.key === loginKey) ||
+      if ((receipt.applied?.statusUntil ?? receipt.until) <= now || invalid(receipt.login) ||
         (receipt.applied && !this.lobby.accepts(receipt.applied.player))) this.receipts.delete(key);
     }
     for (const [key, item] of this.exchanges) {
@@ -53,7 +55,7 @@ export class Admission {
   private issue(screenProof: string, login: Identity | null, holder?: Holder): LiveReply {
     if (this.receipts.size >= MAX_WAITING) return deny("throttled");
     const receipt = crypto.randomUUID();
-    this.receipts.set(receipt, { until: Date.now() + RECEIPT_MS, screenProof, login, holder, informed: false });
+    this.receipts.set(receipt, { until: Date.now() + RECEIPT_MS, screenProof, login, holder });
     return { status: "admitted", ...this.lobby.scope, receipt };
   }
 
@@ -105,21 +107,29 @@ export class Admission {
       const restriction = await this.ownerRestriction(identity);
       if (restriction) return restriction;
       if (cmd.action === "exchange-status") {
-        if (!item.used) {
-          return await permission.register(identity) ?? permission.authorize(recipient(identity, "exchange"), () => {
-            // A status read may overtake its original HTTP request. Fence
-            // this exchange before reporting that it never completed.
-            if (!item.used) this.exchanges.delete(cmd.exchange);
+        const lookup = (): LiveReply => {
+          const now = Date.now();
+          if (this.exchanges.get(cmd.exchange) !== item || item.until <= now) return deny("expired");
+          if (!item.used) {
+            // Fence the original request only if it still hasn't issued a receipt.
+            this.exchanges.delete(cmd.exchange);
             return deny("expired");
-          });
+          }
+          const { operationId, receipt } = item.used;
+          if (operationId !== cmd.operationId) return deny();
+          const saved = this.receipts.get(receipt);
+          if (!saved || saved.applied || saved.until <= now) return deny("expired");
+          return loginError(saved.login, identity) ?? { status: "admitted", ...lobby.scope, receipt };
+        };
+        // Reject known mismatches early, then read again after authorization.
+        if (item.used) {
+          const result = lookup();
+          if (result.status !== "admitted") return result;
+        } else {
+          const refusal = await permission.register(identity);
+          if (refusal) return refusal;
         }
-        if (item.used.operationId !== cmd.operationId) return deny();
-        const { receipt } = item.used;
-        const saved = this.receipts.get(receipt);
-        if (!saved || saved.applied) return deny("expired");
-        return loginError(saved.login, identity) ?? permission.authorize(recipient(identity, "exchange"), () =>
-          saved.until > Date.now() && this.receipts.has(receipt) ?
-            { status: "admitted", ...lobby.scope, receipt } : deny("expired"));
+        return permission.authorize(recipient(identity, "exchange"), lookup);
       }
       if (item.used) return deny("consumed");
       return await permission.register(identity) ?? permission.authorize(recipient(identity, "exchange"), () => {
@@ -161,10 +171,11 @@ export class Admission {
       }
       if (receipt.applied) return deny("consumed");
       if (cmd.action === "info") {
-        receipt.informed = true;
+        receipt.informedVersion = lobby.info.noticeVersion;
         return { status: "info", info: lobby.info };
       }
-      if (!receipt.informed || !cmd.accepted || cmd.noticeVersion !== lobby.info.noticeVersion) return deny("changed");
+      if (!cmd.accepted || receipt.informedVersion !== lobby.info.noticeVersion ||
+        cmd.noticeVersion !== receipt.informedVersion) return deny("changed");
       if (!sameVerifier(this.verifier, cmd.passcode)) return deny("wrong-passcode");
       const player = lobby.add(cmd, login);
       if ("status" in player) return player;

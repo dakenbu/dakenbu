@@ -86,6 +86,33 @@ export function sameScope(scope: Scope, request: Scope) {
     scope.generation === request.generation;
 }
 
+type Guest = { identity: bigint; name: string; team: ExchangeTeam };
+type GuestSlot = Guest & { memberId: string };
+
+// Match a confirmed roster before using the literal name of an unrecognised
+// guest. A known change of side cannot be hidden by a same-name replacement.
+function matchGuests(guests: Guest[], previous: GuestSlot[]) {
+  const vacant = new Set(previous);
+  const ids = new Map<Guest, string>();
+  let renamed = false;
+  for (const guest of guests) {
+    const slot = previous.find(p => p.identity === guest.identity);
+    if (!slot) continue;
+    if (slot.team !== guest.team || !vacant.delete(slot)) return;
+    if (guest.name !== slot.name) renamed = true;
+    ids.set(guest, slot.memberId);
+  }
+  const matches = ids.size;
+  for (const guest of guests) {
+    if (ids.has(guest)) continue;
+    const slot = previous.find(p => vacant.has(p) && p.name === guest.name && p.team === guest.team);
+    if (!slot) return;
+    vacant.delete(slot);
+    ids.set(guest, slot.memberId);
+  }
+  return { ids, matches, renamed };
+}
+
 // All roster mutations are local and synchronous. A seat number is never
 // reused in a room. The stored result will assign match-local numbers.
 export class Lobby {
@@ -96,7 +123,11 @@ export class Lobby {
   private readonly missingProofs = new Set<string>();
   private nextNumber = 1;
   private readonly draws = new Map<string, ExchangePair[]>();
-  private readonly entrants = new Map<string, string>();
+  private readonly accounts = new Map<string, string>();
+  readonly #guestRosters = new Map<string, GuestSlot[][]>();
+  readonly #drawAliases = new Map<bigint, bigint>();
+  private readonly seatedGuests = new WeakMap<Player, bigint>();
+  readonly #drawSeed = BigInt("0x" + crypto.randomUUID().replaceAll("-", ""));
   private readonly cupDraws = new Map<string, string[]>();
   slots?: string[];
   pairs?: ExchangePair[];
@@ -153,25 +184,68 @@ export class Lobby {
       (actor.kind === "director" || !!actor.inputProof));
   }
 
-  // A room-local random ID keeps the draw independent of seating order and
-  // account IDs. A returning guest can only be identified by their label.
+  private accountId({ userId }: Identity) {
+    const id = this.accounts.get(userId) ?? crypto.randomUUID();
+    this.accounts.set(userId, id);
+    return id;
+  }
+
+  // Synchronous room-local fingerprint of the two application UUIDs. Only
+  // used for draw matching, never as a seat, login or input credential.
+  private guestFingerprint(player: Player) {
+    let fingerprint = 0n;
+    for (const char of player.screenProof + ":" + player.returnProof) {
+      fingerprint = (fingerprint * this.#drawSeed + BigInt(char.charCodeAt(0))) % ((1n << 127n) - 1n);
+    }
+    return fingerprint;
+  }
+
+  private assignGuestSlots(accounts: string, guests: Guest[]) {
+    const history = this.#guestRosters.get(accounts) ?? [];
+    let best: ReturnType<typeof matchGuests>;
+    // Prefer the most exact matches, then the most recent roster. Retain
+    // older assignments when a substitute temporarily fills a namesake's slot.
+    for (const [index, previous] of history.entries()) {
+      const candidate = matchGuests(guests, previous);
+      if (!candidate) continue;
+      if (!best || candidate.matches > best.matches) best = candidate;
+      if (candidate.matches === guests.length && !candidate.renamed) {
+        if (index) {
+          history.splice(index, 1);
+          history.unshift(previous);
+        }
+        return guests.map(guest => candidate.ids.get(guest)!);
+      }
+    }
+    const slots = guests.map(guest => ({ ...guest, memberId: best?.ids.get(guest) ?? crypto.randomUUID() }));
+    history.unshift(slots);
+    this.#guestRosters.set(accounts, history);
+    return slots.map(slot => slot.memberId);
+  }
+
   private draw() {
     const names = labels(this.players);
-    const entries = this.players.map(({ login, team }, i) => {
-      const key = login ? "account:" + login.userId : "guest:" + names[i];
-      const memberId = this.entrants.get(key) ?? crypto.randomUUID();
-      this.entrants.set(key, memberId);
-      return { name: names[i], memberId, team };
+    const guests: Guest[] = [];
+    const entries = this.players.map((player, i) => {
+      if (!player.login) guests.push({ identity: this.seatedGuests.get(player)!, name: player.name, team: player.team });
+      return { name: names[i], team: player.team, memberId: player.login ? this.accountId(player.login) : "" };
     });
-    if (this.info.match.config.mode === "cup") {
+    if (guests.length) {
+      // Fixed capacity: identical account sides also imply identical guest counts.
+      const accounts = exchangeRules.rosterKey(entries.filter(p => p.memberId));
+      const slots = this.assignGuestSlots(accounts, guests);
+      let index = 0;
+      for (const entry of entries) if (!entry.memberId) entry.memberId = slots[index++];
+    }
+    const cup = this.info.match.config.mode === "cup";
+    const key = cup ? cupRosterKey(entries.map(p => p.memberId)) : exchangeRules.rosterKey(entries);
+    if (cup) {
       const ids = entries.map(p => p.memberId);
-      const key = cupRosterKey(ids);
       const draw = this.cupDraws.get(key) ?? cupDraw(ids, permutation(ids.length));
       this.cupDraws.set(key, draw);
       this.slots = draw.map(id => names[ids.indexOf(id)]);
       return;
     }
-    const key = exchangeRules.rosterKey(entries);
     const draw = this.draws.get(key) ?? exchangeRules.draw(entries, permutation(this.teamSize));
     this.draws.set(key, draw);
     this.pairs = exchangeRules.displayPairs(entries, draw);
@@ -203,6 +277,18 @@ export class Lobby {
       name: cmd.name, affiliation: cmd.affiliation, team: cmd.team ?? "blue", leg: cmd.leg,
       screenProof: cmd.screenProof, returnProof: cmd.returnProof, releaseAt: Date.now() + FIRST_CONNECTION_MS,
     };
+    // Bind the application before a reconnect can rotate the seat proofs.
+    if (!login && (cup || this.info.match.config.mode === "wins")) {
+      const fingerprint = this.guestFingerprint(player);
+      let identity = this.#drawAliases.get(fingerprint) ?? fingerprint;
+      // A rotated pair may be presented while its original seat is still
+      // occupied. Keep that seat distinct without granting any authority.
+      if (this.players.some(p => this.seatedGuests.get(p) === identity)) {
+        identity = -BigInt(player.number);
+        this.#drawAliases.set(fingerprint, identity);
+      }
+      this.seatedGuests.set(player, identity);
+    }
     this.players.push(player);
     this.changed();
     return player;
@@ -224,9 +310,13 @@ export class Lobby {
       actor.inputProof = cmd.inputProof;
     }
     actor.confirmed = true;
+    this.drawIfReady();
+    return ok;
+  }
+
+  drawIfReady() {
     const {mode} = this.info.match.config;
     if (this.ready && ((mode === "wins" && !this.pairs) || (mode === "cup" && !this.slots))) this.draw();
-    return ok;
   }
 
   seated(player: Player): LiveReply {
@@ -249,7 +339,8 @@ export class Lobby {
     return deny();
   }
 
-  restore(player: Player, cmd: Restore, identity: Identity | null, beforeStart: boolean) {
+  restore(player: Player, cmd: Restore, identity: Identity | null, beforeStart: boolean, inLobby = beforeStart,
+    beforeRotation?: () => void) {
     const original = player.returnProof === cmd.returnProof;
     if (!original) return loginError(player.login, identity) ?? this.seated(player);
     if (player.restored?.operationId === cmd.operationId) return deny("conflict");
@@ -264,6 +355,8 @@ export class Lobby {
       return deny("uncommitted");
     }
     if (this.players.some(other => other.returnProof === cmd.nextReturnProof)) return deny();
+    // Retire the old transport with its original proofs only once rotation is certain.
+    beforeRotation?.();
     if (beforeStart || player.screenProof !== cmd.screenProof || player.inputProof !== cmd.inputProof) {
       player.inputProof = undefined;
     }
@@ -272,6 +365,10 @@ export class Lobby {
     player.restored = { operationId: cmd.operationId, previous: player.returnProof };
     player.screenProof = cmd.screenProof;
     player.returnProof = cmd.nextReturnProof;
+    // Only a committed rotation links the new pair to this seat's draw ID.
+    // Keep older pairs until a distinct occupied seat claims one of them.
+    const drawId = this.seatedGuests.get(player);
+    if (inLobby && drawId !== undefined) this.#drawAliases.set(this.guestFingerprint(player), drawId);
     player.ticket = undefined;
     if (player.login) player.login = identity;
     if (!player.inputProof) player.confirmed = false;
@@ -288,7 +385,7 @@ export class Lobby {
       ...(this.pairs && this.ready && { pairs: this.pairs }),
       roster: this.players.map((player, i) => ({
         seatNumber: player.number, name: names[i], ...(this.info.match.config.mode !== "cup" && {team:player.team}), ...(player.leg && {leg:player.leg}), connected: connected(player),
-        confirmed: player.confirmed, self: player === actor, organizer: player.login?.userId === this.ownerId,
+        confirmed: player.confirmed && (!player.leg || connected(player)), self: player === actor, organizer: player.login?.userId === this.ownerId,
         ...(director && player.affiliation && { affiliation: player.affiliation }),
       })),
     };

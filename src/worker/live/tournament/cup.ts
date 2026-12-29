@@ -5,12 +5,21 @@ import type { CupRow, CupStanding } from "../../../shared/tournament/cup";
 import type { TournamentView } from "../../../shared/tournament/live";
 import { labels } from "../round";
 import { connected, type Actor, type Player } from "./lobby";
-import { deny, ok, type Command } from "./protocol";
+import { deny, ok, pending, type Command } from "./protocol";
 import type { Room } from "./room";
 import type { TotalRound } from "./total";
 
 type Announcement = { round: CupRound; rows: CupRow[]; next?: CupSlots; ranks?: string[][] };
-type Waiting = { until: number; closed: boolean; declines: Set<Player>; explicit: Set<Player> };
+type Extension = { at: number; previous: number };
+type Dropped = { from: number; at: number; seenUntil: number; extensions?: Extension[]; loginKey?: string };
+type Waiting = {
+  until: number;
+  closed: boolean;
+  declines: Set<Player>;
+  explicit: Set<Player>;
+  extensions: WeakMap<WebSocket, Extension[]>;
+  dropped: Map<Player, Dropped[]>;
+};
 
 // Keep the draw and the set of competitors distinct. Even a player with no
 // opponent has to answer, but only a pair can receive the next word order.
@@ -46,15 +55,52 @@ export class Cup {
     return this.roster[this.names.indexOf(name)];
   }
 
-  private ready(player: Player, at = Date.now()) {
-    return (
-      player.confirmed &&
-      !!player.inputProof &&
-      !!player.socket &&
-      player.seenUntil > at &&
-      (player.connectedAt ?? 0) <= at &&
-      (player.preparedAt ?? 0) < this.waiting!.until
-    );
+  private preparedFrom(p: Player, until: number) {
+    if (!p.confirmed || !p.inputProof || p.preparedAt === undefined ||
+      (p.login && p.login.session.expires <= until)) return;
+    return Math.max(p.preparedAt, p.connectedAt ?? 0);
+  }
+
+  private preparedBefore(p: Player, until: number) {
+    const from = this.preparedFrom(p, until);
+    return from !== undefined && this.room.beforeDeadline(until, from);
+  }
+
+  // If approval precedes expiry, the old grant covers cutoffs through
+  // approval itself and the new one covers later cutoffs. Keep only gaps,
+  // including equality, until D1 bounds rule them out.
+  extending(socket: WebSocket, previous: number, at: number) {
+    const wait = this.waiting;
+    if (!wait || wait.closed || previous > at || this.room.beforeDeadline(wait.until, at)) return;
+    const extensions = wait.extensions.get(socket) ?? [];
+    extensions.push({ at, previous });
+    wait.extensions.set(socket, extensions);
+  }
+
+  private attendanceUntil(wait: Waiting, seenUntil: number, extensions?: Extension[]) {
+    return extensions?.find(e => !this.room.beforeDeadline(wait.until, e.at))?.previous ?? seenUntil;
+  }
+
+  // A later D1 read can prove that a socket lost during the uncertainty
+  // interval covered the cutoff. Never extend it with a replacement socket.
+  dropping(p: Player, now: number) {
+    const wait = this.waiting;
+    if (!wait || wait.closed || !p.socket || wait.declines.has(p)) return;
+    const from = this.preparedFrom(p, wait.until);
+    if (from === undefined || from >= this.room.localDeadline(wait.until) ||
+      this.room.d1UpperBound(now) < wait.until || this.room.d1UpperBound(p.seenUntil) <= wait.until) return;
+    const intervals = wait.dropped.get(p) ?? [];
+    intervals.push({ from, at: now, seenUntil: p.seenUntil,
+      extensions: wait.extensions.get(p.socket), loginKey: p.login?.session.key });
+    wait.dropped.set(p, intervals);
+  }
+
+  private validAtCutoff(key: string | undefined, until: number, cutoff: number) {
+    if (!key) return true;
+    const revoked = this.room.revocation(key);
+    // A notification dates only local receipt. A delayed D1 denial can
+    // establish invalidity earlier, even after the original socket is gone.
+    return !revoked || (revoked.observedAt > cutoff && (revoked.checkedAt ?? Infinity) > until);
   }
 
   // Cut off missing answers only once. A reconnect after that instant
@@ -62,8 +108,20 @@ export class Cup {
   tick(now: number) {
     const wait = this.waiting;
     if (!wait || wait.closed) return Infinity;
-    if (now < wait.until) return wait.until;
-    for (const player of this.roster) if (!this.ready(player, wait.until)) wait.declines.add(player);
+    const cutoff = this.room.localDeadline(wait.until);
+    if (now < cutoff) return cutoff;
+    for (const p of this.roster) {
+      if (p.socket && this.preparedBefore(p, wait.until) &&
+        this.attendanceUntil(wait, p.seenUntil, wait.extensions.get(p.socket)) > cutoff &&
+        this.validAtCutoff(p.login?.session.key, wait.until, cutoff)) continue;
+      // An explicit close at the cutoff still covers it. Silence expires at it.
+      if (!wait.dropped.get(p)?.some(prior =>
+        this.room.beforeDeadline(wait.until, prior.from) && prior.at >= cutoff &&
+        this.attendanceUntil(wait, prior.seenUntil, prior.extensions) > cutoff &&
+        this.validAtCutoff(prior.loginKey, wait.until, cutoff)
+      )) wait.declines.add(p);
+    }
+    wait.dropped.clear();
     wait.closed = true;
     this.room.changed();
     return Infinity;
@@ -74,10 +132,12 @@ export class Cup {
     if (!wait || !this.proposed.includes(this.name(player))) return deny("expired");
     if (cmd.action === "decline" && wait.explicit.has(player)) return ok;
     this.tick(Date.now());
-    if (wait.closed || wait.declines.has(player)) return deny("expired");
+    if (wait.declines.has(player) || (wait.closed && cmd.action === "decline")) return deny("expired");
+    if (!wait.closed && !this.room.beforeDeadline(wait.until)) return pending();
     if (cmd.action === "decline") {
       wait.declines.add(player);
       wait.explicit.add(player);
+      wait.dropped.delete(player);
       player.confirmed = false;
       player.inputProof = undefined;
       return ok;
@@ -88,25 +148,41 @@ export class Cup {
   private response(player: Player): CupAnswer {
     const wait = this.waiting!;
     if (wait.declines.has(player)) return "declined";
-    if (this.ready(player)) return "ready";
-    return player.confirmed ? "preparing" : "pending";
+    if (player.confirmed && player.inputProof && connected(player)) return "ready";
+    return wait.closed || player.confirmed ? "preparing" : "pending";
   }
 
   selection() {
     this.tick(Date.now());
-    if (!this.waiting) return;
+    if (!this.waiting || (!this.waiting.closed && !this.room.beforeDeadline(this.waiting.until))) return;
     const active: Player[] = [];
     for (const name of this.proposed) {
       if (name === null) continue;
       const player = this.player(name),
         answer = this.response(player);
-      if (answer === "ready" && connected(player)) active.push(player);
+      if (answer === "ready") active.push(player);
       else if (!this.waiting.closed && answer !== "declined") return;
     }
     return active;
   }
 
-  begin(ready: Player[]): Player[] {
+  begin(candidates: Player[], signal: number): Player[] {
+    const wait = this.waiting;
+    // D1 settles the first draw. On resume, seal the cutoff even when the
+    // write or its fence overtakes the timer, then narrow the sent roster.
+    this.tick(signal);
+    let ready = candidates;
+    if (wait) {
+      // If the clock bounds straddle the cutoff, the current connection
+      // must already cover it. A late reconnect cannot fill a gap.
+      const uncertain = !wait.closed && !this.room.beforeDeadline(wait.until, signal);
+      ready = candidates.filter(p =>
+        !wait.declines.has(p) && p.confirmed && p.inputProof && p.socket && p.seenUntil > signal &&
+        (!p.login || this.room.beforeDeadline(p.login.session.expires, signal)) &&
+        (!uncertain || (this.preparedBefore(p, wait.until) &&
+          this.attendanceUntil(wait, p.seenUntil, wait.extensions.get(p.socket)) > signal))
+      );
+    }
     this.waiting = undefined;
     this.slots = this.proposed.map((name) => (name !== null && ready.includes(this.player(name)) ? name : null));
     return ready.filter((player) => this.slots[this.slots.indexOf(this.name(player)) ^ 1] !== null);
@@ -162,6 +238,8 @@ export class Cup {
       closed: false,
       declines: new Set(),
       explicit: new Set(),
+      extensions: new WeakMap(),
+      dropped: new Map(),
     };
     this.tick(Date.now());
   }
@@ -191,7 +269,7 @@ export class Cup {
         slots,
         ...(wait && {
           answers: slots.map((name) => (name === null ? null : this.response(this.player(name)))),
-          replyBy: this.room.serverTime(wait.until),
+          replyBy: wait.until,
           ...(wait.closed && { replyClosed: true as const }),
         }),
       },

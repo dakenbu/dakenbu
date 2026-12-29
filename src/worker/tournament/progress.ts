@@ -15,13 +15,15 @@ const step = "r.progress_seq+1=:sequence";
 const decided = "r.progress_seq=:sequence AND r.progress_operation=:operationId";
 
 export function heartbeat(db: D1Database, request: Parameters<TournamentRecords["heartbeat"]>[0]) {
+  // A retry keeps the absence deadline and fail advances only choice.
+  const stage = "r.progress_seq=:progressSeq AND r.choice=:choice";
   const fields = { ...request, ...request.session };
   return readState(db, fields, [
-    { commit: `UPDATE tournament_rooms AS r SET presence_seq=:sequence,absent_at=${NOW}+${HOST_GRACE}
+    { heartbeat: true, commit: `UPDATE tournament_rooms AS r SET presence_seq=:sequence,absent_at=${NOW}+${HOST_GRACE}
       ${transition} AND ${director} AND r.absent_at IS NOT NULL
-        AND r.presence_seq<:sequence AND r.progress_seq=:progressSeq`,
+        AND r.presence_seq<:sequence AND ${stage}`,
       replay: `${active} AND ${organizer}` },
-  ], `${holder} AND r.presence_seq=:sequence AND r.progress_seq=:progressSeq`);
+  ], `${holder} AND r.presence_seq=:sequence AND ${stage}`);
 }
 
 // A disconnect and a pending start race in D1. A disconnect can only raise
@@ -64,7 +66,7 @@ export function start(db: D1Database, request: FirstStart) {
         AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup','series')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
         AND ${startDuration}
-        AND ${NOW}<=m.start_deadline AND ${authenticatedRoster()}`,
+        AND ${NOW}<:connectedUntil AND ${NOW}<=m.start_deadline AND ${authenticatedRoster()}`,
       replay: `${active} AND ${organizer} AND ${authenticatedRoster()}` },
     rememberLiveOperation,
   ], `${holder} AND ${decided} AND r.phase='playing' AND ${startDuration} AND r.room_deadline=min(m.opened_at+${TEMP_LIFETIME},
@@ -103,7 +105,7 @@ export function resume(db: D1Database, request: Parameters<TournamentRecords["re
         room_deadline=min(m.opened_at+${TEMP_LIFETIME},max(m.opened_at+${TEMP_START_WINDOW},${NOW}+${TEMP_FINISH_WINDOW})),
         progress_seq=:sequence,progress_operation=:operationId
       ${transition} AND ${director} AND ${step} AND ${unusedOperation}
-        AND r.phase='break' AND ${nextReady} AND r.round_number+1=:roundNumber AND :roundNumber<=${rounds}
+        AND r.phase='break' AND ${NOW}<:connectedUntil AND ${nextReady} AND r.round_number+1=:roundNumber AND :roundNumber<=${rounds}
         AND r.roster_version=:rosterVersion AND :connectionVersion>=r.connection_version
         AND :readyCount BETWEEN :ownerPresent AND m.player_count AND :ownerPresent<=r.owner_plays
         AND ${roster}`,

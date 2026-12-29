@@ -7,4 +7,4 @@ export type SeriesStanding = Omit<SeriesSummary, "outcome" | "chase"> & {
   outcome: "blue" | "white" | "draw";
   players?: SeriesRow[];
 };
-export type SeriesProgress = SeriesView & { players: SeriesRow[] };
+export type SeriesProgress = SeriesView & { players: SeriesRow[]; restElapsed?: true };

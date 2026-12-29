@@ -23,6 +23,7 @@ type Entry = {
   revoked: Set<string>;
 };
 type Claim = {
+  seatNumber: number;
   entry: Entry;
   action: Submission["action"];
   arrived: number;
@@ -47,7 +48,8 @@ export class TotalRound {
   private frozen = false;
 
   constructor(private room: Room, signal: number, private serverSignal: number,
-    private wake: () => void, participants = room.lobby.players, seed?: number) {
+    private wake: () => void, participants = room.lobby.players, seed?: number,
+    private onWithdrawal?: (player: Player, acceptedAt: number) => void) {
     this.startsAt = signal + LIVE_LEAD;
     this.endsAt = this.startsAt + LIVE_DURATION;
     const { lobby } = room;
@@ -84,8 +86,9 @@ export class TotalRound {
     const entry = this.entries.find(e => e.player.number === marker.seatNumber);
     if (!entry || !this.original(entry) || entry.evidence || entry.queue.length >= 32) return;
     const { login, version, returnProof } = entry.player;
-    const claim: Claim = { entry, arrived, action: marker.action, login, version, returnProof };
+    const claim: Claim = { seatNumber: entry.player.number, entry, arrived, action: marker.action, login, version, returnProof };
     entry.queue.push(claim);
+    this.room.pendingSubmissions.add(claim);
     return claim;
   }
 
@@ -93,6 +96,7 @@ export class TotalRound {
     const queue = claim.entry.queue;
     const i = queue.indexOf(claim);
     if (i >= 0) queue.splice(i, 1);
+    this.room.pendingSubmissions.delete(claim);
     this.wake();
     if (queue.length) void this.process();
   }
@@ -166,23 +170,25 @@ export class TotalRound {
   // One head per seat, in room arrival order. A timeout is not a rejection,
   // and a more recent login is never substituted into the outstanding check.
   private async verify() {
-    const heads = this.entries.flatMap(({ player, queue }) => queue[0]?.proof ?
-      [{ claim: queue[0], who: recipient(queue[0].login, String(player.number)) }] : []);
+    const heads = this.entries.flatMap(({ queue }) => queue[0]?.proof ?
+      [{ claim: queue[0], who: recipient(queue[0].login, String(queue[0].seatNumber)) }] : []);
     if (!heads.length || this.room.stopped) return;
-    const grant = await this.room.grant(heads.map(h => h.who), 500);
+    const grant = await this.room.grant(heads.map(h => h.who));
     if (!grant) return;
     for (const { claim, who } of heads) {
       const { entry } = claim;
-      if (claim !== entry.queue[0] || !grant.fresh(who)) continue;
+      if (claim !== entry.queue[0] || !grant.freshForSubmission(who)) continue;
       if (!grant.allowed(who) || (claim.operation && entry.revoked.has(claim.operation))) {
         claim.denied = true;
         if (claim.operation) entry.revoked.add(claim.operation);
         entry.queue.shift();
+        this.room.pendingSubmissions.delete(claim);
         continue;
       }
       entry.evidence = claim.proof;
       entry.receivedAt = claim.arrived;
-      entry.queue.length = 0;
+      this.clearQueue(entry);
+      if (entry.evidence?.receipt === "withdrawn") this.onWithdrawal?.(entry.player, Date.now());
     }
     this.room.changed();
   }
@@ -227,9 +233,14 @@ export class TotalRound {
       players: lineup.map(({ memberId, name, team }, i) => ({ number: i + 1, name, team, ...records.get(memberId)! })) };
   }
 
+  private clearQueue(entry: Entry) {
+    for (const claim of entry.queue) this.room.pendingSubmissions.delete(claim);
+    entry.queue.length = 0;
+  }
+
   dispose() {
     clearTimeout(this.retry);
     this.frozen = true;
-    for (const entry of this.entries) entry.queue.length = 0;
+    for (const entry of this.entries) this.clearQueue(entry);
   }
 }

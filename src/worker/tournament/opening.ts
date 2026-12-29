@@ -109,7 +109,13 @@ export function register(db: D1Database, request: Scope & Identity) {
   return readState(db, fields, [
     registerLogin + ` AND EXISTS (SELECT 1 ${tables} WHERE ${scope} AND ${active} AND ${required})`,
     connection + ` AND ${required}`,
-  ], `${active} AND ${required} AND ${authenticated} AND ${registered}`);
+  ], active, {
+    allowed: `${required} AND ${authenticated} AND ${registered}`,
+    // A missing connection or mismatched credentials alone cannot prove logout.
+    invalid: `:expires<=${NOW} OR NOT EXISTS (SELECT 1 FROM users WHERE id=:userId)
+      OR EXISTS (SELECT 1 FROM room_live_logins
+      WHERE login_key=:key AND expires_at=:expires AND user_id IS NULL)`,
+  });
 }
 
 export function takeover(db: D1Database, request: Takeover) {

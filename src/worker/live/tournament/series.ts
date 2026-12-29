@@ -1,15 +1,27 @@
 import type { ExchangeEntry, ExchangeRecord } from "../../../shared/exchange";
 import { SERIES_GAMES, SERIES_REST, type SeriesSummary } from "../../../shared/series";
-import { scoreSeries } from "../../../shared/series-rules";
+import { LIVE_DURATION, LIVE_GRACE, LIVE_LEAD } from "../../../shared/room-live";
+import { scoreSeries, seriesDeadline } from "../../../shared/series-rules";
 import type { TournamentView } from "../../../shared/tournament/live";
 import type { SeriesRow, SeriesStanding } from "../../../shared/tournament/series";
-import { labels } from "../round";
+import { labels, roundRevealAt } from "../round";
 import { connected, type Actor, type Player } from "./lobby";
 import { deny, type Command } from "./protocol";
 import type { Room } from "./room";
 import type { TotalRound } from "./total";
 
 type Game = { records: Map<string, ExchangeRecord>; rows: SeriesRow[] };
+
+export function canSignalSeries(room: Room, number: number, signal: number) {
+  if (number === SERIES_GAMES) return true;
+  const endsAt = signal + LIVE_LEAD + LIVE_DURATION;
+  // A missing input proof rules out both submission and withdrawal, even after reconnecting.
+  const earliest = room.lobby.players.some(player => !player.inputProof)
+    ? roundRevealAt(endsAt, [undefined], endsAt + LIVE_GRACE)
+    : roundRevealAt(endsAt, [], endsAt);
+  return earliest !== undefined &&
+    room.d1UpperBound(earliest + SERIES_REST) <= seriesDeadline(room.snapshot.openedAt!, number + 1);
+}
 
 // Fixed first-game names and teams. A withdrawal affects one game only.
 // Only announced games enter the running totals; the third game is held
@@ -39,7 +51,8 @@ export class Series {
   tick(now: number) {
     const wait = this.waiting;
     if (!wait || wait.elapsed) return Infinity;
-    if (now < wait.resumeAt) return wait.resumeAt;
+    const resume = this.room.localDeadline(wait.resumeAt);
+    if (now < resume) return resume;
     wait.elapsed = true;
     this.room.changed();
     return Infinity;
@@ -119,7 +132,8 @@ export class Series {
     view.series = {
       ...this.summary,
       me,
-      ...(this.waiting && { resumeAt: this.room.serverTime(this.waiting.resumeAt) }),
+      ...(this.waiting && { resumeAt: this.waiting.resumeAt }),
+      ...(this.waiting?.elapsed && { restElapsed: true }),
       players: visible.flatMap((g) => g.rows),
       roster: this.roster.map((p, i) => ({
         name: this.entries[i].name,
