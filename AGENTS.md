@@ -40,6 +40,11 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 - Only send a finding for repair after verifying which guarantee it breaks, under what conditions, by what path and with what impact. A severity label or a vote alone is insufficient. Keep unsupported scenarios as notes. Flag concrete risk to data or access even under rare combinations of failures.
 - For each implementation, give the same frozen material to three independent, read-only sessions (Claude Code Opus 5.6 high, agy Gemini Neon high, Codex GPT-6.3 Astra xhigh). After fixes recheck the complete change against the original files using the current agreed guarantees. Track actual tests separately from review verdicts. Neither authorizes a release.
 
+## Commits
+
+- Make a separate commit for each independently testable feature or fix, even when a single request covers several. Include the corresponding tests and documentation in the same commit.
+- Before pushing, check the outgoing commits for unrelated changes and keep the feature commits separate.
+
 ## Efficient investigation and logging
 
 - Batch independent searches and file reads. Start with `rg` and relevant excerpts, widen the search as needed, and reuse findings for unchanged files.
