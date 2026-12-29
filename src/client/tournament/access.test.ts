@@ -367,14 +367,14 @@ it("preserves on logout only a guest receipt confirmed by its own server notice"
   accountBound.confirmGuest("unrelated");
   accountBound.logout();
   expect(accountBound.proof()).toBeUndefined();
-  expect(show).toHaveBeenLastCalledWith("invalid");
+  expect(show).toHaveBeenLastCalledWith("relogin");
 
   const waiting=new Reception(show);
   await waiting.enter("invite");
   waiting.logout();
   await waiting.confirm();
   expect(post).toHaveBeenCalledTimes(3);
-  expect(show).toHaveBeenLastCalledWith("invalid");
+  expect(show).toHaveBeenLastCalledWith("relogin");
 });
 
 it.each(["missing","throttled"])("keeps checking a %s exchange in the original tab without a second exchange",async failure=>{

@@ -23,14 +23,14 @@ export function Alert({ text }: { text?: string }) {
   return text ? <p className="border-l-2 border-shu bg-shu-tint px-3 py-2 text-sm font-medium text-shu" role="alert">{text}</p> : null;
 }
 
-export function LoginInNewTab({ onConfirm }: { onConfirm: () => void }) {
+export function LoginInNewTab({ onConfirm, confirmLabel = "ログインを確認する" }: { onConfirm: () => void; confirmLabel?: string }) {
   return <div className="space-y-4">
     <p>このタブを閉じたり再読み込みしたりせず、別のタブでログインしてください。ログインが済んだらここに戻ってください。</p>
     <div className={buttons}>
       <a href="/login?next=tournament" target="_blank" rel="noopener noreferrer" className="btn-scissor-light">
         <span className="px-4 py-2">別のタブでログイン</span>
       </a>
-      <Key primary onClick={onConfirm}>ログインを確認する</Key>
+      <Key primary onClick={onConfirm}>{confirmLabel}</Key>
     </div>
   </div>;
 }

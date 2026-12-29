@@ -23,6 +23,8 @@ let exchange: boolean;
 let denialReason: string;
 let delayed: string;
 let stalledSession: AbortSignal | null | undefined;
+let sessionChecks: number;
+const reload = vi.fn();
 let release: () => void;
 let actions: string[];
 const render = (parentId?: string | null, signOutRevision = 0) =>
@@ -40,11 +42,13 @@ beforeEach(() => {
   vi.spyOn(player,"PlayerArea").mockImplementation(() => createElement("div",null,"選手席"));
   delayed = "";
   stalledSession = undefined;
+  sessionChecks = 0;
   actions = [];
   vi.spyOn(invitation,"takeInvitation").mockReturnValue("invite");
   vi.stubGlobal("fetch",async (_url:string, options:RequestInit) => {
-    if (!options.body && offline) throw new TypeError("offline");
     if (!options.body) {
+      sessionChecks++;
+      if (offline) throw new TypeError("offline");
       const session = login;
       if (delayed === "session") {
         stalledSession = options.signal;
@@ -128,6 +132,7 @@ it("keeps the login prompt across anonymous checks until a login is confirmed", 
   await render(null,1);
   await act(async () => release());
   expect(host.textContent).toContain("ログインが必要");
+  expect(host.querySelector("button")?.textContent).toBe("ログインを確認する");
   await render(null,2);
   await act(async () => host.querySelector("button")!.click());
   expect(host.textContent).toContain("まだログインを確認できません");
@@ -162,7 +167,7 @@ it("does not discard the parent for a direct receipt without a login prompt", as
   await render("a");
   expect(actions).toEqual(["invite","info"]);
   expect(host.querySelector("form")).toBeNull();
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
   expect(host.textContent).toContain("招待リンクをもう一度");
 });
 
@@ -289,19 +294,51 @@ it("does not display A's delayed notice after a switch to B", async () => {
 });
 
 const reloadLabel = "再読み込みして席を確認する";
-function expectLoginCheck() {
+const applicantLabel = "本人を確認して席を読み直す";
+function expectNoReload() {
+  expect(host.textContent).not.toContain(reloadLabel);
+  expect(host.textContent).not.toContain(applicantLabel);
+}
+
+type Prompt = "offline" | "unknown" | "relogin";
+function expectApplicantCheck(prompt: Prompt) {
   const button = host.querySelector<HTMLButtonElement>('button[type="button"]');
-  expect(button?.textContent).toBe("ログインを確認する");
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(button?.textContent).toBe(applicantLabel);
+  expect(button?.disabled).toBe(false);
   expect(host.textContent).toContain("申込時と同じアカウント");
-  expect(host.textContent).toContain("再読み込みしたりせず");
+  expect(host.textContent).not.toContain("ログインを確認する");
   expect(host.textContent).not.toContain(reloadLabel);
   expect(host.textContent).not.toContain("招待リンクをもう一度");
+  expect(host.textContent?.includes("通信に失敗")).toBe(prompt === "offline");
+  if (prompt === "relogin") {
+    expect(host.textContent).toContain("再読み込みしたりせず");
+    expect(host.querySelector('a[target="_blank"]')?.textContent).toBe("別のタブでログイン");
+  } else {
+    expect(host.textContent).toContain("招待リンクを開き直さず、このタブで");
+    expect(host.textContent).not.toContain("別のタブ");
+    expect(host.textContent).not.toContain("ログイン");
+    expect(host.querySelector("a")).toBeNull();
+  }
   return button!;
 }
 
-function expectReload() {
+async function checkApplicant(prompt: Prompt, result: Prompt | "reload") {
+  const checks = sessionChecks;
+  const sent = [...actions];
+  expect(reload).not.toHaveBeenCalled();
+  await act(async () => expectApplicantCheck(prompt).click());
+  expect(sessionChecks).toBe(checks + 1);
+  expect(reload).toHaveBeenCalledTimes(result === "reload" ? 1 : 0);
+  if (result === "reload") expectNoReload();
+  else expectApplicantCheck(result);
+  expect(actions).toEqual(sent);
+}
+
+function expectGuestReload() {
   const button = host.querySelector<HTMLButtonElement>('button[type="button"]');
   expect(button?.textContent).toBe(reloadLabel);
+  expect(host.textContent).not.toContain(applicantLabel);
   const alert = host.querySelector('[role="alert"]')?.textContent;
   expect(alert).toContain("招待リンクを開き直さず、このタブで");
   expect(alert?.includes("同じアカウント")).toBe(required);
@@ -310,6 +347,8 @@ function expectReload() {
 }
 
 async function submit() {
+  reload.mockClear();
+  vi.stubGlobal("location",{href:"/tournaments/join",reload});
   act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   host.querySelector<HTMLInputElement>('input[name="name"]')!.value = "葵";
   host.querySelector<HTMLSelectElement>("select")!.value = "blue";
@@ -327,14 +366,12 @@ it.each(["apply","apply-status"])("ignores a late %s after a confirmed session l
   await act(async () => release());
   expect(seated).not.toHaveBeenCalled();
   expect(SeatAccess.restore()?.applicationProof).toBeTruthy();
-  await act(async () => expectLoginCheck().click());
-  expectLoginCheck();
+  await checkApplicant("relogin","relogin");
   login = {...a,sessionId:"renewed"};
-  await act(async () => expectLoginCheck().click());
-  expectReload();
+  await checkApplicant("relogin","reload");
 });
 
-it.each(["logout","parent","session","renewal"])("blocks a delayed status on %s even without a focus check", async cause => {
+it.each(["logout","parent","session","signed-out","renewal"])("blocks a delayed status on %s even without a focus check", async cause => {
   delayed = "apply-status";
   const seated = vi.spyOn(SeatAccess.prototype,"seated");
   await render("a");
@@ -342,18 +379,17 @@ it.each(["logout","parent","session","renewal"])("blocks a delayed status on %s 
   if (cause === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
   if (cause === "parent") await render("b");
   if (cause === "session") login = b;
+  if (cause === "signed-out") login = null;
   if (cause === "renewal") login = {...a,sessionId:"renewed"};
   await act(async () => release());
   expect(seated).not.toHaveBeenCalled();
   expect(host.querySelector("form")).toBeNull();
   expect(SeatAccess.restore()?.applicationProof).toBeTruthy();
-  await act(async () => expectLoginCheck().click());
-  if (cause === "session") {
-    expectLoginCheck();
+  if (cause === "session" || cause === "signed-out") {
+    await checkApplicant("relogin","relogin");
     login = a;
-    await act(async () => expectLoginCheck().click());
   }
-  expectReload();
+  await checkApplicant(cause === "renewal" ? "unknown" : "relogin","reload");
 });
 
 it.each(["expired","unsaved","newer","fragment"])("skips reload after login loss (%s)", async path => {
@@ -366,10 +402,10 @@ it.each(["expired","unsaved","newer","fragment"])("skips reload after login loss
   if (path === "fragment") vi.spyOn(invitation,"hasInvitationFragment").mockReturnValue(true);
   login = null;
   await act(async () => release());
-  login = a;
-  await act(async () => expectLoginCheck().click());
   expect(host.textContent).toContain("招待リンクをもう一度");
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
+  expect(host.querySelector("button")).toBeNull();
+  expect(reload).not.toHaveBeenCalled();
 });
 
 it("checks a delayed notice even while the parent is unresolved", async () => {
@@ -388,7 +424,7 @@ it("keeps checking the login before an application even after ten seconds", asyn
   await act(async () => release());
   await act(async () => vi.advanceTimersByTimeAsync(11_000));
   expect(host.textContent).toContain("参加条件を確認しています");
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
   offline = false;
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(host.querySelector("form")).not.toBeNull();
@@ -432,7 +468,7 @@ it("keeps looking up the same operation while the application result is unknown"
   await submit();
   await act(async () => vi.advanceTimersByTimeAsync(11_000));
   expect(host.textContent).toContain("申込を確認中");
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
   expect(attempts.length).toBeGreaterThan(1);
   lost = false;
   await act(async () => vi.advanceTimersByTimeAsync(10_000));
@@ -461,11 +497,16 @@ it.each(["apply","apply-status"])("limits the login check after %s to ten second
   expect(stalledSession?.aborted).toBe(false);
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(stalledSession?.aborted).toBe(true);
-  expectLoginCheck();
+  expectApplicantCheck("offline");
   await act(async () => release());
-  expectLoginCheck();
+  expectApplicantCheck("offline");
   expect(player.PlayerArea).not.toHaveBeenCalled();
   expect(SeatAccess.restore()?.applicationProof).toBe(proof);
+  delayed = "";
+  const checks = sessionChecks;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sessionChecks).toBe(checks);
+  await checkApplicant("offline","reload");
   expect(actions).toEqual(action === "apply" ? ["invite","info","apply"] : ["invite","info","apply","apply-status"]);
 });
 
@@ -478,20 +519,21 @@ it("stops after one failed retry and keeps the original application through manu
   const proof = SeatAccess.restore()?.applicationProof;
   expect(proof).toBeTruthy();
   offline = true;
+  const checks = sessionChecks;
   await act(async () => release());
   await act(async () => vi.advanceTimersByTimeAsync(999));
   expect(host.textContent).toContain("申込を確認中");
   await act(async () => vi.advanceTimersByTimeAsync(1));
-  await act(async () => expectLoginCheck().click());
+  expect(sessionChecks).toBe(checks + 2);
+  await checkApplicant("offline","offline");
   offline = false;
   login = b;
-  await act(async () => expectLoginCheck().click());
+  await checkApplicant("offline","relogin");
   expect(host.textContent).not.toContain("original-applicant");
   expect(JSON.stringify(sessionStorage)).not.toContain("original-applicant");
   expect(SeatAccess.restore()?.applicationProof).toBe(proof);
   login = {userId:"original-applicant",sessionId:"new-session"};
-  await act(async () => expectLoginCheck().click());
-  expectReload();
+  await checkApplicant("relogin","reload");
   expect(actions).toEqual(["invite","info","apply"]);
 });
 
@@ -526,7 +568,9 @@ it.each(["initial","lookup","newer"])("handles an owner denial for a guest appli
   delayed = "apply";
   await render(null);
   let committed: string | undefined;
-  vi.stubGlobal("fetch", async (_url:string, options:RequestInit) => {
+  const send = fetch;
+  vi.stubGlobal("fetch", async (url:string, options:RequestInit) => {
+    if (!options.body) return send(url,options);
     const {action, returnProof} = JSON.parse(String(options.body));
     actions.push(action);
     if (action === "apply" && !login) {
@@ -543,7 +587,7 @@ it.each(["initial","lookup","newer"])("handles an owner denial for a guest appli
   if (path === "initial") {
     expect(SeatAccess.restore()).toBeUndefined();
     expect(host.textContent).toContain("自分も打つ");
-    expect(host.textContent).not.toContain(reloadLabel);
+    expectNoReload();
     return;
   }
   expect(committed).toBeTruthy();
@@ -558,11 +602,12 @@ it.each(["initial","lookup","newer"])("handles an owner denial for a guest appli
   expect(saved?.seat).toBeUndefined();
   if (newer) {
     expect(host.textContent).not.toContain("再読み込み");
+    expectNoReload();
   } else {
     expect(host.textContent).toContain("再読み込み");
-    const reload = vi.fn();
-    vi.stubGlobal("location",{href:"/tournaments/join",reload});
-    expectReload().click();
+    const checks = sessionChecks;
+    expectGuestReload().click();
+    expect(sessionChecks).toBe(checks);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(saved?.beginReturn({userId:null,sessionId:null})?.returnProof).toBe(committed);
   }
@@ -585,9 +630,9 @@ it.each([
   await act(async () => release());
   expect(SeatAccess.restore()).toBeUndefined();
   expect(host.textContent).not.toContain("ログインを確認する");
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
   await render(null);
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
   expect(actions).toEqual(action === "apply" ? ["invite","info","apply"] : ["invite","info","apply","apply-status"]);
 });
 
@@ -601,30 +646,62 @@ it.each(["login-required","wrong-user","owner"])("preserves the original return 
   await act(async () => release());
   expect(player.PlayerArea).not.toHaveBeenCalled();
   expect(SeatAccess.restore()?.applicationProof).toBe(proof);
-  await act(async () => expectLoginCheck().click());
-  const button = expectReload();
-  const reload = vi.fn();
-  vi.stubGlobal("location",{href:"/tournaments/join#next",reload});
+  const button = expectApplicantCheck(reason === "login-required" ? "unknown" : "relogin");
+  const checks = sessionChecks;
+  location.href = "/tournaments/join#next";
   await act(async () => button.click());
   expect(reload).not.toHaveBeenCalled();
+  expect(sessionChecks).toBe(checks);
   location.href = "/tournaments/join";
   login = {...a,sessionId:"renewed"};
   delayed = "session";
-  await act(async () => button.click());
+  await act(async () => { button.click(); button.click(); });
+  expect(sessionChecks).toBe(checks + 1);
   expect(reload).not.toHaveBeenCalled();
   await act(async () => release());
+  expect(sessionChecks).toBe(checks + 1);
   expect(reload).toHaveBeenCalledTimes(1);
-  const next = expectReload();
-  SeatAccess.issue(scopeExample,true,Date.now()+60000,crypto.randomUUID());
-  await act(async () => next.click());
-  expect(reload).toHaveBeenCalledTimes(1);
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
+  expect(SeatAccess.restore()?.applicationProof).toBe(proof);
   expect(actions).toEqual(["invite","info","apply","apply-status"]);
 });
 
-it("keeps the applicant when logout and a status denial arrive before the next render", async () => {
+it.each(["renewed","signed-out"])("checks the current session on click after a login-required status denial (%s)", async state => {
   delayed = "apply-status";
   denialReason = "login-required";
+  await render("a");
+  await submit();
+  const checks = sessionChecks;
+  login = {...a,sessionId:"renewed"};
+  await act(async () => release());
+  expect(sessionChecks).toBe(checks);
+  if (state === "signed-out") login = null;
+  await checkApplicant("unknown",state === "renewed" ? "reload" : "relogin");
+  expect(actions).toEqual(["invite","info","apply","apply-status"]);
+});
+
+it.each(["newer","missing","expired","unreadable"])("checks the saved application before requesting a login (%s)", async path => {
+  delayed = "apply-status";
+  denialReason = "login-required";
+  await render("a");
+  await submit();
+  await act(async () => release());
+  const button = expectApplicantCheck("unknown");
+  const checks = sessionChecks;
+  const newer = path === "newer" ? SeatAccess.issue(scopeExample,true,Date.now()+60000,crypto.randomUUID()) : undefined;
+  if (path === "missing") sessionStorage.clear();
+  if (path === "expired") vi.spyOn(Date,"now").mockReturnValue(Date.now()+TEMP_LIFETIME);
+  if (path === "unreadable") vi.spyOn(Storage.prototype,"getItem").mockImplementation(() => { throw new Error(); });
+  await act(async () => button.click());
+  expect(sessionChecks).toBe(checks);
+  expect(reload).not.toHaveBeenCalled();
+  expectNoReload();
+  if (newer) expect(SeatAccess.restore()?.applicationProof).toBe(newer.applicationProof);
+});
+
+it.each(["login-required","wrong-user","owner"])("keeps the applicant when logout and a %s status denial arrive before the next render", async reason => {
+  delayed = "apply-status";
+  denialReason = reason;
   await render("a");
   await submit();
   const proof = SeatAccess.restore()?.applicationProof;
@@ -637,12 +714,10 @@ it("keeps the applicant when logout and a status denial arrive before the next r
     await new Promise<void>(resolve => setTimeout(resolve,0));
   });
   login = b;
-  await act(async () => expectLoginCheck().click());
-  expectLoginCheck();
+  await checkApplicant("relogin","relogin");
   expect(SeatAccess.restore()?.applicationProof).toBe(proof);
   login = {...a,sessionId:"renewed"};
-  await act(async () => expectLoginCheck().click());
-  expectReload();
+  await checkApplicant("relogin","reload");
   expect(SeatAccess.restore()?.applicationProof).toBe(proof);
 });
 
@@ -654,50 +729,86 @@ it("does not remove another application on a direct login refusal", async () => 
   const newer = SeatAccess.issue(scopeExample,true,Date.now()+60000,crypto.randomUUID());
   await act(async () => release());
   expect(SeatAccess.restore()?.applicationProof).toBe(newer.applicationProof);
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
 });
 
-it("withdraws the reload button when the confirmed application expires", async () => {
+it("withdraws the applicant check when the saved application expires", async () => {
   vi.useFakeTimers();
   delayed = "apply-status";
   denialReason = "login-required";
   await render("a");
   await submit();
   await act(async () => release());
-  await act(async () => expectLoginCheck().click());
-  expectReload();
+  expectApplicantCheck("unknown");
   await act(async () => vi.advanceTimersByTimeAsync(TEMP_LIFETIME));
-  expect(host.textContent).not.toContain(reloadLabel);
+  expectNoReload();
+  expect(reload).not.toHaveBeenCalled();
 });
 
-it.each(["switch","offline","logout","storage","revision","parent","newer","missing","unreadable","expired","fragment","invite","unmount"])(
+async function prepareApplicantCheck() {
+  delayed = "apply";
+  await render("a");
+  await submit();
+  const proof = SeatAccess.restore()?.applicationProof;
+  login = b;
+  await act(async () => release());
+  login = {...a,sessionId:"renewed"};
+  expect(reload).not.toHaveBeenCalled();
+  delayed = "session";
+  return proof;
+}
+
+it.each(["focus","repeated clicks and focus","unresolved parent","focus then logout"])("uses one applicant check across %s", async change => {
+  const proof = await prepareApplicantCheck();
+  const loggedOut = change === "focus then logout";
+  const checks = sessionChecks;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(sessionChecks).toBe(checks);
+  expect(reload).not.toHaveBeenCalled();
+  const button = expectApplicantCheck("relogin");
+  await act(async () => {
+    button.click();
+    if (change === "repeated clicks and focus") button.click();
+  });
+  expect(host.textContent).toContain("ログインを確認しています");
+  expectNoReload();
+  if (change === "unresolved parent") await render();
+  else await act(async () => { window.dispatchEvent(new Event("focus")); });
+  if (loggedOut) await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
+  expect(stalledSession?.aborted).toBe(loggedOut);
+  expect(sessionChecks).toBe(checks + 1);
+  expect(reload).not.toHaveBeenCalled();
+  await act(async () => release());
+  expect(sessionChecks).toBe(checks + 1);
+  expect(reload).toHaveBeenCalledTimes(loggedOut ? 0 : 1);
+  if (loggedOut) expectApplicantCheck("relogin");
+  else expectNoReload();
+  expect(SeatAccess.restore()?.applicationProof).toBe(proof);
+  expect(actions).toEqual(["invite","info","apply"]);
+});
+
+it.each(["switch","offline","logout","storage","revision","revision-only","parent","signed-out","newer","missing","unreadable","expired","fragment","invite","hide","unmount"])(
   "rechecks login and the saved application before reloading (%s)", async change => {
-    const reload = vi.fn();
-    vi.stubGlobal("location",{href:"/tournaments/join",reload});
-    delayed = "apply";
-    await render("a");
-    await submit();
-    const proof = SeatAccess.restore()?.applicationProof;
-    login = b;
-    await act(async () => release());
-    login = {...a,sessionId:"renewed"};
-    await act(async () => expectLoginCheck().click());
-    expect(reload).not.toHaveBeenCalled();
-    delayed = "session";
+    const proof = await prepareApplicantCheck();
     if (change === "switch") login = b;
     if (change === "offline") offline = true;
-    await act(async () => expectReload().click());
+    const checks = sessionChecks;
+    await act(async () => expectApplicantCheck("relogin").click());
+    expect(sessionChecks).toBe(checks + 1);
     expect(reload).not.toHaveBeenCalled();
     const removal = vi.spyOn(Storage.prototype,"removeItem");
     if (change === "offline") {
-      expectLoginCheck();
+      expectApplicantCheck("offline");
     } else {
       expect(host.textContent).toContain("ログインを確認しています");
+      expectNoReload();
       if (change === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
       if (change === "storage") await act(async () => { window.dispatchEvent(new StorageEvent("storage",{key:"dakenbu_logout"})); });
       if (change === "revision") await render(null,1);
+      if (change === "revision-only") await render("a",1);
       if (change === "parent") await render("b");
-      if (change === "newer") SeatAccess.issue(scopeExample,true,Date.now()+60000,crypto.randomUUID());
+      if (change === "signed-out") await render(null);
+      const newer = change === "newer" ? SeatAccess.issue(scopeExample,true,Date.now()+60000,crypto.randomUUID()) : undefined;
       if (change === "missing") sessionStorage.clear();
       if (change === "unreadable") vi.spyOn(Storage.prototype,"getItem").mockImplementation(() => { throw new Error(); });
       if (change === "expired") vi.spyOn(Date,"now").mockReturnValue(Date.now()+TEMP_LIFETIME);
@@ -706,9 +817,12 @@ it.each(["switch","offline","logout","storage","revision","parent","newer","miss
         delayed = "";
         await act(async () => { window.dispatchEvent(new Event("hashchange")); });
       }
+      if (change === "hide") await act(async () => { window.dispatchEvent(new PageTransitionEvent("pagehide")); });
       if (change === "unmount") await act(async () => root.render(null));
       await act(async () => release());
-      if (["switch","logout","storage","revision","parent"].includes(change)) expectLoginCheck();
+      if (["switch","logout","storage","revision","revision-only","parent","signed-out"].includes(change)) expectApplicantCheck("relogin");
+      else if (change !== "hide") expectNoReload();
+      if (newer) expect(SeatAccess.restore()?.applicationProof).toBe(newer.applicationProof);
       if (change === "invite") expect(host.querySelector("form")).not.toBeNull();
       if (change === "unmount") expect(host.textContent).toBe("");
     }
@@ -721,6 +835,11 @@ it.each(["switch","offline","logout","storage","revision","parent","newer","miss
     }
     if (!["newer","expired","missing"].includes(change)) expect(SeatAccess.restore()?.applicationProof).toBe(proof);
     expect(actions.filter(action => action === "apply")).toHaveLength(1);
+    if (change === "offline") {
+      offline = false;
+      delayed = "";
+      await checkApplicant("offline","reload");
+    }
   });
 
 it.each(["history","invite"])("discards a delayed application across %s navigation", async path => {

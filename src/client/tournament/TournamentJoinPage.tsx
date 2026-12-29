@@ -13,10 +13,10 @@ function InvalidReception({reception, view}: {reception: Reception; view: Recept
   const access = pending?.access;
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
-    if (view !== "verified" || !pending?.access.canReload) return;
+    if (!pending?.access.requiresLogin || !pending.access.canReload) return;
     const timer = setTimeout(() => setUnavailable(true), Math.max(0, pending.expiresAt - Date.now()));
     return () => clearTimeout(timer);
-  }, [pending, view]);
+  }, [pending]);
   const canReload = () => {
     if (!pending || pending !== reception.pendingApplication || pending.expiresAt <= Date.now() ||
         hasInvitationFragment() || !access?.canReload) return false;
@@ -27,22 +27,34 @@ function InvalidReception({reception, view}: {reception: Reception; view: Recept
     return access.currentApplication();
   };
   const guest = "運営者としてログイン中のため、申込状況を確認できません。";
-  if (view === "checking-login") return <p role="status">ログインを確認しています。</p>;
-  if (access?.requiresLogin && view !== "verified") return <>
-    <Alert text="申込時と同じアカウントか確認できません。別のアカウントなら元に戻し、「ログインを確認する」を押してください。"/>
-    <LoginInNewTab onConfirm={() => void reception.confirmApplicant()}/>
-  </>;
   if (unavailable || !canReload()) return <p role="alert">{access && !access.requiresLogin ? guest :
     "この画面からは参加できません。招待リンクをもう一度開いてください。"}</p>;
-  const reload = () => { if (canReload()) location.reload(); };
+  if (view === "checking-login") return <p role="status">ログインを確認しています。</p>;
+  if (access?.requiresLogin) {
+    const label = "本人を確認して席を読み直す";
+    const confirm = () => {
+      if (!canReload()) {
+        if (!hasInvitationFragment()) setUnavailable(true);
+        return;
+      }
+      void reception.confirmApplicant(() => {
+        if (canReload()) location.reload();
+        else setUnavailable(true);
+      });
+    };
+    if (view === "relogin") return <>
+      <Alert text="申込時と同じアカウントでログインし直してください。"/>
+      <LoginInNewTab onConfirm={confirm} confirmLabel={label}/>
+    </>;
+    return <>
+      <Alert text={(view === "check-failed" ? "通信に失敗し、本人を確認できませんでした。" : "") +
+        "招待リンクを開き直さず、このタブで席を確認してください。申込時と同じアカウントならページを読み直します。"}/>
+      <Key primary onClick={confirm}>{label}</Key>
+    </>;
+  }
   return <>
-    <Alert text={(access?.requiresLogin ? "申込時と同じアカウントを確認しました。" : guest) +
-      "招待リンクを開き直さず、このタブで席を確認してください。"}/>
-    <Key primary onClick={() => {
-      if (!access?.requiresLogin) return reload();
-      if (canReload()) void reception.confirmApplicant(reload);
-      else if (!hasInvitationFragment()) setUnavailable(true);
-    }}>再読み込みして席を確認する</Key>
+    <Alert text={guest + "招待リンクを開き直さず、このタブで席を確認してください。"}/>
+    <Key primary onClick={() => { if (canReload()) location.reload(); }}>再読み込みして席を確認する</Key>
   </>;
 }
 
@@ -139,7 +151,7 @@ export function TournamentJoinPage({parentId, signOutRevision}: {parentId?: stri
         <p role="status">受付が済んだかどうかを確認します。</p>
         <Key primary onClick={() => void reception.current?.confirm()}>受付状況を確認する</Key>
       </>}
-      {current && (view === "invalid" || view === "checking-login" || view === "verified") &&
+      {current && (view === "invalid" || view === "checking-login" || view === "check-failed" || view === "relogin") &&
         <InvalidReception reception={current} view={view}/>}
       {view === "owner" && <p role="alert">運営者は進行画面の「自分も打つ」から申し込んでください。</p>}
       {current && proof && view === "admitted" && <Application key={proof.receipt} proof={proof} reception={current} onSeated={access => {

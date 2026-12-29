@@ -159,8 +159,12 @@ export function Application({identity, proof, reception, organizer: shared, onSe
       if (reception && !organizer) {
         if (queried && reply.status === "denied" &&
             (reply.reason === "owner" || (required && (reply.reason === "login-required" || reply.reason === "wrong-user")))) {
-          reception.pendingApplication = {access, expiresAt};
-          reception.invalidate();
+          // A logout may already have retired this request and kept its proof.
+          if (required && !reception.accepts(login)) return true;
+          if (!required) reception.pendingApplication = {access, expiresAt};
+          // A renewed session for the same applicant also yields login-required.
+          const differentUser = required && (reply.reason === "wrong-user" || reply.reason === "owner");
+          reception.invalidate(differentUser ? "relogin" : "invalid");
           return true;
         }
         reception.pendingApplication = undefined;
