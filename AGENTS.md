@@ -74,7 +74,7 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 
 ## Video production
 
-- For creating or revising 打鍵部 videos, use the project skill [`$dakenbu-video`](.agents/skills/dakenbu-video/SKILL.md) and the [video production guide](docs/video-production.md). Preparing a video, post and reply does not authorize publishing.
+- For 打鍵部 video proposals, storyboards, production and revisions, use the project skill [`$dakenbu-video`](.agents/skills/dakenbu-video/SKILL.md) and the [video production guide](docs/video-production.md). Preparing a video, post and reply does not authorize publishing.
 
 ## Official X video posts
 

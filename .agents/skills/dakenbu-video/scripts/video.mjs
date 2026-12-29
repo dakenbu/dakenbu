@@ -1,6 +1,7 @@
 // Run from the project checkout. Local files only, never overwrite a delivery.
 import { execFileSync } from "node:child_process";
-import { existsSync, linkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { constants, copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../../../..");
@@ -36,17 +37,57 @@ function check(file, expected) {
   return seconds;
 }
 
-function finish(main, output, media = join(root, "src/worker/private/x/media")) {
+// The search box is part of the approved video for both the storyboard and the final cut.
+function logoSources(media = join(root, "src/worker/private/x/media")) {
+  const markName = "dakenbu-logo-search-fixed.mp4";
+  const missing = name => Error(name + " がありません。採用素材のフォルダーを指定してください。");
+  let folder;
+  try {
+    // Follow directory links before join can collapse a subsequent "..".
+    folder = realpathSync.native(media);
+  } catch {
+    throw missing(markName);
+  }
+  function approved(name, digest) {
+    const file = join(folder, name);
+    if (!existsSync(file) || !statSync(file).isFile()) throw missing(name);
+    if (createHash("sha256").update(readFileSync(file)).digest("hex") !== digest)
+      throw Error(name + " が採用素材と一致しません。元のファイルを確認してください。");
+    return file;
+  }
+  return {
+    mark: approved(markName, "c828cfc87b8410c921c962cec963aceabee5cd7d19d551a86d6f642a69e00d76"),
+    theme: approved("dakenbu-logo.wav", "4f806772eac9e3c224d03902621abebcc30e4b7dcdb6aae742e60048a03ed747"),
+  };
+}
+
+function writeVideo(output, expected, ...args) {
   if (existsSync(output) || extname(output).toLowerCase() !== ".mp4") throw Error("出力先には新しいMP4名を指定してください。");
-  const mark = join(media, "dakenbu-logo.mp4"), theme = join(media, "dakenbu-logo.wav");
-  if (!existsSync(mark) || !existsSync(theme)) throw Error("採用済みのロゴ映像とテーマ音が必要です。素材フォルダーを指定できます。");
+  const folder = realpathSync.native(dirname(output));
+  const temp = mkdtempSync(join(folder, ".dakenbu-video-"));
+  try {
+    const result = join(temp, basename(output));
+    ffmpeg(...args, "-map_metadata", "-1", "-map_chapters", "-1", "-movflags", "+faststart", result);
+    check(result, expected);
+    copyFileSync(result, output, constants.COPYFILE_EXCL);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+function logo(output, media) {
+  const { mark, theme } = logoSources(media);
+  writeVideo(output, 2.5, ...input(mark), ...input(theme), "-map", "0:v:0", "-map", "1:a:0",
+    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k");
+}
+
+function finish(main, output, media) {
+  const { mark, theme } = logoSources(media);
+  main = realpathSync.native(main);
   const { video, audio, seconds } = probe(main);
   if (!video || !audio || video.width * 5 !== video.height * 4)
     throw Error("この合成には音声付きで幅と高さの比が4対5の本編を使います。");
   if (Math.abs(Number(audio.duration) - seconds) > 0.05) throw Error("本編の音声と映像の長さをそろえてください。");
-  const logo = probe(mark), wav = probe(theme);
-  if (logo.audio || !logo.video || !wav.audio || wav.video || logo.seconds !== 2.5 || wav.seconds !== 2.5)
-    throw Error("ロゴは映像のみ、テーマ音は音声のみで、それぞれ2.5秒の素材を指定してください。");
 
   const body = Math.round(seconds * 60) / 60;
   const picture = "setpts=PTS-STARTPTS,fps=60,scale=1080:1350:flags=lanczos:out_color_matrix=bt709,setsar=1,format=yuv420p";
@@ -56,19 +97,10 @@ function finish(main, output, media = join(root, "src/worker/private/x/media")) 
     "[0:a:0]" + sound + ",apad,atrim=duration=" + body + "[mix]", "[2:a:0]" + sound + "[theme]",
     "[body][mix][logo][theme]concat=n=2:v=1:a=1[v][a]",
   ].join(";");
-  const temp = mkdtempSync(join(dirname(output), ".dakenbu-video-"));
-  try {
-    const result = join(temp, basename(output));
-    ffmpeg(...input(main), ...input(mark), ...input(theme), "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
-      "-map_metadata", "-1", "-map_chapters", "-1", "-c:v", "libx264", "-crf", "15", "-r", "60", "-preset", "medium",
-      "-pix_fmt", "yuv420p", "-g", "120", "-maxrate", "8M", "-bufsize", "12M", "-colorspace", "bt709",
-      "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-      "-ac", "2", "-movflags", "+faststart", result);
-    check(result, body + 2.5);
-    linkSync(result, output);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+  writeVideo(output, body + 2.5, ...input(main), ...input(mark), ...input(theme), "-filter_complex", graph,
+    "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "15", "-r", "60", "-preset", "medium",
+    "-pix_fmt", "yuv420p", "-g", "120", "-maxrate", "8M", "-bufsize", "12M", "-colorspace", "bt709",
+    "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2");
 }
 
 function preview(file) {
@@ -103,10 +135,11 @@ function preview(file) {
 
 try {
   const [command, ...args] = process.argv.slice(2);
-  if (command === "finish" && (args.length === 2 || args.length === 3)) finish(...args);
+  if (command === "logo" && (args.length === 1 || args.length === 2)) logo(...args);
+  else if (command === "finish" && (args.length === 2 || args.length === 3)) finish(...args);
   else if (command === "check" && args.length === 1) check(args[0]);
   else if (command === "preview" && args.length === 1) preview(args[0]);
-  else throw Error("video.mjs finish 本編.mp4 完成.mp4 [素材フォルダー] | check 完成.mp4 | preview 完成.mp4");
+  else throw Error("video.mjs logo ロゴ.mp4 [素材フォルダー] | finish 本編.mp4 完成.mp4 [素材フォルダー] | check 完成.mp4 | preview 完成.mp4");
 } catch (err) {
   console.error(err.code === "EEXIST" ? "同名ファイルがあります。新しい版のフォルダーを使ってください。" : err.message);
   process.exitCode = 1;

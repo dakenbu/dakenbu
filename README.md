@@ -486,6 +486,10 @@ Fish Audio での生成、試聴、未収録分の追加については、[話�
 初回は `npm run db:migrate:local` で未適用のマイグレーションをすべて適用します。以降、科目ごとの DB 変更は不要です。
 `npm run typecheck`、`npm test`、`npm run build`、`node scripts/pack-physics.mjs` を実行し、公開ページとオフライン版で出題と科目切り替えを確認します。
 
+## 紹介動画を作る
+
+[動画制作ガイド](docs/video-production.md)に、絵コンテから収録、字幕、最後のロゴ表示までの手順をまとめています。動画用のナレーションとロゴの映像・音声は公開リポジトリに含まれません。手元に素材がない場合、素材を使うテストは自動でスキップされます。
+
 ## Cloudflare へのデプロイ
 
 [cloudflare.config.ts](cloudflare.config.ts) が `wrangler.jsonc` と環境変数から設定を読み取り、Vite と Cloudflare CLI（`cf`）に渡します。
