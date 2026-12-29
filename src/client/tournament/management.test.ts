@@ -66,6 +66,10 @@ beforeEach(() => {
           return new Response(null, {status:409});
         removed = true;
         listVersion++;
+      } else if (command.op === "add") {
+        if (command.listVersion !== listVersion) return new Response(null, {status:409});
+        extra.push({...match,...command.input,id:"added"});
+        listVersion++;
       } else {
         if (command.op !== "editMatch" || command.matchId !== match.id || command.version !== match.version)
           return new Response(null, {status:409});
@@ -631,11 +635,304 @@ it("keeps the original input and version during a manual refresh", async () => {
   expect(page.host.textContent).toContain("別の画面で変更がありました");
 });
 
+it.each(["poll", "manual", "offline", "switched"])("stops the old director before verifying a management handoff (%s)", async path => {
+  extra = [savedMatch()];
+  const page = await directing();
+  expect(page.host.textContent).toContain("中止して閉室");
+  expect(page.host.textContent).toContain("青の勝ち");
+  const pending = deferred<{userId:string; sessionId:string}>();
+  const check = vi.spyOn(transport,"tournamentSession").mockReturnValueOnce(pending.promise);
+  const read = vi.spyOn(transport,"management");
+  active = {...active!,controlGeneration:3,name:"引継ぎ後の試合"};
+  if (path === "poll") await act(async () => vi.advanceTimersByTimeAsync(5000));
+  else await page.click("最新の状態を読み直す");
+  expect(check).toHaveBeenCalledOnce();
+  expect(check.mock.calls[0][0].aborted).toBe(false);
+  expect(read).toHaveBeenCalledOnce();
+  expect(page.disconnect).toHaveBeenCalledOnce();
+  expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+  expect(page.host.textContent).not.toMatch(/中止して閉室|進行を引き取る|試合一覧|冬の交流戦|引継ぎ後の試合|青の勝ち/);
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  if (path === "offline") {
+    await act(async () => pending.reject(new Error("offline")));
+    expect(page.host.textContent).toContain("ログインを確認できません");
+    expect(page.host.textContent).not.toContain("引継ぎ後の試合");
+    active = {...active,controlGeneration:2};
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+  } else {
+    if (path === "switched") {
+      login = "other";
+      readFailure = 403;
+    }
+    await act(async () => pending.resolve({userId:login!,sessionId:"same"}));
+  }
+  expect(page.host.textContent).not.toContain("中止して閉室");
+  if (path === "switched") {
+    expect(page.host.textContent).toContain("承認が必要");
+    expect(page.host.textContent).not.toMatch(/引き取りました|引継ぎ後の試合|青の勝ち/);
+    expect(page.host.querySelector("form")).toBeNull();
+  } else {
+    expect(page.host.textContent).toContain("進行を引き取る");
+    expect(page.host.textContent).toContain("引継ぎ後の試合");
+    expect(page.host.textContent).toContain("青の勝ち");
+    expect(page.field("name").value).toBe("入力中");
+    if (path !== "offline") expect(read).toHaveBeenCalledOnce();
+  }
+  expect(writes).toEqual([]);
+});
+
+it.each(["older", "same", "match", "generation", "closed"])("does not infer a handoff from a different or unchanged room (%s)", async path => {
+  const page = await directing();
+  const pending = deferred<{userId:string; sessionId:string}>();
+  vi.spyOn(transport,"tournamentSession").mockReturnValueOnce(pending.promise);
+  active = {...active!, controlGeneration:path === "older" ? 1 : path === "same" ? 2 : 3};
+  if (path === "match") active.id = "another";
+  if (path === "generation") active.generation = 2;
+  if (path === "closed") active = {...savedMatch(),id:active.id,controlGeneration:3};
+  await page.click("最新の状態を読み直す");
+  expect(page.disconnect).not.toHaveBeenCalled();
+  expect(page.host.textContent).toContain("中止して閉室");
+  await act(async () => pending.resolve({userId:"owner",sessionId:"same"}));
+  expect(page.host.textContent).not.toContain("別の画面が進行を引き取りました。");
+  if (path === "closed") expect(page.host.textContent).toContain("青の勝ち");
+  else expect(page.disconnect).not.toHaveBeenCalled();
+});
+
+it.each([4, 5])("compares the first read after retaking control with the new director (generation %i)", async generation => {
+  const page = await directing();
+  const end = vi.mocked(connection.useRoom).mock.calls.at(-1)![1];
+  active = {...active!,controlGeneration:3};
+  const old = await transport.management(new AbortController().signal,eventId);
+  const delayed = deferred<typeof old>();
+  const read = vi.spyOn(transport,"management").mockReturnValueOnce(delayed.promise);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  await act(async () => end("replaced"));
+  expect(read.mock.calls[0][0].aborted).toBe(true);
+  expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+
+  vi.spyOn(transport,"perform").mockResolvedValueOnce({status:"opened",tournamentId:eventId,matchId:active.id,
+    generation:1,controlGeneration:4});
+  active = {...active,controlGeneration:generation};
+  const pending = deferred<{userId:string; sessionId:string}>();
+  const check = vi.spyOn(transport,"tournamentSession").mockReturnValueOnce(pending.promise);
+  await page.click("進行を引き取る");
+  const checkDirector = () => {
+    expect(page.host.textContent?.includes("中止して閉室")).toBe(generation === 4);
+    expect(page.host.textContent?.includes("別の画面が進行を引き取りました。")).toBe(generation === 5);
+  };
+  checkDirector();
+  await act(async () => delayed.resolve(old));
+  await act(async () => end("replaced"));
+  checkDirector();
+  expect(check).toHaveBeenCalledOnce();
+  expect(check.mock.calls[0][0].aborted).toBe(false);
+  await act(async () => pending.resolve({userId:"owner",sessionId:"same"}));
+  checkDirector();
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
 it("explains why an unsent edit was closed during a handoff", async () => {
   const page = await directing();
   active = {...active!,controlGeneration:3};
   await act(async () => vi.mocked(connection.useRoom).mock.calls.at(-1)![1]("replaced"));
   expect(page.host.textContent).toContain("入力中の変更は保存されていません");
+  expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+  const open = active;
+  active = {...savedMatch(),id:active.id};
+  await page.click("最新の状態を読み直す");
+  expect(page.host.textContent).toContain("青の勝ち");
+  expect(page.host.textContent).not.toContain("別の画面が進行を引き取りました。");
+  active = open;
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(page.host.textContent).not.toMatch(/進行を引き取る|募集中/);
+  expect(writes).toEqual([]);
+});
+
+it.each(["focus","socket","cancel","save","renewed","other","logout","expiry","tournament"])(
+  "restores a new match only after verifying the same login and tournament at handoff (%s)", async path => {
+    const page = await directing();
+    await page.click("試合を追加");
+    page.change("name"," 追加分 ");
+    page.change("mode","cup");
+    page.change("size","8");
+    const original = {userId:"owner",sessionId:"same"};
+    const verify = deferred<typeof original>();
+    const checks = vi.spyOn(transport,"tournamentSession").mockResolvedValueOnce(original).mockReturnValueOnce(verify.promise);
+    active = {...active!,controlGeneration:3};
+    if (path !== "save") listVersion++;
+    const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+    if (path === "socket") await act(async () => vi.mocked(connection.useRoom).mock.calls.at(-1)![1]("replaced"));
+    else await focus();
+    expect(checks).toHaveBeenCalledTimes(2);
+    expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+    expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+    expect(page.host.textContent).not.toMatch(/進行を引き取る|中止して閉室/);
+    if (path === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
+    if (path === "expiry") await act(async () => vi.advanceTimersByTimeAsync(60000));
+    if (path === "tournament") {
+      eventId = "another";
+      await act(async () => tabs[0].root.render(createElement(TournamentOrganizerPage,{user:null,tournamentId:eventId})));
+    }
+    const login = path === "renewed" ? {...original,sessionId:"new"} : path === "other" ? {...original,userId:"other"} : original;
+    checks.mockResolvedValue(login);
+    await act(async () => verify.resolve(login));
+    expect(writes).toEqual([]);
+    if (["renewed","other","logout","expiry","tournament"].includes(path)) {
+      expect(page.host.querySelector("form")).toBeNull();
+      checks.mockResolvedValue(original);
+      await focus();
+      if (path !== "expiry") expect(page.host.textContent).toContain("試合一覧");
+      expect(page.host.querySelector("form")).toBeNull();
+      return;
+    }
+    expect(page.host.textContent).toContain("進行を引き取る");
+    expect(["name","mode","size"].map(name => page.field(name)?.value)).toEqual([" 追加分 ","cup","8"]);
+    if (path === "cancel") {
+      await page.click("キャンセル");
+      expect(writes).toEqual([]);
+    } else {
+      await page.click("試合を保存");
+      expect(writes).toMatchObject([{op:"add",listVersion:1,input:{name:"追加分",config:{mode:"cup",size:8}}}]);
+      if (path === "save") expect(page.host.querySelector("ol")?.textContent).toContain("追加分");
+      else expect(page.host.textContent).toContain("別の画面で変更がありました");
+    }
+    await focus();
+    expect(page.host.querySelector("form")).toBeNull();
+  });
+
+it.each(["editing","saved"])("keeps only unsaved corrections to a rejected new match at handoff (%s)", async state => {
+  const page = await directing();
+  await page.click("試合を追加");
+  page.change("name","追\t加");
+  failure = 400;
+  await page.click("試合を保存");
+  expect(page.host.textContent).toContain("入力内容を確認してください。");
+  failure = undefined;
+  page.change("name","修正後");
+  page.change("mode","wins");
+  active = {...active!,controlGeneration:3};
+  if (state === "saved") await page.click("試合を保存");
+  else {
+    listVersion++;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+  }
+  expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+  if (state === "saved") {
+    expect(page.host.querySelector("form")).toBeNull();
+    expect(page.host.querySelector("ol")?.textContent).toContain("修正後");
+  } else {
+    expect(writes).toHaveLength(1);
+    expect(page.field("name")?.value).toBe("修正後");
+    expect(page.field("mode")?.value).toBe("wins");
+    await page.click("試合を保存");
+    expect(page.host.textContent).toContain("別の画面で変更がありました");
+  }
+  expect(writes).toMatchObject([
+    {op:"add",listVersion:1,input:{name:"追\t加"}},
+    {op:"add",listVersion:1,input:{name:"修正後",config:{mode:"wins"}}},
+  ]);
+});
+
+it("does not resume a new match when a socket handoff interrupts its save", async () => {
+  const page = await directing();
+  await page.click("試合を追加");
+  page.change("name","送信中");
+  const reply = deferred<never>();
+  const requests = vi.spyOn(transport,"management").mockReturnValueOnce(reply.promise);
+  await page.click("試合を保存");
+  active = {...active!,controlGeneration:3};
+  await act(async () => vi.mocked(connection.useRoom).mock.calls.at(-1)![1]("replaced"));
+  expect(requests.mock.calls[0][0].aborted).toBe(true);
+  await act(async () => reply.reject(new transport.ManagementError(400)));
+  expect(page.host.textContent).toContain("進行を引き取る");
+  expect(page.host.querySelector("form")).toBeNull();
+  expect(requests.mock.calls.filter(([, , input]) => input)).toHaveLength(1);
+});
+
+it.each([401,403,404])("discards the new match when a handoff read is refused (%i)", async status => {
+  const page = await directing();
+  await page.click("試合を追加");
+  page.change("name","追加分");
+  readFailure = status;
+  await act(async () => vi.mocked(connection.useRoom).mock.calls.at(-1)![1]("replaced"));
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  readFailure = undefined;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(page.host.querySelector("form")).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it.each(["poll", "manual"])("keeps the new match form but blocks saving while the closing read catches up (%s)", async path => {
+  const page = await directing();
+  await page.click("試合を追加");
+  page.change("name","追加の試合");
+  page.change("mode","wins");
+  const form = page.host.querySelector("form")!;
+  const open = await transport.management(new AbortController().signal,eventId);
+  const pending = deferred<typeof open>();
+  const read = vi.spyOn(transport,"management").mockReturnValueOnce(pending.promise);
+  const close = vi.spyOn(transport,"perform").mockResolvedValueOnce({status:"closed"});
+  vi.stubGlobal("confirm", () => true);
+  await page.click("中止して閉室");
+  expect(close.mock.calls[0][0]).toMatchObject({action:"close",matchId:"live"});
+  expect(read).toHaveBeenCalledOnce();
+  const checkForm = (busy:boolean) => {
+    expect(page.host.querySelector("form")).toBe(form);
+    expect(page.field("name").value).toBe("追加の試合");
+    expect(page.field("mode").value).toBe("wins");
+    expect(form.querySelector<HTMLButtonElement>("button[type=submit]")?.disabled).toBe(busy);
+    if (busy) expect(page.host.textContent).not.toMatch(/進行を引き取る|募集中|試合一覧|大会を削除|冬の交流戦/);
+  };
+  checkForm(true);
+  await act(async () => pending.resolve(open));
+  checkForm(true);
+  await act(async () => form.requestSubmit());
+  expect(writes).toEqual([]);
+  active = {...savedMatch(),id:active!.id};
+  if (path === "poll") await act(async () => vi.advanceTimersByTimeAsync(5000));
+  else await page.click("最新の状態を読み直す");
+  expect(page.host.textContent).toContain("青の勝ち");
+  checkForm(false);
+});
+
+it.each(["takeover", "director"])("hides a closed room during and after a stale read while keeping the edit (%s)", async path => {
+  const page = await directing();
+  const end = vi.mocked(connection.useRoom).mock.calls.at(-1)![1];
+  if (path === "takeover") {
+    active = {...active!,controlGeneration:3};
+    await act(async () => end("replaced"));
+    expect(page.host.textContent).toContain("別の画面が進行を引き取りました。");
+    await page.click("編集");
+    page.change("name","入力中");
+  }
+  const form = page.host.querySelector("form");
+  const open = await transport.management(new AbortController().signal,eventId);
+  const pending = deferred<typeof open>();
+  const read = vi.spyOn(transport,"management").mockReturnValueOnce(pending.promise);
+  if (path === "takeover") {
+    vi.spyOn(transport,"perform").mockResolvedValueOnce({status:"closed"});
+    await page.click("進行を引き取る");
+  } else await act(async () => end("closed"));
+  const checkClosed = () => {
+    expect(page.host.textContent).toContain("閉室しました。");
+    expect(page.host.textContent).not.toMatch(/進行を引き取る|募集中|別の画面が進行を引き取りました|試合一覧/);
+    expect(page.host.querySelector("header h2")).toBeNull();
+    expect(page.host.querySelector("form")).toBe(form);
+    expect(page.field("name").value).toBe("入力中");
+    expect(page.host.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled).toBe(true);
+  };
+  expect(read).toHaveBeenCalledOnce();
+  checkClosed();
+  await act(async () => pending.resolve(open));
+  checkClosed();
+  active = {...active!,status:"opening",phase:null,controlGeneration:null,openedAt:null};
+  await page.click("最新の状態を読み直す");
+  checkClosed();
+  active = {...savedMatch(),id:active.id};
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(page.host.textContent).toContain("青の勝ち");
+  expect(page.field("name").value).toBe("入力中");
+  expect(page.host.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled).toBe(false);
   expect(writes).toEqual([]);
 });
 
@@ -1442,20 +1739,30 @@ it.each(["before","after"])("keeps the opened room when its reply arrives %s dra
   expect(read.mock.calls[0][0].aborted).toBe(true);
   expect(read.mock.calls.length).toBeGreaterThan(1);
   expect(page.host.querySelector("header h2")).toBeNull();
+  const prepare = () => [...page.host.querySelectorAll("button")].find(b => b.textContent === "名簿を確認して準備OK");
   const checkSeat = () => {
     expect(page.host.textContent?.match(/選手名1/g)).toHaveLength(1);
     expect(page.host.textContent?.match(/開始期限/g)).toHaveLength(1);
-    expect([...page.host.querySelectorAll("button")].find(b => b.textContent === "名簿を確認して準備OK")?.disabled).toBe(false);
+    expect(prepare()?.disabled).toBe(false);
   };
   checkSeat();
   expect(disconnect).not.toHaveBeenCalled();
-  director = {...director,revision:1};
-  await page.click("最新の状態を読み直す");
-  expect(page.host.textContent).toContain("最新の出場名簿を確認しています");
-  expect([...page.host.querySelectorAll("button")].find(b => b.textContent === "名簿を確認して準備OK")?.disabled).toBe(true);
   director = undefined;
   await page.click("最新の状態を読み直す");
+  expect(page.host.textContent).toContain("進行画面の接続を確認中です。");
+  expect(page.host.textContent?.match(/開始期限/g)).toHaveLength(1);
+  expect([...page.host.querySelectorAll("h3")].some(h => h.textContent === "出場名簿")).toBe(false);
+  expect(page.host.textContent).not.toContain("選手名1");
+  expect(page.host.textContent).toContain("最新の出場名簿を確認しています");
+  expect(prepare()?.disabled).toBe(true);
+  director = {...view,role:"director",revision:1};
+  await page.click("最新の状態を読み直す");
+  expect(page.host.textContent).toContain("最新の出場名簿を確認しています");
+  expect(prepare()?.disabled).toBe(true);
+  director = {...view,role:"director"};
+  await page.click("最新の状態を読み直す");
   checkSeat();
+  director = undefined;
   view.phase = "saving";
   await act(async () => tabs.at(-1)!.root.render(createElement(TournamentOrganizerPage, {user:null, tournamentId:eventId})));
   expect(page.host.textContent).toContain("保存待ち　結果の発表までお待ちください。");

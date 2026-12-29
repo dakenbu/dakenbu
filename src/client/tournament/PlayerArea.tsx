@@ -156,7 +156,7 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
   // player must confirm that exact revision, even across reconnections.
   const duplicate = !!combined?.shownResult && combined.shownResult === displayKey(view);
   const samePhase = combined && combined.phase === view.phase;
-  const shown = !samePhase || view.phase !== "lobby" || combined.shownRevision === view.revision;
+  const shown = !combined || view.phase !== "lobby" || combined.shownRevision === view.revision;
   const canPrepare = shown && link.clock.ready && !request.busy && fullRoster(view) && !!self && !self.confirmed;
   const handleEnd = (reply: LiveReply) => {
     const cause = disconnectReason(reply);
@@ -179,7 +179,7 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
     </div>
     {!access.canReload && <p role="alert">この端末では、再読み込みすると席に戻れません。</p>}
     {view.phase === "lobby" && <>
-      {!samePhase && <Roster view={view} busy={request.busy}/>}
+      {!combined && <Roster view={view} busy={request.busy}/>}
       {!shown && <p role="status">最新の出場名簿を確認しています。</p>}
       {!link.clock.ready && <p role="status">試合の時計を合わせています。</p>}
       {shown && self?.confirmed && <p>試合が始まったらこのタブで打ちます。再読み込みすると打ち直せません。</p>}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { flushSync } from "react-dom";
 import type { MatchInput, TournamentCommand, TournamentDetail, TournamentInput, TournamentListResponse, TournamentMatch, TournamentResponse } from "../../shared/tournament";
 import { enabledForTournament, matchOutcomeLabel, tournamentDeadlines } from "../../shared/tournament";
+import type { Control, LiveScope } from "../../shared/tournament/live";
 import { navigate } from "../lib/router";
 import type { matchFields } from "./forms";
 import { latestTime, listPath, onResume, startRequestClock } from "./parts";
@@ -164,9 +165,23 @@ const checkEdit = "試合の保存結果を確認できません。もう一度�
 const readError = "最新の大会情報を取得できませんでした。「最新の状態を読み直す」を押してください。";
 
 export type MatchDraft = {id:string; version:number; fields:React.RefObject<ReturnType<typeof matchFields>>};
-export type MatchEdits = {draft?:MatchDraft; unconfirmed?:boolean};
+export type MatchAddition = {kind:"new"; listVersion:number; fields:MatchDraft["fields"]};
+export type MatchEdits = {draft?:MatchDraft; adding?:{editor:MatchAddition; stale:boolean; resume?:boolean}; unconfirmed?:boolean};
 
-export function useManagement(identity: Identity, id: string | undefined, onUnavailable: () => void, edits: React.RefObject<MatchEdits>, recoverList?: () => boolean) {
+export function matchFor(tournament: TournamentDetail, room: LiveScope) {
+  if (tournament.id !== room.tournamentId) return;
+  return tournament.matches.find(m => m.id === room.matchId && m.generation === room.generation);
+}
+
+type ManagementOptions = {
+  currentControl: React.RefObject<Control | undefined>;
+  onReplaced: (room: LiveScope) => void;
+  onUnavailable: () => void;
+  recoverList?: () => boolean;
+};
+
+export function useManagement(identity: Identity, id: string | undefined, edits: React.RefObject<MatchEdits>,
+  {currentControl, onReplaced, onUnavailable, recoverList}: ManagementOptions) {
   const {session, verify, logout, isCurrent, check} = identity;
   const [data, setData] = useState<OwnerData>();
   const [error, setError] = useState("");
@@ -210,7 +225,12 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
     let saved = false;
     try {
       if (input && (!await verify(session, signal) || signal.aborted || !isCurrent(session))) return false;
-      if (input) edits.current = {};
+      if (input?.op === "add" && edits.current.adding) {
+        // Keep the mounted form registered for a validation refusal. An
+        // interrupted POST may have succeeded, so drop it before a handoff.
+        const submitted = edits.current;
+        signal.addEventListener("abort", () => { submitted.adding = undefined; }, {once:true});
+      } else if (input) edits.current = {};
       pendingEdit.current = saving;
       for (let attempt = 0; attempt < 2; attempt++) {
         const clock = startRequestClock();
@@ -218,6 +238,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         // An old response permits a new read, never a replay of the write.
         const response = await management(signal, id, attempt ? undefined : input);
         if (signal.aborted || !isCurrent(session)) return false;
+        if (input?.op === "add") edits.current.adding = undefined;
         if ("ok" in response) {
           const channel = invalidations();
           channel?.postMessage(id);
@@ -230,6 +251,20 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         clock.elapsed();
         // Verification can unmount this owner before it returns.
         if (saving && !saved) edits.current = {unconfirmed:true};
+        // A newer director can retire this control immediately. Keep the
+        // response private until this same request finishes verification.
+        const held = currentControl.current;
+        if (held && "tournament" in response && response.tournament.id === id &&
+            response.tournament.expiresAt > latestTime({now:response.now, ...clock})) {
+          const match = matchFor(response.tournament, held);
+          if (match?.status === "open" && (match.controlGeneration ?? 0) > held.controlGeneration) {
+            flushSync(() => {
+              setData(undefined);
+              setBusy(true);
+              onReplaced(held);
+            });
+          }
+        }
         if (!await verify(session, signal) || signal.aborted || !isCurrent(session)) return false;
         if (saving) {
           edits.current = {};
@@ -250,7 +285,10 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         const deadlines = items.map(t => t.expiresAt);
         const now = latestTime({ now: response.now, ...clock });
         if (deadlines.some(end => !(end > now))) {
-          if ("tournament" in response) edits.current.draft = undefined;
+          if ("tournament" in response) {
+            edits.current.draft = undefined;
+            edits.current.adding = undefined;
+          }
           setData(undefined);
           if (!attempt) continue;
           if ("tournament" in response) throw new ManagementError(503);
@@ -263,13 +301,14 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         }
         setBlocked(false);
         if (silent) setError(previous => previous === readError ? "" : previous);
-        if (!silent && (input || !edits.current.draft)) setRevision(n => n+1);
+        if (!silent && (input || !(edits.current.draft || edits.current.adding?.stale))) setRevision(n => n+1);
         return true;
       }
       return false;
     } catch (e) {
       if (signal.aborted || !isCurrent(session)) return false;
       const failure = e instanceof ManagementError ? e : new ManagementError(503);
+      if (input?.op === "add" && failure.status !== 400) edits.current.adding = undefined;
       if (failure.status === 401 || failure.status === 403) {
         edits.current = {};
         setEditNotice("");
@@ -296,7 +335,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         if (detailRead || op === "editMatch" || op === "add" || op === "reorder" || op === "remove") {
           setData(previous => previous && {...previous, stale:true});
         } else setData(undefined);
-        if (!detailRead || !edits.current.draft) setRevision(n => n+1);
+        if (!detailRead || !(edits.current.draft || edits.current.adding?.stale)) setRevision(n => n+1);
       }
       if (saved || (id && !input && (failure.status === 409 || failure.status >= 500))) {
         setError(readError);
@@ -317,7 +356,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         if (saving?.reread) void update();
       }
     }
-  }, [session, id, verify, logout, revoke, isCurrent, check, recoverList, edits]);
+  }, [session, id, verify, logout, revoke, isCurrent, check, recoverList, edits, currentControl, onReplaced]);
 
   // Hide the old view immediately. For an edit already sent, wait for
   // its outcome before reading so a GET cannot race ahead of the write.

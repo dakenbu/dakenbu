@@ -597,9 +597,10 @@ it.each(["seated","invalid","wrong-user","switch"] as const)(
 
 it.each(["history", "history-delayed", "history-failure", "history-expired", "history-other",
   "socket", "ticket", "management", "takeover", "takeover-logout", "takeover-switch",
-  "wrong-user", "changed", "replaced", "conflict", "handoff", "logout", "switch", "unknown"])(
+  "wrong-user", "changed", "replaced", "conflict", "handoff", "handoff-open-first", "handoff-takeover", "handoff-http", "logout", "switch", "unknown"])(
   "checks management independently of the seated player after %s", async path => {
     const scope = scopeExample;
+    const handoff = path.startsWith("handoff");
     const showAccount = (account: typeof a) => render(account,0,scope.tournamentId);
     const expiresAt = Date.now()+60000;
     const access = SeatAccess.issue(scope,true,expiresAt,crypto.randomUUID(),true);
@@ -609,8 +610,8 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
     const active = {...matchExample, id:scope.matchId, status:"open" as const, generation:scope.generation,
       version:1, closedAt:null, startDeadline:null, outcome:null, reason:null, publishedAt:null, result:null,
       controlGeneration:1, phase:"lobby" as const, openedAt:Date.now()};
-    const read = vi.mocked(transport.management).mockResolvedValue({...data,tournament:{...data.tournament,id:scope.tournamentId,
-      currentMatch:active.id,matchCount:1,matches:[active]}});
+    const tournament = {...data.tournament,id:scope.tournamentId,matchCount:1};
+    const read = vi.mocked(transport.management).mockResolvedValue({...data,tournament:{...tournament,currentMatch:active.id,matches:[active]}});
     class Socket {
       close = vi.fn();
       onclose?: () => void;
@@ -622,8 +623,10 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
     const live = vi.spyOn(transport,"live").mockResolvedValue({status:"ticket",ticket:"one"});
     const perform = vi.spyOn(transport,"perform").mockResolvedValue({status:"opened", ...scope, controlGeneration:2});
     await showAccount(a);
-    const take = () => act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "進行を引き取る")!.click());
-    const playerEnd = sockets.at(-1)!.close;
+    const button = (text:string) => [...host.querySelectorAll("button")].find(b => b.textContent === text);
+    const take = () => act(async () => button("進行を引き取る")!.click());
+    const player = sockets.at(-1)!;
+    const playerEnd = player.close;
     expect(live.mock.calls.at(-1)?.[0]).toMatchObject({role:"player"});
     const refusal = path.startsWith("takeover") ? "login-required" :
       path === "wrong-user" || path === "changed" || path === "replaced" || path === "conflict" ? path : undefined;
@@ -729,11 +732,35 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
       returned.forget();
       return;
     }
-    const pending = deferred<typeof data>();
+    const pending = deferred<Awaited<ReturnType<typeof transport.management>>>();
     const stale = deferred<typeof data>();
+    if (path === "handoff-http") {
+      const director = sockets.at(-1)!;
+      const verify = deferred<typeof a>();
+      const login = vi.mocked(transport.tournamentSession).mockReturnValueOnce(verify.promise);
+      const reads = read.mock.calls.length;
+      const next = {...data,tournament:{...tournament,currentMatch:active.id,matches:[{...active,controlGeneration:3}]}};
+      read.mockResolvedValueOnce(next);
+      await act(async () => button("最新の状態を読み直す")!.click());
+      expect(director.close).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("別の画面が進行を引き取りました。");
+      expect(host.textContent).not.toMatch(/進行画面の接続|青の大会|進行を引き取る/);
+      expect(login.mock.calls.at(-1)![0]).toBe(read.mock.calls.at(-1)![0]);
+      act(() => director.onmessage!({data:JSON.stringify({type:"replaced"})}));
+      expect(read).toHaveBeenCalledTimes(reads+1);
+      expect(read.mock.calls.at(-1)![0].aborted).toBe(false);
+      expect(playerEnd).not.toHaveBeenCalled();
+      expect(access.seat).toBe(seat);
+      await act(async () => verify.resolve(a));
+      expect(button("進行を引き取る")?.disabled).toBe(false);
+      expect(playerEnd).not.toHaveBeenCalled();
+      expect(access.seat).toBe(seat);
+      access.forget();
+      return;
+    }
     if (path === "socket") {
       read.mockReturnValueOnce(stale.promise);
-      await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "最新の状態を読み直す")!.click());
+      await act(async () => button("最新の状態を読み直す")!.click());
     }
     read.mockReturnValue(pending.promise);
     const login = vi.mocked(transport.tournamentSession);
@@ -742,7 +769,7 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
     if (path === "unknown") login.mockRejectedValue(new Error());
     if (path === "management") {
       read.mockRejectedValue(new transport.ManagementError(403));
-      await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "最新の状態を読み直す")!.click());
+      await act(async () => button("最新の状態を読み直す")!.click());
     } else if (refusal) {
       perform.mockResolvedValue({status:"denied",reason:refusal});
       await take();
@@ -754,7 +781,7 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
         act(() => director.onclose!());
         await advance(400);
       } else {
-        const type = path === "handoff" ? "replaced" : "signed-out";
+        const type = handoff ? "replaced" : "signed-out";
         act(() => director.onmessage!({data:JSON.stringify({type})}));
         await advance(0);
       }
@@ -765,6 +792,7 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
       expect(host.textContent).not.toContain("以前の応答");
     }
     expect(host.textContent).not.toContain("進行画面の接続");
+    expect(host.textContent?.includes("別の画面が進行を引き取りました。")).toBe(handoff);
     if (path === "conflict") expect(host.textContent).toContain("青の大会");
     else expect(host.textContent).not.toContain("青の大会");
     if (path === "wrong-user") {
@@ -780,6 +808,64 @@ it.each(["history", "history-delayed", "history-failure", "history-expired", "hi
     } else {
       expect(playerEnd).not.toHaveBeenCalled();
       expect(access.seat).toBe(seat);
+    }
+    if (handoff) {
+      const reads = read.mock.calls.length;
+      const checks = login.mock.calls.length;
+      const open = {...data,tournament:{...tournament,currentMatch:active.id,matches:[{...active,controlGeneration:3}]}};
+      if (path !== "handoff") {
+        await act(async () => pending.resolve(open));
+        expect(button("進行を引き取る")?.disabled).toBe(false);
+      }
+      if (path === "handoff-takeover") {
+        const delayed = deferred<typeof open>();
+        read.mockReturnValueOnce(delayed.promise);
+        perform.mockResolvedValueOnce({status:"closed"});
+        await take();
+        const checkClosed = () => {
+          expect(host.textContent).toContain("閉室しました。");
+          expect(host.textContent).not.toMatch(/別の画面が進行を引き取りました|募集中|青の大会/);
+          expect(button("進行を引き取る")).toBeUndefined();
+        };
+        expect(playerEnd).toHaveBeenCalled();
+        expect(access.seat).toBeUndefined();
+        expect(read).toHaveBeenCalledTimes(reads+1);
+        checkClosed();
+        await act(async () => delayed.resolve(open));
+        expect(login).toHaveBeenCalledTimes(checks+2);
+        checkClosed();
+        for (const next of [{...active,id:"other"}, {...active,generation:active.generation+1}]) {
+          read.mockResolvedValueOnce({...data,tournament:{...tournament,generation:next.generation,currentMatch:next.id,matches:[next]}});
+          await advance(5000);
+          expect(button("進行を引き取る")?.disabled).toBe(false);
+        }
+        expect(perform).toHaveBeenCalledTimes(2);
+        return;
+      }
+      act(() => player.onmessage!({data:JSON.stringify({type:"closed"})}));
+      expect(host.textContent).toContain("この試合のルームは閉じました。");
+      expect(host.textContent).not.toContain("別の画面が進行を引き取りました。");
+      if (path === "handoff") await act(async () => pending.resolve(open));
+      expect(button("進行を引き取る")).toBeUndefined();
+      expect(host.textContent).not.toContain("募集中");
+      expect(host.textContent).not.toContain("青の大会");
+      expect(login).toHaveBeenCalledTimes(checks+1);
+      // Even a repeated pre-close response must wait for the normal poll.
+      await advance(5000);
+      expect(read).toHaveBeenCalledTimes(reads+1);
+      expect(button("進行を引き取る")).toBeUndefined();
+      read.mockResolvedValueOnce({...data,tournament:{...tournament,matches:[
+        {...active,status:"closed",closedAt:Date.now(),phase:null,controlGeneration:null,outcome:"completed",publishedAt:Date.now(),
+          result:{mode:"total",outcome:"blue",values:{blue:987,white:123}}}
+      ]}});
+      await act(async () => button("最新の状態を読み直す")!.click());
+      expect(host.textContent).toContain("青の勝ち");
+      expect(button("進行を引き取る")).toBeUndefined();
+      const next = path === "handoff" ? {...active,id:"other"} : {...active,generation:active.generation+1};
+      read.mockResolvedValue({...data,tournament:{...tournament,generation:next.generation,currentMatch:next.id,matches:[next]}});
+      await advance(5000);
+      expect(button("進行を引き取る")?.disabled).toBe(false);
+      expect(perform).toHaveBeenCalledOnce();
     }
   });
 
@@ -897,8 +983,16 @@ it.each(["takeover","takeover-status","another match","another generation"])(
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     const oldRead = read.mock.calls.at(-1)![0];
     await act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === "進行を引き取る")!.click());
+    if (path === "takeover-status") {
+      expect(host.textContent).toContain("操作の結果を確認中です。");
+      expect(host.textContent).toContain(active.name + "　募集中");
+      expect(host.textContent).not.toContain("閉室しました。");
+    }
     await advance(1000);
     expect(actions).toEqual(path === "takeover-status" ? ["takeover","takeover-status"] : ["takeover"]);
+    expect(host.textContent).toContain("閉室しました。");
+    expect(host.textContent).not.toMatch(/進行を引き取る|青の大会/);
+    expect(host.textContent).not.toContain(active.name);
     if (path.startsWith("another")) {
       expect(host.textContent).toContain("選手席の接続");
       expect(clear).not.toHaveBeenCalled();
@@ -948,8 +1042,9 @@ it("waits for the original organizer after reload and never reapplies", async ()
 });
 
 it.each(["denied-info","before-info","after-info","renew-info","logout-info","before-apply","after-apply","renew-apply","late-info",
-  "login-required","wrong-user","switch","seated","replaced","immediate","offline",
-  "expired","initial","newer","cancel","renew","lookup","interrupted","takeover-denied"] as const)(
+  "login-required","wrong-user","switch","seated","replaced","closed","immediate","offline","management",
+  "reconnected","reconnected-lookup","reconnected-seated","already-closed","retaken","other-match","other-generation",
+  "expired","initial","initial-replaced","newer","cancel","renew","lookup","interrupted","takeover-denied"] as const)(
   "handles a late status after application handoff (%s)", async result => {
     const scope = scopeExample;
     const {tournamentId} = scope;
@@ -964,7 +1059,7 @@ it.each(["denied-info","before-info","after-info","renew-info","logout-info","be
     const info = {...scope,tournament:tournamentExample,match,noticeVersion:TOURNAMENT_NOTICE_VERSION,startBy:now+60000,
       viewUntil:now+3600000,eraseBy:now+86400000,closesAt:now+120000};
     vi.spyOn(transport,"live").mockResolvedValue({status:"info",info});
-    let end!: (cause:"replaced") => void;
+    let end!: (cause:connection.Disconnect) => void;
     const link: connection.Link = {clock:new RoomClock(),reconnecting:false,
       view:{...info,role:"director",phase:"lobby",revision:1,roster:[],hostConfirmed:false,canStart:false}};
     vi.spyOn(connection,"useRoom").mockImplementation((access,onEnd) => {
@@ -973,20 +1068,24 @@ it.each(["denied-info","before-info","after-info","renew-info","logout-info","be
       return link;
     });
     const status = deferred<Awaited<ReturnType<typeof transport.perform>>>();
+    const reconnect = result === "reconnected" || result === "reconnected-lookup" || result === "reconnected-seated" || result === "already-closed";
     const original = transport.perform;
     const requests: string[] = [];
-    if (result === "lookup") vi.stubGlobal("fetch", async (_url:string, options:RequestInit) => {
+    const lookup = result === "lookup" || result === "reconnected-lookup";
+    if (lookup) vi.stubGlobal("fetch", async (_url:string, options:RequestInit) => {
       const {action} = JSON.parse(String(options.body));
       requests.push(action);
+      if (result === "reconnected-lookup") return Response.json(action === "apply" ?
+        {status:"pending",retryMs:250} : await status.promise);
       if (action === "apply") throw new TypeError("lost reply");
       return Response.json({status:"denied",reason:"login-required"});
     });
     const perform = vi.spyOn(transport,"perform").mockImplementation(async (command,signal,checking) => {
-      if (command.action === "apply" && result === "lookup") return original(command,signal,checking);
+      if (command.action === "apply" && lookup) return original(command,signal,checking);
       if (command.action === "takeover") return {...scope,status:"opened",controlGeneration:2};
       if (command.action === "self") return {...scope,status:"admitted",receipt:"receipt"};
       if (command.action === "return") return {...scope,status:"seated",seatNumber:1,seatVersion:2,loginRequired:true,expiresAt:info.viewUntil};
-      if (command.action === "apply" && result === "initial") return status.promise;
+      if (command.action === "apply" && (result === "initial" || result === "initial-replaced" || reconnect)) return status.promise;
       if (command.action === "apply") return new Promise((_,reject) => signal.addEventListener("abort",() => reject(signal.reason)));
       if (command.action === "apply-status") return status.promise;
       throw new Error(command.action);
@@ -1075,6 +1174,62 @@ it.each(["denied-info","before-info","after-info","renew-info","logout-info","be
     expect(perform.mock.calls.at(-1)![0].action).toBe("apply");
     const proof = SeatAccess.restore(Date.now(),tournamentId)?.applicationProof;
     expect(proof).toBeTruthy();
+    if (reconnect) {
+      // Only the reception unmounts. The original application is still in flight.
+      const view = link.view;
+      link.view = undefined;
+      await render(a,0,tournamentId);
+      expect(host.textContent).not.toContain("参加を申し込む");
+      link.view = view;
+      await render(a,0,tournamentId);
+      expect(live).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain("中止して閉室");
+      expect(host.textContent).not.toContain("引き取りました");
+      if (result === "reconnected-lookup") {
+        await advance(250);
+        expect(requests).toEqual(["apply","apply-status"]);
+      }
+      const oldEnd = end;
+      const stale = deferred<typeof data>();
+      if (result === "reconnected") {
+        read.mockReturnValueOnce(stale.promise);
+        await act(async () => { window.dispatchEvent(new Event("focus")); });
+      }
+      const previous = read.mock.calls.at(-1)![0];
+      const pending = deferred<Awaited<ReturnType<typeof transport.management>>>();
+      read.mockClear().mockReturnValueOnce(pending.promise);
+      if (result === "already-closed") await act(async () => oldEnd("closed"));
+      await act(async () => status.resolve(result === "reconnected-seated" ?
+        {...scope,status:"seated",seatNumber:1,seatVersion:1,loginRequired:true,expiresAt:info.viewUntil} :
+        {status:"denied",reason:"replaced"}));
+      if (result === "reconnected-seated") {
+        expect(host.textContent).toContain("この画面で進行中");
+        expect(host.textContent).toContain("選手席の接続");
+        expect(read).not.toHaveBeenCalled();
+      } else {
+        expect(host.textContent).not.toMatch(/この画面で進行中|中止して閉室|進行を引き取る|青の大会/);
+        expect(host.textContent?.includes("別の画面が進行を引き取りました。")).toBe(result !== "already-closed");
+        if (result === "already-closed") expect(host.textContent).toContain("閉室しました。");
+        if (result === "reconnected-lookup") {
+          expect(perform.mock.calls.at(-1)![0]).toMatchObject({action:"return",returnProof:proof});
+          expect(host.textContent).toContain("選手席の接続");
+        } else expect(SeatAccess.restore(Date.now(),tournamentId)).toBeUndefined();
+        if (result === "reconnected") {
+          expect(previous.aborted).toBe(true);
+          await act(async () => stale.resolve(detail("交代前の大会")));
+          expect(host.textContent).not.toContain("交代前の大会");
+        }
+        await act(async () => oldEnd("replaced"));
+        expect(read).toHaveBeenCalledOnce();
+        expect(read.mock.calls[0][0].aborted).toBe(false);
+        await act(async () => pending.resolve({...data,tournament:{...data.tournament,id:tournamentId,
+          currentMatch:active.id,matchCount:1,matches:[{...active,controlGeneration:3}]}}));
+        expect(host.textContent?.includes("進行を引き取る")).toBe(result !== "already-closed");
+      }
+      expect(perform.mock.calls.filter(([c]) => c.action === "apply")).toHaveLength(1);
+      sessionStorage.clear();
+      return;
+    }
     if (result === "lookup") {
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       expect(requests).toEqual(["apply","apply-status"]);
@@ -1083,16 +1238,80 @@ it.each(["denied-info","before-info","after-info","renew-info","logout-info","be
       sessionStorage.clear();
       return;
     }
-    if (result === "initial") {
-      await act(async () => status.resolve({status:"denied",reason:"login-required"}));
+    if (result === "initial" || result === "initial-replaced") {
+      const replaced = result === "initial-replaced";
+      const pending = deferred<Awaited<ReturnType<typeof transport.management>>>();
+      if (replaced) read.mockReturnValueOnce(pending.promise);
+      await act(async () => status.resolve({status:"denied",reason:replaced ? "replaced" : "login-required"}));
+      expect(host.textContent?.includes("別の画面が進行を引き取りました。")).toBe(replaced);
+      expect(host.textContent).not.toContain("この画面で進行中");
       expect(SeatAccess.restore(Date.now(),tournamentId)).toBeUndefined();
       expect(perform.mock.calls.at(-1)![0].action).toBe("apply");
+      if (replaced) {
+        expect(host.textContent).not.toContain("青の大会");
+        await act(async () => pending.reject(new transport.ManagementError(404)));
+        expect(host.textContent).toContain("この大会の閲覧は終了しました。");
+        expect(host.textContent).not.toContain("別の画面が進行を引き取りました。");
+      }
+      return;
+    }
+    if (result === "management") {
+      const verify = deferred<typeof a>();
+      session.mockReturnValueOnce(verify.promise);
+      read.mockResolvedValueOnce({...data,tournament:{...data.tournament,id:tournamentId,
+        currentMatch:active.id,matchCount:1,matches:[{...active,controlGeneration:3}]}});
+      await click("最新の状態を読み直す");
+      expect(host.textContent).toContain("別の画面が進行を引き取りました。");
+      expect(host.textContent).not.toMatch(/中止して閉室|進行を引き取る|青の大会/);
+      expect(perform.mock.calls.at(-1)![0]).toMatchObject({action:"apply-status",returnProof:proof});
+      await act(async () => status.resolve({...scope,status:"seated",seatNumber:1,seatVersion:1,loginRequired:true,expiresAt:info.viewUntil}));
+      expect(host.textContent).toContain("選手席の接続");
+      expect(host.textContent).not.toContain("青の大会");
+      await act(async () => verify.resolve(a));
+      expect(host.textContent).toContain("青の大会");
+      expect(host.textContent).toContain("選手席の接続");
+      expect(perform.mock.calls.map(([c]) => c.action)).toEqual(["takeover","self","apply","apply-status"]);
+      sessionStorage.clear();
+      return;
+    }
+    if (result === "retaken" || result === "other-match" || result === "other-generation") {
+      const next = {...scope,matchId:result === "other-match" ? "next" : scope.matchId,
+        generation:scope.generation + Number(result === "other-generation")};
+      const controlGeneration = result === "retaken" ? 4 : 2;
+      const fresh = {...data,tournament:{...data.tournament,id:tournamentId,currentMatch:next.matchId,matchCount:1,
+        matches:[{...active,id:next.matchId,generation:next.generation,controlGeneration:controlGeneration-1}]}};
+      read.mockResolvedValue(fresh);
+      await act(async () => end("replaced"));
+      expect(perform.mock.calls.at(-1)![0]).toMatchObject({action:"apply-status",returnProof:proof});
+      const pending = deferred<typeof fresh>();
+      read.mockClear().mockReturnValueOnce(pending.promise);
+      perform.mockResolvedValueOnce({...next,status:"opened",controlGeneration});
+      link.view = {...link.view!,...next};
+      await click("進行を引き取る");
+      await act(async () => status.resolve({status:"denied",reason:"replaced"}));
+      expect(host.textContent).toContain("中止して閉室");
+      expect(host.textContent).not.toMatch(/引き取りました|別の画面に権限が移りました/);
+      expect(read).toHaveBeenCalledOnce();
+      expect(read.mock.calls[0][0].aborted).toBe(false);
+      await act(async () => pending.resolve(fresh));
+      expect(host.textContent).toContain("この画面で進行中");
+      if (result === "retaken") expect(host.textContent).toContain("選手席の接続");
+      sessionStorage.clear();
       return;
     }
     await act(async () => end("replaced"));
     expect(perform.mock.calls.at(-1)![0].action).toBe("apply-status");
     expect(host.textContent).not.toContain("参加を申し込む");
     expect(host.textContent).toContain("青の大会");
+    if (result === "closed") {
+      await act(async () => status.resolve({status:"closed"}));
+      expect(SeatAccess.restore(Date.now(),tournamentId)).toBeUndefined();
+      expect(host.textContent).toContain("この試合のルームは閉じました。");
+      expect(host.textContent).not.toMatch(/別の画面が進行を引き取りました|進行を引き取る|募集中|青の大会/);
+      await advance(5000);
+      expect(host.textContent).not.toContain("進行を引き取る");
+      return;
+    }
     const login = deferred<typeof a>();
     const stale = deferred<typeof a>();
     const check = vi.mocked(transport.tournamentSession);

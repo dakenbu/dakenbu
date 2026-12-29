@@ -65,10 +65,12 @@ export function matchFields(original?: MatchInput) {
   };
 }
 
-export function MatchForm({ draft, busy, onSave, onCancel }: FormProps<MatchInput> & {draft?: React.RefObject<ReturnType<typeof matchFields>>}) {
-  const [fields, setFields] = useState(() => draft?.current ?? matchFields());
+export function MatchForm({ draft, adding, busy, onSave, onCancel }: FormProps<MatchInput> & {
+  draft: React.RefObject<ReturnType<typeof matchFields>>; adding?: boolean;
+}) {
+  const [fields, setFields] = useState(() => draft.current);
   const change = (patch: Partial<typeof fields>) => setFields(values => ({...values, ...patch}));
-  useLayoutEffect(() => { if (draft) draft.current = fields; }, [draft, fields]);
+  useLayoutEffect(() => { draft.current = fields; }, [draft, fields]);
   const {name, mode, cupSize, reply, teamCount, size, minutes, packId, passcodeRequired} = fields;
   const count = mode === "relay" ? teamCount : 2;
   const max = Math.floor(20 / count);
@@ -88,7 +90,7 @@ export function MatchForm({ draft, busy, onSave, onCancel }: FormProps<MatchInpu
       config: mode === "cup" ? {mode, size:cupSize, signupMinutes, replySeconds} : { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
-    <h3 className="text-lg font-bold">{draft ? "試合を編集" : "試合を追加"}</h3>
+    <h3 className="text-lg font-bold">{adding ? "試合を追加" : "試合を編集"}</h3>
     <label className="block font-bold">試合方式
       <select name="mode" className={field} value={mode} onChange={e => change({mode:e.target.value as typeof mode})}>
         <option value="total">チーム総得点</option>
@@ -130,7 +132,7 @@ export function MatchForm({ draft, busy, onSave, onCancel }: FormProps<MatchInpu
     <p>合言葉は開室時に決めます。{valid && <>{mode==="cup" || mode==="series" ? "初戦を" : ""}開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
-      <Key type="submit" primary disabled={busy}>{draft ? "試合の変更を保存" : "試合を保存"}</Key>
+      <Key type="submit" primary disabled={busy}>{adding ? "試合を保存" : "試合の変更を保存"}</Key>
       <Key onClick={onCancel} disabled={busy}>キャンセル</Key>
     </div>
   </form>;
