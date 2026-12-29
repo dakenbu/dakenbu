@@ -7,7 +7,8 @@ type Exchange = { exchange: string; operationId: string; login?: TournamentSessi
 type Receipt = Extract<LiveReply, {status: "admitted"}>;
 type Reply = Extract<LiveReply, {status: "admitted" | "login" | "denied"}>;
 type Action = Extract<LiveCommand, {action: "invite" | "exchange" | "exchange-status"}>;
-export type ReceptionView = "loading" | "login" | "signed-out" | "unknown" | "admitted" | "invalid" | "owner";
+export type ReceptionView = "loading" | "login" | "signed-out" | "unknown" | "admitted" | "invalid" | "owner"
+  | "checking-login" | "verified";
 
 async function request(action: Action, signal: AbortSignal): Promise<Reply> {
   const data = action.action === "exchange-status"
@@ -26,7 +27,8 @@ async function request(action: Action, signal: AbortSignal): Promise<Reply> {
 // replies in transit. The UI receives no credential or server error text.
 export class Reception {
   // Keep the submitted application available to the invalid view of this reception only.
-  pendingApplication?: SeatAccess;
+  pendingApplication?: {access: SeatAccess; expiresAt: number};
+  private recovery?: {userId: string; check?: AbortController};
   private screenProof: string = crypto.randomUUID();
   private exchange?: Exchange;
   private received?: Receipt;
@@ -47,6 +49,7 @@ export class Reception {
   // Before info we cannot tell a direct guest admission from a login-bound
   // one. Remember changes, but only enforce them for a required login.
   observeParent(id?: string | null) {
+    if (this.recovery && id !== this.recovery.userId) return this.resetConfirmation();
     if (this.guest || this.controller.signal.aborted || id === undefined) return;
     if (this.expiredParent && id === null) this.changed = true;
     if (this.parent && this.parent !== id) this.changed = true;
@@ -67,6 +70,7 @@ export class Reception {
   }
 
   async recheck() {
+    if (this.recovery) return this.resetConfirmation();
     if (this.guest || this.controller.signal.aborted || (!this.applicant && !this.initial)) return;
     const initial = this.initial ?? this.applicant;
     const current = await tournamentSession(this.controller.signal).catch(() => undefined);
@@ -77,25 +81,50 @@ export class Reception {
     if (this.applicant) this.invalidate();
   }
 
-  async verify(login: TournamentSession, signal: AbortSignal, checking?: () => void) {
-    // A missing response cannot establish logout. Retry only the session
-    // lookup, never the application, and keep the staged return proof.
-    while (!signal.aborted && this.accepts(login)) {
-      let latest: TournamentSession;
-      try {
-        latest = await tournamentSession(signal);
-      } catch {
-        signal.throwIfAborted();
-        checking?.();
+  async verify(login: TournamentSession, signal: AbortSignal, seated?: {checking: () => void}) {
+    // Only a seated reply starts this deadline. It covers both requests and the pause.
+    const timeout = seated && setTimeout(() => {
+      if (!signal.aborted && this.accepts(login)) this.invalidate();
+    }, 10_000);
+    try {
+      for (let attempt = 0; !signal.aborted && this.accepts(login); attempt++) {
+        const latest = await tournamentSession(signal).catch(() => undefined);
+        if (signal.aborted || !this.accepts(login)) return false;
+        if (latest && sameLogin(login, latest)) return true;
+        // A missing response permits a retry. A different login never does.
+        if (latest || (seated && attempt > 0)) {
+          this.invalidate();
+          return false;
+        }
+        seated?.checking();
         await pause(1000, signal);
-        continue;
       }
-      if (signal.aborted || !this.accepts(login)) return false;
-      if (sameLogin(login, latest)) return true;
-      this.invalidate();
       return false;
+    } finally {
+      clearTimeout(timeout);
     }
-    return false;
+  }
+
+  private resetConfirmation() {
+    if (!this.recovery) return;
+    this.recovery.check?.abort();
+    this.recovery.check = undefined;
+    this.show("invalid");
+  }
+
+  async confirmApplicant(onVerified?: () => void) {
+    const recovery = this.recovery;
+    if (!recovery || recovery.check) return;
+    const check = new AbortController();
+    recovery.check = check;
+    this.show("checking-login");
+    const login = await tournamentSession(check.signal).catch(() => undefined);
+    if (check.signal.aborted) return;
+    recovery.check = undefined;
+    // A new session is fine for a manual return, but it must belong to the applicant.
+    if (login?.userId !== recovery.userId) return this.show("invalid");
+    this.show("verified");
+    onVerified?.();
   }
 
   async identify() {
@@ -121,6 +150,7 @@ export class Reception {
   };
 
   observeSignedOut() {
+    if (this.recovery) return this.resetConfirmation();
     if (this.guest || this.controller.signal.aborted) return;
     if (this.parent || this.expiredParent || this.applicant || (this.exchange && this.busy)) return this.invalidate();
     // getMe also reports null on a fresh tab. Keep a guest receipt or an
@@ -129,10 +159,13 @@ export class Reception {
   }
 
   logout() {
+    if (this.recovery) return this.resetConfirmation();
     if (!this.guest && !this.controller.signal.aborted) this.invalidate();
   }
 
   dispose() {
+    this.recovery?.check?.abort();
+    this.recovery = undefined;
     this.controller.abort();
     this.guest = false;
     this.applicant = this.initial = undefined;
@@ -142,7 +175,9 @@ export class Reception {
   }
 
   invalidate(view: ReceptionView = "invalid") {
+    const userId = this.pendingApplication?.access.requiresLogin && (this.applicant?.userId ?? this.recovery?.userId);
     this.dispose();
+    if (userId) this.recovery = {userId};
     this.show(view);
   }
 

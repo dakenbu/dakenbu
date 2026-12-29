@@ -8,15 +8,41 @@ import { GameStage } from "./GameStage";
 import { PlayerArea } from "./PlayerArea";
 import { SeatAccess } from "./seat-access";
 
-function InvalidReception({access}: {access?: SeatAccess}) {
-  const canReload = () => !hasInvitationFragment() && access?.canReload && access.currentApplication();
+function InvalidReception({reception, view}: {reception: Reception; view: ReceptionView}) {
+  const pending = reception.pendingApplication;
+  const access = pending?.access;
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    if (view !== "verified" || !pending?.access.canReload) return;
+    const timer = setTimeout(() => setUnavailable(true), Math.max(0, pending.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pending, view]);
+  const canReload = () => {
+    if (!pending || pending !== reception.pendingApplication || pending.expiresAt <= Date.now() ||
+        hasInvitationFragment() || !access?.canReload) return false;
+    // Restoring an unreadable entry clears it. Check storage availability first.
+    if (access.requiresLogin) {
+      try { sessionStorage.getItem(""); } catch { return false; }
+    }
+    return access.currentApplication();
+  };
   const guest = "運営者としてログイン中のため、申込状況を確認できません。";
-  if (!canReload()) return <p role="alert">{access && !access.requiresLogin ? guest :
+  if (view === "checking-login") return <p role="status">ログインを確認しています。</p>;
+  if (access?.requiresLogin && view !== "verified") return <>
+    <Alert text="申込時と同じアカウントか確認できません。別のアカウントなら元に戻し、「ログインを確認する」を押してください。"/>
+    <LoginInNewTab onConfirm={() => void reception.confirmApplicant()}/>
+  </>;
+  if (unavailable || !canReload()) return <p role="alert">{access && !access.requiresLogin ? guest :
     "この画面からは参加できません。招待リンクをもう一度開いてください。"}</p>;
+  const reload = () => { if (canReload()) location.reload(); };
   return <>
-    <Alert text={(access?.requiresLogin ? "申込時と同じアカウントでログインしてください。" : guest) +
+    <Alert text={(access?.requiresLogin ? "申込時と同じアカウントを確認しました。" : guest) +
       "招待リンクを開き直さず、このタブで席を確認してください。"}/>
-    <Key primary onClick={() => { if (canReload()) location.reload(); }}>再読み込みして席を確認する</Key>
+    <Key primary onClick={() => {
+      if (!access?.requiresLogin) return reload();
+      if (canReload()) void reception.confirmApplicant(reload);
+      else if (!hasInvitationFragment()) setUnavailable(true);
+    }}>再読み込みして席を確認する</Key>
   </>;
 }
 
@@ -34,7 +60,10 @@ export function TournamentJoinPage({parentId, signOutRevision}: {parentId?: stri
   }, [parentId, signOutRevision]);
   const first = useRef<string | null | undefined>(undefined);
   const release = useCallback((text: string) => { setSeat(undefined); setEnd(text); }, []);
-  useLayoutEffect(() => { if (first.current === undefined) first.current = takeInvitation(); }, []);
+  useLayoutEffect(() => {
+    if (first.current === undefined) first.current = takeInvitation();
+    return () => reception.current?.dispose();
+  }, []);
   useEffect(() => {
     let active = true;
     const enter = (invite: string | null) => {
@@ -84,7 +113,6 @@ export function TournamentJoinPage({parentId, signOutRevision}: {parentId?: stri
     window.addEventListener("dakenbu-logout", logout);
     return () => {
       active = false;
-      reception.current?.dispose();
       window.removeEventListener("hashchange", fragment);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
@@ -111,7 +139,8 @@ export function TournamentJoinPage({parentId, signOutRevision}: {parentId?: stri
         <p role="status">受付が済んだかどうかを確認します。</p>
         <Key primary onClick={() => void reception.current?.confirm()}>受付状況を確認する</Key>
       </>}
-      {view === "invalid" && <InvalidReception access={current?.pendingApplication}/>}
+      {current && (view === "invalid" || view === "checking-login" || view === "verified") &&
+        <InvalidReception reception={current} view={view}/>}
       {view === "owner" && <p role="alert">運営者は進行画面の「自分も打つ」から申し込んでください。</p>}
       {current && proof && view === "admitted" && <Application key={proof.receipt} proof={proof} reception={current} onSeated={access => {
         if (current !== reception.current || !current.proof()) return;

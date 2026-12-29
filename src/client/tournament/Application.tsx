@@ -131,14 +131,15 @@ export function Application({identity, proof, reception, organizer: shared, onSe
         return;
       }
     }
-    const access = SeatAccess.issue(info, required, Date.now() + TEMP_LIFETIME, proof.screenProof, organizer, login.userId ?? undefined);
+    const expiresAt = Date.now() + TEMP_LIFETIME;
+    const access = SeatAccess.issue(info, required, expiresAt, proof.screenProof, organizer, login.userId ?? undefined);
     setWarning(!access.canReload);
     const command = {
       ...proof, action:"apply" as const, operationId:crypto.randomUUID(), returnProof:access.applicationProof!,
       noticeVersion:info.noticeVersion, accepted:true as const, name, ...(!cup && {team}), ...(race && {leg:Number(form.get("leg"))}),
       ...(affiliation && { affiliation }), ...(match.passcodeRequired && { passcode }),
     };
-    if (reception && !organizer && required) reception.pendingApplication = access;
+    if (reception && !organizer && required) reception.pendingApplication = {access, expiresAt};
     void request.run(command, reply => {
       if (!organizer && required && !reception?.accepts(login)) return;
       if (organizer && !access.currentApplication()) return;
@@ -158,7 +159,7 @@ export function Application({identity, proof, reception, organizer: shared, onSe
       if (reception && !organizer) {
         if (queried && reply.status === "denied" &&
             (reply.reason === "owner" || (required && (reply.reason === "login-required" || reply.reason === "wrong-user")))) {
-          reception.pendingApplication = access;
+          reception.pendingApplication = {access, expiresAt};
           reception.invalidate();
           return true;
         }
@@ -168,7 +169,7 @@ export function Application({identity, proof, reception, organizer: shared, onSe
       // original application. Only an authenticated return may grant a seat.
       if (organizer && queried && (cause === "signed-out" || cause === "wrong-user" || cause === "replaced")) {
         shared.recover?.(access);
-      } else if (organizer || !required || cause !== "signed-out") access.forget();
+      } else access.forget();
       // The combined application outlives the reception after a handoff.
       // Only a denial of this login applies beyond the original director.
       if (shared?.onLoginDenied && reply.status === "denied" &&
@@ -198,7 +199,7 @@ export function Application({identity, proof, reception, organizer: shared, onSe
       if (await verifyOwner?.(login, signal) && isCurrent?.(login)) return true;
       if (!signal.aborted && access.currentApplication()) shared.recover?.(access);
       return false;
-    } : required && reception ? (signal, checking) => reception.verify(login, signal, checking) : undefined)
+    } : required && reception ? (signal, checking) => reception.verify(login, signal, {checking}) : undefined)
       .finally(() => { if (mounted.current) applying.current = false; });
   };
   return <section className={panel}>
