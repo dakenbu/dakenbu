@@ -130,6 +130,7 @@ for (const webkit of [false,true]) test("大会の受付と進行 "+(webkit ? "W
   await action(host,"試合の変更を保存");
   await host.getByRole("heading",{name:/1.*開幕戦/}).waitFor();
   await button(host,"試合を削除").last().click();
+  await action(host.getByRole("group",{name:"試合削除の確認"}),"削除を確定");
   await host.getByRole("heading",{name:/第1試合/}).waitFor({state:"detached"});
   await action(host,"開室する");
   await host.locator('[name="passcode"]').fill(phrase);
