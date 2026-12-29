@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import type { MatchInput, TournamentCommand, TournamentDetail, TournamentInput, TournamentListResponse, TournamentMatch, TournamentResponse } from "../../shared/tournament";
 import { enabledForTournament, matchOutcomeLabel, tournamentDeadlines } from "../../shared/tournament";
 import { navigate } from "../lib/router";
+import type { matchFields } from "./forms";
 import { latestTime, listPath, onResume, startRequestClock } from "./parts";
 import { management, ManagementError } from "./transport";
 import type { CreationCheck, Identity } from "./use-session";
@@ -110,6 +111,7 @@ export function useCreation(identity: Identity, enabled: boolean) {
     try {
       const login = await verifyCreator(expectedUserId, signal, operation);
       if (operation.recovery && !await operation.recovery) return;
+      if (!login && !signal.aborted) setNotice("大会の作成指示は送信していません。「大会を作る」からやり直してください。");
       if (!login || signal.aborted || !currentCreator(expectedUserId)) return;
       const clock = startRequestClock();
       let result: TournamentResponse | ManagementError;
@@ -158,9 +160,13 @@ export function useCreation(identity: Identity, enabled: boolean) {
 }
 
 const unsentEdit = "入力中の変更は保存されていません。最新の内容から編集し直してください。";
-const readError = "最新の大会情報を取得できませんでした。もう一度読み直してください。";
+const checkEdit = "試合の保存結果を確認できません。もう一度保存する前に、試合一覧で最新の内容をご確認ください。";
+const readError = "最新の大会情報を取得できませんでした。「最新の状態を読み直す」を押してください。";
 
-export function useManagement(identity: Identity, id: string | undefined, onUnavailable: () => void, recoverList?: () => boolean) {
+export type MatchDraft = {id:string; version:number; fields:React.RefObject<ReturnType<typeof matchFields>>};
+export type MatchEdits = {draft?:MatchDraft; unconfirmed?:boolean};
+
+export function useManagement(identity: Identity, id: string | undefined, onUnavailable: () => void, edits: React.RefObject<MatchEdits>, recoverList?: () => boolean) {
   const {session, verify, logout, isCurrent, check} = identity;
   const [data, setData] = useState<OwnerData>();
   const [error, setError] = useState("");
@@ -171,7 +177,6 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
   const pendingClock = useRef<ReturnType<typeof startRequestClock> | null>(null);
   useLayoutEffect(() => onResume(() => pendingClock.current?.elapsed()), []);
   const writing = useRef(false);
-  const editingMatch = useRef(false);
   const pendingEdit = useRef<{reread:boolean} | null>(null);
   const [editNotice, setEditNotice] = useState("");
   const invalid = useRef(false);
@@ -182,12 +187,13 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
     pending.current?.abort();
     pending.current = null;
     invalid.current = true;
+    edits.current = {};
     setEditNotice("");
     setData(undefined);
     setBusy(false);
     setError("この大会の閲覧は終了しました。");
     end.current();
-  }, []);
+  }, [edits]);
   const update = useCallback(async function update(input?: TournamentCommand, silent = false, force = false) {
     if (!session?.userId || !isCurrent(session) || invalid.current || (pending.current && ((!force && silent) || writing.current))) return false;
     pending.current?.abort();
@@ -204,6 +210,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
     let saved = false;
     try {
       if (input && (!await verify(session, signal) || signal.aborted || !isCurrent(session))) return false;
+      if (input) edits.current = {};
       pendingEdit.current = saving;
       for (let attempt = 0; attempt < 2; attempt++) {
         const clock = startRequestClock();
@@ -221,8 +228,11 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         }
         // Preserve a gap seen at receipt even if the clock changes during verification.
         clock.elapsed();
+        // Verification can unmount this owner before it returns.
+        if (saving && !saved) edits.current = {unconfirmed:true};
         if (!await verify(session, signal) || signal.aborted || !isCurrent(session)) return false;
         if (saving) {
+          edits.current = {};
           saved = true;
           setEditNotice("試合の変更を保存しました。");
           // A handoff invalidates the snapshot, even if the edit succeeded.
@@ -240,15 +250,20 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         const deadlines = items.map(t => t.expiresAt);
         const now = latestTime({ now: response.now, ...clock });
         if (deadlines.some(end => !(end > now))) {
+          if ("tournament" in response) edits.current.draft = undefined;
           setData(undefined);
           if (!attempt) continue;
           if ("tournament" in response) throw new ManagementError(503);
           response.tournaments = response.tournaments.filter(t => t.expiresAt > now);
         }
         setData({ ...response, ...clock, deadlines });
+        if (edits.current.unconfirmed) {
+          edits.current = {};
+          setEditNotice(checkEdit);
+        }
         setBlocked(false);
         if (silent) setError(previous => previous === readError ? "" : previous);
-        if (!silent && (input || !editingMatch.current)) setRevision(n => n+1);
+        if (!silent && (input || !edits.current.draft)) setRevision(n => n+1);
         return true;
       }
       return false;
@@ -256,6 +271,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
       if (signal.aborted || !isCurrent(session)) return false;
       const failure = e instanceof ManagementError ? e : new ManagementError(503);
       if (failure.status === 401 || failure.status === 403) {
+        edits.current = {};
         setEditNotice("");
         if (saving) saving.reread = false;
       }
@@ -280,15 +296,14 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         if (detailRead || op === "editMatch" || op === "add" || op === "reorder" || op === "remove") {
           setData(previous => previous && {...previous, stale:true});
         } else setData(undefined);
-        setRevision(n => n+1);
+        if (!detailRead || !edits.current.draft) setRevision(n => n+1);
       }
       if (saved || (id && !input && (failure.status === 409 || failure.status >= 500))) {
         setError(readError);
-        if (detailRead && editingMatch.current) setEditNotice(previous => previous || unsentEdit);
       } else if (saving && failure.status === 409) {
         setEditNotice("別の画面で変更がありました。試合の変更は保存されませんでした。最新の試合一覧から「編集」を押してやり直してください。");
       } else if (saving && failure.status >= 500) {
-        setEditNotice("試合の保存結果を確認できません。もう一度保存する前に、最新の試合内容をご確認ください。");
+        setEditNotice(checkEdit);
       } else if (saving?.reread) setEditNotice(failure.message);
       else setError(failure.message);
       return false;
@@ -302,7 +317,7 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
         if (saving?.reread) void update();
       }
     }
-  }, [session, id, verify, logout, revoke, isCurrent, check, recoverList]);
+  }, [session, id, verify, logout, revoke, isCurrent, check, recoverList, edits]);
 
   // Hide the old view immediately. For an edit already sent, wait for
   // its outcome before reading so a GET cannot race ahead of the write.
@@ -315,11 +330,14 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
       setEditNotice("試合の変更を保存できたか確認しています。");
       return;
     }
-    if (editingMatch.current) setEditNotice(previous => previous || unsentEdit);
+    if (edits.current.draft) {
+      edits.current = {};
+      setEditNotice(previous => previous || unsentEdit);
+    }
     pending.current?.abort();
     pending.current = null;
     void update();
-  }, [session, isCurrent, check, update]);
+  }, [session, isCurrent, check, update, edits]);
 
   useLayoutEffect(() => {
     const channel = invalidations();
@@ -348,5 +366,5 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
       window.removeEventListener("focus", focus);
     };
   }, [update]);
-  return { data, busy, blocked, revision, error, editNotice, setEditNotice, editingMatch, update, recheck, invalid: invalid.current };
+  return { data, busy, blocked, revision, error, editNotice, setEditNotice, edits, update, recheck, invalid: invalid.current };
 }

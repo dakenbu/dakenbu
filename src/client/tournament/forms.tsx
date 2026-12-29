@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useLayoutEffect, useState } from "react";
 import { modes, startLimit } from "../live/exchange";
 import { CUP_SIZES, type CupSize } from "../../shared/cup";
 import { TEMP_PACKS } from "../../shared/room-live";
@@ -53,37 +53,44 @@ export function TournamentForm({ original, now, busy, onSave, onCancel }: FormPr
   </form>;
 }
 
-export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchInput> & {original?: TournamentMatch}) {
-  const initial = original?.config;
-  const [mode, setMode] = useState<MatchInput["config"]["mode"]>(initial?.mode ?? "total");
-  const [cupSize, setCupSize] = useState<CupSize>(initial?.mode === "cup" ? initial.size : 4);
-  const [reply, setReply] = useState(String(initial?.mode === "cup" ? initial.replySeconds : 60));
-  const [teamCount, setCount] = useState(initial?.mode === "relay" ? initial.teamCount ?? 2 : 2);
-  const [size, setSize] = useState(initial && initial.mode !== "cup" ? initial.teamSize : 2);
+export function matchFields(original?: MatchInput) {
+  const config = original?.config;
+  return {
+    name:original?.name ?? "", packId:original?.packId ?? TEMP_PACKS[0].id, passcodeRequired:original?.passcodeRequired ?? false,
+    mode:config?.mode ?? "total", cupSize:config?.mode === "cup" ? config.size : 4 as CupSize,
+    reply:String(config?.mode === "cup" ? config.replySeconds : 60),
+    teamCount:config?.mode === "relay" ? config.teamCount ?? 2 : 2,
+    size:config && config.mode !== "cup" ? config.teamSize : 2,
+    minutes:String(config?.signupMinutes ?? 10),
+  };
+}
+
+export function MatchForm({ draft, busy, onSave, onCancel }: FormProps<MatchInput> & {draft?: React.RefObject<ReturnType<typeof matchFields>>}) {
+  const [fields, setFields] = useState(() => draft?.current ?? matchFields());
+  const change = (patch: Partial<typeof fields>) => setFields(values => ({...values, ...patch}));
+  useLayoutEffect(() => { if (draft) draft.current = fields; }, [draft, fields]);
+  const {name, mode, cupSize, reply, teamCount, size, minutes, packId, passcodeRequired} = fields;
   const count = mode === "relay" ? teamCount : 2;
   const max = Math.floor(20 / count);
   const teamSize = Math.min(size, max);
-  const [minutes, setMinutes] = useState(String(original?.config.signupMinutes ?? 10));
   const [error, setError] = useState("");
   const signupMinutes = Number(minutes);
   const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const name = String(form.get("name")).trim();
-    if (!name || !valid) return setError("試合名と開始期限を確認してください。");
+    if (!name.trim() || !valid) return setError("試合名と開始期限を確認してください。");
     const replySeconds = Number(reply);
     if (mode === "cup" && (!Number.isInteger(replySeconds) || replySeconds < 30 || replySeconds > 300)) {
       return setError("次の回への回答時間は30〜300秒で指定してください。");
     }
     setError("");
-    onSave({ name, passcodeRequired: form.has("passcodeRequired"), packId: String(form.get("packId")),
+    onSave({ name:name.trim(), passcodeRequired, packId,
       config: mode === "cup" ? {mode, size:cupSize, signupMinutes, replySeconds} : { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
-    <h3 className="text-lg font-bold">{original ? "試合を編集" : "試合を追加"}</h3>
+    <h3 className="text-lg font-bold">{draft ? "試合を編集" : "試合を追加"}</h3>
     <label className="block font-bold">試合方式
-      <select name="mode" className={field} value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
+      <select name="mode" className={field} value={mode} onChange={e => change({mode:e.target.value as typeof mode})}>
         <option value="total">チーム総得点</option>
         <option value="wins">1対1の勝ち数</option>
         <option value="relay">打鍵リレー</option>
@@ -97,33 +104,33 @@ export function MatchForm({ original, busy, onSave, onCancel }: FormProps<MatchI
     <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
       "名簿の確認後にくじで対戦相手が決まり、勝った組の数を競います。" : "全員の得点をチームごとに合計して競います。"}</p>}
     <div className="grid grid-cols-1 gap-4 font-bold sm:grid-cols-2">
-      <label>試合名<input name="name" required maxLength={80} className={field} defaultValue={original?.name} placeholder="第1試合"/></label>
+      <label>試合名<input name="name" required maxLength={80} className={field} value={name} onInput={e => change({name:e.currentTarget.value})} placeholder="第1試合"/></label>
       {mode === "relay" && <label>チーム数<select name="teamCount" className={field} value={count}
-        onChange={e => setCount(Number(e.target.value))}>
+        onChange={e => change({teamCount:Number(e.target.value)})}>
         {Array.from({length:9}, (_,i) => <option key={i} value={i + 2}>{i + 2}チーム</option>)}
       </select></label>}
       {mode === "cup" ? <>
-        <label>出場人数<select name="size" className={field} value={cupSize} onChange={e => setCupSize(Number(e.target.value) as CupSize)}>
+        <label>出場人数<select name="size" className={field} value={cupSize} onChange={e => change({cupSize:Number(e.target.value) as CupSize})}>
           {CUP_SIZES.map(n => <option key={n} value={n}>{n}人</option>)}
         </select></label>
         <label>次の回への回答時間（30〜300秒）<input name="replySeconds" type="number" min={30} max={300}
-          required className={field} value={reply} onChange={e => setReply(e.target.value)}/></label>
-      </> : <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => setSize(Number(e.target.value))}>
+          required className={field} value={reply} onChange={e => change({reply:e.target.value})}/></label>
+      </> : <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => change({size:Number(e.target.value)})}>
         {Array.from({length:max-1}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
       </select></label>}
-      <label>問題集<select className={field} name="packId" defaultValue={original?.packId}>
+      <label>問題集<select className={field} name="packId" value={packId} onChange={e => change({packId:e.target.value})}>
         {TEMP_PACKS.map(pack => <option key={pack.id} value={pack.id}>{pack.title}</option>)}
       </select></label>
-      <label>開始期限（開室から1〜60分）<input className={field} type="number" min={1} max={60} step={1} required value={minutes} onChange={e => setMinutes(e.target.value)}/></label>
+      <label>開始期限（開室から1〜60分）<input className={field} type="number" min={1} max={60} step={1} required value={minutes} onChange={e => change({minutes:e.target.value})}/></label>
     </div>
     <label className="flex min-h-11 items-center gap-2 font-bold">
-      <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" defaultChecked={original?.passcodeRequired}/>
+      <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" checked={passcodeRequired} onChange={e => change({passcodeRequired:e.target.checked})}/>
       招待リンクに加えて合言葉を使う
     </label>
     <p>合言葉は開室時に決めます。{valid && <>{mode==="cup" || mode==="series" ? "初戦を" : ""}開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
-      <Key type="submit" primary disabled={busy}>{original ? "試合の変更を保存" : "試合を保存"}</Key>
+      <Key type="submit" primary disabled={busy}>{draft ? "試合の変更を保存" : "試合を保存"}</Key>
       <Key onClick={onCancel} disabled={busy}>キャンセル</Key>
     </div>
   </form>;

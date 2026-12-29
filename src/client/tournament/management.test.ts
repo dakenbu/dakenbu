@@ -208,6 +208,34 @@ function deferred<T>() {
   return {promise, resolve, reject};
 }
 
+it.each(["before", "renewed", "after", "other", "logout"])("distinguishes an unsent creation after a login outage (%s)", async path => {
+  const page = await tab(true);
+  page.change("name","大会");
+  page.change("organizerName","運営");
+  const auth = vi.spyOn(transport,"tournamentSession");
+  if (path === "after") auth.mockResolvedValueOnce({userId:"owner",sessionId:"same"});
+  auth.mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue({
+    userId:path === "other" ? "other" : "owner", sessionId:path === "before" ? "same" : "renewed",
+  });
+  const requests = vi.spyOn(transport,"management").mockImplementation(async (_, __, input) => {
+    if (input) throw new transport.ManagementError(503);
+    return {now:Date.now(),tournaments:[]};
+  });
+  const unsent = "大会の作成指示は送信していません";
+  await page.click("下書きを作成");
+  expect(page.host.textContent).toContain("ログインを確認できません");
+  expect(page.host.textContent).not.toContain(unsent);
+  expect(page.host.textContent).not.toContain("期限の近い大会");
+  if (path === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
+  if (path === "before") await page.click("もう一度確認");
+  else await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(page.host.textContent).toContain("まだ大会がありません");
+  expect(page.host.textContent).not.toContain("期限の近い大会");
+  expect(page.host.textContent?.includes(unsent)).toBe(path === "before" || path === "renewed");
+  if (path === "after") expect(page.host.textContent).toContain("結果を確認できません");
+  expect(requests.mock.calls.filter(([, , input]) => input)).toHaveLength(path === "after" ? 1 : 0);
+});
+
 it.each(["approval", "origin", "expired", "other", "failed", "unconfirmed", "late401", "late403"])(
   "isolates the list at creation refusal before the identity check settles (%s)", async path => {
     const page = await tab(true);
@@ -697,6 +725,50 @@ it.each(["switched", "expired"])("hides a saved edit when access changes (%s)", 
   expect(writes).toHaveLength(1);
 });
 
+it.each(["before", "same", "renewed", "other", "logout", 401, 403, 404] as const)(
+  "asks only the original owner to check an edit sent before a login outage (%s)", async path => {
+    const page = await tab();
+    page.change("name","保存した試合");
+    const auth = vi.spyOn(transport,"tournamentSession");
+    if (path !== "before") auth.mockResolvedValueOnce({userId:"owner",sessionId:"same"});
+    auth.mockRejectedValueOnce(new TypeError("offline"));
+    await page.click("試合の変更を保存");
+    expect(match.version).toBe(path === "before" ? 1 : 2);
+    expect(page.host.textContent).toContain("ログインを確認できません");
+    expect(page.host.textContent).not.toContain("保存結果");
+    expect(page.host.querySelector("ol")).toBeNull();
+    if (path === "renewed") auth.mockResolvedValue({userId:"owner",sessionId:"new"});
+    if (path === "other") {
+      login = "other";
+      match = {...match,name:"別の試合"};
+    }
+    if (path === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
+    if (typeof path === "number") readFailure = path;
+    const focus = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+    if (path === "same") await page.click("もう一度確認");
+    else await focus();
+    if (path === "same" || path === "renewed") {
+      expect(page.host.textContent).toContain("試合の保存結果を確認できません");
+      expect(page.host.textContent).toContain("もう一度保存する前に、試合一覧");
+      expect(page.host.querySelector("ol")?.textContent).toContain("保存した試合");
+      expect(page.host.querySelector("form")).toBeNull();
+      await page.click("編集");
+      expect(page.field("name").value).toBe("保存した試合");
+    } else if (readFailure) {
+      expect(page.host.querySelector("ol")).toBeNull();
+      readFailure = undefined;
+      await focus();
+      expect(!!page.host.querySelector("ol")).toBe(path !== 404);
+    } else {
+      expect(page.host.querySelector("ol")).not.toBeNull();
+      if (path === "other") expect(page.host.textContent).not.toContain("保存した試合");
+    }
+    expect(page.host.textContent).not.toContain("保存結果");
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(page.host.textContent).not.toContain("保存結果");
+    expect(writes).toHaveLength(path === "before" ? 0 : 1);
+  });
+
 it.each([undefined, 409, 503])("refreshes only the list after a saved edit without a snapshot (GET %s)", async status => {
   const page = await directing();
   const original = fetch;
@@ -808,12 +880,135 @@ it.each([
   expect(writes).toHaveLength(1);
 });
 
-it.each([409,503])("keeps directing when a manual read returns %i", async status => {
+it.each([409,503,"offline"] as const)("keeps only the pending edit and director when a manual read fails (%s)", async status => {
+  extra = [{...savedMatch(),name:"前の試合"}];
   const page = await directing();
-  readFailure = status;
+  page.change("mode","wins");
+  page.change("teamSize","4");
+  page.change("packId","preset-ja-academic");
+  const minutes = () => page.host.querySelector<HTMLInputElement>("form input[type=number]")!;
+  act(() => {
+    minutes().valueAsNumber = 15;
+    minutes().dispatchEvent(new Event("input",{bubbles:true}));
+    page.field("passcodeRequired").click();
+  });
+  expect(page.host.textContent).toContain("987");
+  const form = page.host.querySelector("form")!;
+  if (status === "offline") offline = true;
+  else readFailure = status;
   await page.click("最新の状態を読み直す");
   expect(page.disconnect).not.toHaveBeenCalled();
+  expect(page.host.querySelector("header h2")).toBeNull();
+  expect(page.host.querySelector("form")).toBe(form);
+  expect([...page.host.querySelectorAll("ol > li")].map(row => row.textContent)).toEqual([form.textContent]);
+  expect(page.host.textContent).not.toMatch(/試合一覧|試合を追加|試合を削除|前の試合|987/);
+  expect(page.host.textContent).toContain("最新の大会情報を取得できませんでした");
+  expect(["name","mode","teamSize","packId"].map(name => page.field(name)?.value))
+    .toEqual(["入力中","wins","4","preset-ja-academic"]);
+  expect(minutes().valueAsNumber).toBe(15);
+  expect((page.field("passcodeRequired") as HTMLInputElement).checked).toBe(true);
+  expect(page.host.textContent).not.toContain("保存されていません");
+  expect(page.host.querySelector<HTMLButtonElement>("form button[type=submit]")?.disabled).toBe(true);
+  expect(writes).toHaveLength(0);
+  offline = false;
+  readFailure = undefined;
+  match = {...match,version:2,name:"別タブの試合"};
+  if (status === 503) await act(async () => vi.advanceTimersByTimeAsync(5000));
+  else await page.click("最新の状態を読み直す");
+  expect(page.host.querySelector("ol")?.textContent).toContain("別タブの試合");
+  expect(page.field("name").value).toBe("入力中");
+  await page.click("試合の変更を保存");
+  expect(writes).toEqual([{op:"editMatch",matchId:"first",version:1,input:{
+    name:"入力中",config:{mode:"wins",teamSize:4,signupMinutes:15},packId:"preset-ja-academic",passcodeRequired:true,
+  }}]);
+  expect(page.host.textContent).toContain("試合の変更は保存されませんでした");
   expect(page.host.querySelector("ol")).toBeNull();
+  expect(page.disconnect).not.toHaveBeenCalled();
+});
+
+it.each(["verify","poll"])("restores only the unsent edit after a manual read loses login confirmation (%s)", async path => {
+  const page = await tab();
+  page.change("name"," 準決勝 ");
+  page.change("mode","cup");
+  page.change("size","8");
+  page.change("packId","preset-ja-academic");
+  act(() => page.field("passcodeRequired").click());
+  const times = () => [...page.host.querySelectorAll<HTMLInputElement>("form input[type=number]")];
+  const setTimes = (reply:number, minutes:number) => act(() => {
+    times().forEach((input,i) => {
+      input.valueAsNumber = i ? minutes : reply;
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+  });
+  setTimes(path === "verify" ? NaN : 90, path === "poll" ? NaN : 15);
+  const auth = vi.spyOn(transport,"tournamentSession").mockRejectedValue(new TypeError("offline"));
+  offline = path === "poll";
+  await page.click("最新の状態を読み直す");
+  if (offline) {
+    expect(page.field("name").value).toBe(" 準決勝 ");
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+  }
+  expect(page.host.textContent).toContain("ログインを確認できません");
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  expect(writes).toEqual([]);
+
+  offline = false;
+  const owner = {userId:"owner",sessionId:path === "verify" ? "same" : "renewed"};
+  const verified = deferred<typeof owner>();
+  auth.mockResolvedValueOnce(owner).mockReturnValueOnce(verified.promise).mockResolvedValue(owner);
+  match = {...match,version:2,name:"別タブの試合"};
+  await page.click("もう一度確認");
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  await act(async () => verified.resolve(owner));
+  expect(page.host.querySelector("li h3")?.textContent).toContain("別タブの試合");
+  expect(writes).toEqual([]);
+  expect(["name","mode","size","packId"].map(name => page.field(name)?.value))
+    .toEqual([" 準決勝 ","cup","8","preset-ja-academic"]);
+  expect((page.field("passcodeRequired") as HTMLInputElement).checked).toBe(true);
+  expect(times().map(input => input.value)).toEqual(path === "verify" ? ["","15"] : ["90",""]);
+  setTimes(90,15);
+  await page.click("試合の変更を保存");
+  expect(writes).toEqual([{op:"editMatch",matchId:"first",version:1,input:{
+    name:"準決勝",config:{mode:"cup",size:8,replySeconds:90,signupMinutes:15},packId:"preset-ja-academic",passcodeRequired:true,
+  }}]);
+  expect(page.host.textContent).toContain("試合の変更は保存されませんでした");
+  await page.click("最新の状態を読み直す");
+  expect(page.host.querySelector("form")).toBeNull();
+});
+
+it.each(["other","logout"])("discards the hidden match edit across %s even if the owner returns", async cause => {
+  const page = await tab();
+  page.change("name","入力中");
+  login = undefined;
+  await page.click("最新の状態を読み直す");
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  if (cause === "logout") await act(async () => { window.dispatchEvent(new Event("dakenbu-logout")); });
+  else login = "other";
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(page.host.querySelector("form")).toBeNull();
+  login = "owner";
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(page.host.querySelector("li h3")).not.toBeNull();
+  expect(page.host.querySelector("form")).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it.each([401,403,404,"expiry"] as const)("hides the retained form on loss of access (%s)", async cause => {
+  const page = await tab();
+  page.change("name","入力中");
+  readFailure = 503;
+  await page.click("最新の状態を読み直す");
+  expect(page.field("name").value).toBe("入力中");
+  if (cause === "expiry") await act(async () => vi.advanceTimersByTimeAsync(60000));
+  else {
+    readFailure = cause;
+    await page.click("最新の状態を読み直す");
+  }
+  expect(page.host.querySelector("form, ol, header h2")).toBeNull();
+  readFailure = undefined;
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(page.host.querySelector("form")).toBeNull();
+  expect(writes).toHaveLength(0);
 });
 
 it("hides the director when tournament deletion is uncertain", async () => {

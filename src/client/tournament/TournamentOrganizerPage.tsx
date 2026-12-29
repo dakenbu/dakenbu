@@ -5,8 +5,8 @@ import { enabledForTournament, type TournamentDetail, type TournamentMatch, type
 import { Link } from "../lib/router";
 import { type Disconnect } from "./connection";
 import { Director } from "./Director";
-import { description, MatchForm, OpenForm, TournamentForm } from "./forms";
-import { availableActions, matchStatus, movePending, rematch, useCreation, useManagement } from "./management";
+import { description, matchFields, MatchForm, OpenForm, TournamentForm } from "./forms";
+import { availableActions, type MatchDraft, type MatchEdits, matchStatus, movePending, rematch, useCreation, useManagement } from "./management";
 import { Alert, buttons, Deadlines, formatJst, Key, link, listPath, LoginInNewTab, panel, useNow } from "./parts";
 import { GameStage } from "./GameStage";
 import { PlayerArea } from "./PlayerArea";
@@ -17,7 +17,7 @@ import { useOperation } from "./use-operation";
 import { type Identity, useTournamentSession } from "./use-session";
 
 type OrganizerProps = { user: AuthUser | null | undefined; signOutRevision?: number; tournamentId?: string };
-type OwnerProps = { creation: ReturnType<typeof useCreation>; identity: Identity; tournamentId?: string; seat?: SeatAccess; currentSeat: () => SeatAccess | undefined; setSeat: (seat?: SeatAccess) => void; leave: (text: string) => void };
+type OwnerProps = { creation: ReturnType<typeof useCreation>; edits: React.RefObject<MatchEdits>; identity: Identity; tournamentId?: string; seat?: SeatAccess; currentSeat: () => SeatAccess | undefined; setSeat: (seat?: SeatAccess) => void; leave: (text: string) => void };
 type Data = ReturnType<typeof useManagement>;
 
 export function TournamentOrganizerPage({ user, signOutRevision, tournamentId }: OrganizerProps) {
@@ -72,6 +72,9 @@ export function TournamentOrganizerPage({ user, signOutRevision, tournamentId }:
   const leave = useCallback((text: string) => { setSeat(undefined); setNotice(text); }, [setSeat]);
   const { session, failed, check } = identity;
   const creation = useCreation(identity, !tournamentId);
+  // Keep only an unsent edit or the need to check its result across a login outage.
+  const edits = useRef<MatchEdits>({});
+  useLayoutEffect(() => { edits.current = {}; }, [identity.creator, tournamentId]);
   const pendingElsewhere = savedSeat?.applicantId &&
     (savedSeat.applicantId !== session?.userId || savedSeat.scope?.tournamentId !== tournamentId);
   const seat = identity.mismatch || pendingElsewhere ? undefined : savedSeat;
@@ -98,7 +101,7 @@ export function TournamentOrganizerPage({ user, signOutRevision, tournamentId }:
       <LoginInNewTab onConfirm={() => void check()}/>
     </div>}
     {!tournamentId && session?.userId && creation.notice && <p role="status">{creation.notice}</p>}
-    {identity.ownerKey && <DirectorAccess creation={creation} key={identity.ownerKey + ":" + creation.revision} identity={identity} tournamentId={tournamentId} seat={seat} currentSeat={currentSeat} leave={leave}
+    {identity.ownerKey && <DirectorAccess creation={creation} edits={edits} key={identity.ownerKey + ":" + creation.revision} identity={identity} tournamentId={tournamentId} seat={seat} currentSeat={currentSeat} leave={leave}
       setSeat={next => { setNotice(""); setSeat(next); }}/>}
     {notice && <p role="status">{notice}</p>}
     {!identity.ownerKey && seat && <PlayerArea access={seat} organizer={identity} onEnd={leave}/>}
@@ -140,7 +143,7 @@ function DirectorAccess(props: OwnerProps) {
   </>;
 }
 
-function Owner({creation, phase, setPhase, identity, tournamentId, seat, currentSeat, setSeat, pendingRoom, closed, showRoster, showResult, showRelay, control, setControl, application}: OwnerProps & {
+function Owner({creation, edits, phase, setPhase, identity, tournamentId, seat, currentSeat, setSeat, pendingRoom, closed, showRoster, showResult, showRelay, control, setControl, application}: OwnerProps & {
   phase?: TournamentView["phase"]; setPhase: (phase?: TournamentView["phase"]) => void;
   pendingRoom: () => LiveScope | undefined;
   closed?: LiveScope; control?: Control; setControl: React.Dispatch<React.SetStateAction<Control | undefined>>; application: ReturnType<typeof useOperation>;
@@ -159,7 +162,7 @@ function Owner({creation, phase, setPhase, identity, tournamentId, seat, current
     setControl(undefined);
     seat?.forget();
     setSeat(undefined);
-  }, creation.recoverList);
+  }, edits, creation.recoverList);
   const { data, update, blocked, recheck } = owner;
   const resetOperation = operation.reset;
   useLayoutEffect(() => {
@@ -175,6 +178,7 @@ function Owner({creation, phase, setPhase, identity, tournamentId, seat, current
   const tournaments = data && "tournaments" in data ? data.tournaments : undefined;
   const now = useNow(data, tournament ? [tournament] : tournaments);
   const expired = !!tournament && now >= tournament.expiresAt;
+  useLayoutEffect(() => { if (expired) edits.current.draft = undefined; }, [expired, edits]);
   // An opening can commit before the draft deadline and extend it while
   // its reply is in transit. Hide stale data now and recheck with a GET.
   useEffect(() => { if (expired) void update(); }, [expired, update]);
@@ -283,7 +287,8 @@ function Owner({creation, phase, setPhase, identity, tournamentId, seat, current
       {control && <Director identity={identity} key={control.controlProof} control={control} application={application} onPhase={setPhase}
         onEnd={end} showRoster={showRoster} showResult={showResult} showRelay={showRelay} playing={!!seat?.scope && sameRoom(control, seat.scope)} onSeated={setSeat}/>}
       <div className="order-last space-y-5">
-        {expired || data.stale ? reload : <Details key={owner.revision} tournament={tournament} owner={owner} operation={operation} now={now} directing={!!control} phase={phase}
+        {(expired || data.stale) && reload}
+        {!expired && tournament.id === tournamentId && <Details key={owner.revision} tournament={tournament} owner={owner} operation={operation} now={now} directing={!!control} phase={phase}
           onClosed={closeRoom}
           onLoginRequired={() => loginRequired(true)}
           onWrongUser={() => {
@@ -366,21 +371,32 @@ function RemoveMatch({name, busy, onRemove}: {name:string; busy:boolean; onRemov
   </div>;
 }
 
-type Editor = {kind:"settings"; original:TournamentDetail} | {kind:"new"; listVersion:number} | {kind:"edit" | "open"; match: TournamentMatch; version: number};
+type Editor = {kind:"settings"; original:TournamentDetail} | {kind:"new"; listVersion:number} |
+  {kind:"edit"; match:MatchDraft} | {kind:"open"; match:TournamentMatch; version:number};
 function Details({ tournament: t, owner, operation, now, directing, phase, onControl, onClosed, onLoginRequired, onWrongUser }: {
   tournament: TournamentDetail; owner: Data; operation: ReturnType<typeof useOperation>;
   now: number; directing: boolean; phase?: TournamentView["phase"]; onControl: (a: Control) => void; onClosed: (room: LiveScope) => void; onLoginRequired: () => void; onWrongUser: () => void;
 }) {
-  const [editor, setEditor] = useState<Editor>();
-  const {editingMatch} = owner;
+  const {edits} = owner;
+  const [editor, setEditor] = useState<Editor | undefined>(() => edits.current.draft && {kind:"edit", match:edits.current.draft});
+  const { active, ended, edit, finish, open, pending, opening, resolving } = availableActions(t, now);
+  const draft = editor?.kind === "edit" ? editor.match : undefined;
+  const editable = draft && !ended && pending.some(match => match.id === draft.id);
   useLayoutEffect(() => {
-    editingMatch.current = editor?.kind === "edit";
-    return () => { editingMatch.current = false; };
-  }, [editingMatch, editor]);
+    edits.current.draft = editable ? draft : undefined;
+    if (draft && !editable) setEditor(undefined);
+  }, [edits, draft, editable]);
   const [deleting, setDeleting] = useState(false);
   const [endVersion, setEndVersion] = useState<number>();
-  const { active, ended, edit, finish, open, pending, opening, resolving } = availableActions(t, now);
-  const busy = owner.busy || operation.busy;
+  const stale = !!owner.data?.stale;
+  useLayoutEffect(() => {
+    if (stale) {
+      setDeleting(false);
+      setEndVersion(undefined);
+    }
+  }, [stale]);
+  if (stale && editor?.kind !== "edit") return null;
+  const busy = owner.busy || operation.busy || stale;
   const count = t.matches.filter(m => m.status === "pending").length;
   const cancel = () => setEditor(undefined);
   const requestControl = (match: TournamentMatch, passcode?: string) => {
@@ -416,7 +432,7 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
     const matchIds = movePending(t, match.id, direction);
     if (matchIds) void owner.update({op:"reorder", listVersion:t.listVersion, matchIds});
   };
-  return <>
+  const controls = !stale && <>
     {operation.checking && <p role="status">操作の結果を確認中です。</p>}
     <Alert text={operation.error}/>
     {active && !directing && !ended && <section className={panel}>
@@ -433,20 +449,28 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
     </div>
     {editor?.kind === "settings" && edit && <TournamentForm original={editor.original} busy={busy} now={now} onCancel={cancel}
       onSave={input => void owner.update({op:"edit", version:editor.original.version, input})}/>}
+  </>;
+  return <>
+    {controls}
     <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink pb-3">
+      {!stale && <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink pb-3">
         <h2 className="text-lg font-bold">試合一覧</h2>
         {!ended && <Key primary disabled={busy} onClick={() => setEditor({kind:"new", listVersion:t.listVersion})}>試合を追加</Key>}
-      </div>
+      </div>}
       {editor?.kind === "new" && !ended && <MatchForm busy={busy} onCancel={cancel}
         onSave={input => void owner.update({op:"add", listVersion:editor.listVersion, input})}/>}
-      {!t.matches.length && <p className="py-4 text-ink-muted">まだ試合がありません。</p>}
-      <ol className="divide-y divide-rule">
+      {!stale && !t.matches.length && <p className="py-4 text-ink-muted">まだ試合がありません。</p>}
+      <ol role={stale ? "presentation" : undefined} className="divide-y divide-rule">
         {t.matches.map((match, i) => {
           const here = directing && match.id === t.currentMatch;
           const current = here && phase ? {...match, phase} : match;
           const position = pending.findIndex(m => m.id === match.id);
           const editing = editor && "match" in editor && editor.match.id === match.id ? editor : null;
+          const form = editing?.kind === "edit" && position >= 0 && !ended &&
+            <MatchForm key={editing.match.version} draft={editing.match.fields} busy={busy} onCancel={cancel}
+              onSave={input => void owner.update({op:"editMatch", matchId:match.id, version:editing.match.version, input})}/>;
+          // Keep the same keyed form mounted without exposing the stale rows.
+          if (stale) return form && <li key={match.id}>{form}</li>;
           return <li key={match.id} className="space-y-3 py-4">
             <div>
               <p className="font-bold text-pine">{matchStatus(current)}</p>
@@ -467,7 +491,7 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
               {open && !directing && <Key primary disabled={busy} onClick={() => setEditor({kind:"open",match,version:t.version})}>開室する</Key>}
               <Key disabled={busy} onClick={() => {
                 owner.setEditNotice("");
-                setEditor({kind:"edit",match,version:t.version});
+                setEditor({kind:"edit",match:{id:match.id,version:match.version,fields:{current:matchFields(match)}}});
               }}>編集</Key>
               {pending.length > 1 && <>
                 <Key disabled={busy || position === 0} onClick={() => move(match,-1)}>上へ</Key>
@@ -480,17 +504,15 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
             </div>}
             {editing?.kind === "edit" && position >= 0 && !ended && editing.match.version !== match.version &&
               <p role="status">別の画面で試合が変更されました。「編集」を押すと、入力中の内容を破棄して最新の内容から編集し直せます。</p>}
-            {editing && position >= 0 && !ended && (editing.kind === "edit" ?
-              <MatchForm key={editing.match.version} original={editing.match} busy={busy} onCancel={cancel}
-                onSave={input => void owner.update({op:"editMatch", matchId:match.id, version:editing.match.version, input})}/> :
-              open && editing.version === t.version && editing.match.version === match.version &&
+            {form}
+            {editing?.kind === "open" && position >= 0 && !ended && open && editing.version === t.version && editing.match.version === match.version &&
               <OpenForm tournament={t} match={match} busy={busy} now={now} onCancel={cancel}
-                onSave={passcode => requestControl(match,passcode)}/>)}
+                onSave={passcode => requestControl(match,passcode)}/>}
           </li>;
         })}
       </ol>
     </section>
-    {finish && !directing && <section className="space-y-3 border-t border-rule pt-5">
+    {!stale && finish && !directing && <section className="space-y-3 border-t border-rule pt-5">
       {endVersion === t.listVersion ? <div className={panel}>
         <h2 className="text-base font-bold">「{t.name}」を終了しますか？</h2>
         <p>未開室の試合{count}件は「未開催」になります。終了すると試合の追加や開室はできません。結果の閲覧期限は変わりません。</p>
@@ -503,7 +525,7 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
         <Key disabled={busy} onClick={() => setEndVersion(t.listVersion)}>大会を終了</Key>
       </>}
     </section>}
-    <section className="space-y-4 border-t border-rule py-5">
+    {!stale && <section className="space-y-4 border-t border-rule py-5">
       <h2 className="text-base font-bold">大会の削除</h2>
       {deleting ? <div className={panel}>
         <p>「{t.name}」を削除します。開室中の試合は直ちに終了し、選手も退出します。全試合の設定と成績を24時間以内に消去します。取り消せません。</p>
@@ -512,6 +534,6 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
           <Key disabled={owner.busy} onClick={() => setDeleting(false)}>キャンセル</Key>
         </div>
       </div> : <Key disabled={owner.busy} onClick={() => setDeleting(true)}>大会を削除</Key>}
-    </section>
+    </section>}
   </>;
 }
