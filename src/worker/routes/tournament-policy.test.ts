@@ -108,6 +108,60 @@ describe("大会のHTTP境界", () => {
     expect(store.sqlite.prepare("SELECT count(*) n FROM tournaments").get()?.n).toBe(0);
   });
 
+  it.each([0, 1])("blocks a pending management read when logout reaches Worker expiry +%i ms before D1", async offset => {
+    const login = await issue();
+    const { d1, sqlite } = store;
+    sqlite.function("unixepoch", _precision => (login.expires - 1) / 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(login.expires - 1);
+    expect((await request(path, "POST", JSON.stringify(tournamentExample))).ok).toBe(true);
+    expect(await (await request(path)).text()).toContain(tournamentExample.name);
+
+    // Hold the owner's list between its snapshot and its final D1 permission check.
+    const batch = d1.batch.bind(d1);
+    let logoutStatus: number | undefined;
+    vi.spyOn(d1, "batch").mockImplementationOnce(async statements => {
+      const rows = await batch(statements);
+      const logout = request("/api/auth/logout", "POST", "{}");
+      clock.mockReturnValue(login.expires + offset);
+      logoutStatus = (await logout).status;
+      return rows;
+    });
+    const read = await request(path);
+    expect(logoutStatus).toBe(200);
+    expect(read.status).toBe(401);
+    expect(await read.text()).not.toContain(tournamentExample.name);
+    expect(sqlite.prepare("SELECT user_id, expires_at FROM room_live_logins WHERE login_key=?").get(login.key))
+      .toEqual({ user_id: null, expires_at: login.expires });
+  });
+
+  it("keeps Worker expiry for ordinary requests and retries an unconfirmed logout after expiry", async () => {
+    const login = await issue();
+    store.sqlite.function("unixepoch", _precision => (login.expires - 1) / 1000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(login.expires);
+    expect((await request(path)).status).toBe(401);
+    expect(await (await request("/api/auth/me")).json()).toMatchObject({ user: null });
+    vi.spyOn(store.d1, "batch").mockRejectedValueOnce(new Error("offline"));
+    const failed = await request("/api/auth/logout", "POST", "{}");
+    expect(failed.status).toBe(503);
+    expect(failed.headers.has("Set-Cookie")).toBe(false);
+    clock.mockReturnValue(login.expires + 1);
+    expect((await request("/api/auth/logout", "POST", "{}")).status).toBe(200);
+    expect(store.sqlite.prepare("SELECT user_id FROM room_live_logins WHERE login_key=?").get(login.key)?.user_id).toBeNull();
+  });
+
+  it("skips logout writes for missing, invalid or deleted-account cookies", async () => {
+    const original = cookie;
+    const invalid = await signSessionToken({ uid: owner, exp: Date.now() }, crypto.randomUUID());
+    const malformed = await signSessionToken({ uid: owner, exp: "invalid" }, secret);
+    for (cookie of ["", "dakenbu_session=" + invalid, "dakenbu_session=" + malformed]) {
+      expect(await (await request("/api/auth/logout", "POST", "{}")).json()).toEqual({ ok: true });
+    }
+    cookie = original;
+    store.sqlite.prepare("DELETE FROM users WHERE id=?").run(owner);
+    expect(await (await request("/api/auth/logout", "POST", "{}")).json()).toEqual({ ok: true });
+    expect(store.sqlite.prepare("SELECT * FROM room_live_logins").all()).toEqual([]);
+  });
+
   it("refuses a concurrent withdrawal if the caller logged out while rooms were pausing", async () => {
     const login = await issue();
     const id = crypto.randomUUID();

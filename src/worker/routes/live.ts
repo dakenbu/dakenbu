@@ -1,11 +1,10 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { LIVE_BUSY } from "../../shared/room-live";
-import { queueTournamentNotices } from "../lib/tournament-maintenance";
-import { getAuthenticatedSession } from "../lib/auth";
+import { getAuthenticatedSession, retireLogoutCookie } from "../lib/auth";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit } from "../lib/rate-limit";
-import { checkLiveLogin, retireLiveLogin, type RevokedLogin } from "../live/logins";
+import { checkLiveLogin, type RevokedLogin } from "../live/logins";
 import { observeHttp } from "../live/metrics";
 import { liveWordLogs, statusOnly } from "../live/protocol";
 import { temporaryRoutes } from "./temporary";
@@ -74,11 +73,7 @@ function liveRequest(ctx: Context<Bindings>["executionCtx"], roomId: string, com
 }
 
 export async function revokeLiveSession(c: Context<Bindings>) {
-  const auth = await getAuthenticatedSession(c);
-  if (!auth) return;
-  const affected = await retireLiveLogin(c.env.DB, await auth.liveSession())
-    .finally(() => queueTournamentNotices(c));
-  await notifyRevoked(c, affected);
+  await notifyRevoked(c, await retireLogoutCookie(c));
 }
 
 // Revocation is already committed to D1. A room outage cannot keep the

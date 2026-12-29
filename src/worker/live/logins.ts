@@ -89,5 +89,6 @@ export async function deleteAccountAndRooms(db: D1Database, userId: string, paus
 }
 
 export async function pruneLiveLogins(db: D1Database) {
-  await db.prepare("DELETE FROM room_live_logins WHERE expires_at<=?1").bind(Date.now()).run();
+  // Keep revocations while either the Worker or D1 could still accept the login.
+  await db.prepare(`DELETE FROM room_live_logins WHERE expires_at<=?1 AND expires_at<=${NOW}`).bind(Date.now()).run();
 }
