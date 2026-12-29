@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { TypingGame } from "../components/TypingGame";
 import { CupPrompt, ExchangePrompt } from "../live/ExchangePrompt";
 import { TeamLabel } from "../live/TeamLabel";
@@ -9,12 +9,19 @@ import "../live/live.css";
 // Keep the engine above the two role-specific subtrees. Only the player's
 // authenticated channel can supply an attempt. A director takeover or a
 // session check can unmount either subtree without restarting the engine.
-export function GameStage({turn}: {turn:Turn}) {
-  const {run, suspended, reconnecting} = useSyncExternalStore(turn.subscribe, turn.snapshot);
+export function GameStage({turn, isBlocked}: {turn:Turn; isBlocked?:()=>boolean}) {
+  const [stage] = useState(() => Symbol());
+  const {run:scheduled, activeStage, suspended:paused, reconnecting} = useSyncExternalStore(turn.subscribe, turn.snapshot);
+  const blocked = isBlocked?.() ?? false;
+  const suspended = blocked || paused;
+  useLayoutEffect(() => { if (blocked) turn.suspend(); }, [blocked, turn]);
+  const run = !activeStage || activeStage === stage ? scheduled : undefined;
   const board = useRef<HTMLElement>(null);
   const signal = useMemo(() => run && ({
-    startMs:run.startMs, count:run.count, suspended, onMissed:turn.missed,
-  }), [run, suspended, turn]);
+    startMs:run.startMs, now:run.now, roomEnded:run.roomEnded, count:run.count, suspended, onMissed:() => turn.missed(run),
+    confirmStart:(raw?:number) => turn.confirmStart(run, stage, raw),
+    tryAbort:(elapsed:number, at:number) => turn.snapshot().run === run && turn.abort(elapsed, at),
+  }), [run, suspended, stage, turn]);
   useLayoutEffect(() => {
     if (!run || suspended) return;
     const node = board.current;
@@ -25,7 +32,7 @@ export function GameStage({turn}: {turn:Turn}) {
   useLayoutEffect(() => () => turn.suspend(), [turn]);
   useEffect(() => {
     if (!run?.leg || suspended) return;
-    const timer = window.setInterval(() => turn.sampleAt(performance.now() - run.startMs), 100);
+    const timer = window.setInterval(() => turn.sampleAt(run.now() - run.startMs), 100);
     return () => window.clearInterval(timer);
   }, [run, suspended, turn]);
   if (!run || !signal) return null;
@@ -38,7 +45,7 @@ export function GameStage({turn}: {turn:Turn}) {
           run.team && <p><TeamLabel team={run.team}/></p>}
       </div>}
       <TypingGame key={run.startMs} words={run.words} scheduled={signal} packTitle={title} scheduledPrompt={run.cup ? CupPrompt : ExchangePrompt}
-        onKeyJudged={run.leg ? turn.judge : undefined} onComplete={turn.complete} onAbort={turn.abort}/>
+        onKeyJudged={run.leg ? turn.judge : undefined} onComplete={turn.complete}/>
     </section>
   </div>;
 }

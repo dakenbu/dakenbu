@@ -1,4 +1,5 @@
-import { type ComponentProps, useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useLayoutEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { ERASE_WITHIN, tournamentDeadlines } from "../../shared/tournament";
 import { TEMP_PACKS } from "../../shared/room-live";
 
@@ -36,12 +37,63 @@ export function LoginInNewTab({ onConfirm }: { onConfirm: () => void }) {
 
 // D1 sampled the time after this request started. Include transit,
 // session verification and render delay even on the very first paint.
-export function latestTime(sample: { now: number; requestedAt: number }) {
+export function startRequestClock() {
+  const wallStart = Date.now();
+  const requestedAt = performance.now();
+  let suspended = 0;
+  const elapsed = () => {
+    const running = performance.now() - requestedAt;
+    // Some devices pause performance.now() in sleep. Keep any observed gap
+    // even if the wall clock moves back, and keep counting awake time.
+    suspended = Math.max(suspended, Date.now() - wallStart - running);
+    return running + suspended;
+  };
+  return { requestedAt, elapsed };
+}
+
+type Sample = { now: number; requestedAt: number; elapsed?: () => number };
+
+export function latestTime(sample: Sample) {
+  if (sample.elapsed) return sample.now + Math.ceil(sample.elapsed());
   return sample.now + Math.ceil(Math.max(0, performance.now() - sample.requestedAt));
 }
 
-export function useNow(sample?: { now: number; requestedAt: number; deadlines: number[] }) {
+export function onResume(check: () => void) {
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+  window.addEventListener("pageshow", check);
+  return () => {
+    document.removeEventListener("visibilitychange", check);
+    window.removeEventListener("focus", check);
+    window.removeEventListener("pageshow", check);
+  };
+}
+
+export function useNow(sample?: Sample & { deadlines: number[] }, views: readonly { expiresAt: number }[] = []) {
   const [, refresh] = useState(0);
+  const now = sample ? latestTime(sample) : 0;
+  let nextExpiry = Infinity;
+  for (const {expiresAt} of views) if (expiresAt > now) nextExpiry = Math.min(nextExpiry, expiresAt);
+
+  useLayoutEffect(() => {
+    if (!sample || nextExpiry === Infinity) return;
+    // Recheck every commit. React applies layout updates before paint.
+    if (latestTime(sample) >= nextExpiry) {
+      refresh(n => n + 1);
+      return;
+    }
+    // Frames can resume before timers or focus events after sleep.
+    const check = () => {
+      if (latestTime(sample) >= nextExpiry) {
+        flushSync(() => refresh(n => n + 1));
+      } else {
+        frame = requestAnimationFrame(check);
+      }
+    };
+    let frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  });
+
   useEffect(() => {
     if (!sample) return;
     let timer: number;
@@ -57,13 +109,13 @@ export function useNow(sample?: { now: number; requestedAt: number; deadlines: n
       schedule();
     };
     tick();
-    document.addEventListener("visibilitychange", tick);
+    const unsubscribe = onResume(tick);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", tick);
+      unsubscribe();
     };
   }, [sample]);
-  return sample ? latestTime(sample) : 0;
+  return now;
 }
 
 export function Deadlines({ createdAt, openedAt, ended }: { createdAt: number; openedAt: number | null; ended?: boolean }) {

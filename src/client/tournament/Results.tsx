@@ -7,8 +7,30 @@ import { ScoreBands, Verdict } from "../live/TeamLabel";
 import "../live/live.css";
 
 import { IndividualTable } from "./History";
-import { SeriesResults } from "./Series";
+import { seriesRest, SeriesResults } from "./Series";
 export {ranking} from "./History";
+
+// Compare only public display metadata. Each room has one final publication.
+export function displayKey(view: TournamentView): string | undefined {
+  const scope = [view.tournamentId, view.matchId, view.generation, view.revision, view.phase, view.match.config.mode];
+  if (view.phase === "published") {
+    const result = view.result;
+    if (!result) return;
+    return JSON.stringify([...scope, result.outcome, result.outcome === "void" ? null : result.mode]);
+  }
+  // Published rounds are fixed. Only compare shared live fields, never me or players.
+  if (view.cup?.current && view.phase !== "lobby") {
+    const { number, slots, answers, replyBy, replyClosed } = view.cup.current;
+    const deadline = replyBy && (replyClosed ? "closed" : replyBy);
+    return JSON.stringify([...scope, "cup", number, view.cup.rounds.length, deadline,
+      slots.map((name, i) => name ? [name, answers?.[i]] : null)]);
+  }
+  if (view.series) {
+    const rest = seriesRest(view);
+    const waiting = rest && view.series.roster.map(({ team, name, state }) => [team, name, state]);
+    return JSON.stringify([...scope, "series", view.series.rounds.length, rest, waiting]);
+  }
+}
 
 // Consume only official results. The server omits player rows for the
 // director who is also competing. Never reconstruct them from a roster.

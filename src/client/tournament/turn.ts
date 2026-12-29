@@ -1,17 +1,70 @@
 import type { ExchangeTeam } from "../../shared/exchange";
+import { relayTiming } from "../../shared/relay";
 import { LIVE_DURATION, LIVE_GRACE, type LiveReceipt } from "../../shared/room-live";
-import type { LiveCommand, Seat } from "../../shared/tournament/live";
+import type { LiveCommand, LiveScope, Seat } from "../../shared/tournament/live";
 import type { WordItem } from "../../shared/types";
 import type { TypingRunSummary } from "../components/TypingGame";
 import type { Disconnect, Link } from "./connection";
 import { disconnectReason, live, pause } from "./transport";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
+
+function preparation(seat: Seat, revision: number) {
+  const {tournamentId, matchId, generation, seatNumber, screenProof, inputProof} = seat;
+  return {tournamentId, matchId, generation, seatNumber, screenProof, inputProof, revision};
+}
+
+export function sameRoom(a: LiveScope, b: LiveScope) {
+  return a.tournamentId === b.tournamentId && a.matchId === b.matchId && a.generation === b.generation;
+}
+
+// Keep event timestamps and the start on the performance timeline. Only
+// advance the current time by gaps observed since this reservation.
+function turnClock(start: number, room: Finish, onGap: (now: number) => void) {
+  const wall = Date.now();
+  let paused = 0;
+  return (sample?: number) => {
+    const elapsed = Date.now() - wall;
+    // A callback may have stalled since collecting its timestamp. Only
+    // count wall time still missing after the wall read as sleep.
+    const raw = Math.max(sample ?? -Infinity, performance.now());
+    // The room clock may already account for sleep through a pong.
+    room.ended ||= reachedFinish(room, raw);
+    const gap = elapsed - (raw - start);
+    // As in startRequestClock, retain the largest observed gap through
+    // rollback. Date's millisecond rounding alone must not end a turn.
+    if (gap > paused + 1) {
+      paused = gap;
+      onGap(raw + paused);
+    }
+    return raw + paused;
+  };
+}
+
+type Finish = { clock: Link["clock"]; end: number; ended: boolean; previous: number; bound?: Link["gameFinish"] };
+
+function reachedFinish(finish: Finish, now = performance.now()) {
+  return now >= Math.min(finish.previous, finish.bound?.at ?? Infinity) ||
+    finish.clock.lowerBound(now) >= finish.end;
+}
+
+function updateFinish(finish: Finish, link: Link) {
+  finish.clock = link.clock;
+  const bound = link.gameFinish;
+  if (bound?.end === finish.end && bound.roundId === link.view?.game?.roundId) {
+    finish.previous = Math.min(finish.previous, finish.bound?.at ?? Infinity);
+    finish.bound = bound;
+  }
+}
+
 type Run = {
+  roomEnded: () => boolean;
+  now: ReturnType<typeof turnClock>;
   startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team?: ExchangeTeam; cup?: number; series?:number; leg?:number;
 };
 type Screen = {
   run?: Run;
+  activeStage?: symbol;
   suspended?: boolean;
   reconnecting?: boolean;
   notice?: string;
@@ -27,7 +80,13 @@ const unavailable = "この画面では打鍵を再開できません。結果�
 export class Turn {
   private state: Screen = {};
   private readonly subscribers = new Set<() => void>();
-  private round?: { id:string; inputProof:string; screenProof:string; submitBy:number };
+  private round?: { finish: Finish; id:string; inputProof:string; screenProof:string; submitBy:number; withdrawBy:number; now:Run["now"] };
+  // Only an unstarted reservation can be checked again. Once consumed,
+  // even a newly mounted GameStage cannot start this round a second time.
+  private reservation?: {
+    link: Link; owner: ReturnType<typeof preparation>; waiting: boolean;
+    end: number; countdownUntil?: number; offset: number;
+  };
   private seat?: Seat;
   private pending?: Submission;
   private waiting?: TypingRunSummary["wordLogs"];
@@ -36,11 +95,19 @@ export class Turn {
   private reported?: (cause: Disconnect) => void;
   private finished = false;
   private revision?: number;
-  private prepared?: {revision:number; screen:string; input:string};
+  private prepared?: ReturnType<typeof preparation>;
+  private requested?: ReturnType<typeof preparation>;
+
   private sample?: Link["race"];
   private sent = 0;
   private correct = 0;
   private misses = 0;
+
+  // Keep the candidate, not an acknowledgement. A waiting snapshot can
+  // predate the request even when delivered after it.
+  requestPreparation(seat: Seat, revision: number) {
+    if (seat.inputProof) this.requested = preparation(seat, revision);
+  }
 
   // Freeze each completed second before counting the next keystroke.
   // The animation also invokes this while the player is idle.
@@ -77,7 +144,8 @@ export class Turn {
 
   clear() {
     this.finished = true;
-    this.prepared = undefined;
+    this.reservation = undefined;
+    this.prepared = this.requested = undefined;
     this.sending?.abort();
     window.clearTimeout(this.deadline);
     this.waiting = this.round = this.pending = this.sending = this.seat = this.reported = undefined;
@@ -85,6 +153,7 @@ export class Turn {
   }
 
   private settle(notice: string) {
+    this.reservation = undefined;
     this.sending?.abort();
     this.waiting = this.pending = this.sending = undefined;
     window.clearTimeout(this.deadline);
@@ -93,9 +162,10 @@ export class Turn {
 
   sync(seat: Seat, link: Link, report: (cause: Disconnect) => void) {
     const {view, clock} = link;
+    if (view && (!sameRoom(seat, view) || link.expired?.())) return;
     if (view && (view.match.config.mode === "cup" || view.match.config.mode === "series") && view.revision !== this.revision) {
       if (this.revision !== undefined && view.revision < this.revision) return;
-      this.clear();
+      if (this.revision !== undefined) this.clear();
       this.finished = false;
       this.revision = view.revision;
     }
@@ -107,10 +177,11 @@ export class Turn {
     // A delayed game frame can still start this document's prepared
     // input, on the original clock. A different page never inherits it.
     const self = view.roster.find(p => p.seatNumber === seat.seatNumber);
+    if (this.reservation && view.phase !== "playing" && !view.game?.receipt) return this.clear();
     if (view.phase === "lobby" || view.phase === "break" ||
-        (view.phase === "playing" && view.race && self?.leg && self.leg > view.race.leg)) {
-      this.prepared = self?.confirmed && seat.inputProof ?
-        {revision:view.revision,screen:seat.screenProof,input:seat.inputProof} : undefined;
+        (!this.reservation && view.phase === "playing" && view.race && self?.leg && self.leg > view.race.leg)) {
+      this.prepared = view.role === "player" && self?.self && self.confirmed && seat.inputProof ?
+        preparation(seat, view.revision) : undefined;
       return;
     }
     if (view.cup && view.phase === "playing" && !view.game && !this.round) return;
@@ -135,7 +206,11 @@ export class Turn {
     }
     this.reported = report;
     this.seat = seat;
-    if (this.round) {
+    if (this.round && !this.reservation) {
+      const {finish} = this.round;
+      updateFinish(finish, link);
+      finish.ended ||= !!collecting || (!!view.race && !!this.state.run?.leg && view.race.leg > this.state.run.leg) ||
+        reachedFinish(finish);
       // A positive resync after reauthentication can restore this exact
       // screen only. Never move its start, deadline, input or word order.
       if (this.state.suspended || this.state.reconnecting) this.show({...this.state, suspended:false, reconnecting:false});
@@ -159,35 +234,168 @@ export class Turn {
       this.show({notice:unavailable});
       return;
     }
-    if (!clock.ready) return;
-    const startMs = clock.latestLocal(game.startsAt);
-    const submitBy = clock.local(game.endsAt + LIVE_GRACE);
+    const reservation = this.reservation;
+    const previous = reservation?.link.view?.game;
+    if (reservation && (!previous || previous.startsAt !== game.startsAt || previous.endsAt !== game.endsAt ||
+        JSON.stringify(previous.words) !== JSON.stringify(game.words) ||
+        JSON.stringify(previous.order) !== JSON.stringify(game.order))) return this.clear();
     const prompts = game.words;
     const words = game.order.map(index => prompts[index]);
-    const prepared = this.prepared?.revision === view.revision && this.prepared.screen === seat.screenProof &&
-      this.prepared.input === seat.inputProof;
-    if (!(startMs + (prepared ? LIVE_DURATION : 0) > performance.now()) || !Number.isFinite(startMs) ||
-        game.endsAt - game.startsAt !== LIVE_DURATION || words.some(word => !word)) {
-      this.clear();
-      this.show({notice:"開始の合図に間に合いませんでした。結果の発表をお待ちください。"});
-      return;
+    // A request can replace a missed waiting acknowledgement only when
+    // the room sends this screen the current player's unsubmitted prompts.
+    const prepared = reservation?.owner ?? this.requested ?? this.prepared;
+    const reject = () => { if (reservation) this.clear(); };
+    if (view.role !== "player" || !self.self || !self.confirmed ||
+        (prepared && (!sameRoom(prepared, seat) || prepared.revision !== view.revision ||
+          prepared.seatNumber !== seat.seatNumber || prepared.screenProof !== seat.screenProof ||
+          prepared.inputProof !== seat.inputProof))) return reject();
+    if (view.match.config.mode === "relay") {
+      const {race} = view;
+      if (!race || race.absent || !self.leg || race.leg !== self.leg ||
+          relayTiming(race.firstStartsAt, self.leg).startsAt !== game.startsAt) return reject();
     }
-    this.round = {id:game.roundId, inputProof:seat.inputProof, screenProof:seat.screenProof, submitBy};
-    this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
-      Math.max(0, Math.ceil(submitBy - performance.now())));
-    this.show({run:{startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
+    if (view.match.config.mode === "cup") {
+      const current = view.cup?.current;
+      const index = current?.slots.indexOf(self.name) ?? -1;
+      if (!current || index < 0 || !current.slots[index ^ 1] || current.answers ||
+          (view.cup?.me !== undefined && view.cup.me !== self.name)) return reject();
+    }
+    if (view.series?.me !== undefined && view.series.me !== self.name) return reject();
+    if (reservation) {
+      reservation.link = link;
+      if (this.round) updateFinish(this.round.finish, link);
+      if (!reservation.waiting) {
+        if (this.state.suspended || this.state.reconnecting) this.show({...this.state, suspended:false, reconnecting:false});
+        return;
+      }
+    }
+    if (!clock.ready || link.expired?.()) return;
+    const startMs = clock.latestLocal(game.startsAt);
+    // A midpoint can fall on either side of time-up. Keep the preparation
+    // while the bounds straddle it, then recheck the current frame in full.
+    const now = performance.now();
+    const timing = link.gameTiming?.(game.endsAt, now);
+    const lower = timing?.lower ?? clock.lowerBound(now);
+    if (lower >= game.endsAt) return this.tooLate();
+    if (timing?.awaitingSample || !((timing?.upper ?? clock.upperBound(now)) < game.endsAt)) return;
+    const run = {startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
       words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg, ...(view.cup && {cup:view.cup.current?.number}),
-      ...(view.series && {series:view.series.rounds.length+1})}});
+      ...(view.series && {series:view.series.rounds.length+1})};
+    this.reserve(run, seat, link, !!prepared, now, lower, timing);
   }
 
-  missed = () => this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");
-  abort = () => {
-    if (!this.state.run || !this.round || !this.seat) return;
-    this.show({notice:"棄権を確認しています。"});
-    this.send({ ...this.seat, inputProof:this.round.inputProof, action:"withdraw", roundId:this.round.id });
+  private tooLate() {
+    this.clear();
+    this.show({notice:"開始の合図に間に合いませんでした。結果の発表をお待ちください。"});
+  }
+
+  private reserve(run: Omit<Run,"now" | "roomEnded">, seat: Seat, link: Link, prepared: boolean, now: number, lower: number,
+      timing?: ReturnType<NonNullable<Link["gameTiming"]>>) {
+    const {clock} = link;
+    const game = link.view?.game;
+    if (!link.view || !game || !seat.inputProof) return this.clear();
+    let startMs = run.startMs;
+    const midpointDeadline = timing ? timing.midpointEnd + LIVE_GRACE : clock.local(game.endsAt + LIVE_GRACE);
+    // A backwards projection can expire before the first render. Once
+    // play has definitely begun, preserve all guaranteed time on first sync.
+    const guaranteedUntil = timing?.earliestEnd ?? clock.earliestLocal(game.endsAt);
+    const lateStart = prepared && lower >= game.startsAt;
+    if (lateStart) {
+      startMs = Math.max(startMs, guaranteedUntil - LIVE_DURATION);
+    }
+    if (!(startMs + (prepared ? LIVE_DURATION : 0) > now) || !Number.isFinite(startMs) ||
+        game.endsAt - game.startsAt !== LIVE_DURATION || run.words.some(word => !word)) {
+      return this.tooLate();
+    }
+    // Even before the start, asymmetric probes can put the midpoint
+    // deadline before the frozen finish. Allow for the final interval tick.
+    // Round the projected finish down so the start timer's
+    // fractional drift allowance cannot round an exact cutoff up a tick.
+    // The room still decides whether the score arrived in time.
+    const finish = startMs + LIVE_DURATION;
+    const submitBy = Math.max(midpointDeadline, Math.floor(finish) + LIVE_GRACE);
+    this.reservation = {link, owner:preparation(seat,link.view.revision), waiting:false,
+      end:game.endsAt, countdownUntil:startMs > now ? guaranteedUntil : undefined, offset:timing?.clockOffset ?? Date.now() - performance.now()};
+    const arm = (at: number) => {
+      window.clearTimeout(this.deadline);
+      this.deadline = window.setTimeout(() => this.settle("提出を確認できませんでした。結果の発表をお待ちください。"),
+        Math.max(0, Math.ceil(submitBy - at)));
+    };
+    // sync has verified the seat, screen, round, prompts and times. A fresh
+    // start estimate must not discard a cutoff learned before login.
+    const room: Finish = this.round ? {...this.round.finish} :
+      {clock, end:game.endsAt, ended:false, previous:Infinity};
+    updateFinish(room, link);
+    const read = turnClock(now, room, at => {
+      if (this.round?.now === read && !this.reservation) arm(at);
+    });
+    this.round = {finish:room, id:game.roundId, inputProof:seat.inputProof, screenProof:seat.screenProof,
+      submitBy, withdrawBy:midpointDeadline - LIVE_GRACE, now:read};
+    arm(now);
+    this.show({run:{...run,startMs,now:read,roomEnded:()=>room.ended}});
+  }
+
+  private begin(stage: symbol) {
+    this.reservation = undefined;
+    this.show({...this.state, activeStage:stage});
+    return true;
+  }
+
+  confirmStart(run: Run, stage: symbol, now = performance.now()) {
+    const reservation = this.reservation;
+    if (!reservation || this.state.run !== run || this.state.suspended) return false;
+    const {link, end} = reservation;
+    const {clock} = link;
+    const wait = () => {
+      reservation.waiting = true;
+      this.show({});
+      return false;
+    };
+    if (this.state.reconnecting || link.expired?.()) return wait();
+    // Resetting the estimator alone does not invalidate an on-time
+    // countdown. Only rely on its previous bound if neither clock jumped.
+    if (!clock.ready) {
+      if (link.gameTiming || reservation.countdownUntil === undefined || now >= reservation.countdownUntil ||
+          now >= run.startMs + LIVE_DURATION || Math.abs(Date.now() - now - reservation.offset) > 1) return wait();
+      return this.begin(stage);
+    }
+    const timing = link.gameTiming?.(end, now);
+    const lower = timing?.lower ?? clock.lowerBound(now);
+    if (lower >= end) {
+      this.missed(run);
+      return false;
+    }
+    if (timing?.awaitingSample || !((timing?.upper ?? clock.upperBound(now)) < end)) return wait();
+    // A heartbeat may already have measured the time spent asleep.
+    // Reproject the unconsumed reservation before giving it to the engine.
+    // An observed gap can trigger a check early, never a start on its own.
+    if (now < run.startMs || now >= run.startMs + LIVE_DURATION ||
+        (timing?.clockOffset !== undefined && timing.clockOffset !== reservation.offset)) {
+      if (!this.seat) return wait();
+      this.reserve({...run,startMs:clock.latestLocal(end - LIVE_DURATION)}, this.seat, link, true, now, lower, timing);
+      return false;
+    }
+    return this.begin(stage);
+  }
+
+  missed = (run = this.state.run) => {
+    if (run && run === this.state.run && this.reservation)
+      this.settle("開始の合図を確認できませんでした。結果の発表をお待ちください。");
   };
-  complete = ({wordLogs}: TypingRunSummary) => {
+  abort = (_elapsed?: number, at?: number) => {
+    if (!this.state.run || !this.round || !this.seat || this.state.suspended || this.sending) return false;
+    // The midpoint can precede the engine's finish. Only consume the
+    // attempt if the first withdrawal can use this same clock sample.
+    const first = at ?? this.round.now();
+    if (first >= this.round.withdrawBy) return false;
+    this.reservation = undefined;
+    this.show({notice:"棄権を確認しています。"});
+    this.send({ ...this.seat, inputProof:this.round.inputProof, action:"withdraw", roundId:this.round.id }, first);
+    return true;
+  };
+  complete = ({wordLogs}: TypingRunSummary, at?: number) => {
     if (!this.state.run || !this.round) return;
+    this.reservation = undefined;
     const suspended = this.state.suspended;
     this.show({notice:checking, suspended});
     const seat = this.seat;
@@ -198,19 +406,21 @@ export class Turn {
       return;
     }
     this.send({ ...seat, inputProof:this.round.inputProof, action:"scores", roundId:this.round.id,
-      operationId:crypto.randomUUID(), wordLogs });
+      operationId:crypto.randomUUID(), wordLogs }, at);
   };
 
-  private send(command: Submission) {
+  private send(command: Submission, at?: number) {
     if (!this.round || this.state.suspended || this.sending) return;
-    const until = this.round.submitBy - (command.action === "withdraw" ? LIVE_GRACE : 0);
-    if (performance.now() >= until) return this.settle("期限を過ぎました。結果の発表をお待ちください。");
+    const until = command.action === "withdraw" ? this.round.withdrawBy : this.round.submitBy;
+    const {now} = this.round;
+    const first = at ?? now();
+    if (first >= until) return this.settle("期限を過ぎました。結果の発表をお待ちください。");
     this.pending = command;
     const controller = new AbortController();
     this.sending = controller;
     const signal = controller.signal;
-    const sendOnce = async () => {
-      const remaining = Math.ceil(until - performance.now());
+    const sendOnce = async (sample = now()) => {
+      const remaining = Math.ceil(until - sample);
       if (signal.aborted || remaining <= 0) return;
       try {
         const response = await live(command, AbortSignal.any([signal, AbortSignal.timeout(remaining)]));
@@ -230,8 +440,8 @@ export class Turn {
     const backup = window.setTimeout(() => void sendOnce(), LIVE_GRACE / 2);
     const submit = async () => {
       let delay = 100;
-      while (!signal.aborted && performance.now() < until) {
-        await sendOnce();
+      for (let sample = first; !signal.aborted && sample < until; sample = now()) {
+        await sendOnce(sample);
         if (signal.aborted) break;
         await pause(delay, signal);
         delay = Math.min(600, delay * 2);

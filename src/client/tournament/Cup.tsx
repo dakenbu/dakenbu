@@ -81,8 +81,8 @@ export function CupLive({ view, rowsOnly }: { view: TournamentView; rowsOnly?: b
             <p className="mt-1">
               {cup.current.replyClosed
                 ? "返答を締め切りました。"
-                : "返答と準備は" + formatJst(replyBy) + "（日本時間）までです。"}{" "}
-              運営者の合図で次の回を始めます。
+                : "返答の締切は" + formatJst(replyBy) + "（日本時間）です。全員の返答と参加者の準備がそろえば早めに始められます。"}{" "}
+              空席は詰めません。
             </p>
           )}
           <CupBracket key={number} cup={cup} />
@@ -121,7 +121,7 @@ export function CupReply({
       {previous && <p>前の回　{previous}</p>}
       <p className="font-bold text-pine">
         {solo ? (
-          "次の相手は空席です。不戦でも参加の返答が必要です。"
+          "次の相手は空席です。不戦でも準備が必要です。"
         ) : (
           <>
             次の相手　<bdi>{opponent}</bdi>
@@ -129,22 +129,20 @@ export function CupReply({
         )}
       </p>
       {answer === "ready" ? (
-        <p role="status">準備OK　この画面で合図をお待ちください。</p>
+        <p role="status">準備OK　合図までこの画面で接続を保ってください。</p>
       ) : replyClosed ? (
-        <p>返答の受付は終了しました。</p>
+        <p>参加の返答は済んでいます。運営者が「第{cup.current.number}回を始める」を押す前にもう一度準備し、合図まで接続を保ってください。</p>
       ) : (
-        <p>返答と準備が間に合わないと、辞退になります。</p>
+        <p>締切前に「次も参加する」を押して準備し、合図まで接続を保ってください。辞退も締切前に限ります。</p>
       )}
-      {!replyClosed && (
+      {(!replyClosed || answer !== "ready") && (
         <div className={buttons}>
           {answer !== "ready" && (
             <Key primary disabled={busy} onClick={prepare}>
-              次も参加する
+              {replyClosed ? "もう一度準備する" : "次も参加する"}
             </Key>
           )}
-          <Key disabled={busy} onClick={decline}>
-            辞退する
-          </Key>
+          {!replyClosed && <Key disabled={busy} onClick={decline}>辞退する</Key>}
         </div>
       )}
     </div>

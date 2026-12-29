@@ -69,9 +69,7 @@ export class RelayObservation {
   private seen = -1;
   private active?: RelayNotice;
   private stop?: () => void;
-  private comparison?: { leg: number; limit: number };
-  private comparisons?: { leg: number; limits: Map<string, number> };
-  private pairDeadline = Infinity;
+  private timing = new RelayBoardTiming("temporary");
   private source?: RelayScoreboard;
   private displayed?: RelayScoreboard;
 
@@ -82,15 +80,7 @@ export class RelayObservation {
   deadline(relay: RelayView) {
     const board = this.displayed;
     if (!board) return Infinity;
-    const { leg, phase } = board;
-    const limit = phase === "live" || phase === "waiting" ? this.comparison?.limit : undefined;
-    // The last sample can still be fresh when the leg ends. A confirmed
-    // lead also expires at the next start, even with no commentary.
-    let change = Infinity;
-    if (phase === "confirmed") change = relayTiming(relay.firstStartsAt, leg + 1).startsAt;
-    else if (phase === "collecting") change = relayTiming(relay.firstStartsAt, relay.teamSize).endsAt;
-    else if (phase !== "finalizing" && phase !== "final") change = relayTiming(relay.firstStartsAt, leg).endsAt;
-    return Math.min(change, limit ?? Infinity, this.pairDeadline, this.active ? noticeDeadline(this.active, relay) : Infinity);
+    return Math.min(this.timing.deadline(relay, board), this.active ? noticeDeadline(this.active, relay) : Infinity);
   }
 
   private cancel() {
@@ -102,6 +92,7 @@ export class RelayObservation {
 
   clear() {
     this.cancel();
+    this.timing.clearSource();
     this.source = this.displayed = undefined;
   }
 
@@ -111,8 +102,7 @@ export class RelayObservation {
       this.clear();
       this.id = relay.id;
       this.version = this.seen = -1;
-      this.comparison = undefined;
-      this.comparisons = undefined;
+      this.timing = new RelayBoardTiming("temporary");
     }
     // Losing the role may remove the whole relay from a later snapshot.
     if (view && this.id) this.version = Math.max(this.version, view.version);
@@ -125,11 +115,8 @@ export class RelayObservation {
     // Cancel the old cue but only consume a new one after the transition,
     // if it is still present, timely and consistent with the latest board.
     const notice = typing || switching ? undefined : relay.watch.notice;
-    const timed = this.forClock(relay, board, now);
-    this.pairDeadline = Infinity;
-    // A switch hides the comparison, but snapshots received while waiting
-    // for confirmation still advance the same clocks as on any other tab.
-    const field = timed.multi ? this.forField(relay, timed, Math.floor(now)) : timed;
+    // A switch hides the comparison but still advances its deadlines.
+    const field = this.timing.update(relay, board, now);
     const display = switching && field.focus ? { ...field, focus: undefined } : field;
     if (notice && current(notice, relay, display, now)) {
       if (notice.version > this.seen) {
@@ -152,13 +139,82 @@ export class RelayObservation {
     this.source = board;
     return this.displayed = display;
   }
+}
 
-  private forField(relay: RelayView, board: RelayScoreboard, tick: number): RelayScoreboard {
+type BoardContext = Pick<RelayView, "teamSize" | "teamCount" | "firstStartsAt" | "me">;
+
+type ComparisonTime = { limit: number; paused?: boolean };
+
+// Once hidden, only the original timeout tick can still be a tie.
+// A corrected clock must not reopen that tick after we have left it.
+function comparisonLimit(time: ComparisonTime, tick: number) {
+  return time.paused && tick !== time.limit ? -Infinity : time.limit;
+}
+
+function advanceComparison(time: ComparisonTime, tick: number) {
+  if (time.paused || tick >= time.limit) {
+    if (tick !== time.limit) time.limit = -Infinity;
+    time.paused = true;
+  }
+}
+
+function comparisonTime(tick: number, sampledAt: number, since: number | undefined, roomLimit = Infinity): ComparisonTime {
+  if (since === undefined) return { limit: Math.min(roomLimit, sampledAt + RELAY_STALE_AFTER) };
+  return { limit: Math.min(roomLimit, since) === tick ? tick : -Infinity, paused: true };
+}
+
+// Only comparison timing is retained. Access and snapshot ordering
+// belong to the caller, independently of any commentary.
+export class RelayBoardTiming {
+  private comparison?: ComparisonTime & { leg: number };
+  private comparisons?: { leg: number; commonLimit?: ComparisonTime; limits: Map<string, ComparisonTime> };
+  private pairDeadline = Infinity;
+  private sourceLeg?: number;
+
+  constructor(private readonly scope: "tournament" | "temporary" = "tournament") {}
+
+  clearSource() { this.sourceLeg = undefined; }
+
+  update(relay: BoardContext, board: RelayScoreboard, now: number): RelayScoreboard {
+    const timed = this.forClock(relay, board, now);
+    this.pairDeadline = Infinity;
+    const field = timed.multi ? this.forField(relay, timed, Math.floor(now)) : timed;
+    this.sourceLeg = board.leg;
+    return field;
+  }
+
+  deadline(relay: BoardContext, board: RelayScoreboard) {
+    const { leg, phase } = board;
+    const limit = phase === "live" || phase === "waiting" ? this.comparison?.limit : undefined;
+    // The last sample can still be fresh when the leg ends. A confirmed
+    // lead also expires at the next start, even with no commentary.
+    let change = Infinity;
+    if (phase === "confirmed") change = relayTiming(relay.firstStartsAt, leg + 1).startsAt;
+    else if (phase === "collecting") change = relayTiming(relay.firstStartsAt, relay.teamSize).endsAt;
+    else if (phase !== "finalizing" && phase !== "final") change = relayTiming(relay.firstStartsAt, leg).endsAt;
+    return Math.min(change, limit ?? Infinity, this.pairDeadline);
+  }
+
+  private forField(relay: BoardContext, board: RelayScoreboard, tick: number): RelayScoreboard {
     const { phase, focus, leg } = board;
     const field = board.multi!;
     const ranked = phase === "live" || phase === "confirmed" || phase === "final";
     const multi = ranked ? field : { seconds: field.seconds, excluded: field.excluded };
     const teams = exchangeTeams(relay.teamCount);
+    const startsAt = relayTiming(relay.firstStartsAt, leg).startsAt;
+    if (this.comparisons?.leg !== leg) this.comparisons = { leg, limits: new Map() };
+    // Tournament rankings refresh every pair, even outside the current focus.
+    // Temporary rooms seed only the comparisons in the approved focus below.
+    if (phase === "live" && this.scope === "tournament") {
+      this.comparisons.commonLimit = { limit: startsAt + board.second * 1000 + RELAY_STALE_AFTER };
+      this.comparisons.limits.clear();
+    } else if (this.scope === "tournament") {
+      // Even an off-screen pair can pass its deadline before the next
+      // clock correction. Only age comparisons we actually observed.
+      const { commonLimit, limits } = this.comparisons;
+      if (commonLimit) advanceComparison(commonLimit, tick);
+      for (const time of limits.values()) advanceComparison(time, tick);
+    }
     if (focus?.output !== "screen" || !teams.includes(focus.team) || (relay.me && relay.me.team !== focus.team)) {
       return { ...board, multi, focus: undefined };
     }
@@ -166,31 +222,37 @@ export class RelayObservation {
 
     // Each comparison carries its own sample time. Freeze or resume it
     // independently of the other rows, without recomputing any scores.
-    const startsAt = relayTiming(relay.firstStartsAt, leg).startsAt;
     // A director can switch sides or return to a team during a timeout.
     // Keep one deadline per unordered pair for this leg (at most 45).
-    if (this.comparisons?.leg !== leg) this.comparisons = { leg, limits: new Map() };
-    const { limits } = this.comparisons;
-    // A locally valid ranking supersedes all earlier pair timeouts.
-    // Seed the next wait with the comparisons actually shown right now.
-    if (phase === "live") limits.clear();
+    const { limits, commonLimit } = this.comparisons;
+    if (phase === "live" && this.scope === "temporary") limits.clear();
     const visible = phase === "live" || phase === "stale";
     const pairs: RelayComparison[] = [];
     for (const opponent of teams) {
       if (opponent === focus.team) continue;
       const key = focus.team < opponent ? focus.team + "/" + opponent : opponent + "/" + focus.team;
       const pair = visible && focus.pairs.find(p => p.opponent === opponent);
-      const limit = limits.get(key) ??
-        (this.source && this.source.leg < leg ? startsAt + RELAY_STALE_AFTER : Infinity);
+      const previous = limits.get(key) ?? commonLimit;
+      const limit = previous ? comparisonLimit(previous, tick) :
+        (this.sourceLeg !== undefined && this.sourceLeg < leg ? startsAt + RELAY_STALE_AFTER : Infinity);
       if (!pair) {
-        if (phase === "waiting") limits.set(key, startsAt + RELAY_STALE_AFTER);
-        if (phase === "stale") limits.set(key, Math.min(limit, tick));
+        if (phase === "waiting") limits.set(key, { limit: startsAt + RELAY_STALE_AFTER });
+        if (phase === "stale") {
+          // Delivery time is not a timeout. Only the actual deadline
+          // allows another sample in this same millisecond.
+          if (this.scope === "tournament") {
+            const deadline = previous?.limit ?? startsAt + board.second * 1000 + RELAY_STALE_AFTER;
+            limits.set(key, { limit: deadline === tick ? tick : -Infinity, paused: true });
+          } else {
+            limits.set(key, { limit: Math.min(limit, tick), paused: previous?.paused });
+          }
+        }
         continue;
       }
       if (pair.second) {
         const at = startsAt + pair.second * 1000;
         const since = relayStaleSince(tick, at, limit);
-        limits.set(key, since ?? at + RELAY_STALE_AFTER);
+        limits.set(key, comparisonTime(tick, at, since));
         if (since !== undefined) continue;
         this.pairDeadline = Math.min(this.pairDeadline, at + RELAY_STALE_AFTER);
       }
@@ -201,7 +263,7 @@ export class RelayObservation {
     return { ...board, multi, focus: { ...focus, pairs, target } };
   }
 
-  private forClock(relay: RelayView, board: RelayScoreboard, now: number): RelayScoreboard {
+  private forClock(relay: BoardContext, board: RelayScoreboard, now: number): RelayScoreboard {
     if (board.phase === "final" || board.phase === "finalizing") return board;
     // A confirmed leg may be on screen during the three-second handoff.
     // Never carry its lead into a new leg before that leg's first comparison.
@@ -222,19 +284,19 @@ export class RelayObservation {
     if (now >= timing.endsAt) return { ...board, phase: "collecting", gap: undefined, leader: undefined };
     if (phase === "no-record") return board;
     const sampledAt = timing.startsAt + second * 1000;
-    // A spectator still seeing an earlier leg (including its collection)
-    // has been waiting since this leg started, even if no timer fired.
-    // A fresh spectator has no local wait to carry over.
-    const prior = this.comparison?.leg === leg ? this.comparison.limit :
-      this.source && this.source.leg < leg ? timing.startsAt + RELAY_STALE_AFTER : Infinity;
     // The room orders simultaneous samples by whole millisecond. A
     // fractional clock bound must not put a tie into the next tick.
     const tick = Math.floor(now);
+    // A spectator still seeing an earlier leg (including its collection)
+    // has been waiting since this leg started, even if no timer fired.
+    // A fresh spectator has no local wait to carry over.
+    const prior = this.comparison?.leg === leg ? comparisonLimit(this.comparison, tick) :
+      this.sourceLeg !== undefined && this.sourceLeg < leg ? timing.startsAt + RELAY_STALE_AFTER : Infinity;
     const since = relayStaleSince(tick, sampledAt, prior);
     // A previous room pause may predate delivery of the stale frame.
     // Only a tie with the actual timeout can still avoid that pause.
     const roomLimit = phase === "stale" ? board.staleSince ?? -Infinity : Infinity;
-    this.comparison = { leg, limit: Math.min(roomLimit, since ?? sampledAt + RELAY_STALE_AFTER) };
+    this.comparison = { leg, ...comparisonTime(tick, sampledAt, since, roomLimit) };
     if (phase === "stale" || since === undefined) return board;
     return { ...board, phase: "stale", gap: undefined, leader: undefined };
   }

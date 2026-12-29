@@ -75,6 +75,10 @@ export interface ScheduledStart {
   startMs: number; // The shared start mapped to this page's performance clock.
   count: number;
   onMissed: () => void;
+  now?: (raw?: number) => number; // Tournament elapsed time includes observed sleep.
+  roomEnded?: () => boolean; // Tournament time-up at the last now() sample.
+  confirmStart?: (raw?: number) => boolean;
+  tryAbort?: (elapsedMs: number, at: number) => boolean; // Keep playing if withdrawal has already closed.
   suspended?: boolean; // Preserve this attempt but hide and disable input during reauthentication.
 }
 
@@ -120,13 +124,13 @@ export function inFocusMode(phase: TypingBoardProps["phase"]) {
   return phase !== "ready" && phase !== "starting";
 }
 
-function StartSignal({ startMs, count }: ScheduledStart) {
-  const remaining = () => Math.max(1, Math.ceil((startMs - performance.now()) / 1000));
-  const [seconds, setSeconds] = useState(remaining);
+function StartSignal({ startMs, count, now }: ScheduledStart) {
+  const remaining = (at: number) => Math.max(1, Math.ceil((startMs - at) / 1000));
+  const [seconds, setSeconds] = useState(() => remaining(performance.now()));
   useEffect(() => {
-    const timer = window.setInterval(() => setSeconds(remaining()), 40);
+    const timer = window.setInterval(() => setSeconds(remaining(now?.() ?? performance.now())), 40);
     return () => window.clearInterval(timer);
-  }, [startMs]);
+  }, [startMs, now]);
   return <div className="text-center">
     <div className="stage-cue">
       <GroupStartCue seconds={seconds} count={count} />
@@ -183,7 +187,7 @@ type TypingGameProps = {
   onFocusModeChange?: (active: boolean) => void;
   onPlayingChange?: (isPlaying: boolean) => void;
   onTabReturn?: (elapsedMs: number) => void;
-  onComplete: (summary: TypingRunSummary) => void;
+  onComplete: (summary: TypingRunSummary, at?: number) => void;
 } & (
   | {
       mode?: "timed";
@@ -199,7 +203,7 @@ type TypingGameProps = {
         readonly seconds: number;
         record: (accepted: boolean, elapsedMs: number) => boolean;
       };
-      onAbort?: (elapsedMs: number) => void;
+      onAbort?: (elapsedMs: number, at?: number) => void;
       scheduled?: ScheduledStart;
       scheduledPrompt?: ComponentType<ScheduledPromptProps>;
     }
@@ -297,13 +301,16 @@ export function TypingGame({
   // and ordered exercises show their opening word before play.
   const usesCountdown = mode === "timed" && (!!scheduled || startMode === "countdown");
   const totalMs = useCallback(() => (durationSec + (timeBonus?.seconds ?? 0)) * 1000, [durationSec, timeBonus]);
+  const scheduledNow = scheduled?.now;
+  const roomEnded = scheduled?.roomEnded;
   const timedOut = useCallback((now: number) => {
     if (mode !== "timed") return false;
+    if (roomEnded?.()) return true;
     // Compare against the actual deadline for bonus keys. Subtracting a
     // fractional start can round an exact tie down to 29,999.999… ms.
-    if (timeBonus || kana || openChallenge) return now >= startTimeRef.current + totalMs();
+    if (scheduledNow || timeBonus || kana || openChallenge) return now >= startTimeRef.current + totalMs();
     return now - startTimeRef.current >= durationSec * 1000;
-  }, [durationSec, kana, mode, openChallenge, timeBonus, totalMs]);
+  }, [durationSec, kana, mode, openChallenge, roomEnded, scheduledNow, timeBonus, totalMs]);
   const previewWord = usesCountdown ? null : openingWord ?? words[0] ?? null;
   const preview = useMemo(() => previewWord && prepared !== null
     ? roundWord(previewWord, mode === "ordered", prepared).display()
@@ -392,7 +399,7 @@ export function TypingGame({
     return true;
   }, [mode, prepared]);
 
-  const finishGame = useCallback((background = false) => {
+  const finishGame = useCallback((background = false, at?: number) => {
     if (finishedRef.current) return;
     leaveGame();
 
@@ -417,7 +424,7 @@ export function TypingGame({
       .slice(0, 6)
       .map(([display, hint]) => ({ display, hint }));
 
-    onComplete({
+    const summary = {
       durationMs,
       correctKeys: correctRef.current,
       missKeys: missRef.current,
@@ -426,8 +433,10 @@ export function TypingGame({
       missKeyCounts: { ...missKeyCountsRef.current },
       wordLogs: [...wordLogsRef.current],
       completedHints,
-    });
-  }, [leaveGame, mode, onComplete, timeBonus, totalMs]);
+    };
+    if (scheduledNow) onComplete(summary, at);
+    else onComplete(summary);
+  }, [leaveGame, mode, onComplete, scheduledNow, timeBonus, totalMs]);
 
   const startGame = useCallback(async () => {
     if (unavailable || words.length === 0 || phaseRef.current !== "ready" || (timeBonus && document.hidden)) return;
@@ -535,16 +544,26 @@ export function TypingGame({
     let decided = false;
     const check = () => {
       if (decided) return;
-      const remaining = scheduled.startMs - performance.now();
+      const raw = performance.now();
+      const remaining = scheduled.startMs - (scheduled.now?.(raw) ?? raw);
       if (remaining > 0) {
         hidden = document.hidden;
         window.clearTimeout(timer);
-        timer = window.setTimeout(check, Math.ceil(remaining));
+        // Recheck at each tournament countdown boundary even without a visibility event.
+        const delay = scheduled.now ? remaining - (Math.ceil(remaining / 1000) - 1) * 1000 : remaining;
+        timer = window.setTimeout(check, Math.ceil(delay));
         return;
       }
+      // A tournament can revalidate the reservation on return, whichever
+      // arrives first: visibilitychange, a delayed timer or the first key.
+      if (scheduled.confirmStart && document.hidden) return;
       decided = true;
-      // A throttled tab may see visibilitychange before its delayed timer fires.
-      if (hidden || document.hidden || -remaining >= durationSec * 1000) scheduled.onMissed();
+      if (scheduled.confirmStart) {
+        if (scheduled.confirmStart(raw)) {
+          void startGame();
+          if (scheduled.now) setElapsedMs(-remaining);
+        }
+      } else if (hidden || document.hidden || -remaining >= durationSec * 1000) scheduled.onMissed();
       else void startGame();
     };
     check();
@@ -572,28 +591,31 @@ export function TypingGame({
 
   const resetGame = useCallback(() => {
     if (timeBonus && (document.hidden || document.querySelector("dialog[open]"))) return;
-    const now = performance.now();
+    const now = scheduledNow?.() ?? performance.now();
     checkCountdown(now);
     if (phaseRef.current === "waiting" || phaseRef.current === "countdown") return cancelStart();
     if (finishedRef.current || phaseRef.current !== "playing") return;
     const elapsed = now - startTimeRef.current;
     if (timedOut(now)) {
-      finishGame();
+      finishGame(false, now);
       return;
     }
+    if (scheduled?.tryAbort && !scheduled.tryAbort(elapsed, now)) return;
     soundEngine.cancelPending();
     leaveGame();
     setElapsedMs(0);
-    onAbort?.(elapsed);
-  }, [cancelStart, checkCountdown, finishGame, leaveGame, onAbort, timeBonus, timedOut]);
+    if (scheduledNow) onAbort?.(elapsed, now);
+    else onAbort?.(elapsed);
+  }, [cancelStart, checkCountdown, finishGame, leaveGame, onAbort, scheduled, scheduledNow, timeBonus, timedOut]);
 
   const abortGame = useCallback(() => {
+    if (scheduled?.confirmStart && document.hidden) return;
     if (mode === "ordered" && completedWordsRef.current > 0) {
       abortDialog.current?.showModal();
       return;
     }
     resetGame();
-  }, [mode, resetGame]);
+  }, [mode, resetGame, scheduled]);
   useImperativeHandle(abortRef, () => abortGame, [abortGame]);
 
   function continueGame() {
@@ -616,7 +638,7 @@ export function TypingGame({
     if (mode !== "timed" || phase !== "playing") return;
     let hidden = document.hidden;
     const tick = (event?: Event) => {
-      const now = performance.now();
+      const now = scheduledNow?.() ?? performance.now();
       const elapsed = now - startTimeRef.current;
       // A suspended timer may first cross a milestone or the deadline on return.
       if (event && !document.hidden) onTabReturn?.(elapsed);
@@ -624,7 +646,7 @@ export function TypingGame({
       setElapsedMs(elapsed);
       if (timedOut(now)) {
         window.clearInterval(interval);
-        finishOnTimeout(hidden);
+        finishOnTimeout(hidden, now);
       }
       hidden = document.hidden;
     };
@@ -634,7 +656,7 @@ export function TypingGame({
       document.removeEventListener("visibilitychange", tick);
       window.clearInterval(interval);
     };
-  }, [mode, onTabReturn, phase, timeBonus, timedOut]);
+  }, [mode, onTabReturn, phase, scheduledNow, timeBonus, timedOut]);
 
   const warnIme = useCallback(() => {
     if (timeBonus && document.hidden) return;
@@ -675,10 +697,11 @@ export function TypingGame({
     if (phaseRef.current !== "playing" || finishedRef.current) return;
     const elapsed = now - startTimeRef.current;
     if (scheduled && (scheduled.suspended || elapsed < 0 || document.hidden || (ScheduledPrompt && source === "repeat"))) return;
+    // Event timestamps (including IME commits) stay on the raw timeline.
     if (usesCountdown && eventMs < startTimeRef.current) return;
     if (!direct && heldBeforeStart.current.has(code)) return;
     if (timedOut(now)) {
-      finishGame();
+      finishGame(false, now);
       return;
     }
     if (timeBonus && !kana && !/^[ -~]$/.test(key)) return;
@@ -738,7 +761,7 @@ export function TypingGame({
             completed: true,
           });
         }
-        if (!loadNextWord()) finishGame();
+        if (!loadNextWord()) finishGame(false, now);
       }
     } else {
       missRef.current += 1;
@@ -755,8 +778,8 @@ export function TypingGame({
   }, [beginPlay, binding, checkCountdown, finishGame, kana, loadNextWord, onKeyJudged, onWordComplete, scheduled, ScheduledPrompt, timeBonus, timedOut, usesCountdown]);
 
   const typeKey = useCallback<TypingBoardProps["onType"]>((key, code, eventMs, source) => {
-    judge(key, code, eventMs, source, performance.now());
-  }, [judge]);
+    judge(key, code, eventMs, source, scheduledNow?.() ?? performance.now());
+  }, [judge, scheduledNow]);
 
   // A Space pressed as soon as history restores must start with the restored method.
   useLayoutEffect(() => {

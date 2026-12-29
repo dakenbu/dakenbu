@@ -66,10 +66,14 @@ export async function management(signal: AbortSignal, id?: string, input?: Tourn
   throw new ManagementError(503);
 }
 
+// Only this request can pair the D1 sample with a local send time.
+export const localSeatExpiry = Symbol("localSeatExpiry");
+
 export async function live(input: LiveCommand, signal: AbortSignal): Promise<LiveReply> {
   // Leave time to query a lost return and authenticate the socket before
   // the ten-second lobby reservation expires.
   const urgent = input.action === "ticket" || input.action === "return" || input.action === "return-status";
+  const sentAt = Date.now();
   const res = await request(api + "/live", signal, input, urgent ? 2500 : 15000);
   if (res.status === 429) return { status: "denied", reason: "throttled" };
   const data = await res.json() as LiveReply;
@@ -77,6 +81,13 @@ export async function live(input: LiveCommand, signal: AbortSignal): Promise<Liv
   if (!res.ok && !["denied", "closed", "pending"].includes(data.status)) throw new Error("unconfirmed");
   if (!["denied", "pending", "opened", "login", "admitted", "info", "seated", "ticket", "scores", "ok", "closed"].includes(data.status)) {
     throw new Error("unconfirmed");
+  }
+  if (data.status === "seated" && typeof data.checkedAt === "number" &&
+    Number.isSafeInteger(data.checkedAt) && Number.isSafeInteger(data.expiresAt)) {
+    // Count from send, so transit and any subsequent login check consume
+    // time. A retry uses its own send time and its own fresh D1 sample.
+    const remaining = Math.max(0, data.expiresAt - data.checkedAt);
+    return Object.assign(data, { [localSeatExpiry]: sentAt + remaining });
   }
   return data;
 }

@@ -477,3 +477,79 @@ it("keeps the original time for a prepared relay runner when the handoff frame a
   expect(send.mock.calls[0][0]).toMatchObject({action:"scores",roundId:game.roundId,
     wordLogs:[{completedAtMs:60000,correctKeys:1}]});
 });
+
+it("accepts the restored runner's first authorized prompt without a waiting frame or HTTP reply", async ({onTestFinished})=>{
+  const match={...matchExample,config:{mode:"relay",teamSize:2,signupMinutes:5} as const};
+  const race={leg:1,firstStartsAt:origin-59000};
+  const roster=[{...playing.roster[0],leg:2}];
+  const login={userId:null,sessionId:null};
+  SeatAccess.issue(scopeExample,false,playing.viewUntil,"old");
+  const access=SeatAccess.restore()!;
+  onTestFinished(()=>access.forget());
+  access.beginReturn(login);
+  expect(access.seated({...scopeExample,status:"seated",seatNumber:4,seatVersion:2,loginRequired:false,
+    expiresAt:playing.viewUntil},login)).toBe(true);
+  turn=access.turn;
+  act(()=>root.render(createElement(GameStage,{turn})));
+  const waiting={...playing,match,race,roster:[{...roster[0],confirmed:false}],game:undefined};
+  sync(waiting,access.seat!);
+  const runner=access.prepareInput(playing.revision)!;
+  sync(waiting,runner);
+  await advance(9000);
+  expect(turn.snapshot().run).toBeUndefined();
+  const active={...playing,match,roster,race:{...race,leg:2}};
+  sync(active,runner);
+  expect(turn.snapshot().run?.startMs).toBe(clock.latestLocal(game.startsAt));
+  key("t");
+  expect(host.querySelector(".tracking-wider span")?.textContent).toBe("t");
+  const send=vi.spyOn(transport,"live").mockResolvedValue(accepted);
+  await advance(55050);
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toMatchObject({action:"scores",inputProof:runner.inputProof,
+    screenProof:runner.screenProof,wordLogs:[{completedAtMs:60000,correctKeys:1}]});
+  sync({...active,game:{...game,receipt:"accepted"}},runner);
+  sync(active,runner);
+  expect(turn.snapshot().run).toBeUndefined();
+});
+
+it.for(["total","wins","cup","series","relay","multi-relay"] as const)(
+  "uses only the remaining time after reload when the first accepted preparation frame is the game (%s)",
+  async (mode,{onTestFinished})=>{
+    const relay=mode==="relay" || mode==="multi-relay";
+    const rest=mode==="cup" || mode==="series";
+    const config: TournamentView["match"]["config"]=mode==="cup" ?
+      {mode,size:4,signupMinutes:5,replySeconds:60} :
+      {mode:mode==="multi-relay"?"relay":mode,teamSize:2,signupMinutes:5,...(mode==="multi-relay" && {teamCount:3})};
+    const active: TournamentView={...playing,revision:rest?2:1,match:{...matchExample,config},
+      ...(relay && {race:{leg:2,firstStartsAt:origin-59000},roster:[{...playing.roster[0],leg:2}]}),
+      ...(config.mode==="cup" && {cup:{...config,me:"葵",players:[],
+        rounds:[{number:1,slots:["葵","茜","楓","若葉"],outcomes:["left","left"]}],
+        current:{number:2,slots:["葵","楓","茜","若葉"]}}}),
+      ...(mode==="series" && {series:{me:"葵",players:[],roster:[{name:"葵",team:"blue",state:"ready"}],
+        rounds:[{values:{blue:10,white:0},outcome:"blue",noRecord:[]}],values:{blue:1,white:0},noRecord:[]}})};
+    const waiting: TournamentView={...active,phase:rest?"break":relay?"playing":"lobby",game:undefined,
+      roster:[{...active.roster[0],confirmed:false}],...(active.race && {race:{...active.race,leg:1}})};
+    const login={userId:null,sessionId:null};
+    SeatAccess.issue(scopeExample,false,playing.viewUntil,"old");
+    const access=SeatAccess.restore()!;
+    onTestFinished(()=>access.forget());
+    access.beginReturn(login);
+    expect(access.seated({...scopeExample,status:"seated",seatNumber:4,seatVersion:2,loginRequired:false,
+      expiresAt:playing.viewUntil},login)).toBe(true);
+    turn=access.turn;
+    act(()=>root.render(createElement(GameStage,{turn})));
+    sync(waiting,access.seat!);
+    const player=access.prepareInput(active.revision)!;
+    sync(waiting,player);
+    act(()=>turn.sync(player,{clock,reconnecting:true},vi.fn()));
+    await advance(9000);
+    expect(turn.snapshot().run).toBeUndefined();
+    sync(active,player);
+    expect(turn.snapshot().run?.startMs).toBe(clock.latestLocal(game.startsAt));
+    key("t");
+    const send=vi.spyOn(transport,"live").mockResolvedValue(accepted);
+    await advance(55050);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0]).toMatchObject({action:"scores",roundId:game.roundId,
+      inputProof:player.inputProof,screenProof:player.screenProof,wordLogs:[{completedAtMs:60000,correctKeys:1}]});
+  });

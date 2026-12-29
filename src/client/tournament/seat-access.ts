@@ -2,24 +2,27 @@ import type { TournamentSession } from "../../shared/tournament";
 import type { LiveCommand, LiveReply, LiveScope, Seat } from "../../shared/tournament/live";
 
 import { playerSeatKey as prefix } from "../tournament-invite";
-import { Turn } from "./turn";
+import { localSeatExpiry } from "./transport";
+import { SeatWatch } from "./relay-watch";
+import { sameRoom, Turn } from "./turn";
 
-type Seated = Extract<LiveReply, { status: "seated" }>;
+export { sameRoom };
+
+type Seated = Extract<LiveReply, { status: "seated" }> & { [localSeatExpiry]?: number };
 type ReturnCommand = Extract<LiveCommand, { action: "return" | "return-status" }>;
 type Recovery = LiveScope & {
   loginRequired: boolean;
   expiresAt: number;
   returnProof: string;
   previous?: string;
+  // Only while an organizer application awaits its first confirmed seat.
+  applicantId?: string;
+  confirmed?: { seatNumber: number; serverExpiry: number };
 };
 
 const storageKey = (organizer?: string) => organizer ? prefix + ":" + organizer : prefix;
 const uuid = (value: unknown): value is string => typeof value === "string" &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
-
-export function sameRoom(a: LiveScope, b: LiveScope) {
-  return a.tournamentId === b.tournamentId && a.matchId === b.matchId && a.generation === b.generation;
-}
 
 function scopeOf({ tournamentId, matchId, generation }: LiveScope) {
   return { tournamentId, matchId, generation };
@@ -35,16 +38,33 @@ function read(now: number, key: string): Recovery | undefined {
     if (uuid(tournamentId) && uuid(matchId) && Number.isSafeInteger(generation) && generation > 0 &&
       typeof loginRequired === "boolean" && Number.isFinite(expiresAt) && expiresAt > now && uuid(returnProof) &&
       (previous === undefined || uuid(previous))) {
-      return { tournamentId, matchId, generation, loginRequired, expiresAt, returnProof, previous };
+      const { seatNumber, serverExpiry } = value.confirmed ?? {};
+      const confirmed = Number.isSafeInteger(seatNumber) && Number.isSafeInteger(serverExpiry)
+        ? { seatNumber, serverExpiry } : undefined;
+      const applicantId = typeof value.applicantId === "string" && value.applicantId ? value.applicantId : undefined;
+      return { tournamentId, matchId, generation, loginRequired, expiresAt, returnProof, previous, confirmed, applicantId };
     }
   } catch { /* Storage may be blocked or damaged. */ }
   try { sessionStorage.removeItem(key); } catch { /* Blocked. */ }
 }
 
+function removeMatching(data: Recovery, key: string, now: number) {
+  const cached = read(now, key);
+  if (cached && sameRoom(data, cached) &&
+    (cached.returnProof === data.returnProof || cached.previous === data.returnProof)) {
+    try { sessionStorage.removeItem(key); } catch { /* Blocked. */ }
+  }
+}
+
 function write(data: Recovery, key: string) {
-  const { loginRequired, expiresAt, returnProof, previous } = data;
+  const { loginRequired, expiresAt, returnProof, previous, confirmed, applicantId } = data;
+  const now = Date.now();
+  if (expiresAt <= now) {
+    removeMatching(data, key, now);
+    return false;
+  }
   try {
-    sessionStorage.setItem(key, JSON.stringify({ ...scopeOf(data), loginRequired, expiresAt, returnProof, previous }));
+    sessionStorage.setItem(key, JSON.stringify({ ...scopeOf(data), loginRequired, expiresAt, returnProof, previous, confirmed, applicantId }));
     return true;
   } catch {
     // A stale credential must not take precedence over an in-memory rotation.
@@ -64,6 +84,7 @@ export function pruneSeats(now = Date.now()) {
 
 export class SeatAccess {
   readonly turn = new Turn();
+  readonly watch = new SeatWatch();
   private data?: Recovery;
   private readonly screenProof: string;
   private readonly key: string;
@@ -71,6 +92,7 @@ export class SeatAccess {
   private userId?: string;
   private loginId?: string;
   private pending?: ReturnCommand;
+  private pendingExpiry?: { sessionId: string; seatNumber: number; serverExpiry: number; estimate: number };
   private suspended = true;
   canReload = false;
 
@@ -80,26 +102,39 @@ export class SeatAccess {
     this.screenProof = screenProof;
   }
 
-  static issue(scope: LiveScope, loginRequired: boolean, expiresAt: number, screenProof: string, organizer = false) {
+  static issue(scope: LiveScope, loginRequired: boolean, expiresAt: number, screenProof: string, organizer = false, applicantId?: string) {
     pruneSeats();
     const key = storageKey(organizer ? scope.tournamentId : undefined);
-    const data = { ...scopeOf(scope), loginRequired, expiresAt, returnProof: crypto.randomUUID() };
+    const data = { ...scopeOf(scope), loginRequired, expiresAt, returnProof: crypto.randomUUID(),
+      applicantId: organizer ? applicantId : undefined };
     const access = new SeatAccess(data, screenProof, key);
+    access.userId = data.applicantId;
     access.canReload = write(data, key);
     return access;
   }
 
-  static restore(now = Date.now(), organizer?: string) {
+  static restore(now = Date.now(), organizer?: string, expectedUserId?: string) {
     pruneSeats(now);
     const key = storageKey(organizer);
     const data = read(now, key);
-    if (!data || (organizer && organizer !== data.tournamentId)) return;
+    if (!data || (organizer && (organizer !== data.tournamentId || !data.loginRequired))) return;
     const access = new SeatAccess(data, crypto.randomUUID(), key);
+    // History can retain the account restriction, never a login or input.
+    if (organizer) access.userId = data.applicantId ?? expectedUserId;
     access.canReload = true;
     return access;
   }
 
   get scope() { return this.data && scopeOf(this.data); }
+
+  get applicantId() { return this.data?.applicantId; }
+
+  currentApplication(now = Date.now()) {
+    if (!this.data || this.data.expiresAt <= now) return false;
+    const cached = read(now, this.key);
+    const expected = this.pending?.action === "return" ? this.pending.nextReturnProof : this.data.returnProof;
+    return cached ? sameRoom(this.data, cached) && cached.returnProof === expected : !this.canReload;
+  }
 
   get applicationProof() { return this.data?.returnProof; }
   get requiresLogin() { return this.data?.loginRequired ?? false; }
@@ -124,6 +159,7 @@ export class SeatAccess {
       this.preparedRevision = revision;
     }
     this.seat.inputProof ??= crypto.randomUUID();
+    if (revision !== undefined) this.turn.requestPreparation(this.seat, revision);
     return this.current;
   }
 
@@ -133,6 +169,7 @@ export class SeatAccess {
     if (!this.requiresLogin) return;
     this.suspended = true;
     this.turn.suspend();
+    this.pendingExpiry = undefined;
     if (this.pending && this.data) {
       if (this.pending.action === "return") {
         this.data = { ...this.data, returnProof: this.pending.nextReturnProof, previous: this.pending.returnProof };
@@ -160,7 +197,9 @@ export class SeatAccess {
   // document first tries the most recently staged proof, then the previous
   // one only if the server positively reports an invalid candidate.
   beginReturn(login: TournamentSession) {
+    if (this.applicantId && !this.currentApplication()) return;
     if (!this.data || !this.canUse(login)) return;
+    if (this.pendingExpiry?.sessionId !== login.sessionId) this.pendingExpiry = undefined;
     if (this.pending) return { ...this.pending, action: "return-status" as const };
     this.suspended = true;
     const { returnProof, previous } = this.data;
@@ -179,14 +218,33 @@ export class SeatAccess {
     return this.pending;
   }
 
+  // A timed return can precede login verification. Keep only its clock
+  // sample in memory while this rotation awaits an authenticated reply.
+  observeReturn(command: ReturnCommand, reply: Seated, login: TournamentSession) {
+    if (this.pending?.action !== "return" || this.pending.operationId !== command.operationId ||
+      !this.requiresLogin || !reply.loginRequired || !sameRoom(command, reply) ||
+      !login.sessionId || login.userId !== this.userId ||
+      (this.current && this.current.seatNumber !== reply.seatNumber)) return;
+    const estimate = reply[localSeatExpiry];
+    if (estimate === undefined || reply.checkedAt === undefined || reply.checkedAt >= reply.expiresAt) return;
+    const prior = this.pendingExpiry;
+    if (prior && prior.sessionId === login.sessionId && prior.seatNumber === reply.seatNumber &&
+      prior.serverExpiry === reply.expiresAt) return;
+    this.pendingExpiry = { sessionId: login.sessionId, seatNumber: reply.seatNumber, serverExpiry: reply.expiresAt, estimate };
+  }
+
   // Definitive disconnects (including a login change) are handled by
   // PlayerArea before considering whether a return can be retried.
   rejected(reason: string) {
+    if (this.applicantId && !this.currentApplication()) return "lost";
+    this.pendingExpiry = undefined;
     if (reason === "uncommitted" && this.pending) {
       // The server checked the candidate, then fenced this operation.
       // Only now can a new rotation replace the older fallback.
       if (this.pending.action === "return-status" && this.data?.previous) {
         this.data = { ...this.data, previous: undefined };
+        this.canReload = write(this.data, this.key);
+      } else if (this.applicantId && this.data) {
         this.canReload = write(this.data, this.key);
       }
       this.pending = undefined;
@@ -203,12 +261,28 @@ export class SeatAccess {
   }
 
   seated(reply: Seated, login: TournamentSession) {
+    if (this.applicantId && !this.currentApplication()) return false;
     if (this.pending?.action === "return-status") return false;
     if (!this.data || !sameRoom(this.data, reply) || reply.loginRequired !== this.data.loginRequired ||
       !this.canUse(login)) return false;
     if (this.current && (reply.seatNumber !== this.current.seatNumber || !this.pending)) return false;
     const returnProof = this.pending?.nextReturnProof ?? this.data.returnProof;
-    this.data = { ...scopeOf(reply), loginRequired: reply.loginRequired, expiresAt: reply.expiresAt, returnProof };
+    // Each send-time estimate is a lower bound for the same local deadline.
+    // Only a previous D1 sample for this seat can rule out outbound delay.
+    const estimate = reply[localSeatExpiry];
+    const prior = this.data.confirmed;
+    const confirmed = estimate !== undefined && reply.checkedAt !== undefined && reply.checkedAt < reply.expiresAt
+      ? { seatNumber: reply.seatNumber, serverExpiry: reply.expiresAt } : undefined;
+    const unchanged = confirmed && prior && confirmed.seatNumber === prior.seatNumber &&
+      confirmed.serverExpiry === prior.serverExpiry;
+    const sample = this.pendingExpiry;
+    this.pendingExpiry = undefined;
+    const bound = confirmed && sample && sample.sessionId === login.sessionId &&
+      sample.seatNumber === confirmed.seatNumber && sample.serverExpiry === confirmed.serverExpiry
+      ? sample.estimate : estimate;
+    const expiresAt = unchanged || bound === undefined
+      ? this.data.expiresAt : Math.min(this.data.expiresAt, bound);
+    this.data = { ...scopeOf(reply), loginRequired: reply.loginRequired, expiresAt, returnProof, confirmed };
     this.current = {
       ...scopeOf(reply), role: "player", seatNumber: reply.seatNumber, seatVersion: reply.seatVersion,
       returnProof, screenProof: this.screenProof, inputProof: this.current?.inputProof,
@@ -221,16 +295,14 @@ export class SeatAccess {
   }
 
   forget() {
-    const data = this.data;
+    const data = !this.applicantId || this.currentApplication() ? this.data : undefined;
     this.turn.clear();
+    this.watch.clear();
+    this.pendingExpiry = undefined;
     this.suspended = true;
     this.data = undefined;
     this.pending = this.current = this.userId = this.loginId = undefined;
     this.canReload = false;
-    const cached = read(Date.now(), this.key);
-    if (data && cached && sameRoom(data, cached) &&
-      (cached.returnProof === data.returnProof || cached.previous === data.returnProof)) {
-      try { sessionStorage.removeItem(this.key); } catch { /* Blocked. */ }
-    }
+    if (data) removeMatching(data, this.key, Date.now());
   }
 }

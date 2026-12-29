@@ -1,3 +1,6 @@
+import { useLayoutEffect, useReducer, useState } from "react";
+import { flushSync } from "react-dom";
+import { boardNow, boardTiming, watchWindow } from "./relay-watch";
 import { exchangeTeams, mapTeams } from "../../shared/exchange";
 import type { RelayView } from "../../shared/relay";
 import type { RaceResult, Runner } from "../../shared/tournament/relay";
@@ -45,38 +48,138 @@ function Splits({ rows, self }: { rows?: Runner[]; self?: number }) {
   );
 }
 
-export function RunningRelay({ link, rowsOnly }: { link: Link; rowsOnly?: boolean }) {
+// Recheck both access and the next comparison deadline before paint,
+// even when only the child clock would otherwise update.
+function useWatch({ view, clock, reconnecting, expired }: Link, me?: RelayView["me"]) {
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const race = view?.race;
+  const config = view?.match.config;
+  const watch = !reconnecting && race?.watch && view && config?.mode === "relay" &&
+    watchWindow(view, clock)?.before !== false && !expired?.() ? race.watch : undefined;
+  let visible = watch;
+  let deadline = Infinity;
+  if (watch && view && race && config?.mode === "relay") {
+    const now = boardNow(clock);
+    if (!Number.isFinite(now)) visible = undefined;
+    else {
+      const timing = boardTiming(clock, view);
+      const context = { ...config, firstStartsAt: race.firstStartsAt, me };
+      const comparison = timing.update(view.role, context, watch.board, now);
+      const board = comparison.board;
+      deadline = comparison.deadline;
+      // Collection and handoff are announced by the tournament room.
+      // At the local finish remove comparisons without advancing its phase.
+      const ended = board.phase === "collecting" || board.phase === "finalizing";
+      // A confirmed total belongs only to the leg the room announced.
+      const phase = watch.board.phase === "confirmed" && board.leg > watch.board.leg
+        ? "waiting" : watch.board.phase;
+      visible = { ...watch, board: ended ? { ...board, phase } : board };
+    }
+  }
+  useLayoutEffect(() => {
+    if (!view || !visible) return;
+    const changed = () => watchWindow(view, clock)?.before === false || boardNow(clock) >= deadline;
+    // A concurrent render may have crossed the cutoff before commit.
+    if (changed()) return redraw();
+    const check = () => {
+      if (changed()) flushSync(redraw);
+    };
+    let frame: number;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      check();
+    };
+    frame = requestAnimationFrame(tick);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    window.addEventListener("focus", check);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("focus", check);
+    };
+  });
+  return visible;
+}
+
+// The director and player sockets update independently. Track only mounted
+// team announcements in this tab, never the personal rows or the link.
+const directorBoards = new Map<string, number>();
+const listeners = new Set<() => void>();
+function useDuplicateBoard(key?: string) {
+  const [duplicate, setDuplicate] = useState(false);
+  useLayoutEffect(() => {
+    if (!key) return;
+    // Both sockets can change in one commit. Check again before paint
+    // even if the director registered the new board before we subscribed.
+    const check = () => setDuplicate(directorBoards.has(key));
+    listeners.add(check);
+    check();
+    return () => { listeners.delete(check); };
+  }, [key]);
+  return !!key && duplicate;
+}
+
+function changeBoard(key: string, delta: number) {
+  const count = (directorBoards.get(key) ?? 0) + delta;
+  if (count) directorBoards.set(key, count);
+  else directorBoards.delete(key);
+  listeners.forEach(listener => listener());
+}
+
+export function RunningRelay({ link, rowsOnly, showRelay, directorVisible }: {
+  link: Link; rowsOnly?: boolean; directorVisible?: boolean; showRelay?: (visible: boolean) => void;
+}) {
   const view = link.view;
   const race = view?.race;
-  if (!view || !race?.watch || view.match.config.mode !== "relay") return null;
+  const config = view?.match.config;
+  const index = view?.roster.findIndex(r => view.role === "director" ? r.organizer : r.self) ?? -1;
+  const runner = view?.roster[index];
+  const me: RelayView["me"] = runner && view && {
+    team: runner.team!, leg: runner.leg!, ready: runner.confirmed, seat: "here", seatVersion: view.revision,
+  };
+  const watch = useWatch(link, me);
+  const key = watch && view && race && runner?.organizer && (showRelay || directorVisible)
+    ? JSON.stringify([view.tournamentId, view.matchId, view.generation, race.firstStartsAt, runner.seatNumber, race.leg, watch.board, watch.results])
+    : undefined;
+  const duplicate = useDuplicateBoard(directorVisible ? key : undefined);
+  const boardVisible = !!watch && !rowsOnly && !duplicate;
+  useLayoutEffect(() => {
+    if (!boardVisible || !showRelay || !key) return;
+    changeBoard(key, 1);
+    return () => changeBoard(key, -1);
+  }, [boardVisible, showRelay, key]);
+  useLayoutEffect(() => {
+    if (!boardVisible || !showRelay) return;
+    showRelay(true);
+    return () => showRelay(false);
+  }, [boardVisible, showRelay]);
+  if (!watch || !view || !race || config?.mode !== "relay") return null;
   const { roster, role } = view;
-  const { teamCount, teamSize } = view.match.config;
+  const { teamCount, teamSize } = config;
   const teams = exchangeTeams(teamCount);
-  const index = roster.findIndex((r) => (role === "director" ? r.organizer : r.self));
-  const me = roster[index];
   const relay: RelayView = {
     id: view.matchId,
     teamCount,
     teamSize,
     leg: race.leg,
     firstStartsAt: race.firstStartsAt,
-    watch: race.watch,
+    watch,
     lineup: mapTeams(teams, (team) =>
       roster
         .filter((r) => r.team === team)
         .sort((a, b) => a.leg! - b.leg!)
         .map((r) => r.name),
     ),
-    ...(me && {
-      me: { team: me.team!, leg: me.leg!, ready: me.confirmed, seat: "here", seatVersion: view.revision },
-    }),
+    me,
   };
   return (
     <>
-      {!rowsOnly && (
+      {boardVisible && (
         <RelayBoard
           relay={relay}
-          board={race.watch.board}
+          board={watch.board}
           session={{
             now: () => link.clock.now(),
             snapshot: () => ({ view: { owner: role === "director" } }),
@@ -84,7 +187,7 @@ export function RunningRelay({ link, rowsOnly }: { link: Link; rowsOnly?: boolea
           }}
         />
       )}
-      <Splits rows={race.watch.rows} self={index + 1} />
+      <Splits rows={watch.rows} self={index + 1} />
     </>
   );
 }

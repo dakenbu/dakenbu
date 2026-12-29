@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { TournamentView } from "../../shared/tournament/live";
 import type { SeriesRow, SeriesStanding } from "../../shared/tournament/series";
 import { SeriesChase, SeriesOutcome, SeriesPrizes, SeriesRoster, SeriesScores } from "../live/SeriesBoard";
 import { ScoreBands, Verdict } from "../live/TeamLabel";
@@ -21,28 +22,47 @@ function Records({ rows = [], self }: { rows?: SeriesRow[]; self?: number }) {
   );
 }
 
-function Rest({ at, clock }: { at: number; clock: Link["clock"] }) {
+export function seriesRest(view: TournamentView) {
+  const series = view.series;
+  if (view.phase !== "break" || !series?.resumeAt) return;
+  const elapsed = series.restElapsed ?? view.canStart;
+  return {
+    at: series.resumeAt,
+    transition: elapsed ? series.resumeAt : (view.breakTransition ?? series.resumeAt),
+    elapsed,
+  };
+}
+
+function Rest({ at, transition, clock, elapsed }: {
+  at: number;
+  transition: number;
+  clock: Link["clock"];
+  elapsed: boolean;
+}) {
   const [now, setNow] = useState(() => clock.now());
   useEffect(() => {
+    if (elapsed) return;
     const timer = window.setInterval(() => setNow(clock.now()), 500);
     return () => window.clearInterval(timer);
-  }, [clock]);
-  const seconds = Math.max(0, Math.ceil((at - now) / 1000));
+  }, [clock, elapsed]);
+  const seconds = Math.max(0, Math.ceil((transition - now) / 1000));
   return (
     <div className="mt-4 space-y-1">
       <p className="text-center text-lg font-bold text-pine">
-        {seconds ? (
+        {elapsed ? (
+          "休憩が終わりました。"
+        ) : seconds ? (
           <>
-            休憩　あと
+            休憩　あと約
             <span className="font-mono">
               {Math.floor(seconds / 60)}分{String(seconds % 60).padStart(2, "0")}秒
             </span>
           </>
         ) : (
-          "休憩が終わりました。"
+          "休憩の終了を確認しています。"
         )}
       </p>
-      <p>再開できるのは{formatJst(at)}（日本時間）からです。全員が準備したら、運営者が次の試合を始めます。</p>
+      <p>再開できるのは{formatJst(at)}（日本時間）からです。休憩が終わり、選手全員がそれぞれ準備を済ませたら、進行役だけが次の試合を始められます。</p>
     </div>
   );
 }
@@ -52,6 +72,7 @@ export function SeriesLive({ link, rowsOnly }: { link: Link; rowsOnly?: boolean 
     series = view?.series;
   if (!series || !view) return null;
   const n = series.rounds.length;
+  const rest = seriesRest(view);
   const self = view.roster.findIndex((p) => p.self) + 1;
   return (
     <div className="series-board">
@@ -69,9 +90,9 @@ export function SeriesLive({ link, rowsOnly }: { link: Link; rowsOnly?: boolean 
               <SeriesScores series={series} />
             </>
           )}
-          {view.phase === "break" && series.resumeAt && (
+          {rest && (
             <>
-              <Rest at={series.resumeAt} clock={link.clock} />
+              <Rest {...rest} clock={link.clock} />
               <SeriesRoster series={series} waiting />
             </>
           )}

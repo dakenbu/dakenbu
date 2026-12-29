@@ -61,7 +61,7 @@ async function open(credentials: Seat|Control=player){
   return {socket,links,disconnect,get ready(){return links.at(-1)?.clock.ready===true;}};
 }
 
-it.each([1,2,3])("replaces missing initial pong %i before the next heartbeat and ignores the late reply",async lost=>{
+it.each([1,2,3])("retries missing initial pong %i before the next heartbeat and ignores its duplicate",async lost=>{
   const channel=await open();
   const {socket}=channel;
   for(let sample=1;sample<=3;sample++){
@@ -70,11 +70,13 @@ it.each([1,2,3])("replaces missing initial pong %i before the next heartbeat and
       const old=socket.pings.at(-1)!.sent;
       await vi.advanceTimersByTimeAsync(300);
       expect(socket.pings).toHaveLength(sample+1);
-      await socket.pong(old);
+      await socket.pong(old+1);
       expect(channel.ready).toBe(false);
       expect(socket.pings).toHaveLength(sample+1);
     }
-    await socket.pong();
+    const sent=socket.pings.at(-1)!.sent;
+    await socket.pong(sent);
+    await socket.pong(sent);
   }
   expect(channel.ready).toBe(true);
   expect(channel.links.at(-1)?.view?.phase).toBe("lobby");
@@ -140,6 +142,18 @@ it("requires independent measurements for the operator, player and a reconnected
   for(let n=0;n<3;n++) await restored.pong();
   expect(active.ready).toBe(true);
   expect(owner.socket.pings).toHaveLength(3);
+});
+
+it("does not let duplicates or unsolicited replies postpone the watchdog",async()=>{
+  const {socket}=await open();
+  const sent=socket.pings[0].sent;
+  await socket.pong(sent);
+  await vi.advanceTimersByTimeAsync(2*LIVE_HEARTBEAT-performance.now());
+  expect(socket.readyState).toBe(Channel.OPEN);
+  await socket.pong(sent);
+  await socket.pong(sent+1);
+  await vi.advanceTimersByTimeAsync(3*LIVE_HEARTBEAT-performance.now());
+  expect(socket.readyState).toBe(3);
 });
 
 it("bounds initial probes during a persistent outage and cancels them on disconnect",async()=>{
