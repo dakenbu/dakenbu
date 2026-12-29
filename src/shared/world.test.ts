@@ -18,7 +18,26 @@ import { CHALLENGE_WORDS } from "./physics-words";
 import { firstAt, typingQueue } from "./typing-queue";
 
 const paths: Record<string, string> = { ...paths01, ...paths24, ...paths56, ...paths7x };
+const locations: Record<string, number[]> = atlas.loc;
 const words = CHALLENGE_WORDS.world;
+
+// The atlas uses absolute M/L coordinates and closes each ring with Z.
+function rings(id: string) {
+  return paths[id].slice(1, -1).split("ZM")
+    .map(ring => ring.split("L").map(pair => pair.split(",").map(Number)));
+}
+
+function containsMarker(id: string, x: number, y: number) {
+  // Count crossings of a ray to the right, including holes and outlying islands.
+  let inside = false;
+  for (const ring of rings(id)) {
+    for (const [i, [ax, ay]] of ring.entries()) {
+      const [bx, by] = ring[(i + 1) % ring.length];
+      if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) inside = !inside;
+    }
+  }
+  return inside;
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -28,7 +47,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it("preserves the original atlas and SVG paint order across four disjoint files", () => {
+it("preserves the Japan-centered atlas and SVG paint order across four disjoint files", () => {
   expect(statSync("data/world-map.json").size).toBeLessThanOrEqual(500000);
   const groups = [[paths01, /^[01]/], [paths24, /^[2-4]/], [paths56, /^[56]/], [paths7x, /^[^0-6]/]] as const;
   for (const [group, prefix] of groups) {
@@ -45,7 +64,54 @@ it("preserves the original atlas and SVG paint order across four disjoint files"
   const p = Object.fromEntries(shapes.map(d => [byShape.get(d), d]));
   expect(shapes).toEqual(Object.values(p));
   expect(createHash("sha256").update(JSON.stringify({ p, ...atlas })).digest("hex"))
-    .toBe("f3015db610a7762ba3b9cedcfd63d52591d6e1ce167cf286fa011fc954ef8355");
+    .toBe("9dc658c787e7292c3f18d1471bc48a86ce3c7fecd9ffe1c01edb50c9f5c3efc4");
+});
+
+it("keeps each land outline in frame without lines across the map", () => {
+  for (const id of Object.keys(paths)) {
+    // Overseas territories can be far apart, so check each closed ring separately.
+    for (const ring of rings(id)) {
+      expect(ring.every(([x, y]) => x >= 0 && x <= 1200 && y >= 0 && y <= 523), id).toBe(true);
+      const xs = ring.map(([x]) => x);
+      expect(Math.max(...xs) - Math.min(...xs), id).toBeLessThan(600);
+    }
+  }
+});
+
+it("centers Japan horizontally at its original latitude and fits every red ring inside the map", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(WorldMap, { target: "日本", completed: new Set<string>() }));
+  expect(host.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 1200 523");
+  const ring = host.querySelector('circle[stroke="#b83b2a"]')!;
+  expect([ring.getAttribute("cx"), ring.getAttribute("cy")]).toEqual(["600", "166.981"]);
+  const radius = Number(ring.getAttribute("r")) + Number(ring.getAttribute("stroke-width")) / 2;
+  expect(radius).toBe(26.5);
+  for (const [name, id] of Object.entries(places)) {
+    const [x, y] = locations[id];
+    expect(Math.min(x, 1200 - x, y, 523 - y), name).toBeGreaterThanOrEqual(radius);
+  }
+});
+
+// Rotating the whole atlas by 138° alone cuts Brazil and Greenland at 42° W.
+it.each([
+  ["ポルトガル", 0, 600], ["アイスランド", 0, 600], ["イギリス", 0, 600], ["南アフリカ", 0, 600],
+  ["カナダ", 600, 1200], ["アメリカ", 600, 1200], ["チリ", 600, 1200], ["フィジー", 600, 1200],
+  ["ブラジル", 600, 1200], ["グリーンランド", 600, 1200],
+] as const)("keeps the entire outline of %s between x = %i and %i", (name, left, right) => {
+  const xs = rings(places[name]).flat().map(([x]) => x);
+  expect(Math.min(...xs)).toBeGreaterThan(left);
+  expect(Math.max(...xs)).toBeLessThan(right);
+});
+
+it("shows a saved small island in green at its new position", () => {
+  localStorage.setItem("dakenbu_world_v1:ツバル", "1");
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(WorldMap, readWorld(words)));
+  const id = places.ツバル;
+  expect(host.querySelector('path[fill="#176448"]')!.getAttribute("d")).toBe(paths[id]);
+  const dot = host.querySelector('circle[fill="#176448"]')!;
+  expect([Number(dot.getAttribute("cx")), Number(dot.getAttribute("cy"))]).toEqual(locations[id].slice(0, 2));
+  expect(host.querySelector("figcaption")!.textContent).toContain("打ち終えた地名 1 / 218問");
 });
 
 it("maps all 218 distinct prompts and mixes them in one timed round", () => {
@@ -57,8 +123,9 @@ it("maps all 218 distinct prompts and mixes them in one timed round", () => {
   expect(new Set(names)).toEqual(new Set(Object.keys(places)));
   for (const id of Object.values(places)) {
     expect(paths[id]).toMatch(/^M.*Z$/);
-    const [x, y, size] = atlas.loc[id as keyof typeof atlas.loc];
-    expect(x >= 0 && x <= 1200 && y >= 0 && y <= 523 && size > 0, id).toBe(true);
+    const [x, y, size] = locations[id];
+    expect(size, id).toBeGreaterThan(0);
+    expect(containsMarker(id, x, y), id).toBe(true);
   }
 });
 

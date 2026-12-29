@@ -54,7 +54,7 @@
 
 番付への登録にかかわらず、打ち終えた地名ごとに localStorage に記録します。容量不足などで保存できなかった分は、地図に色を付けたまま未保存と表示し、このタブの sessionStorage に一時退避します。同じタブで世界編を読み込んだときと、次の地名を打ち終えたときに保存を再試行します。保存を確認してから一時記録を消します。再試行に成功する前にタブを閉じた場合、未保存分の引き継ぎは保証できません。両方の保存領域が使えない場合、未保存分はこの画面内だけに残り、再読み込みで消えます。端末間の同期はありません。ブラウザのサイトデータを消すと記録も消えます。
 
-地図は Natural Earth と [world-atlas](public/world-atlas-license.txt) をもとにした概略図です。境界線は領有権に関する立場を示すものではありません。地名と地図の対応は [world-places.json](data/world-places.json) にあります。
+地図は Natural Earth と [world-atlas](public/world-atlas-license.txt) をもとにした概略図です。日本を通る東経138度を中央経線とし、左にヨーロッパとアフリカ、右に南北アメリカを描いています。境界線は領有権に関する立場を示すものではありません。地名と地図の対応は [world-places.json](data/world-places.json) にあります。
 
 [world-map.json](data/world-map.json) には経緯線（`g`）とマーカーの位置・大きさ（`loc`）を収録しています。輪郭（旧 `p`）は ID の先頭が 0〜1、2〜4、5〜6、その他（英字を含む）の順に、`data/world-paths-01.json`、`world-paths-24.json`、`world-paths-56.json`、`world-paths-7x.json` に分けました。各ファイルは ID から SVG パスへの対応表です。先頭が 0 の ID と英字で始まる ID の重なり順は [WorldMap.tsx](src/client/components/WorldMap.tsx) で指定しています。
 
