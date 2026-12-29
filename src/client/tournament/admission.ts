@@ -1,7 +1,8 @@
 import type { TournamentSession } from "../../shared/tournament";
 import type { LiveCommand, LiveReply, Reception as Proof } from "../../shared/tournament/live";
 
-import { live, perform, sameLogin, tournamentSession } from "./transport";
+import type { SeatAccess } from "./seat-access";
+import { live, pause, perform, sameLogin, tournamentSession } from "./transport";
 type Exchange = { exchange: string; operationId: string; login?: TournamentSession };
 type Receipt = Extract<LiveReply, {status: "admitted"}>;
 type Reply = Extract<LiveReply, {status: "admitted" | "login" | "denied"}>;
@@ -24,16 +25,84 @@ async function request(action: Action, signal: AbortSignal): Promise<Reply> {
 // invitation or a navigation invalidates the entire instance, including
 // replies in transit. The UI receives no credential or server error text.
 export class Reception {
+  // Keep the submitted application available to the invalid view of this reception only.
+  pendingApplication?: SeatAccess;
   private screenProof: string = crypto.randomUUID();
   private exchange?: Exchange;
   private received?: Receipt;
   private guest = false;
+  private parent?: string;
+  private expiredParent?: string;
+  private changed = false;
+  private applicant?: TournamentSession;
+  private initial?: Promise<TournamentSession | undefined>;
   private readonly controller = new AbortController();
   private busy = false;
   private readonly show: (view: ReceptionView) => void;
 
   constructor(show: (view: ReceptionView) => void) {
     this.show = show;
+  }
+
+  // Before info we cannot tell a direct guest admission from a login-bound
+  // one. Remember changes, but only enforce them for a required login.
+  observeParent(id?: string | null) {
+    if (this.guest || this.controller.signal.aborted || id === undefined) return;
+    if (this.expiredParent && id === null) this.changed = true;
+    if (this.parent && this.parent !== id) this.changed = true;
+    if (id) this.parent = id;
+    if (this.applicant && !this.accepts(this.applicant)) this.invalidate();
+  }
+
+  // Only an untouched login prompt may carry the server's anonymous
+  // observation across a new invitation in this tab.
+  awaitingFirstLogin(id?: string | null) {
+    return !!id && this.expiredParent === id && !this.parent && !this.changed &&
+      !!this.exchange && !this.exchange.login && !this.busy;
+  }
+
+  accepts(login: TournamentSession) {
+    return !this.controller.signal.aborted && !this.changed && !!login.userId &&
+      (!this.parent || this.parent === login.userId) && !!this.applicant && sameLogin(this.applicant, login);
+  }
+
+  async recheck() {
+    if (this.guest || this.controller.signal.aborted || (!this.applicant && !this.initial)) return;
+    const initial = this.initial ?? this.applicant;
+    const current = await tournamentSession(this.controller.signal).catch(() => undefined);
+    const login = await initial;
+    if (!current || !login || this.controller.signal.aborted || this.guest ||
+        initial !== (this.initial ?? this.applicant) || sameLogin(login, current)) return;
+    this.changed = true;
+    if (this.applicant) this.invalidate();
+  }
+
+  async verify(login: TournamentSession, signal: AbortSignal, checking?: () => void) {
+    // A missing response cannot establish logout. Retry only the session
+    // lookup, never the application, and keep the staged return proof.
+    while (!signal.aborted && this.accepts(login)) {
+      let latest: TournamentSession;
+      try {
+        latest = await tournamentSession(signal);
+      } catch {
+        signal.throwIfAborted();
+        checking?.();
+        await pause(1000, signal);
+        continue;
+      }
+      if (signal.aborted || !this.accepts(login)) return false;
+      if (sameLogin(login, latest)) return true;
+      this.invalidate();
+      return false;
+    }
+    return false;
+  }
+
+  async identify() {
+    const login = this.applicant ?? await this.initial;
+    if (!login || this.controller.signal.aborted) return;
+    this.applicant = login;
+    if (this.accepts(login)) return login;
   }
 
   proof(): Proof | undefined {
@@ -45,8 +114,19 @@ export class Reception {
   // Until the server notice confirms guest participation, a login may
   // still be required for this receipt or its unfinished exchange.
   confirmGuest = (receipt: string) => {
-    if (this.received?.receipt === receipt) this.guest = true;
+    if (this.received?.receipt === receipt) {
+      this.guest = true;
+      this.initial = undefined;
+    }
   };
+
+  observeSignedOut() {
+    if (this.guest || this.controller.signal.aborted) return;
+    if (this.parent || this.expiredParent || this.applicant || (this.exchange && this.busy)) return this.invalidate();
+    // getMe also reports null on a fresh tab. Keep a guest receipt or an
+    // idle login prompt, but never accept a direct login from before this check.
+    if (this.initial) this.changed = true;
+  }
 
   logout() {
     if (!this.guest && !this.controller.signal.aborted) this.invalidate();
@@ -55,6 +135,7 @@ export class Reception {
   dispose() {
     this.controller.abort();
     this.guest = false;
+    this.applicant = this.initial = undefined;
     this.received = undefined;
     this.exchange = undefined;
     this.screenProof = "";
@@ -68,6 +149,8 @@ export class Reception {
   private receive(reply: Reply, allowLogin: boolean) {
     if (this.controller.signal.aborted) return;
     if (reply.status === "login" && allowLogin) {
+      this.initial = undefined;
+      this.changed = false;
       this.exchange = { exchange: reply.exchange, operationId: crypto.randomUUID() };
       this.show("login");
     } else if (reply.status === "admitted") {
@@ -79,12 +162,25 @@ export class Reception {
     }
   }
 
-  async enter(invite: string) {
+  async enter(invite: string, page?: {parentId?: string | null; awaitingLogin?: boolean}) {
     if (!invite || this.controller.signal.aborted || this.busy || this.received || this.exchange) return;
     this.busy = true;
     try {
       const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(15000)]);
-      this.receive(await request({ action: "invite", invite, screenProof: this.screenProof }, signal), true);
+      // Start before sending the invitation. Guest notices never wait for it.
+      if (page) {
+        if (page.awaitingLogin && page.parentId) this.expiredParent = page.parentId;
+        else this.observeParent(page.parentId);
+        this.initial = tournamentSession(signal).catch(() => undefined);
+      }
+      const reply = await request({ action: "invite", invite, screenProof: this.screenProof }, signal);
+      // A login prompt binds no one. Retire only the parent present before
+      // the request, preserving any new identity observed while it ran.
+      if (reply.status === "login" && this.parent === page?.parentId && !this.changed) {
+        this.expiredParent = this.parent;
+        this.parent = undefined;
+      }
+      this.receive(reply, true);
     } catch {
       if (!this.controller.signal.aborted) this.invalidate();
     } finally {
@@ -105,6 +201,8 @@ export class Reception {
       if (login.userId === null) return this.show("signed-out");
       const action = pending.login ? "exchange-status" : "exchange";
       pending.login = login;
+      this.applicant = login;
+      if (!this.accepts(login)) return this.invalidate();
       const reply = await request({
         action, screenProof: this.screenProof, exchange: pending.exchange, operationId: pending.operationId,
       }, signal);

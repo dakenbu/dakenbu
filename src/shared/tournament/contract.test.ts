@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { deadlineExamples, matchExample, tournamentExample } from "./examples";
 import { matchOutcomeLabel, tournamentDeadlines } from "./index";
 import { matchStartDeadline } from "./settings";
-import { matchInput, tournamentCommand, tournamentInput } from "./validation";
+import { matchInput, tournamentCommand, tournamentCreation, tournamentInput } from "./validation";
 
 describe("大会と試合の契約", () => {
   it("uses the same six start rules when adding and editing a match", () => {
@@ -22,6 +22,19 @@ describe("大会と試合の契約", () => {
       expect(matchStartDeadline(0, config)).toBe(47 * 60_000 + (signupMinutes === 47 ? 0 : 42_000));
       expect(matchInput.parse({ ...matchExample, config }).config.signupMinutes).toBe(signupMinutes);
     }
+  });
+
+  it("requires an account check only on creation and keeps it outside settings", () => {
+    const create = { expectedUserId: "a".repeat(128), input: tournamentExample };
+    expect(tournamentCreation.parse(create)).toEqual(create);
+    for (const expectedUserId of [undefined, null, "", 1, "a".repeat(129)]) {
+      expect(tournamentCreation.safeParse({ ...create, expectedUserId }).success).toBe(false);
+    }
+    const edit = { op: "edit", version: 1, input: tournamentExample };
+    expect(tournamentCommand.parse(edit)).toEqual(edit);
+    const input = { ...tournamentExample, expectedUserId: "owner" };
+    expect(tournamentCreation.safeParse({ ...create, input }).success).toBe(false);
+    expect(tournamentCommand.safeParse({ ...edit, input }).success).toBe(false);
   });
 
   it("does not accept identities, secrets or client-supplied results in settings", () => {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CUP_SIZES } from "../cup";
 import { TEMP_PACKS } from "../room-live";
-import type { TournamentInput, TournamentCommand, MatchInput } from "./index";
+import type { TournamentCreation, TournamentInput, TournamentCommand, MatchInput } from "./index";
 import { validMatchConfig } from "./settings";
 
 const title = z.string().trim().min(1).max(80).refine(s => !/\p{Cc}/u.test(s));
@@ -13,6 +13,11 @@ export const tournamentInput: z.ZodType<TournamentInput> = z.strictObject({
   organizerName: z.string().trim().min(1).max(40).refine(s => !/\p{Cc}/u.test(s)),
   scheduledAt: z.int().min(0).max(8_640_000_000_000_000).nullable(),
   loginRequired: z.boolean(),
+});
+
+export const expectedUserId = z.string().min(1).max(128);
+export const tournamentCreation: z.ZodType<TournamentCreation> = z.strictObject({
+  expectedUserId, input: tournamentInput,
 });
 
 export const matchInput: z.ZodType<MatchInput> = z.strictObject({

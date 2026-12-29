@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { tournamentCommand, tournamentInput } from "../../shared/tournament/validation";
+import { expectedUserId, tournamentCommand, tournamentCreation, tournamentInput } from "../../shared/tournament/validation";
 import { PURPOSE_LIMIT, type OrganizerRequest } from "../../shared/tournament/organizer";
 import { checkRateLimit } from "../lib/rate-limit";
 import { organizerAccess } from "../tournament/organizers";
@@ -17,6 +17,7 @@ const errors = {
   invalid: [400, "入力内容を確認してください。"],
   unauthenticated: [401, "ログインしてください。"],
   "approval-required": [403, "大会を運営するには、管理画面から申請して承認を受けてください。"],
+  "reload-required": [409, "ページを再読み込みしてから、もう一度大会を作成してください。"],
   "account-changed": [409, "ログイン中のアカウントが変わりました。管理画面を開き直してください。"],
   "application-changed": [409, "申請の状態が変わりました。最新の状態をご確認ください。"],
   "too-many": [429, "しばらく待ってから操作してください。"],
@@ -29,7 +30,6 @@ function error(c: RequestContext, code: keyof typeof errors) {
   return c.json({ code, error: message }, status);
 }
 
-const expectedUserId = z.string().min(1).max(128);
 const application = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("apply"), expectedUserId, previous: z.uuid().nullable(),
     purpose: z.string().trim().min(1).max(PURPOSE_LIMIT).refine(text =>
@@ -73,12 +73,14 @@ async function handle(c: RequestContext, id?: string) {
     const db = c.env.DB;
     if (id !== undefined && !z.uuid().safeParse(id).success) return error(c, "not-found");
     let changed = true;
+    let editSaved = false;
     if (c.req.method === "POST") {
       const body = await c.req.json().catch(() => null);
       if (!id) {
-        const input = tournamentInput.safeParse(body);
-        if (!input.success) return error(c, "invalid");
-        const created = await createTournament(db, identity, input.data);
+        const creation = tournamentCreation.safeParse(body);
+        if (!creation.success) return error(c, tournamentInput.safeParse(body).success ? "reload-required" : "invalid");
+        if (creation.data.expectedUserId !== identity.userId) return error(c, "account-changed");
+        const created = await createTournament(db, identity, creation.data.input);
         if (!created) {
           const { access } = await organizerAccess(db, identity);
           return error(c, !access ? "unauthenticated" : access.status === "approved" ? "conflict" : "approval-required");
@@ -96,10 +98,13 @@ async function handle(c: RequestContext, id?: string) {
           if (changed) return c.json({ ok: true });
         } else {
           changed = await updateTournament(db, identity, id, command.data);
+          editSaved = changed && command.data.op === "editMatch";
         }
       }
     }
     const data = id ? await readOwned(db, identity, id) : await readOwned(db, identity);
+    // A concurrent handoff or list change invalidates the snapshot, not the write.
+    if (editSaved && "code" in data && data.code === "conflict") return c.json({ editSaved: true });
     if ("code" in data) return error(c, data.code);
     if (!changed) return error(c, "conflict");
     return c.json(data);

@@ -12,13 +12,18 @@ export const RESULT_LIFETIME = 31 * DAY;
 export const ERASE_WITHIN = DAY;
 export const HOST_GRACE = 120_000;
 export const RESERVATION_MS = 30_000;
-export const TOURNAMENT_NOTICE_VERSION = 1;
+export const TOURNAMENT_NOTICE_VERSION = 2;
 
 export interface TournamentInput {
   name: string;
   organizerName: string;
   scheduledAt: number | null;
   loginRequired: boolean;
+}
+
+export interface TournamentCreation {
+  expectedUserId: string;
+  input: TournamentInput;
 }
 
 export type MatchConfig = ExchangeConfig | ({ mode: "cup" } & CupConfig);

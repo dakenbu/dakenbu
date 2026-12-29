@@ -1,4 +1,4 @@
-import type { TournamentCommand, TournamentInput, TournamentListResponse, TournamentResponse, TournamentSession } from "../../shared/tournament";
+import type { TournamentCommand, TournamentCreation, TournamentListResponse, TournamentResponse, TournamentSession } from "../../shared/tournament";
 import type { LiveCommand, LiveReply } from "../../shared/tournament/live";
 
 export type Disconnect = "signed-out" | "wrong-user" | "closed" | "replaced";
@@ -42,20 +42,23 @@ export async function tournamentSession(signal: AbortSignal): Promise<Tournament
 
 export class ManagementError extends Error {
   status: number;
-  constructor(status: number) {
+  constructor(status: number, creating = false) {
     super(status === 401 ? "もう一度ログインしてください。" :
       status === 403 ? "大会を運営するには、申請と打鍵部の承認が必要です。" :
       status === 404 ? "この大会は開けません。閲覧期限またはログインしたアカウントをご確認ください。" :
+      status === 409 && creating ? "大会を作成できませんでした。ページを再読み込みし、ログイン中のアカウントを確認してください。" :
       status === 409 ? "別の画面で変更がありました。最新の内容を確認してください。" :
       status === 400 ? "入力内容を確認してください。" : "処理の結果を確認できません。最新の状態を読み直してください。");
     this.status = status;
   }
 }
 
-export async function management(signal: AbortSignal, id?: string, input?: TournamentInput | TournamentCommand) {
+export async function management(signal: AbortSignal, id?: string, input?: TournamentCreation | TournamentCommand) {
   const res = await request(id ? api + "/" + encodeURIComponent(id) : api, signal, input);
-  if (!res.ok) throw new ManagementError(res.status);
-  const data = await res.json() as TournamentResponse | TournamentListResponse | { ok: true };
+  if (!res.ok) throw new ManagementError(res.status, !id && !!input);
+  const data = await res.json() as TournamentResponse | TournamentListResponse | { ok: true } | { editSaved: true };
+  if (id && input && "op" in input && input.op === "editMatch" &&
+      data && "editSaved" in data && data.editSaved === true) return data;
   if (input && "op" in input && input.op === "delete") {
     if (data && "ok" in data && data.ok === true) return data;
   } else if (data && "now" in data && Number.isFinite(data.now)) {

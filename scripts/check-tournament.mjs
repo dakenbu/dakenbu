@@ -78,12 +78,15 @@ try {
   await live(other,{...exchange,action:"exchange-status"},"denied");
   const admission = {...scope(receipt),receipt:receipt.receipt,screenProof:input.screenProof};
   const submit = { ...admission,action:"apply",operationId:randomUUID(),returnProof:randomUUID(),accepted:true,team:"blue",
-    noticeVersion:1, name:"青葉", affiliation:"非公開の申告",passcode:phrase };
-  await live(signedPlayer,submit,"denied");
+    noticeVersion:first.view.noticeVersion, name:"青葉", affiliation:"非公開の申告",passcode:phrase };
+  assert.equal(submit.noticeVersion,2);
+  assert.equal((await live(signedPlayer,submit,"denied")).reason,"changed");
   const info = (await live(signedPlayer,{ ...admission,action:"info" },"info")).info;
+  assert.equal(info.noticeVersion,submit.noticeVersion);
   assert.equal(info.match.passcodeRequired,true);
   assert.ok(!JSON.stringify(info).includes(phrase));
   await live(signedPlayer,{...submit,accepted:false},"denied");
+  assert.equal((await live(signedPlayer,{...submit,noticeVersion:1},"denied")).reason,"changed");
   await live(signedPlayer,{...submit,noticeVersion:info.noticeVersion+1},"denied");
   await live(signedPlayer,{...submit,passcode:"異なる合言葉"},"denied");
   const seatReply = await live(signedPlayer,submit,"seated");

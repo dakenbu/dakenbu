@@ -168,6 +168,18 @@ function seat(data: LiveReply, proof: { returnProof: string; screenProof: string
     returnProof: proof.returnProof, screenProof: proof.screenProof };
 }
 
+it("rejects old and unknown notice versions and accepts the current version", async () => {
+  const { control, open } = await prepare(true);
+  expect(await post(open, owner)).toMatchObject({ status: "opened" });
+  const director = await connect(control, owner);
+  const attempt = await admit(control, director.view().invite!, user, "blue");
+  for (const noticeVersion of [1, TOURNAMENT_NOTICE_VERSION + 1]) {
+    expect(await post({ ...attempt, noticeVersion }, user)).toMatchObject({ status: "denied", reason: "changed" });
+  }
+  expect(await postSeatOperation(attempt, user)).toMatchObject({ status: "seated", seatNumber: 1 });
+  director.ws.close();
+});
+
 it("separates required login, invitation, consent, proof rotation and the single-use exchange", async () => {
   const passcode = "あいう";
   const { scope, control, open } = await prepare(true, passcode);

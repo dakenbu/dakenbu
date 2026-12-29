@@ -57,7 +57,8 @@ export async function fixture(moduleWrapper) {
     };
 
     async function manage(actor, id = "", input, code) {
-      const data = await api(actor, id ? "/" + id : "", input, code);
+      const body = !id && input !== undefined ? { expectedUserId: actor?.id, input } : input;
+      const data = await api(actor, id ? "/" + id : "", body, code);
       return data.tournament ?? data;
     }
 

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { MatchInput, TournamentCommand, TournamentDetail, TournamentInput, TournamentListResponse, TournamentMatch, TournamentResponse } from "../../shared/tournament";
 import { enabledForTournament, matchOutcomeLabel, tournamentDeadlines } from "../../shared/tournament";
 import { navigate } from "../lib/router";
-import { latestTime, listPath } from "./parts";
+import { latestTime, listPath, onResume, startRequestClock } from "./parts";
 import { management, ManagementError } from "./transport";
-import type { Identity } from "./use-session";
+import type { CreationCheck, Identity } from "./use-session";
 
 const reasons: Record<string,string> = {
   signup:"開始期限を過ぎました", absence:"進行画面との通信が途切れました", timeout:"閉室時刻になりました",
@@ -61,22 +62,118 @@ export function movePending(t: TournamentDetail, id: string, direction: -1 | 1) 
   return order;
 }
 
-type OwnerData = (TournamentListResponse | TournamentResponse) & { requestedAt: number; deadlines: number[] };
-type Input = TournamentCommand | TournamentInput;
+type OwnerData = (TournamentListResponse | TournamentResponse) & ReturnType<typeof startRequestClock> & { deadlines: number[]; stale?: boolean };
+
 function invalidations() {
   try { return new BroadcastChannel("dakenbu-tournament-invalidated"); }
   catch { return; } // Blocked storage. The next focus or poll still rechecks access.
 }
 
-export function useManagement(identity: Identity, id: string | undefined, onUnavailable: () => void) {
-  const {session, verify, logout} = identity;
+// The list and all other controls still remount per login. Keep only the
+// creation request and its outcome above that boundary, never list data.
+export function useCreation(identity: Identity, enabled: boolean) {
+  const {session, verifyCreator, currentCreator, creator, suspendLogin} = identity;
+  const pending = useRef<(CreationCheck & {controller:AbortController}) | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [revision, refresh] = useState(0);
+  const [refused, setRefused] = useState<typeof session>();
+
+  useLayoutEffect(() => {
+    setRefused(undefined);
+    setBusy(false);
+    setNotice("");
+    return () => {
+      pending.current?.controller.abort();
+      pending.current = undefined;
+    };
+  }, [creator, enabled]);
+
+  // Retire the old list immediately. Only this operation may wait for a
+  // fresh login, and a second refusal must not start a retry loop.
+  const recoverList = useCallback(() => {
+    const operation = pending.current;
+    if (!operation || !session || operation.recovery) return false;
+    operation.recovery = suspendLogin(session);
+    return !!operation.recovery;
+  }, [session, suspendLogin]);
+
+  async function save(input: TournamentInput) {
+    // The old form can still receive a submit before React commits a renewed login.
+    if (!enabled || pending.current || !session?.userId || !currentCreator(session.userId)) return;
+    const expectedUserId = session.userId;
+    const operation: CreationCheck & {controller:AbortController} = {controller:new AbortController()};
+    pending.current = operation;
+    const {signal} = operation.controller;
+    setBusy(true);
+    setNotice("");
+    try {
+      const login = await verifyCreator(expectedUserId, signal, operation);
+      if (operation.recovery && !await operation.recovery) return;
+      if (!login || signal.aborted || !currentCreator(expectedUserId)) return;
+      const clock = startRequestClock();
+      let result: TournamentResponse | ManagementError;
+      try {
+        operation.sent = true;
+        const reply = await management(signal, undefined, {expectedUserId, input});
+        result = "tournament" in reply ? reply : new ManagementError(503);
+      } catch (e) {
+        result = e instanceof ManagementError ? e : new ManagementError(503);
+      }
+      clock.elapsed();
+      if (signal.aborted) return;
+      if (result instanceof ManagementError) {
+        if (result.status === 401) {
+          if (identity.isCurrent(login)) identity.invalidateLogin(login);
+          return;
+        }
+        // A 403 may also come from the origin guard. Drop only the list
+        // and its pending reads. A fresh GET decides organizer access.
+        if (result.status === 403 && identity.isCurrent(login)) flushSync(() => setRefused(login));
+      }
+      const confirmed = await verifyCreator(expectedUserId, signal, operation);
+      if (operation.recovery && !await operation.recovery) return;
+      if (signal.aborted) return;
+      // A failed check hides this notice until the same account returns.
+      // Never retain tournament details or replay a POST to recover a reply.
+      const verified = confirmed && currentCreator(expectedUserId);
+      if (result instanceof ManagementError) {
+        setNotice(result.message);
+        if (result.status !== 400 && result.status !== 403) refresh(n => n + 1);
+      } else if (verified && result.tournament.expiresAt > latestTime({now:result.now, ...clock})) {
+        navigate(listPath + "/" + result.tournament.id);
+      } else {
+        setNotice("大会を作成しました。大会一覧をご確認ください。");
+        refresh(n => n + 1);
+      }
+    } finally {
+      if (!signal.aborted) {
+        pending.current = undefined;
+        setRefused(undefined);
+        setBusy(false);
+      }
+    }
+  }
+  return {busy, notice, revision, save, recoverList, checkingAccess: enabled && !!refused && refused === session};
+}
+
+const unsentEdit = "入力中の変更は保存されていません。最新の内容から編集し直してください。";
+const readError = "最新の大会情報を取得できませんでした。もう一度読み直してください。";
+
+export function useManagement(identity: Identity, id: string | undefined, onUnavailable: () => void, recoverList?: () => boolean) {
+  const {session, verify, logout, isCurrent, check} = identity;
   const [data, setData] = useState<OwnerData>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [revision, setRevision] = useState(0);
   const pending = useRef<AbortController | null>(null);
+  const pendingClock = useRef<ReturnType<typeof startRequestClock> | null>(null);
+  useLayoutEffect(() => onResume(() => pendingClock.current?.elapsed()), []);
   const writing = useRef(false);
+  const editingMatch = useRef(false);
+  const pendingEdit = useRef<{reread:boolean} | null>(null);
+  const [editNotice, setEditNotice] = useState("");
   const invalid = useRef(false);
   const end = useRef(onUnavailable);
   end.current = onUnavailable;
@@ -85,15 +182,18 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
     pending.current?.abort();
     pending.current = null;
     invalid.current = true;
+    setEditNotice("");
     setData(undefined);
     setBusy(false);
     setError("この大会の閲覧は終了しました。");
     end.current();
   }, []);
-  const update = useCallback(async (input?: Input, silent = false, force = false) => {
-    if (!session?.userId || invalid.current || (pending.current && ((!force && silent) || writing.current))) return false;
+  const update = useCallback(async function update(input?: TournamentCommand, silent = false, force = false) {
+    if (!session?.userId || !isCurrent(session) || invalid.current || (pending.current && ((!force && silent) || writing.current))) return false;
     pending.current?.abort();
     writing.current = !!input;
+    const saving = input?.op === "editMatch" ? {reread:false} : null;
+    if (input) setEditNotice("");
     const controller = new AbortController();
     const {signal} = controller;
     pending.current = controller;
@@ -101,13 +201,16 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
       setBusy(true);
       setError("");
     }
+    let saved = false;
     try {
-      if (input && !await verify(session, signal)) return false;
+      if (input && (!await verify(session, signal) || signal.aborted || !isCurrent(session))) return false;
+      pendingEdit.current = saving;
       for (let attempt = 0; attempt < 2; attempt++) {
-        const requestedAt = performance.now();
+        const clock = startRequestClock();
+        pendingClock.current = clock;
         // An old response permits a new read, never a replay of the write.
         const response = await management(signal, id, attempt ? undefined : input);
-        if (signal.aborted) return false;
+        if (signal.aborted || !isCurrent(session)) return false;
         if ("ok" in response) {
           const channel = invalidations();
           channel?.postMessage(id);
@@ -116,54 +219,107 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
           navigate(listPath, {replace:true});
           return true;
         }
-        if (!await verify(session, signal) || signal.aborted) return false;
+        // Preserve a gap seen at receipt even if the clock changes during verification.
+        clock.elapsed();
+        if (!await verify(session, signal) || signal.aborted || !isCurrent(session)) return false;
+        if (saving) {
+          saved = true;
+          setEditNotice("試合の変更を保存しました。");
+          // A handoff invalidates the snapshot, even if the edit succeeded.
+          if (saving.reread) return true;
+        }
+        if ("editSaved" in response) {
+          // Keep the director and deadline while fetching a newly authorized snapshot.
+          if (!saving) throw new ManagementError(503);
+          setData(previous => previous && {...previous, stale:true});
+          setRevision(n => n+1);
+          saving.reread = true;
+          return true;
+        }
         const items = "tournament" in response ? [response.tournament] : response.tournaments;
         const deadlines = items.map(t => t.expiresAt);
-        const now = latestTime({ now: response.now, requestedAt });
+        const now = latestTime({ now: response.now, ...clock });
         if (deadlines.some(end => !(end > now))) {
           setData(undefined);
           if (!attempt) continue;
           if ("tournament" in response) throw new ManagementError(503);
           response.tournaments = response.tournaments.filter(t => t.expiresAt > now);
         }
-        if (!id && input && "tournament" in response) {
-          navigate(listPath + "/" + response.tournament.id);
-        } else {
-          setData({ ...response, requestedAt, deadlines });
-          setBlocked(false);
-          if (!silent) setRevision(n => n+1);
-        }
+        setData({ ...response, ...clock, deadlines });
+        setBlocked(false);
+        if (silent) setError(previous => previous === readError ? "" : previous);
+        if (!silent && (input || !editingMatch.current)) setRevision(n => n+1);
         return true;
       }
       return false;
     } catch (e) {
-      if (signal.aborted) return false;
+      if (signal.aborted || !isCurrent(session)) return false;
       const failure = e instanceof ManagementError ? e : new ManagementError(503);
+      if (failure.status === 401 || failure.status === 403) {
+        setEditNotice("");
+        if (saving) saving.reread = false;
+      }
       if (failure.status === 401) {
         setData(undefined);
-        logout();
+        if (id || input || !recoverList?.()) logout();
+        return false;
       }
       if (failure.status === 403) {
         setData(undefined);
         setBlocked(true);
+        void check();
         setError("");
         return false;
       }
       if (failure.status === 404) { revoke(); return false; }
-      if ((failure.status === 409 && !silent) || (input && failure.status >= 500)) {
-        setData(undefined);
+      const detailRead = id && !input && !silent;
+      if ((failure.status === 409 && !silent) || ((input || detailRead) && failure.status >= 500)) {
+        // List changes and reads cannot end the live match. Hide the details
+        // without resetting the director, the original clock or the deadline.
+        const op = input && "op" in input ? input.op : undefined;
+        if (detailRead || op === "editMatch" || op === "add" || op === "reorder" || op === "remove") {
+          setData(previous => previous && {...previous, stale:true});
+        } else setData(undefined);
         setRevision(n => n+1);
       }
-      setError(failure.message);
+      if (saved || (id && !input && (failure.status === 409 || failure.status >= 500))) {
+        setError(readError);
+        if (detailRead && editingMatch.current) setEditNotice(previous => previous || unsentEdit);
+      } else if (saving && failure.status === 409) {
+        setEditNotice("別の画面で変更がありました。試合の変更は保存されませんでした。最新の試合一覧から「編集」を押してやり直してください。");
+      } else if (saving && failure.status >= 500) {
+        setEditNotice("試合の保存結果を確認できません。もう一度保存する前に、最新の試合内容をご確認ください。");
+      } else if (saving?.reread) setEditNotice(failure.message);
+      else setError(failure.message);
       return false;
     } finally {
       if (!signal.aborted) {
         setBusy(false);
         pending.current = null;
+        pendingClock.current = null;
         writing.current = false;
+        pendingEdit.current = null;
+        if (saving?.reread) void update();
       }
     }
-  }, [session, id, verify, logout, revoke]);
+  }, [session, id, verify, logout, revoke, isCurrent, check, recoverList]);
+
+  // Hide the old view immediately. For an edit already sent, wait for
+  // its outcome before reading so a GET cannot race ahead of the write.
+  const recheck = useCallback(() => {
+    if (!session || !isCurrent(session) || invalid.current) return;
+    setData(undefined);
+    void check();
+    if (pendingEdit.current) {
+      pendingEdit.current.reread = true;
+      setEditNotice("試合の変更を保存できたか確認しています。");
+      return;
+    }
+    if (editingMatch.current) setEditNotice(previous => previous || unsentEdit);
+    pending.current?.abort();
+    pending.current = null;
+    void update();
+  }, [session, isCurrent, check, update]);
 
   useLayoutEffect(() => {
     const channel = invalidations();
@@ -192,5 +348,5 @@ export function useManagement(identity: Identity, id: string | undefined, onUnav
       window.removeEventListener("focus", focus);
     };
   }, [update]);
-  return { data, busy, blocked, revision, error, update, invalid: invalid.current };
+  return { data, busy, blocked, revision, error, editNotice, setEditNotice, editingMatch, update, recheck, invalid: invalid.current };
 }

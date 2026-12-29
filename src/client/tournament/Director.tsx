@@ -1,17 +1,18 @@
-import { useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import type { Control, LiveReply, Reception, TournamentView } from "../../shared/tournament/live";
 import { useInviteCopy } from "../lib/clipboard";
 import { siteOrigin } from "../lib/site";
 import { Application } from "./Application";
-import { type Disconnect, useRoom } from "./connection";
+import { type Disconnect, type Link, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, panel } from "./parts";
 import { CupLive } from "./Cup";
 import { SeriesLive } from "./Series";
 import { RunningRelay } from "./Relay";
-import { Publication } from "./Results";
+import { displayKey, Publication } from "./Results";
 import { fullRoster, Roster } from "./Roster";
 import { sameRoom, type SeatAccess } from "./seat-access";
 import { disconnectReason } from "./transport";
+import type { Identity } from "./use-session";
 import { useOperation } from "./use-operation";
 
 function Invite({ value }: {value:string}) {
@@ -31,31 +32,79 @@ function Invite({ value }: {value:string}) {
 }
 
 type Props = {
+  identity?: Identity;
   control: Control;
   playing: boolean;
   application: ReturnType<typeof useOperation>;
   onEnd: (cause: Disconnect) => void;
-  onPhase: (phase: TournamentView["phase"]) => void;
+  onPhase: (phase?: TournamentView["phase"]) => void;
+  showRelay?: (visible: boolean) => void;
+  showResult?: (key?: string) => void;
   showRoster: (revision?: number) => void;
   onSeated: (access: SeatAccess) => void;
 };
 
-export function Director({control, playing, onEnd, onPhase, showRoster, onSeated, application}: Props) {
+// Keep the watch cutoff and player input running while the director decides.
+function RelayClose({control, link, busy, onClose, matchName}: {
+  control: Control; link: Link; busy: boolean; onClose: () => void; matchName: string;
+}) {
+  const description = useId();
+  // The previous view can remain until useRoom receives the replacement's first frame.
+  const [owner, setOwner] = useState({control, clock:link.clock, socket:link.race});
+  const [step, setStep] = useState<"idle" | "asking" | "cancelled">("idle");
+  if (owner.clock !== link.clock || owner.socket !== link.race) {
+    setOwner({control, clock:link.clock, socket:link.race});
+    setStep("idle");
+  }
+  if (owner.control !== control) return null;
+  if (step !== "asking") return <Key autoFocus={step === "cancelled"} disabled={busy}
+    onClick={() => setStep("asking")}>中止して閉室</Key>;
+  const cancel = () => setStep("cancelled");
+  return <div role="group" aria-label="中止の確認" className="space-y-3 border-l-2 border-pine bg-paper p-3"
+    onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        cancel();
+      }
+      if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+    }}>
+    <p id={description} className="break-words">「<bdi>{matchName}</bdi>」を中止して閉室しますか？ 成績は残りません。この試合のルームは開き直せません。</p>
+    <div className={buttons}>
+      <Key primary autoFocus aria-describedby={description} onClick={cancel}>キャンセル</Key>
+      <Key disabled={busy} aria-describedby={description} onClick={event => {
+        if (event.detail > 1) return;
+        setStep("idle");
+        onClose();
+      }}>中止を確定して閉室</Key>
+    </div>
+  </div>;
+}
+
+export function Director({identity, control, playing, onEnd, onPhase, showResult, showRelay, showRoster, onSeated, application}: Props) {
   const link = useRoom(control, onEnd);
   const [proof, setProof] = useState<Reception>();
   const action = useOperation();
   const view = link?.view;
   const phase = view?.phase;
+  const displayed = view && !link.reconnecting && sameRoom(control, view) ? displayKey(view) : undefined;
+  useLayoutEffect(() => {
+    showResult?.(displayed);
+    return () => showResult?.(undefined);
+  }, [displayed, showResult, control]);
   const revision = view?.phase === "lobby" ? view.revision : undefined;
   useLayoutEffect(() => {
     showRoster(revision);
     return () => showRoster(undefined);
   }, [revision, showRoster]);
-  useLayoutEffect(() => { if (phase) onPhase(phase); }, [phase, onPhase]);
+  useLayoutEffect(() => {
+    onPhase(phase);
+    return () => onPhase(undefined);
+  }, [phase, onPhase, control]);
   useLayoutEffect(() => { if (playing) setProof(undefined); }, [playing]);
   if (!view) return <p role="status" className={panel}>進行画面の接続を確認中です。</p>;
   const player = view.roster.find(row => row.organizer);
   const register = () => {
+    if (!identity?.session || !identity.isCurrent(identity.session)) return;
     application.setError("");
     const screenProof = crypto.randomUUID();
     void action.run({ ...control, action: "self", screenProof }, reply => {
@@ -70,10 +119,12 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
     onEnd(cause);
     return true;
   };
-  const close = () => {
+  const sendClose = () => {
     if (view.phase !== "lobby" && view.phase !== "playing" && view.phase !== "break" && view.phase !== "published") return;
-    if (view.phase !== "published" && !confirm("「" + view.match.name + "」を中止して閉室しますか？ 成績は残りません。この試合のルームは開き直せません。")) return;
     void action.run({ ...control, action: "close", phase: view.phase, ...((view.cup || view.series) && {revision:view.revision}), operationId: crypto.randomUUID() }, () => onEnd("closed"), handleEnd);
+  };
+  const close = () => {
+    if (view.phase === "published" || confirm("「" + view.match.name + "」を中止して閉室しますか？ 成績は残りません。この試合のルームは開き直せません。")) sendClose();
   };
   const decide = (decision: "retry" | "abort") => {
     if (view.phase !== "failed" || view.choice === undefined) return;
@@ -105,7 +156,7 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         }}/>
         <p>所属や代表資格は、選手の申告をもとに運営者が確認してください。</p>
         <div className={buttons}>
-          <Key primary disabled={action.busy || !fullRoster(view) || view.hostConfirmed} onClick={() => {
+          <Key key={view.revision} primary disabled={action.busy || !fullRoster(view) || view.hostConfirmed} onClick={() => {
             void action.run({ ...control, action: "confirm", revision: view.revision }, () => {}, handleEnd);
           }}>{view.hostConfirmed ? "名簿を確認済み" : "運営者として名簿を確認"}</Key>
           <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
@@ -132,10 +183,12 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
         </div>
       </>}
       {view.phase === "playing" && <>
-        {view.race ? <RunningRelay link={link}/> : view.cup ?
+        {view.race ? <RunningRelay link={link} showRelay={showRelay}/> : view.cup ?
           <p role="status">対戦相手がいる組だけが打ちます。集計と発表をお待ちください。</p> :
           <p role="status">競技中です。全員が60秒間打ったあと、提出された記録を確認します。</p>}
-        <Key disabled={action.busy} onClick={close}>中止して閉室</Key>
+        {view.race ? <RelayClose key={[view.matchId, view.generation, view.revision, view.race.firstStartsAt, view.race.leg].join(":")}
+          control={control} link={link} busy={action.busy} matchName={view.match.name} onClose={sendClose}/> :
+          <Key disabled={action.busy} onClick={close}>中止して閉室</Key>}
       </>}
       <Publication view={view}/>
       {view.phase === "failed" && view.choice !== undefined && <div className={buttons}>
@@ -151,7 +204,7 @@ export function Director({control, playing, onEnd, onPhase, showRoster, onSeated
       <Alert text={action.error}/>
       {!proof && !playing && <Alert text={application.error}/>}
     </div>
-    {proof && !playing && view.phase === "lobby" && <Application organizer={application} proof={proof} onDirectorEnd={onEnd}
+    {proof && !playing && view.phase === "lobby" && <Application identity={identity} organizer={application} proof={proof} onDirectorEnd={onEnd}
       onCancel={() => { application.setError(""); setProof(undefined); }} onSeated={onSeated}/>}
   </section>;
 }

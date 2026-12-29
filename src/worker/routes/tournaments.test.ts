@@ -53,12 +53,14 @@ async function rejected(status: number, id: string, body?: unknown, who: Actor |
   const data = await res.json();
   expect(Object.keys(data as object).sort()).toEqual(["code", "error"]);
   expect(JSON.stringify(data)).not.toContain(tournamentExample.name);
+  return data as { code:string; error:string };
 }
 
 const add = (listVersion: number, name: string) => ({ op: "add", listVersion, input: { ...matchExample, name } });
 const edit = (version: number) => ({ op: "edit", version, input: { ...tournamentExample, name: "再編集" } });
 const remove = { op: "delete", confirmed: true };
-const create = () => detail("", tournamentExample);
+const creation = (input = tournamentExample) => ({ expectedUserId: owner.userId, input });
+const create = () => detail("", creation());
 
 async function prepare() {
   const { id } = await create();
@@ -104,7 +106,7 @@ describe("organizer application", () => {
     expect(current.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(await current.json()).toMatchObject({ userId: "owner", status: "none", applicationId: null });
     await rejected(403, "");
-    await rejected(403, "", tournamentExample);
+    await rejected(403, "", creation());
     await rejected(409, path, apply, other);
     await rejected(400, path, { ...apply, status: "approved" });
     await rejected(400, path, { op: "approve", expectedUserId: "owner" });
@@ -117,7 +119,7 @@ describe("organizer application", () => {
     expect(access).toMatchObject({ status: "pending", requestedAt: origin, decidedAt: null });
     expect(Object.keys(access).sort()).toEqual(["applicationId","decidedAt","requestedAt","status","userId"]);
     expect(await db.prepare("SELECT purpose FROM tournament_organizers WHERE user_id='owner'").first("purpose")).toBe("学内の交流戦");
-    await rejected(403, "", tournamentExample);
+    await rejected(403, "", creation());
     await rejected(403, "");
     expect(await db.prepare("SELECT count(*) n FROM tournaments").first("n")).toBe(0);
     await db.prepare("UPDATE tournament_organizers SET status='approved',purpose=NULL,decided_at=? WHERE application_id=?")
@@ -169,7 +171,7 @@ describe("organizer application", () => {
     await rejected(403, original.id, add(1, "未承認"));
     await rejected(403, original.id, edit(1));
     await rejected(403, original.id, remove);
-    await rejected(403, "", tournamentExample);
+    await rejected(403, "", creation());
     expect(await db.prepare("SELECT name,version,list_version FROM tournaments").first())
       .toEqual({ name: original.name, version: 1, list_version: 1 });
     expect(await db.prepare("SELECT count(*) n FROM tournament_matches").first("n")).toBe(0);
@@ -177,9 +179,34 @@ describe("organizer application", () => {
 });
 
 describe("tournament management HTTP", () => {
+  it("binds draft creation to the prechecked organizer", async () => {
+    expect(await (await request("organizer")).json()).toMatchObject({userId:owner.userId, status:"approved"});
+    const response = await request("", creation(), other);
+    const rows = await db.prepare("SELECT owner_id FROM tournaments").all();
+    expect({status:response.status, count:rows.results.length, ownedByOther:rows.results.some(r => r.owner_id === other.userId)})
+      .toEqual({status:409, count:0, ownedByOther:false});
+    expect((await response.json() as {code:string}).code).toBe("account-changed");
+    await rejected(401, "", creation(), null);
+    await db.prepare("DELETE FROM tournament_organizers WHERE user_id=?").bind(other.userId).run();
+    await rejected(409, "", creation(), other);
+    await rejected(403, "", { ...creation(), expectedUserId:other.userId }, other);
+    expect(await db.prepare("SELECT count(*) n FROM tournaments").first("n")).toBe(0);
+  });
+
+  it("rejects legacy and incomplete creates, then accepts the same owner after reload", async () => {
+    const legacy = await rejected(409, "", tournamentExample);
+    expect(legacy.code).toBe("reload-required");
+    expect(legacy.error).toContain("再読み込み");
+    await rejected(400, "", { input:tournamentExample });
+    expect(await db.prepare("SELECT count(*) n FROM tournaments").first("n")).toBe(0);
+    const draft = await create();
+    expect(draft).not.toHaveProperty("expectedUserId");
+    expect((await db.prepare("SELECT owner_id FROM tournaments").all()).results).toEqual([{owner_id:owner.userId}]);
+  });
+
   it("lists only the current owner's drafts and never returns internal data", async () => {
     await rejected(401, "", undefined, null);
-    await rejected(401, "", tournamentExample, null);
+    await rejected(401, "", creation(), null);
     const t = await create();
     expect(t).toMatchObject({ ...tournamentExample, status: "draft", matches: [], version: 1, listVersion: 1,
       generation: 0, currentMatch: null, createdAt: origin, expiresAt: origin + DRAFT_LIFETIME });
@@ -198,8 +225,8 @@ describe("tournament management HTTP", () => {
   });
 
   it("validates all settings and rejects passcodes, unimplemented modes and unknown fields", async () => {
-    await rejected(400, "", { ...tournamentExample, ownerId: other.userId });
-    await rejected(400, "", { ...tournamentExample, name: "  " });
+    await rejected(400, "", { ...creation(), input: { ...tournamentExample, ownerId: other.userId } });
+    await rejected(400, "", creation({ ...tournamentExample, name: "  " }));
     const { id } = await create();
     const cases = [
       { passcode: "forbidden" }, { packId: "custom" }, { config: { ...matchExample.config, teamSize: 11 } },
@@ -318,6 +345,37 @@ describe("tournament management HTTP", () => {
 });
 
 describe("concurrent owner changes", () => {
+  it.each(["handoff", "list", "logout"])("distinguishes a committed edit from a final read race (%s)", async change => {
+    const { id, records, takeover, device } = await competition(false);
+    const before = await detail(id);
+    const command = { op: "editMatch", matchId: before.matches[1].id, version: 1,
+      input: { ...matchExample, name: "変更済み" } };
+    let raced = false;
+    const interrupted = {
+      prepare: db.prepare,
+      batch: async (queries: D1PreparedStatement[]) => {
+        const result = await db.batch(queries);
+        if (!raced && JSON.stringify(result.map(row => row.results)).includes("変更済み")) {
+          raced = true;
+          if (change === "handoff") await records.takeover(takeover);
+          else if (change === "list") await detail(id, add(before.listVersion, "追加"), device);
+          else await retireLiveLogin(db, owner.session);
+        }
+        return result;
+      },
+    } as unknown as D1Database;
+    const response = await request(id, command, owner, interrupted);
+    expect(raced).toBe(true);
+    expect((await detail(id, undefined, device)).matches[1]).toMatchObject({version: 2, name: "変更済み"});
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.status).toBe(change === "logout" ? 401 : 200);
+    if (change === "logout") expect(await response.text()).not.toContain("変更済み");
+    else expect(await response.json()).toEqual({editSaved: true});
+    await rejected(404, id, undefined, other);
+    await rejected(404, id, command, other);
+    await rejected(409, id, command, device);
+  });
+
   it("fences a pending opening on owner deletion, even when the write response is lost", async () => {
     const { id, opening, records } = await prepare();
     const lost = {
@@ -338,10 +396,10 @@ describe("concurrent owner changes", () => {
   });
 
   it("does not leave an orphan tournament when creation competes with withdrawal", async () => {
-    const [created] = await Promise.all([request("", tournamentExample), deleteAccountAndRooms(db, owner.userId, [], owner.session)]);
+    const [created] = await Promise.all([request("", creation()), deleteAccountAndRooms(db, owner.userId, [], owner.session)]);
     expect([200, 401, 409]).toContain(created.status);
     expect(await db.prepare("SELECT count(*) n FROM tournaments").first("n")).toBe(0);
-    await rejected(401, "", tournamentExample);
+    await rejected(401, "", creation());
   });
 
   it("does not include a tournament deleted by another device after the list read", async () => {

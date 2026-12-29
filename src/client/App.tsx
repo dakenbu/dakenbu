@@ -82,15 +82,20 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
   const isApiGuide = page === "/docs/api";
   // Undefined means that the identity check is pending or failed.
   const [identity, setUser] = useState<AuthUser | null>();
+  // A tournament can confirm a login between two identical getMe results,
+  // even if React batches the refreshing and settled renders.
+  const [signOutRevision, setSignOutRevision] = useState(0);
   const user = identity ?? null;
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [authStatus, setAuthStatus] = useState<"loading" | "refreshing" | "settled">("loading");
   const authLoaded = authStatus === "settled";
 
-  const authRequest = useRef<AbortController | null>(null);
+  const authRequest = useRef<{request: AbortController; update?: symbol} | null>(null);
   const changeUser = (next: AuthUser | null) => {
-    authRequest.current?.abort();
+    authRequest.current?.request.abort();
+    authRequest.current = null;
     setUser(next);
+    if (next === null) setSignOutRevision(n => n + 1);
     setAuthStatus("settled");
   };
   const signedOutHere = () => {
@@ -98,21 +103,27 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     try { localStorage.setItem("dakenbu_logout", String(Date.now())); } catch { /* Storage may be disabled. */ }
   };
 
-  const refresh = useCallback(() => {
-    authRequest.current?.abort();
+  const refresh = useCallback((event?: Event) => {
+    const update = event instanceof CustomEvent && typeof event.detail === "symbol" ? event.detail : undefined;
+    // Only coalesce a repeat of the same tournament update while it is pending.
+    if (update && authRequest.current?.update === update) return;
+    authRequest.current?.request.abort();
     // Hide the previous owner's controls while another tab changes the
     // session. A running tournament verifies its own connection separately.
     setAuthStatus(status => status === "loading" ? "loading" : "refreshing");
     const request = new AbortController();
-    authRequest.current = request;
+    authRequest.current = {request, update};
     void api.getMe(request.signal).then(res => {
       if (request.signal.aborted) return;
       setUser(res.user);
+      if (res.user === null) setSignOutRevision(n => n + 1);
       setGoogleEnabled(res.googleEnabled);
     }).catch(() => {
       if (!request.signal.aborted) setUser(undefined);
     }).finally(() => {
-      if (!request.signal.aborted) setAuthStatus("settled");
+      if (authRequest.current?.request !== request) return;
+      authRequest.current = null;
+      setAuthStatus("settled");
     });
   }, []);
 
@@ -124,7 +135,8 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     window.addEventListener("dakenbu-session-changed", refresh);
     refresh();
     return () => {
-      authRequest.current?.abort();
+      authRequest.current?.request.abort();
+      authRequest.current = null;
       window.removeEventListener("storage", signedOut);
       window.removeEventListener("dakenbu-session-changed", refresh);
     };
@@ -240,8 +252,9 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     if (page === "/dashboard/tournaments" || page === "tournament" || page === "/tournaments/join") {
       const loading = <p role="status" className="p-10 text-center text-ink-muted">大会を読み込み中…</p>;
       const id = route?.page === "tournament" ? route.id : undefined;
-      if (page === "/tournaments/join") return <TournamentJoinPage />;
-      return authStatus !== "loading" ? <TournamentOrganizerPage key={id ?? "list"} user={user} tournamentId={id} /> : loading;
+      if (page === "/tournaments/join") return <TournamentJoinPage parentId={identity && identity.id} signOutRevision={signOutRevision} />;
+      return authStatus !== "loading" ? <TournamentOrganizerPage key={id ?? "list"} user={identity}
+        signOutRevision={signOutRevision} tournamentId={id} /> : loading;
     }
 
     if (route?.page === "/dashboard" || route?.page === "settings") {

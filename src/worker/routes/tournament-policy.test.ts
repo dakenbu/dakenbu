@@ -89,7 +89,7 @@ describe("大会のHTTP境界", () => {
     expect(original.sessionId).toBeTruthy();
     expect(original.sessionId).not.toEqual(login.key);
     expect(store.sqlite.prepare("SELECT count(*) n FROM room_live_logins").get()?.n).toBe(0);
-    expect((await request(path, "POST", JSON.stringify(tournamentExample))).ok).toBe(true);
+    expect((await request(path, "POST", JSON.stringify({ expectedUserId: owner, input: tournamentExample }))).ok).toBe(true);
     expect((await request("/api/auth/logout","POST","{}")).ok).toBe(true);
     // Keep the original cookie as if the logout Set-Cookie was lost.
     expect(await (await request("/api/auth/me")).json()).toMatchObject({ user: null });
@@ -113,7 +113,7 @@ describe("大会のHTTP境界", () => {
     const { d1, sqlite } = store;
     sqlite.function("unixepoch", _precision => (login.expires - 1) / 1000);
     const clock = vi.spyOn(Date, "now").mockReturnValue(login.expires - 1);
-    expect((await request(path, "POST", JSON.stringify(tournamentExample))).ok).toBe(true);
+    expect((await request(path, "POST", JSON.stringify({ expectedUserId: owner, input: tournamentExample }))).ok).toBe(true);
     expect(await (await request(path)).text()).toContain(tournamentExample.name);
 
     // Hold the owner's list between its snapshot and its final D1 permission check.
@@ -165,7 +165,7 @@ describe("大会のHTTP境界", () => {
   it("refuses a concurrent withdrawal if the caller logged out while rooms were pausing", async () => {
     const login = await issue();
     const id = crypto.randomUUID();
-    expect((await request(path, "POST", JSON.stringify(tournamentExample))).ok).toBe(true);
+    expect((await request(path, "POST", JSON.stringify({ expectedUserId: owner, input: tournamentExample }))).ok).toBe(true);
     store.sqlite.prepare("INSERT INTO rooms(id, owner_id, slug, name, passcode_hash, notify_config_json, created_at) VALUES(?,?,?,?,?,?,?)")
       .run(id, owner, "ordinary", "既存", "", "{}", Date.now());
     // The session passed the route guard. Revoke it during the room

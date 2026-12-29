@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AuthUser } from "../../shared/types";
 import type { Control, LiveCommand, LiveReply, LiveScope, TournamentView } from "../../shared/tournament/live";
 import { enabledForTournament, type TournamentDetail, type TournamentMatch, type TournamentSummary } from "../../shared/tournament";
@@ -6,45 +6,99 @@ import { Link } from "../lib/router";
 import { type Disconnect } from "./connection";
 import { Director } from "./Director";
 import { description, MatchForm, OpenForm, TournamentForm } from "./forms";
-import { availableActions, matchStatus, movePending, rematch, useManagement } from "./management";
+import { availableActions, matchStatus, movePending, rematch, useCreation, useManagement } from "./management";
 import { Alert, buttons, Deadlines, formatJst, Key, link, listPath, LoginInNewTab, panel, useNow } from "./parts";
 import { GameStage } from "./GameStage";
 import { PlayerArea } from "./PlayerArea";
 import { Results } from "./Results";
 import { pruneSeats, sameRoom, SeatAccess } from "./seat-access";
+import { disconnectReason } from "./transport";
 import { useOperation } from "./use-operation";
 import { type Identity, useTournamentSession } from "./use-session";
 
-type OrganizerProps = { user: AuthUser | null; tournamentId?: string };
-type OwnerProps = { identity: Identity; tournamentId?: string; seat?: SeatAccess; setSeat: (seat?: SeatAccess) => void; leave: (text: string) => void };
+type OrganizerProps = { user: AuthUser | null | undefined; signOutRevision?: number; tournamentId?: string };
+type OwnerProps = { creation: ReturnType<typeof useCreation>; identity: Identity; tournamentId?: string; seat?: SeatAccess; currentSeat: () => SeatAccess | undefined; setSeat: (seat?: SeatAccess) => void; leave: (text: string) => void };
 type Data = ReturnType<typeof useManagement>;
 
-export function TournamentOrganizerPage({ user, tournamentId }: OrganizerProps) {
-  const identity = useTournamentSession(true);
+export function TournamentOrganizerPage({ user, signOutRevision, tournamentId }: OrganizerProps) {
+  const identity = useTournamentSession(true, user === null ? null : user?.id, signOutRevision);
   useEffect(() => pruneSeats(), []);
-  const [seat, setSeat] = useState(() => tournamentId ? SeatAccess.restore(Date.now(), tournamentId) : undefined);
+  const [savedSeat, saveSeat] = useState(() => tournamentId ? SeatAccess.restore(Date.now(), tournamentId) : undefined);
+  // The seat can be granted between a close request and its reply, even
+  // before React commits the next render.
+  const latestSeat = useRef(savedSeat);
+  const currentSeat = useCallback(() => latestSeat.current, []);
+  const setSeat = useCallback((next?: SeatAccess) => {
+    latestSeat.current = next;
+    saveSeat(next);
+  }, []);
+  const [restoration, setRestoration] = useState(0);
+  // An unanswered application has a stored proof but no SeatAccess here yet.
+  const lastOwner = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (identity.session?.userId) lastOwner.current = identity.session.userId;
+  }, [identity.session]);
+  // Logout may have unmounted the operation before its lookup replied.
+  // Only a newly verified login may resume that unanswered application.
+  useLayoutEffect(() => {
+    if (!identity.ownerKey || !tournamentId || latestSeat.current) return;
+    const pending = SeatAccess.restore(Date.now(), tournamentId);
+    if (pending?.applicantId && pending.applicantId === lastOwner.current) setSeat(pending);
+  }, [identity.ownerKey, tournamentId, setSeat]);
+  // A socket reconnect keeps the turn. A history return must use the
+  // same stored proof and server checks as a reload, even mid-application.
+  useLayoutEffect(() => {
+    if (!tournamentId) return;
+    const hide = () => {
+      const seat = latestSeat.current;
+      seat?.turn.clear();
+      seat?.signedOut();
+    };
+    const show = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const restored = SeatAccess.restore(Date.now(), tournamentId, lastOwner.current);
+      setSeat(restored);
+      // PlayerArea owns local seat state even when React batches both events.
+      if (restored) setRestoration(n => n + 1);
+    };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+    };
+  }, [setSeat, tournamentId]);
   const [notice, setNotice] = useState("");
-  const leave = useCallback((text: string) => { setSeat(undefined); setNotice(text); }, []);
+  const leave = useCallback((text: string) => { setSeat(undefined); setNotice(text); }, [setSeat]);
   const { session, failed, check } = identity;
-  useEffect(() => {
-    if (session && (user?.id ?? null) !== session.userId) void check();
-  }, [user?.id, check, session]);
-  return <div className="mx-auto flex max-w-5xl flex-col gap-5 px-5 py-9 text-sm leading-relaxed wrap-anywhere sm:px-6">
+  const creation = useCreation(identity, !tournamentId);
+  const pendingElsewhere = savedSeat?.applicantId &&
+    (savedSeat.applicantId !== session?.userId || savedSeat.scope?.tournamentId !== tournamentId);
+  const seat = identity.mismatch || pendingElsewhere ? undefined : savedSeat;
+  const login = session ?? identity.continuing;
+  // PlayerArea can renew the seat without rendering this parent. Check
+  // the current binding when GameStage receives the fresh room sync.
+  const isBlocked = () => !seat?.seat || !login?.userId || !seat.validSession(login);
+  return <div key={restoration} className="mx-auto flex max-w-5xl flex-col gap-5 px-5 py-9 text-sm leading-relaxed wrap-anywhere sm:px-6">
     <div className="flex flex-wrap items-center justify-between gap-x-5 border-b-2 border-pine pb-3">
       <h1 className="text-2xl font-bold">{tournamentId ? "大会の運営" : "大会一覧"}</h1>
       <Link className={link} to={tournamentId ? listPath : "/dashboard"}>
         {tournamentId ? "大会一覧へ" : "管理画面へ"}
       </Link>
     </div>
-    {seat && <GameStage turn={seat.turn}/>}
-    {!session && (!seat || identity.continuing) && (failed ?
+    {savedSeat && <GameStage turn={savedSeat.turn} isBlocked={isBlocked}/>}
+    {identity.mismatch ? <div className={panel}>
+      <p>{failed ? "ログインを確認できません。" : "ログイン中のアカウントを確認しています。"}</p>
+      <Key onClick={() => void check()}>もう一度確認</Key>
+    </div> : !session && (!seat || identity.continuing) && (failed ?
       <div className={panel}><p>ログインを確認できません。</p><Key onClick={() => void check()}>もう一度確認</Key></div> :
       <p role="status">ログインを確認しています。</p>)}
     {session && !session.userId && !seat && <div className={panel}>
       <p>大会を運営するにはログインが必要です。</p>
       <LoginInNewTab onConfirm={() => void check()}/>
     </div>}
-    {identity.ownerKey && <DirectorAccess key={identity.ownerKey} identity={identity} tournamentId={tournamentId} seat={seat} leave={leave}
+    {!tournamentId && session?.userId && creation.notice && <p role="status">{creation.notice}</p>}
+    {identity.ownerKey && <DirectorAccess creation={creation} key={identity.ownerKey + ":" + creation.revision} identity={identity} tournamentId={tournamentId} seat={seat} currentSeat={currentSeat} leave={leave}
       setSeat={next => { setNotice(""); setSeat(next); }}/>}
     {notice && <p role="status">{notice}</p>}
     {!identity.ownerKey && seat && <PlayerArea access={seat} organizer={identity} onEnd={leave}/>}
@@ -55,27 +109,47 @@ export function TournamentOrganizerPage({ user, tournamentId }: OrganizerProps) 
 // outage unmounts the management data, connection and actions, but not a
 // separate player connection. Logout or a changed login destroys both.
 function DirectorAccess(props: OwnerProps) {
+  const [phase, setPhase] = useState<TournamentView["phase"]>();
   const [control, setControl] = useState<Control>();
   const [closed, setClosed] = useState<LiveScope>();
+  const [relayShown, showRelay] = useState(false);
+  const [shownResult, showResult] = useState<string>();
   const [shownRevision, showRoster] = useState<number>();
-  const application = useOperation();
+  const login = props.identity.session;
+  const operation = useOperation(() => {
+    if (login) props.identity.invalidateLogin(login);
+  });
+  const applying = useRef<LiveScope | undefined>(undefined);
+  const application = {...operation, recover: props.setSeat, run: useCallback<typeof operation.run>((request, ...callbacks) => {
+    if ("generation" in request && "matchId" in request && "tournamentId" in request) {
+      const {tournamentId, matchId, generation} = request;
+      applying.current = {tournamentId, matchId, generation};
+    }
+    return operation.run(request, ...callbacks);
+  }, [operation.run])};
+  const pendingRoom = useCallback(() => applying.current?.matchId === operation.pendingMatch()
+    ? applying.current : undefined, [operation.pendingMatch]);
   const {identity, seat, leave} = props;
   return <>
-    {identity.session?.userId && <Owner {...props} closed={closed} showRoster={showRoster} control={control} setControl={setControl} application={application}/>}
+    {props.creation.checkingAccess ? <p role="status">大会の閲覧権限を確認しています。</p> :
+      identity.session?.userId && <Owner {...props} phase={phase} setPhase={setPhase} pendingRoom={pendingRoom} closed={closed} showRoster={showRoster} showResult={showResult} showRelay={showRelay} control={control} setControl={setControl} application={application}/>}
     {identity.session?.userId && !control && !seat && (application.busy ?
       <p role="status">この画面で申し込んだ選手席を確認しています。</p> : <Alert text={application.error}/>)}
     {seat && <PlayerArea access={seat} organizer={identity} onEnd={leave} onClosed={setClosed}
-      combined={control && seat.scope && sameRoom(control, seat.scope) ? {shownRevision} : undefined}/>}
+      combined={phase && control && seat.scope && sameRoom(control, seat.scope) ? {phase, shownRevision, shownResult, relayShown} : undefined}/>}
   </>;
 }
 
-function Owner({identity, tournamentId, seat, setSeat, closed, showRoster, control, setControl, application}: OwnerProps & {
-  closed?: LiveScope; control?: Control; setControl: (value?: Control) => void; application: ReturnType<typeof useOperation>;
+function Owner({creation, phase, setPhase, identity, tournamentId, seat, currentSeat, setSeat, pendingRoom, closed, showRoster, showResult, showRelay, control, setControl, application}: OwnerProps & {
+  phase?: TournamentView["phase"]; setPhase: (phase?: TournamentView["phase"]) => void;
+  pendingRoom: () => LiveScope | undefined;
+  closed?: LiveScope; control?: Control; setControl: React.Dispatch<React.SetStateAction<Control | undefined>>; application: ReturnType<typeof useOperation>;
+  showRelay: (visible: boolean) => void;
+  showResult: (key?: string) => void;
   showRoster: (revision?: number) => void;
 }) {
-  const [phase, setPhase] = useState<TournamentView["phase"]>();
   const [notice, setNotice] = useState("");
-  const { handoff, reset, pendingMatch } = application;
+  const { handoff, reset } = application;
   // Keep a pending first opening alive while the old draft is hidden.
   // Only an authoritative refusal (or a login change) discards the proof.
   const operation = useOperation();
@@ -85,51 +159,69 @@ function Owner({identity, tournamentId, seat, setSeat, closed, showRoster, contr
     setControl(undefined);
     seat?.forget();
     setSeat(undefined);
-  });
-  const { data, update, blocked } = owner;
+  }, creation.recoverList);
+  const { data, update, blocked, recheck } = owner;
   const resetOperation = operation.reset;
   useLayoutEffect(() => {
     if (!blocked) return;
-    // A withdrawn approval affects the director, not a previously seated player.
+    // The room may already have seated the player before approval was withdrawn.
     resetOperation("signed-out");
-    reset("signed-out");
+    handoff();
     setControl(undefined);
     showRoster(undefined);
     setNotice("");
-  }, [blocked, resetOperation, reset, setControl, showRoster]);
-  const now = useNow(data);
+  }, [blocked, resetOperation, handoff, setControl, showRoster]);
   const tournament = data && "tournament" in data ? data.tournament : undefined;
+  const tournaments = data && "tournaments" in data ? data.tournaments : undefined;
+  const now = useNow(data, tournament ? [tournament] : tournaments);
   const expired = !!tournament && now >= tournament.expiresAt;
   // An opening can commit before the draft deadline and extend it while
   // its reply is in transit. Hide stale data now and recheck with a GET.
   useEffect(() => { if (expired) void update(); }, [expired, update]);
+  const closeRoom = useCallback((room: LiveScope) => {
+    const applying = pendingRoom();
+    if (applying && sameRoom(applying, room)) reset("closed");
+    const player = currentSeat();
+    if (player?.scope && sameRoom(player.scope, room)) {
+      player.forget();
+      setSeat(undefined);
+    }
+    setControl(current => current && sameRoom(current, room) ? undefined : current);
+    setNotice("閉室しました。");
+  }, [currentSeat, pendingRoom, reset, setSeat, setControl]);
   const release = useCallback((cause: Disconnect) => {
+    if (cause === "closed") {
+      if (control) closeRoom(control);
+      return;
+    }
     setControl(undefined);
     if (cause === "replaced") {
       // The management response and the director socket can arrive in
       // either order. The same in-memory player operation survives both.
       handoff();
       setNotice("別の画面が進行を引き取りました。");
-    } else if (cause === "closed") {
-      reset("closed");
-      setNotice("閉室しました。");
-      if (seat?.scope && control && sameRoom(seat.scope, control)) { seat.forget(); setSeat(undefined); }
+    } else if (cause === "signed-out") {
+      // The director channel also uses signed-out for a vacant role.
+      // Keep checking the same application while the login is rechecked.
+      handoff();
+      setNotice("進行権を確認できません。運営の承認状況を確認してください。");
     } else {
       reset("signed-out");
       setNotice("ログインを確認して、進行を引き取ってください。");
-      if (cause === "wrong-user") { seat?.forget(); setSeat(undefined); }
+      seat?.forget();
+      setSeat(undefined);
       identity.logout();
       void identity.check();
     }
-  }, [handoff, reset, seat, setSeat, identity, setControl, control]);
+  }, [handoff, reset, seat, setSeat, identity, setControl, control, closeRoom]);
   useLayoutEffect(() => {
     if (!tournament) return;
-    const applying = pendingMatch();
-    if (applying && tournament.matches.some(m => m.id === applying && m.status === "closed")) reset("closed");
     // The previous director may still play here after a takeover. A
     // management read can learn of closure before that player's socket.
     const matchFor = (scope: LiveScope) => tournament.id === scope.tournamentId ?
       tournament.matches.find(m => m.id === scope.matchId && m.generation === scope.generation) : undefined;
+    const applying = pendingRoom();
+    if (applying && matchFor(applying)?.status === "closed") reset("closed");
     if (seat?.scope && matchFor(seat.scope)?.status === "closed") {
       seat.forget();
       setSeat(undefined);
@@ -139,17 +231,29 @@ function Owner({identity, tournamentId, seat, setSeat, closed, showRoster, contr
     const match = matchFor(control);
     if (match?.status === "closed") release("closed");
     else if ((match?.controlGeneration ?? 0) > control.controlGeneration) release("replaced");
-  }, [tournament, control, release, pendingMatch, reset, seat, setSeat]);
+  }, [tournament, control, release, pendingRoom, reset, seat, setSeat]);
   useEffect(() => {
     if (!tournament?.matches.some(m => m.status === "opening" || (m.status === "closed" && !m.outcome))) return;
     const timer = setTimeout(() => void update(undefined,true), 2000);
     return () => clearTimeout(timer);
   }, [tournament, update]);
 
+  const loginRequired = useCallback((takeover = false) => {
+    const login = identity.session;
+    if (!login || !identity.isCurrent(login)) return;
+    // Stop the shared turn before checking the cookie. A matching login
+    // can resume on the same player socket without taking back control.
+    if (takeover && pendingRoom()) identity.invalidateLogin(login);
+    else if (currentSeat()?.requiresLogin) identity.suspendLogin(login);
+    else recheck();
+  }, [identity, currentSeat, pendingRoom, recheck]);
+
   const end = useCallback((cause: Disconnect) => {
     release(cause);
-    void update(undefined, true, true);
-  }, [release, update]);
+    if (cause === "signed-out") loginRequired();
+    else if (cause === "replaced") recheck();
+    else void update(undefined, true, true);
+  }, [release, update, loginRequired, recheck]);
 
   // Either channel can learn that the room has closed first. A delayed
   // reply from a previous match must never close the current director.
@@ -161,29 +265,39 @@ function Owner({identity, tournamentId, seat, setSeat, closed, showRoster, contr
     <p>大会を運営するには、申請と打鍵部の承認が必要です。</p>
     <Link className={link} to="/dashboard?tab=organizer">大会運営の申請・確認</Link>
   </div>;
-  if (!data || expired) return <>
+  const reload = owner.busy ? <p role="status">読み込み中です。</p> :
+    !owner.invalid && <Key onClick={() => void update()}>最新の状態を読み直す</Key>;
+  // A confirmed first room outlives the cached draft. Keep its socket mounted
+  // while waiting for the extended deadline, without showing the draft.
+  if (!data || (expired && !(control && tournament?.status === "draft"))) return <>
+    <Alert text={owner.editNotice}/>
     <Alert text={owner.error}/>
-    {owner.busy ? <p role="status">読み込み中です。</p> :
-      !owner.invalid && <Key onClick={() => void update()}>最新の状態を読み直す</Key>}
+    {reload}
   </>;
   return <>
+    <Alert text={owner.editNotice}/>
     <Alert text={owner.error}/>
     {notice && <p role="status">{notice}</p>}
     {tournament && <>
-      <Heading item={tournament}/>
-      {control && <Director key={control.controlProof} control={control} application={application} onPhase={setPhase}
-        onEnd={end} showRoster={showRoster} playing={!!seat?.scope && sameRoom(control, seat.scope)} onSeated={setSeat}/>}
+      {!expired && !data.stale && <Heading item={tournament}/>}
+      {control && <Director identity={identity} key={control.controlProof} control={control} application={application} onPhase={setPhase}
+        onEnd={end} showRoster={showRoster} showResult={showResult} showRelay={showRelay} playing={!!seat?.scope && sameRoom(control, seat.scope)} onSeated={setSeat}/>}
       <div className="order-last space-y-5">
-        <Details key={owner.revision} tournament={tournament} owner={owner} operation={operation} now={now} directing={!!control} phase={phase}
+        {expired || data.stale ? reload : <Details key={owner.revision} tournament={tournament} owner={owner} operation={operation} now={now} directing={!!control} phase={phase}
+          onClosed={closeRoom}
+          onLoginRequired={() => loginRequired(true)}
+          onWrongUser={() => {
+            if (identity.session && identity.isCurrent(identity.session)) release("wrong-user");
+          }}
           onControl={proof => {
             setPhase(undefined);
             setControl(proof);
             setNotice("");
             void update(undefined,true,true);
-          }}/>
+          }}/>}
       </div>
     </>}
-    {"tournaments" in data && <List items={data.tournaments.filter(t => t.expiresAt > now)} now={now} owner={owner}/>}
+    {tournaments && <List creation={creation} items={tournaments.filter(t => t.expiresAt > now)} now={now} owner={owner}/>}
   </>;
 }
 
@@ -199,14 +313,15 @@ function Heading({item}: {item:TournamentSummary}) {
   </header>;
 }
 
-function List({items, now, owner}: {items: TournamentSummary[]; now:number; owner:Data}) {
+function List({creation, items, now, owner}: {creation: ReturnType<typeof useCreation>; items: TournamentSummary[]; now:number; owner:Data}) {
   const [creating, setCreating] = useState(false);
   return <>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p>試合ごとに専用のルームを開きます。最初の開室から24時間は開催でき、31日後まで結果を閲覧できます。</p>
-      {!creating && <Key primary onClick={() => setCreating(true)}>大会を作る</Key>}
+      {!creating && !creation.busy && <Key primary onClick={() => setCreating(true)}>大会を作る</Key>}
     </div>
-    {creating && <TournamentForm busy={owner.busy} now={now} onCancel={() => setCreating(false)} onSave={input => void owner.update(input)}/>}
+    {creation.busy && <p role="status">大会を作成しています。</p>}
+    {creating && <TournamentForm busy={owner.busy || creation.busy} now={now} onCancel={() => setCreating(false)} onSave={input => void creation.save(input)}/>}
     {!items.length && !creating && <p className="py-8 text-center text-ink-muted">まだ大会がありません。</p>}
     {(["draft","active","ended"] as const).map(status => {
       const rows = items.filter(item => item.status === status);
@@ -225,12 +340,43 @@ function List({items, now, owner}: {items: TournamentSummary[]; now:number; owne
   </>;
 }
 
+function RemoveMatch({name, busy, onRemove}: {name:string; busy:boolean; onRemove:() => void}) {
+  const descriptionId = useId();
+  const [step, setStep] = useState<"idle" | "asking" | "cancelled">("idle");
+  if (step !== "asking") return <Key autoFocus={step === "cancelled"} disabled={busy}
+    onClick={() => setStep("asking")}>試合を削除</Key>;
+  const cancel = () => setStep("cancelled");
+  return <div role="group" aria-label="試合削除の確認" className="space-y-3 border-l-2 border-pine bg-paper p-3"
+    onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        cancel();
+      }
+      if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+    }}>
+    <p id={descriptionId} className="break-words">「<bdi>{name}</bdi>」を試合一覧から削除しますか？</p>
+    <div className={buttons}>
+      <Key primary autoFocus aria-describedby={descriptionId} onClick={cancel}>キャンセル</Key>
+      <Key disabled={busy} aria-describedby={descriptionId} onClick={event => {
+        if (event.detail > 1) return;
+        setStep("idle");
+        onRemove();
+      }}>削除を確定</Key>
+    </div>
+  </div>;
+}
+
 type Editor = {kind:"settings"; original:TournamentDetail} | {kind:"new"; listVersion:number} | {kind:"edit" | "open"; match: TournamentMatch; version: number};
-function Details({ tournament: t, owner, operation, now, directing, phase, onControl }: {
+function Details({ tournament: t, owner, operation, now, directing, phase, onControl, onClosed, onLoginRequired, onWrongUser }: {
   tournament: TournamentDetail; owner: Data; operation: ReturnType<typeof useOperation>;
-  now: number; directing: boolean; phase?: TournamentView["phase"]; onControl: (a: Control) => void;
+  now: number; directing: boolean; phase?: TournamentView["phase"]; onControl: (a: Control) => void; onClosed: (room: LiveScope) => void; onLoginRequired: () => void; onWrongUser: () => void;
 }) {
   const [editor, setEditor] = useState<Editor>();
+  const {editingMatch} = owner;
+  useLayoutEffect(() => {
+    editingMatch.current = editor?.kind === "edit";
+    return () => { editingMatch.current = false; };
+  }, [editingMatch, editor]);
   const [deleting, setDeleting] = useState(false);
   const [endVersion, setEndVersion] = useState<number>();
   const { active, ended, edit, finish, open, pending, opening, resolving } = availableActions(t, now);
@@ -252,7 +398,19 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
       cancel();
       onControl({ tournamentId:t.id, matchId:match.id, generation:reply.generation,
         role:"director", controlProof:proof, controlGeneration:reply.controlGeneration });
-    }, () => { void owner.update(undefined,true); });
+    }, reply => {
+      const cause = disconnectReason(reply);
+      if (cause === "closed" && request.action === "takeover") {
+        onClosed(request);
+        void owner.update(undefined,true,true);
+        return true;
+      }
+      if (cause === "wrong-user") onWrongUser();
+      else if (request.action === "takeover" && reply.status === "denied" && reply.reason === "login-required") onLoginRequired();
+      else if (cause === "signed-out" || cause === "replaced" ||
+          (reply.status === "denied" && reply.reason === "changed")) owner.recheck();
+      else void owner.update(undefined,true);
+    });
   };
   const move = (match: TournamentMatch, direction: -1 | 1) => {
     const matchIds = movePending(t, match.id, direction);
@@ -307,19 +465,23 @@ function Details({ tournament: t, owner, operation, now, directing, phase, onCon
             </div>}
             {position >= 0 && !ended && <div className={buttons}>
               {open && !directing && <Key primary disabled={busy} onClick={() => setEditor({kind:"open",match,version:t.version})}>開室する</Key>}
-              <Key disabled={busy} onClick={() => setEditor({kind:"edit",match,version:t.version})}>編集</Key>
+              <Key disabled={busy} onClick={() => {
+                owner.setEditNotice("");
+                setEditor({kind:"edit",match,version:t.version});
+              }}>編集</Key>
               {pending.length > 1 && <>
                 <Key disabled={busy || position === 0} onClick={() => move(match,-1)}>上へ</Key>
                 <Key disabled={busy || position === pending.length-1} onClick={() => move(match,1)}>下へ</Key>
               </>}
-              <Key disabled={busy} onClick={() => {
-                if (confirm("「" + match.name + "」を試合一覧から削除しますか？")) {
-                  void owner.update({op:"remove", matchId:match.id, version:match.version, listVersion:t.listVersion});
-                }
-              }}>試合を削除</Key>
+              <RemoveMatch key={JSON.stringify([t.id,t.version,t.listVersion,match.id,match.version])}
+                name={match.name} busy={busy} onRemove={() => void owner.update({
+                  op:"remove", matchId:match.id, version:match.version, listVersion:t.listVersion,
+                })}/>
             </div>}
+            {editing?.kind === "edit" && position >= 0 && !ended && editing.match.version !== match.version &&
+              <p role="status">別の画面で試合が変更されました。「編集」を押すと、入力中の内容を破棄して最新の内容から編集し直せます。</p>}
             {editing && position >= 0 && !ended && (editing.kind === "edit" ?
-              <MatchForm original={editing.match} busy={busy} onCancel={cancel}
+              <MatchForm key={editing.match.version} original={editing.match} busy={busy} onCancel={cancel}
                 onSave={input => void owner.update({op:"editMatch", matchId:match.id, version:editing.match.version, input})}/> :
               open && editing.version === t.version && editing.match.version === match.version &&
               <OpenForm tournament={t} match={match} busy={busy} now={now} onCancel={cancel}
