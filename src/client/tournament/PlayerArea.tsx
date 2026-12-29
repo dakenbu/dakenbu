@@ -6,9 +6,9 @@ import { Alert, buttons, formatJst, Key, LoginInNewTab, panel } from "./parts";
 import { CupLive, CupReply } from "./Cup";
 import { SeriesLive } from "./Series";
 import { RunningRelay } from "./Relay";
-import { displayKey, Publication } from "./Results";
+import { displayKey, Publication, TournamentClock } from "./Results";
 import { fullRoster, Roster } from "./Roster";
-import { SeatAccess } from "./seat-access";
+import { sameRoom, SeatAccess } from "./seat-access";
 import { disconnectReason, perform, refusal } from "./transport";
 import { useOperation } from "./use-operation";
 import { anonymous, type Identity, useTournamentSession } from "./use-session";
@@ -143,7 +143,7 @@ function PlayingSeat({suspended, ...props}: PlayingProps & {suspended:boolean}) 
 function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying, link }: PlayingProps & {link?:Link}) {
   const request = useOperation();
   const view = link?.view;
-  const {notice} = useSyncExternalStore(access.turn.subscribe, access.turn.snapshot);
+  const {notice, run, suspended} = useSyncExternalStore(access.turn.subscribe, access.turn.snapshot);
   const disconnect = useRef(onDisconnect);
   disconnect.current = onDisconnect;
   useLayoutEffect(() => {
@@ -152,6 +152,7 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
   if (retrying) return <p role="status">ログイン状態を再確認しています。打鍵中はそのまま続けてください。</p>;
   if (!view) return <p role="status">選手席の接続を確認中です。募集中は、申込後30秒以内に接続できないときや、切断から10秒たっても再接続できないときに席が空きます。</p>;
   const self = view.roster.find(player => player.seatNumber === seat.seatNumber);
+  const current = access.seat === seat && !link.reconnecting && sameRoom(seat, view);
   // On a combined screen only the director's roster is visible. The
   // player must confirm that exact revision, even across reconnections.
   const duplicate = !!combined?.shownResult && combined.shownResult === displayKey(view);
@@ -194,6 +195,7 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
         }}>参加を取り消す</Key>
       </div>
     </>}
+    {current && self?.self && !run && !suspended && notice && <TournamentClock link={link}/>}
     {view.series && <>
       {view.phase==="break" && (self?.confirmed ?
         <p className="font-bold text-pine">第{view.series.rounds.length+1}戦の準備OK　この画面で合図をお待ちください。</p> :
@@ -206,7 +208,7 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
           void request.run({...seat,action:"decline",revision:view.revision,confirmed:true},()=>{},handleEnd);
         }
       }}/>
-      <CupLive view={view} rowsOnly={duplicate}/>
+      {current && <CupLive view={view} rowsOnly={duplicate}/>}
     </>}
     {view.race && self && <>
       {self.leg! > view.race.leg && <>
@@ -218,7 +220,8 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
       <RunningRelay link={link} directorVisible={combined?.relayShown}/>
     </>}
     {view.phase === "playing" && notice && <p role="status">{notice}</p>}
-    {(!samePhase || view.phase === "published") && <Publication view={view} individualsOnly={duplicate}/>}
+    {(!samePhase || view.phase === "published") && (view.match.config.mode !== "cup" || current) &&
+      <Publication view={view} individualsOnly={duplicate}/>}
     <Alert text={request.error}/>
   </section>;
 }

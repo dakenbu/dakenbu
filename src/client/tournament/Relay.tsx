@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useState } from "react";
+import { useCallback, useLayoutEffect, useReducer, useState } from "react";
 import { flushSync } from "react-dom";
 import { boardNow, boardTiming, watchWindow } from "./relay-watch";
 import { exchangeTeams, mapTeams } from "../../shared/exchange";
@@ -140,6 +140,7 @@ export function RunningRelay({ link, rowsOnly, showRelay, directorVisible }: {
     team: runner.team!, leg: runner.leg!, ready: runner.confirmed, seat: "here", seatVersion: view.revision,
   };
   const watch = useWatch(link, me);
+  const now = useCallback(() => link.clock.now(), [link.clock]);
   const key = watch && view && race && runner?.organizer && (showRelay || directorVisible)
     ? JSON.stringify([view.tournamentId, view.matchId, view.generation, race.firstStartsAt, runner.seatNumber, race.leg, watch.board, watch.results])
     : undefined;
@@ -166,22 +167,19 @@ export function RunningRelay({ link, rowsOnly, showRelay, directorVisible }: {
     leg: race.leg,
     firstStartsAt: race.firstStartsAt,
     watch,
-    lineup: mapTeams(teams, (team) =>
-      roster
-        .filter((r) => r.team === team)
-        .sort((a, b) => a.leg! - b.leg!)
-        .map((r) => r.name),
-    ),
+    lineup: mapTeams(teams, team => Array.from({ length: teamSize }, (_, i) =>
+      roster.find(r => r.team === team && r.leg === i + 1)?.name ?? "—")),
     me,
   };
   return (
     <>
       {boardVisible && (
         <RelayBoard
+          key={JSON.stringify([view.tournamentId, view.matchId, view.generation, role, runner?.seatNumber, runner?.organizer, race.absent])}
           relay={relay}
           board={watch.board}
           session={{
-            now: () => link.clock.now(),
+            now,
             snapshot: () => ({ view: { owner: role === "director" } }),
             focusRelay: (team) => link.race?.({ type: "focus", team }),
           }}

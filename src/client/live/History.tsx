@@ -100,6 +100,8 @@ function HistoryPage({ session, temporary, selected, select, oldest, place, expa
       : "管理者が保存を選んだ回の番付です。管理者は全回、参加者は自分が参加した回を見られます。"}</p>
     {status === "done" && !data?.results.length && <p role="status" className="py-3">まだ見られる履歴はありません。</p>}
     {data?.results.map(round => {
+      const cup = view?.cup?.rounds.find(item => item.number === round.number);
+      if (view?.cup && (!cup || (!view.owner && !round.participant))) return null;
       if (relay && (!relay.watch?.results.some(item => item.leg === round.number) ||
           (!view?.owner && (relay.me?.leg !== round.number || relay.me.absent)))) return null;
       const me = round.rows.find(r => r.me);
@@ -118,7 +120,7 @@ function HistoryPage({ session, temporary, selected, select, oldest, place, expa
           <ChevronDown size={17} className={open ? "rotate-180" : ""} aria-hidden />
         </button>
         {open && <div className="mb-4" ref={sheet}>
-          <Results result={round} relay={relay} cup={!!view?.cup} past ranking={revision ? {
+          <Results result={round} relay={relay} cup={cup} past ranking={revision ? {
             viewport: ranking, expanded: expandedFor === revision,
             toggle: () => {
               // Some browsers restore the old scroll offset when the box shrinks again.

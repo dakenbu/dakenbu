@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import type { CupLobby, CupView } from "../../shared/cup";
-import type { LiveGame, LiveLobby } from "../../shared/room-live";
+import type { LiveLobby } from "../../shared/room-live";
+import { RoomMatchClock } from "./MatchClock";
 import { HostSeat, useTarget } from "./TemporaryName";
 import { CupBracket, CupPlaces, DrawList, matchTitle, previousVerdict } from "./cup-bracket";
 import type { LiveSession } from "./session";
@@ -205,14 +206,7 @@ function Waiting({ session, cup, lobby, beforeStart, closed }: BoardProps & { lo
   </div>;
 }
 
-function Clock({ now, game, lobby, replyBy }: { now: number; game?: LiveGame; lobby?: LiveLobby; replyBy?: number }) {
-  if (game) {
-    if (game.cup?.collecting || now >= game.endsAt) return <p className="font-bold text-pine">集計中</p>;
-    const countdown = now < game.startsAt;
-    const seconds = Math.ceil(((countdown ? game.startsAt : game.endsAt) - now) / 1000);
-    return <p className="font-bold text-pine" role="timer">{countdown ? "開始まで" : "残り"}
-      <span className="inline-block"><strong className="mx-1 font-mono text-3xl">{seconds}</strong>秒</span></p>;
-  }
+function ReplyClock({ now, lobby, replyBy }: { now: number; lobby?: LiveLobby; replyBy?: number }) {
   if (!lobby?.cup || !replyBy) return null;
   const end = Math.min(replyBy, lobby.expiresAt);
   return <p className="font-bold text-pine" role="timer">
@@ -243,7 +237,7 @@ function CupStage({ session, cup, beforeStart }: BoardProps) {
   const game = round?.kind === "game" ? round : undefined;
   const { current, notice } = cup;
   const [timeNow, setTimeNow] = useState(session.now);
-  const active = !!current;
+  const active = !!current && !!lobby;
   useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(() => setTimeNow(previous => Math.max(previous, session.now())), 200);
@@ -256,8 +250,9 @@ function CupStage({ session, cup, beforeStart }: BoardProps) {
         <h2 className="text-lg font-bold">第{current.number}回
           <span className="ml-2 inline-block text-sm text-ink-muted">全{Math.log2(cup.size)}回</span>
         </h2>
-        <Clock now={now} game={game} lobby={lobby} replyBy={current.replyBy} />
+        <ReplyClock now={now} lobby={lobby} replyBy={current.replyBy} />
       </div>
+      {game && <RoomMatchClock session={session} game={game} title={game.title} />}
       <MatchPreview cup={cup} />
       {lobby?.cup && current.answers && <Waiting session={session} cup={cup} lobby={lobby} beforeStart={beforeStart}
         closed={now >= Math.min(current.replyBy ?? Infinity, lobby.expiresAt)} />}

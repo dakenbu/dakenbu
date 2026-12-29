@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { LiveGame, LiveLobby, LiveResult } from "../../shared/room-live";
 import { SERIES_GAMES, type SeriesAward, type SeriesSummary, type SeriesView } from "../../shared/series";
 import { ScoreBands, TeamLabel, Verdict } from "./TeamLabel";
+import { RoomMatchClock } from "./MatchClock";
 import { useTarget } from "./use-target";
 import { teamNames, teams } from "./exchange";
 import type { LiveSession } from "./session";
@@ -192,24 +193,13 @@ function Break({ session, series, lobby, beforeStart }: BoardProps & { lobby: Li
 }
 
 function Playing({ session, game }: { session: LiveSession; game: LiveGame }) {
-  const [now, setNow] = useState(session.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(session.now()), 200);
-    return () => window.clearInterval(timer);
-  }, [session]);
-  const start = now < game.startsAt;
-  const ended = now >= game.endsAt || game.exchange?.collecting;
   return <>
     <div className="flex flex-wrap items-baseline justify-between gap-x-4">
       <h2 className="text-lg font-bold">第{game.number}戦<span className="ml-2 text-sm text-ink-muted">全{SERIES_GAMES}戦</span></h2>
       <p className="text-sm">{game.count}人で対戦</p>
     </div>
-    <div className="mt-3 border-y border-pine bg-pine-tint px-2 py-5 text-center">
-      <p role="timer" className="text-lg font-bold text-pine">{ended ? "集計中" : <>
-        {start ? "開始まで" : "残り"}<strong className="mx-2 font-mono text-4xl">{Math.ceil(((start ? game.startsAt : game.endsAt) - now) / 1000)}</strong>秒
-      </>}</p>
-      <p className="mt-2 text-sm">得点は集計後に発表します。</p>
-    </div>
+    <RoomMatchClock session={session} game={game} title={game.title} />
+    <p className="mt-2 text-center text-sm">得点は集計後に発表します。</p>
   </>;
 }
 

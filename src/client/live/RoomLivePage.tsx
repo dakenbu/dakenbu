@@ -283,9 +283,10 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     {!temporary && !result && round?.kind !== "game" && !gone &&
       <p className="mt-3 text-sm leading-6 text-ink-muted">管理者の合図で、みんなで同じお題を60秒間打ちます。</p>}
   </>;
+  const cupRound = cup?.rounds.find(round => round.number === result?.number);
   const previousResults = <>
-    {result && !run && !hidden && <div className="my-6">
-      <Results key={result.id} result={result} attempt={previous?.id === result.id ? previous : attempt} temporary={temporary} cup={!!cup}
+    {result && !run && !hidden && (!cup || (confirmed && cupRound)) && <div className="my-6">
+      <Results key={result.id} result={result} attempt={previous?.id === result.id ? previous : attempt} temporary={temporary} cup={cupRound}
         announce={exchangeNotice?.kind === "result"} />
       {result.saveHistory && <p className="mt-2 text-sm font-bold text-pine">全体練習の履歴に保存しました。</p>}
     </div>}

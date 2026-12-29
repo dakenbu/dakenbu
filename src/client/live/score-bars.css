@@ -1,0 +1,176 @@
+/* Share both edges of the tracks, even with a trophy or a longer number
+   on just one side. The scale itself is a fraction of this middle column. */
+.score-bars {
+  container: score-bars / inline-size;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr) max-content;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+.score-row {
+  --badge: 2rem;
+  --rail: 1.4375rem;
+  --space: .8125rem;
+  --digits: 1.875rem;
+  --number-width: 8.5rem;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-width: 0;
+}
+.score-row + .score-row { margin-top: .625rem }
+.score-label {
+  grid-column: 1;
+  min-width: 0;
+  margin-right: var(--space);
+  text-align: left;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.exchange-score-name {
+  display: flex;
+  align-items: center;
+  gap: .25em;
+  font-size: 1.1875rem;
+  font-weight: 850;
+  line-height: 1;
+  color: var(--color-pine);
+}
+.exchange-score-name > span {
+  display: grid;
+  place-items: center;
+  width: var(--badge);
+  height: var(--badge);
+  flex: none;
+  border: 1.5px solid var(--team-edge);
+  border-radius: 4px;
+  background: var(--team-paper);
+  color: var(--team-ink);
+}
+.exchange-score-name svg { flex: none }
+.score-track {
+  grid-column: 2;
+  min-width: 0;
+  height: var(--rail);
+  background: #e7e6de;
+}
+.score-fill { height: 100%; background: #155e83 }
+.score-row + .score-row .score-fill {
+  background: repeating-linear-gradient(125deg, white 0 4px, #798580 4px 5.35px, white 5.35px 7px);
+  box-shadow: inset -2px 0 var(--color-ink);
+}
+.score-continuation {
+  display: block;
+  height: 100%;
+  width: min(100%, var(--rail));
+  margin-left: auto;
+  color: var(--color-paper-white);
+  background: var(--color-ink);
+}
+.score-value {
+  grid-column: 3;
+  min-width: var(--number-width);
+  margin-left: var(--space);
+  text-align: right;
+  white-space: nowrap;
+  font-size: .875rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.score-amount strong {
+  margin-right: .15em;
+  font-size: var(--digits);
+  line-height: 1.12;
+  font-weight: 750;
+}
+.score-note { display: block; font-size: .875rem; color: var(--color-ink-muted) }
+.score-ticks {
+  container: score-ticks / inline-size;
+  position: relative;
+  grid-column: 2;
+  height: 1.25rem;
+  margin-top: .3125rem;
+  color: var(--color-ink-muted);
+  font-size: .71875rem;
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: 0;
+}
+.score-ticks span { position: absolute; top: 5px; white-space: nowrap; transform: translateX(-50%) }
+.score-ticks span::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  height: 3px;
+  border-left: 1px solid var(--color-rule-strong);
+}
+.score-ticks span::after { content: attr(data-mark) }
+.score-ticks span:first-child { transform: none }
+.score-ticks span:first-child::before { left: 0 }
+.score-live-mark { opacity: var(--mark) }
+@container score-ticks (width < 15rem) {
+  .score-ticks span:not(:first-child, [data-middle=true]) { display: none }
+  .score-live-mark { opacity: var(--compact-mark) }
+}
+@container score-ticks (width < 8.5rem) {
+  .score-live-mark:not(:first-child) { display: none }
+}
+@container score-ticks (width < 6rem) {
+  .score-ticks span:not(:first-child) { display: none }
+}
+
+.score-difference {
+  grid-column: 1 / -1;
+  order: -1;
+  padding-bottom: .625rem;
+  margin-bottom: .75rem;
+  border-bottom: 1px solid var(--color-rule);
+  color: var(--color-pine);
+  font-weight: 800;
+  text-align: center;
+  font-size: clamp(1rem, 4cqi, 1.375rem);
+  line-height: 1.2;
+}
+.score-difference .font-mono { font-size: clamp(1.25rem, 10cqi, 2.5rem); margin-right: .125em }
+.score-equal::before { content: attr(aria-label) }
+/* The series headline already gives the margin and any comeback. */
+.series-board > :has(.series-winner) + .exchange-score .score-difference { display: none }
+
+@container score-bars (width <= 45rem) {
+  .score-row { --badge: 1.875rem; --rail: 1.3125rem; --space: .625rem; --digits: 1.5625rem; --number-width: 7.0625rem }
+}
+@container score-bars (width <= 34.25rem) {
+  .score-row { --badge: 1.625rem; --rail: 1.125rem; --space: .4375rem; --digits: 1.25rem; --number-width: 5.75rem }
+  .score-row + .score-row { margin-top: .5rem }
+  .exchange-score-name { font-size: 1rem }
+  .score-value { font-size: .75rem }
+  .score-ticks { font-size: .6875rem }
+}
+@container score-bars (width <= 22.3125rem) {
+  .score-row { --badge: 1.5rem; --space: .375rem; --digits: 1.125rem; --number-width: 5.25rem }
+  .score-value { font-size: .6875rem }
+}
+/* Nested history and tournament panels can be much narrower than the page. */
+@container score-bars (width < 16.5rem) {
+  .score-label { grid-column: 1 / 3 }
+  .score-track { grid-column: 1 / -1; grid-row: 2; margin-top: .25rem }
+  .score-ticks { grid-column: 1 / -1 }
+}
+@container score-bars (width < 10rem) {
+  .score-label { grid-column: 1 / -1 }
+  .score-value { grid-column: 1 / -1; min-width: 0; margin-left: 0 }
+  .score-track { grid-row: 3 }
+  .score-amount strong { font-size: min(var(--digits), 16cqi) }
+}
+@media (forced-colors: active) {
+  .score-track { outline: 1px solid CanvasText }
+  .score-fill { forced-color-adjust: none; background: CanvasText }
+  .score-continuation { color: Canvas; background: CanvasText }
+  .score-row + .score-row .score-fill {
+    background: repeating-linear-gradient(125deg, Canvas 0 4px, CanvasText 4px 6px);
+    box-shadow: inset -2px 0 CanvasText;
+  }
+}

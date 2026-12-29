@@ -40,6 +40,47 @@ export async function checkStart(page, startsAt) {
   assert.ok(shown >= startsAt, "first prompt relative to start (ms): " + (shown - startsAt));
 }
 
+// Sample after the players have actually started typing.
+export async function checkMatchClock(page, typing) {
+  const clock = page.locator(".match-clock");
+  if (typing) return assert.equal(await clock.count(), 0);
+  const timer = page.locator('.match-clock[data-state="playing"]').getByRole("timer");
+  await timer.waitFor();
+  assert.equal(await clock.count(), 1);
+  assert.match((await timer.innerText()).replace(/\s/g, ""), /^残り([1-9]|[1-5]\d|60)秒$/);
+  assert.equal(await clock.locator(".score-bars").count(), 0);
+}
+
+export async function checkCupScores(sheet, round, rows) {
+  await sheet.waitFor();
+  const marks = new Map(rows.map(row => [row.name, row.score]));
+  const expected = round.outcomes.flatMap((_, i) => {
+    const names = round.slots.slice(i * 2, i * 2 + 2);
+    const scores = names.map(name => marks.get(name));
+    if (!scores.every(Number.isFinite)) return [];
+    const gap = Math.abs(scores[0] - scores[1]);
+    return [{ names, scores, heading: `第${i + 1}組` + (gap ? gap.toLocaleString("ja-JP") + "点差" : "同点") }];
+  });
+  const actual = await sheet.locator(".cup-scores > li").evaluateAll(groups => groups.map(group => {
+    const axis = group.querySelector(".score-ticks");
+    const { left, width } = axis.getBoundingClientRect();
+    const limit = Number(axis.dataset.limit);
+    const names = [], scores = [];
+    for (const row of group.querySelectorAll(".score-row")) {
+      names.push(row.querySelector("bdi").textContent);
+      const value = Number(row.querySelector(".score-value strong").textContent.replaceAll(",", ""));
+      scores.push(value);
+      const fill = row.querySelector(".score-fill").getBoundingClientRect();
+      if (!width || !limit || !fill.height || Math.abs(fill.left - left) > .5 ||
+          Math.abs(fill.width - width * value / limit) > .5 || row.scrollWidth > row.clientWidth + 1) {
+        throw new Error("cup score layout");
+      }
+    }
+    return { names, scores, heading: group.querySelector("p").textContent };
+  }));
+  assert.deepEqual(actual, expected);
+}
+
 export async function checkCleared(page, names) {
   await page.getByText("この一時ルームは終了しました").waitFor();
   assert.equal(await page.locator("#live-results, .live-ranking, .relay-board, .cup-board, .series-board").count(), 0);
@@ -65,20 +106,76 @@ export async function typeKeys(page, count) {
 }
 
 export async function checkWinningSide(root, winner) {
-  const sides = await root.locator(".exchange-score > [data-exchange-team]").evaluateAll(cells => cells.map(cell => {
-    const { width, top, bottom } = cell.getBoundingClientRect();
-    return {
-      team: cell.dataset.exchangeTeam, width, top, bottom,
-      name: parseFloat(getComputedStyle(cell.querySelector(".exchange-score-name")).fontSize),
-      value: parseFloat(getComputedStyle(cell.querySelector("strong")).fontSize),
-      trophy: !!cell.querySelector("svg"),
-      overflow: cell.scrollWidth > cell.clientWidth,
+  const { sides, axis, limit, marks, unit } = await root.locator(".exchange-score").evaluate(score => {
+    const box = el => {
+      const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
     };
-  }));
+    const fits = (el, parent) => {
+      const rect = box(el), bounds = box(parent), style = getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility === "visible" && style.opacity !== "0" &&
+        rect.left >= bounds.left - .5 && rect.right <= bounds.right + .5 && el.scrollWidth <= el.clientWidth;
+    };
+    const ticks = score.querySelector(".score-ticks");
+    const marks = [...ticks.children].filter(el => box(el).width).map(el => ({
+      value: Number(el.dataset.mark.replaceAll(",", "")),
+      x: box(el).left + (el === ticks.firstElementChild ? 0 : box(el).width / 2),
+      fits: fits(el, ticks),
+    }));
+    const sides = [...score.querySelectorAll(":scope > [data-exchange-team]")].map(cell => {
+      const name = cell.querySelector(".exchange-score-name"), badge = name.querySelector("span");
+      const trophy = name.querySelector(".lucide-trophy");
+      const value = cell.querySelector(".score-value"), digits = value.querySelector("strong");
+      const track = cell.querySelector(".score-track"), fill = track.querySelector(".score-fill");
+      const ink = getComputedStyle(badge), paint = getComputedStyle(fill);
+      const rail = box(track);
+      const clear = el => box(el).bottom <= rail.top || box(el).left >= rail.right || box(el).right <= rail.left;
+      return {
+        team: cell.dataset.exchangeTeam, winner: cell.dataset.winner, name: badge.innerText,
+        paper: ink.backgroundColor, text: ink.color, edge: ink.borderTopColor,
+        solid: paint.backgroundColor, pattern: paint.backgroundImage,
+        trophies: cell.querySelectorAll("svg").length, trophy: !!trophy && fits(trophy, name),
+        label: value.innerText, digits: digits.innerText, column: box(value), track: rail, fill: box(fill),
+        fits: fits(cell, score) && fits(name, cell) && fits(badge, name) && fits(value, cell) && fits(track, cell) &&
+          fits(digits, value) && digits.getClientRects().length === 1 && clear(name) && clear(value),
+      };
+    });
+    const unit = score.parentElement.querySelector("p")?.textContent === "1対1の勝ち数" ? "勝" : "点";
+    return { sides, axis: box(ticks), limit: Number(ticks.dataset.limit), marks, unit };
+  });
+  const near = (a, b) => assert.ok(Math.abs(a - b) < .5, `${a}px vs ${b}px`);
   assert.deepEqual(sides.map(s => s.team), ["blue", "white"]);
-  assert.ok(sides.every(s => !s.overflow && s.trophy === (s.team === winner)));
-  const [won, lost] = winner === "blue" ? sides : [sides[1], sides[0]];
-  assert.ok(won.width > lost.width && won.top < lost.top, JSON.stringify(sides));
-  assert.equal(won.bottom, lost.bottom, JSON.stringify(sides));
-  assert.ok(won.name > lost.name && won.value > lost.value, JSON.stringify(sides));
+  assert.deepEqual(sides.map(s => s.name), ["青", "白"]);
+  const [blue, white] = sides;
+  assert.notEqual(blue.paper, white.paper);
+  assert.equal(blue.text, white.paper);
+  assert.equal(blue.solid, blue.paper);
+  assert.equal(white.edge, white.text);
+  assert.notEqual(white.paper, white.edge);
+  assert.match(white.pattern, /repeating-linear-gradient/);
+  assert.ok(sides[0].track.bottom <= sides[1].track.top && axis.width > 0 && limit > 0);
+  assert.ok(marks.length >= 2 && marks[0].value === 0);
+  for (const mark of marks) {
+    assert.ok(mark.fits);
+    near(mark.x, axis.left + axis.width * mark.value / limit);
+  }
+  for (const side of sides) {
+    const won = side.team === winner;
+    assert.equal(side.winner, String(won));
+    assert.equal(side.trophies, Number(won));
+    assert.equal(side.trophy, won);
+    assert.ok(side.fits, JSON.stringify(side));
+    const points = Number(side.digits.replaceAll(",", ""));
+    assert.ok(Number.isSafeInteger(points) && points >= 0 && points <= limit);
+    assert.equal(side.digits, points.toLocaleString("ja-JP"));
+    assert.equal(side.label, points.toLocaleString("ja-JP") + unit);
+    near(side.column.left, sides[0].column.left);
+    near(side.column.right, sides[0].column.right);
+    near(side.track.left, axis.left);
+    near(side.track.right, axis.right);
+    near(side.fill.left, axis.left);
+    near(side.fill.top, side.track.top);
+    near(side.fill.height, side.track.height);
+    near(side.fill.width, axis.width * points / limit);
+  }
 }

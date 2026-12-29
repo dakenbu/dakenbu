@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkMatchClock } from "./exchange-browser.mjs";
 import { button, checkWidth, click, competition, typeRound, until } from "./tournament-match.mjs";
 
 const dual = process.env.LIVE_HOST_PLAYER !== "0";
@@ -71,6 +72,7 @@ await competition(
       previousEnd = field[0].player.game.endsAt;
       assert.ok(field.every((c) => c.player.game.roundId === previousId));
       await typeRound(field, (j) => points(i, j));
+      await checkMatchClock(host.page, dual);
       console.log("Verified typing window", i + 1, "of 3");
     }
     await until(() => host.director.phase === "published", "series finish", 80000);

@@ -265,7 +265,16 @@ async function turnaround(pair, monitor, observer) {
     assert.equal(board.gap, Math.abs(blue - white));
     assert.equal(board.leader, blue === white ? "draw" : blue > white ? "blue" : "white");
     const panel = observer.locator(".relay-board");
-    await panel.getByText(label, { exact: true }).first().waitFor({ timeout: 800 });
+    // The graph's permanent zero line also says 同点. Check the current
+    // comparison, its timestamp and its two numbers on this exact second.
+    const frame = observer.locator(`.relay-board[data-phase="live"][data-leg="3"][data-second="${second}"]`);
+    await frame.locator(".relay-lead").filter({ hasText: new RegExp("^" + label + "$") }).waitFor({ timeout: 800 });
+    const displayed = await panel.evaluate(el => ({
+      stamp: el.querySelector(".relay-score-head").textContent,
+      scores: [...el.querySelectorAll(".exchange-score .score-value strong")].map(n => n.textContent),
+    }));
+    assert.ok(displayed.stamp.includes("第3区・" + second + "秒時点"));
+    assert.deepEqual(displayed.scores, [blue, white].map(n => n.toLocaleString("ja-JP")));
     await capture(observer, "turn-" + second);
   }
   const hit = (blue, white) => Promise.all([typeKeys(pair[0].page, blue), typeKeys(pair[1].page, white)]);
@@ -342,7 +351,11 @@ async function interrupt(host, lineup, path, signal) {
   const board = copy.locator(".relay-board");
   await copy.locator('[data-phase="stale"]').waitFor();
   assert.match(await board.textContent(), /更新待ち.*点差\s*—/);
-  assert.doesNotMatch(await board.textContent(), /リード|同点/);
+  assert.doesNotMatch(await board.textContent(), /リード|逆転/);
+  assert.equal((await board.textContent()).match(/同点/g)?.length ?? 0, await board.locator(".relay-y").getByText("同点", { exact: true }).count());
+  assert.equal(await board.locator(".relay-current, .relay-cursor, .score-track, [data-winner=true]").count(), 0);
+  assert.equal(await board.locator(".exchange-score .score-value strong").count(), 2);
+  assert.ok((await board.locator(".relay-score-head").textContent()).includes(await board.getAttribute("data-second") + "秒時点"));
   await capture(copy, "stale");
   await copy.locator('[data-phase="live"]').waitFor();
   return {

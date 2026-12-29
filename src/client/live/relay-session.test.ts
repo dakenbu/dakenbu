@@ -107,7 +107,10 @@ it("keeps the two teams in place and hides the lead on stale frames", async () =
   const first = Date.now() - 31_000;
   await visit(frame(first, 1, 1, waiting, sample));
   expect(board()?.textContent).toContain("次はあなたの番");
-  expect(board()?.textContent).toMatch(/第1区.*残り29秒.*先頭の青.*先頭の白.*次の青.*次の白.*速報.*30秒時点/);
+  expect(board()?.querySelector(".relay-top")?.textContent).toMatch(/速報第1区.*残り29秒/);
+  expect(board()?.querySelector(".relay-score-head")?.textContent).toContain("第1区・30秒時点");
+  expect([...page.querySelectorAll(".relay-order bdi")].map(n => n.textContent))
+    .toEqual(["先頭の青", "先頭の白", "次の青", "次の白"]);
   expect(board()?.textContent).toContain("青が120点リード");
   const bands = () => [...page.querySelectorAll(".exchange-score [data-exchange-team]")].map(node => node.textContent);
   expect(bands()).toEqual(["青1,920点", "白1,800点"]);
@@ -115,6 +118,9 @@ it("keeps the two teams in place and hides the lead on stale frames", async () =
   await advance(2000);
   expect(board()?.textContent).toContain("更新待ち");
   expect(board()?.textContent).not.toContain("リード");
+  expect(board()?.querySelector(".relay-lead")?.textContent).toBe("点差　—");
+  expect(board()?.querySelector(".relay-current, .score-track")).toBeNull();
+  expect(board()?.querySelector(".relay-score-head")?.textContent).toContain("第1区・30秒時点");
   expect(bands()).toEqual(["青1,920点", "白1,800点"]);
   const fresh = { ...sample, second: 32, values: { blue: 1790, white: 1800 }, gap: 10, leader: "white" as const };
   await frameOnPage(frame(first, 1, 2, waiting, fresh));
@@ -194,12 +200,27 @@ it.each([
   await visit(frame(first, phase === "confirmed" ? leg + 1 : leg, 1, undefined, { ...sample, leg, phase, second }));
   await advance(35);
   expect(board()?.textContent).toContain("青が120点リード");
+  if (phase === "confirmed") {
+    expect(board()?.querySelector(".relay-split")?.textContent).toContain("第1区まで確定");
+    expect(board()?.querySelector(".relay-chart, .exchange-score")).toBeNull();
+  } else {
+    expect(board()?.querySelector(".relay-score-head")?.textContent).toContain("59秒時点");
+  }
   await advance(2);
   expect(board()?.textContent).toContain(label);
-  expect(board()?.textContent).toContain("点差　—");
   expect(board()?.textContent).not.toContain("リード");
+  if (end === 60_000) {
+    expect(board()?.querySelector(".relay-countdown")?.textContent).toContain("開始まで3秒");
+    expect(board()?.querySelector(".relay-chart, .exchange-score, .relay-split, .relay-lead")).toBeNull();
+    expect(board()?.textContent).not.toMatch(/1,920|1,800|59秒時点|同点|点差/);
+    return;
+  }
+  expect(board()?.querySelector(".relay-lead")?.textContent).toBe(phase === "confirmed" ? "スタート" : "点差　—");
+  expect(board()?.querySelector(".relay-current, .score-track")).toBeNull();
   expect(board()?.textContent).toMatch(/青1,920点.*白1,800点/);
   expect(board()?.textContent).toContain(phase === "confirmed" ? "第2区開始時点" : "59秒時点");
+  if (phase === "confirmed") expect(board()?.querySelector(".relay-split[data-compact=true]")?.textContent)
+    .toBe("第1区まで確定青1,920点白1,800点");
 });
 
 it("follows the next clock during collection even if the room is silent", async () => {
@@ -207,12 +228,19 @@ it("follows the next clock during collection even if the room is silent", async 
   const me = { ...waiting, leg: 3 };
   await visit(frame(first, 1, 1, me, { ...sample, second: 59 }));
   await advance(1000);
-  expect(board()?.textContent).not.toContain("リード");
-  expect(board()?.textContent).toMatch(/第2区.*交代まで3秒.*第1区 集計中.*59秒時点/);
+  function handoff() {
+    expect(board()?.textContent).toMatch(/第2区.*開始まで3秒.*第1区 集計中/);
+    expect(board()?.textContent).not.toMatch(/リード|1,920|1,800|59秒時点|点差/);
+    expect(board()?.querySelector(".exchange-score, .relay-chart, .relay-split")).toBeNull();
+    expect([...page.querySelectorAll(".relay-pass bdi")].map(n => n.textContent))
+      .toEqual(["先頭の青", "次の青", "先頭の白", "次の白"]);
+  }
+  handoff();
   await frameOnPage(frame(first, 2, 2, me, { ...sample, phase: "collecting", second: 59 }));
-  expect(board()?.textContent).toMatch(/第2区.*交代まで3秒.*第1区 集計中.*59秒時点/);
+  handoff();
   await advance(4200);
-  expect(board()?.textContent).toMatch(/第2区.*残り59秒.*第1区 集計中.*59秒時点/);
+  expect(board()?.textContent).toMatch(/第1区 集計中.*第2区.*残り59秒.*第1区・59秒時点の速報・未確定.*青1,920点.*白1,800点/);
+  expect(board()?.querySelector(".relay-split, .score-track, .relay-current")).toBeNull();
   expect(board()?.textContent).not.toMatch(/リード|勝ち|非公開の問題/);
 });
 

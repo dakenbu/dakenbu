@@ -127,24 +127,6 @@
   background-color: color-mix(in srgb, var(--team-edge) 7%, white);
 }
 
-/* Keep blue on the left and white on the right. Share space equally when
-   neither side wins. Fit even 108,000 points inside the narrower history. */
-.exchange-score .exchange-band {
-  container-type: inline-size;
-  --score-size: 2.125rem;
-}
-.exchange-score [data-winner=true] {
-  flex-grow: 1.5;
-  padding-block: clamp(1.25rem, 3vw, 1.625rem);
-  --score-size: 3.25rem;
-}
-.exchange-score:has([data-winner=true]) [data-winner=false] {
-  margin-block-start: clamp(1.75rem, 4vw, 2.5rem);
-  padding-block: .5rem;
-}
-.exchange-score [data-winner=true] .exchange-score-name { font-size: 1.25rem; }
-.exchange-score strong { font-size: min(var(--score-size), 23cqi); }
-.exchange-score[data-long=true] strong { font-size: min(var(--score-size), 17cqi); }
 .exchange-matchups tbody tr + tr td { border-top: 1px solid var(--color-rule); }
 .exchange-player[data-winner=true] { font-size: 1.125em; font-weight: 700; }
 .exchange-player[data-winner=true] .font-mono { font-size: 1rem; font-weight: 700; }
@@ -248,4 +230,3 @@
 
 .relay-board.live-stage { padding-top: 1rem }
 .relay-board.live-stage .exchange-score { margin-top: .5rem }
-.relay-board.live-stage .exchange-band[data-winner] { --score-size: 3rem }

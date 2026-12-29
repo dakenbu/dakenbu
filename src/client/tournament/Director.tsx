@@ -8,7 +8,7 @@ import { Alert, buttons, formatJst, Key, panel } from "./parts";
 import { CupLive } from "./Cup";
 import { SeriesLive } from "./Series";
 import { RunningRelay } from "./Relay";
-import { displayKey, Publication } from "./Results";
+import { displayKey, Publication, TournamentClock } from "./Results";
 import { fullRoster, Roster } from "./Roster";
 import { sameRoom, type SeatAccess } from "./seat-access";
 import { disconnectReason } from "./transport";
@@ -86,7 +86,8 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
   const action = useOperation();
   const view = link?.view;
   const phase = view?.phase;
-  const displayed = view && !link.reconnecting && sameRoom(control, view) ? displayKey(view) : undefined;
+  const current = view && !link.reconnecting && sameRoom(control, view);
+  const displayed = current ? displayKey(view) : undefined;
   useLayoutEffect(() => {
     showResult?.(displayed);
     return () => showResult?.(undefined);
@@ -103,6 +104,14 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
   useLayoutEffect(() => { if (playing) setProof(undefined); }, [playing]);
   if (!view) return <p role="status" className={panel}>進行画面の接続を確認中です。</p>;
   const player = view.roster.find(row => row.organizer);
+  // A combined screen leaves the countdown to the seat, except when its
+  // cup player has no opponent and only the director receives a game.
+  const draw = view.cup?.current;
+  const index = draw && player ? draw.slots.indexOf(player.name) : -1;
+  const watching = !playing || (draw && player && (index < 0 || !draw.slots[index ^ 1]));
+  const { mode } = view.match.config;
+  const timedNotice = mode === "total" || mode === "wins" || mode === "series";
+  const series = view.series && <SeriesLive link={link}/>;
   const register = () => {
     if (!identity?.session || !identity.isCurrent(identity.session)) return;
     application.setError("");
@@ -170,8 +179,14 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
           </button>
         </>}
       </>}
-      {view.cup && <CupLive view={view}/>}
-      {view.series && <SeriesLive link={link}/>}
+      <TournamentClock link={current && watching ? link : undefined}>
+        {inPlay => <>
+          {series}
+          {view.phase === "playing" && !view.race && !view.cup &&
+            <p role="status">{(!timedNotice || (!playing && inPlay !== false)) && "競技中です。"}全員が60秒間打ったあと、提出された記録を確認します。</p>}
+        </>}
+      </TournamentClock>
+      {current && view.cup && <CupLive view={view}/>}
       {view.phase === "break" && <>
         <p>次の回の開始期限　{formatJst(view.startBy)}（日本時間）</p>
         <div className={buttons}>
@@ -183,14 +198,13 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
         </div>
       </>}
       {view.phase === "playing" && <>
-        {view.race ? <RunningRelay link={link} showRelay={showRelay}/> : view.cup ?
-          <p role="status">対戦相手がいる組だけが打ちます。集計と発表をお待ちください。</p> :
-          <p role="status">競技中です。全員が60秒間打ったあと、提出された記録を確認します。</p>}
+        {view.race ? <RunningRelay link={link} showRelay={showRelay}/> : view.cup &&
+          <p role="status">対戦相手がいる組だけが打ちます。集計と発表をお待ちください。</p>}
         {view.race ? <RelayClose key={[view.matchId, view.generation, view.revision, view.race.firstStartsAt, view.race.leg].join(":")}
           control={control} link={link} busy={action.busy} matchName={view.match.name} onClose={sendClose}/> :
           <Key disabled={action.busy} onClick={close}>中止して閉室</Key>}
       </>}
-      <Publication view={view}/>
+      {(view.match.config.mode !== "cup" || current) && <Publication view={view}/>}
       {view.phase === "failed" && view.choice !== undefined && <div className={buttons}>
         <Key primary disabled={action.busy} onClick={() => decide("retry")}>再試行</Key>
         <Key disabled={action.busy} onClick={() => decide("abort")}>中止して閉室</Key>

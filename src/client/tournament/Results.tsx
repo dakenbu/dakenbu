@@ -1,14 +1,35 @@
 import { CupResults } from "./Cup";
 import { RelayResults } from "./Relay";
+import { SERIES_GAMES } from "../../shared/series";
 import { teamsWithoutRecords, type MatchResult } from "../../shared/tournament";
 import type { TournamentView } from "../../shared/tournament/live";
 import { Matchups } from "../live/Matchups";
+import { MatchClock, type ClockDetails } from "../live/MatchClock";
+import { modes } from "../live/exchange";
 import { ScoreBands, Verdict } from "../live/TeamLabel";
 import "../live/live.css";
 
 import { IndividualTable } from "./History";
+import type { Link } from "./connection";
+import { packTitle } from "./parts";
 import { seriesRest, SeriesResults } from "./Series";
 export {ranking} from "./History";
+
+export function TournamentClock({ link, children }: { link?: Link; children?: ClockDetails }) {
+  const view = link?.view;
+  if (!link || !view?.game || !link.clock.ready || link.reconnecting || link.expired?.() ||
+      (view.phase !== "playing" && view.phase !== "saving") || view.match.config.mode === "relay") {
+    return children ? <MatchClock details={children}/> : null;
+  }
+  const { game, match, series } = view;
+  const mode = match.config.mode;
+  // CupLive already identifies the current round next to the draw.
+  const label = mode === "cup" ? "" : mode === "series" && series && series.rounds.length < SERIES_GAMES
+    ? `3戦マッチ　第${series.rounds.length + 1}戦　` : modes[mode] + "　";
+  const roundId = JSON.stringify([view.tournamentId, view.matchId, view.generation, game.roundId]);
+  return <MatchClock clock={link.clock} game={game} roundId={roundId} teams={mode !== "cup"}
+    title={label + packTitle(match.packId)} collecting={view.phase === "saving"} details={children} />;
+}
 
 // Compare only public display metadata. Each room has one final publication.
 export function displayKey(view: TournamentView): string | undefined {
@@ -44,11 +65,15 @@ export function Results({ result, individualsOnly, self }: {
   if (result.mode === "relay") return <RelayResults result={result} individualsOnly={individualsOnly} self={self}/>;
   const {values, outcome, players, pairs} = result;
   const noRecord = teamsWithoutRecords(result);
+  const restrictedWins = !!pairs && !players && !result.noRecord;
+  const hideBars = restrictedWins && (values.blue === 0 || values.white === 0);
   return <div className="space-y-4">
     {!individualsOnly && <div className="text-center">
       <p className="font-bold text-ink-muted">{pairs ? "1対1の勝ち数" : "チーム総得点"}</p>
       <p className="mt-2 text-2xl font-bold"><Verdict outcome={outcome} headline/></p>
-      <ScoreBands values={values} outcome={outcome} wins={!!pairs} noRecord={pairs ? [] : noRecord}/>
+      <ScoreBands values={values} outcome={outcome} wins={!!pairs} noRecord={noRecord}
+        showDifference={!restrictedWins} showBars={!hideBars}/>
+      {hideBars && <p className="mt-2 text-sm text-ink-muted">この欄では記録の有無を表示していません。</p>}
     </div>}
     {!individualsOnly && pairs && <Matchups pairs={pairs} players={players} mine={players?.find(p => p.number === self)?.name}/>}
     {players && <IndividualTable players={players} self={self}/>}

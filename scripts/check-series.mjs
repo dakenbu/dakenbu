@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { matchBrowser } from "./live-browser.mjs";
-import { button, capture, checkCleared, checkWinningSide, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
+import { button, capture, checkCleared, checkMatchClock, checkWinningSide, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const count = Number(process.env.LIVE_PLAYERS ?? 6);
@@ -260,6 +260,7 @@ async function compete() {
     previous = order;
     for (const c of entrants) assert.deepEqual(c.orders.get(id), order);
     if (!playing) assert.ok(!host.orders.has(id));
+    await checkMatchClock(page, playing);
     await Promise.all(entrants.map(c => typeKeys(c.page, c.keys[n - 1])));
     console.log("Game", n, "typing", count, "start spread", spread.toFixed(1), "ms");
     await until(() => members.every(c => c.view.series?.rounds.length === n), "no result", 72000);

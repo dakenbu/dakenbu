@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { MultiRelayBoard, type RelayMonitor } from "./MultiRelayBoard";
 import { useTarget } from "./use-target";
-import { ScoreBands, TeamLabel, Verdict } from "./TeamLabel";
-import { teamNames, teams } from "./exchange";
+import { RelaySpectator } from "./RelaySpectator";
+import { TeamLabel } from "./TeamLabel";
+import { teams } from "./exchange";
 import type { LiveSession } from "./session";
 
 type RelayProps = { relay: RelayView; session: LiveSession | RelayMonitor };
@@ -50,8 +51,8 @@ function RelaySeat({ relay, session, leg = relay.leg }: { relay: RelayView; leg?
 
 // The clock and batting order keep moving while the previous leg is
 // collected. Only the room's simultaneous snapshot can change the points.
-function RelayClock({ relay, session, children }: RelayProps & { children?: (leg: number) => ReactNode }) {
-  const { firstStartsAt, lineup, teamSize } = relay;
+function RelayClock({ relay, session, children }: RelayProps & { children: (leg: number) => ReactNode }) {
+  const { firstStartsAt, teamSize } = relay;
   const [elapsed, setElapsed] = useState(() => Math.floor((session.now() - firstStartsAt) / 1000));
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -80,49 +81,8 @@ function RelayClock({ relay, session, children }: RelayProps & { children?: (leg
     <div className="my-3 h-1 bg-rule" aria-hidden>
       <div className="h-full bg-pine" style={{ width: (countdown ? 100 : remaining * 100 / 60) + "%" }} />
     </div>
-    {children ? children(leg) : <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm">
-      {[leg, ...(next ? [leg + 1] : [])].map(position =>
-        <div key={position} className={position === leg ? "contents text-base font-bold sm:text-lg" : "contents text-ink-muted"}>
-          <bdi className="break-all">{lineup.blue[position - 1]}</bdi>
-          <span className="text-xs font-bold text-ink-muted">{position === leg ? "打者" : "次"}</span>
-          <bdi className="break-all">{lineup.white[position - 1]}</bdi>
-        </div>)}
-    </div>}
+    {children(leg)}
   </>;
-}
-
-function Status({ board, relay }: { board: RelayScoreboard; relay: RelayView }) {
-  const { phase, leg, second } = board;
-  if (phase === "final") return null;
-  const pending = phase === "finalizing" && Array.from({ length: relay.teamSize }, (_, i) => i + 1)
-    .filter(i => !relay.watch?.results.some(row => row.leg === i));
-  const label = {
-    live: "速報", waiting: "速報待ち", stale: "更新待ち", collecting: "第" + leg + "区 集計中",
-    "no-record": "両者記録なし", confirmed: "第" + leg + "区まで確定", finalizing: "最終集計中",
-  }[phase];
-  return <div className="mt-5 flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1 text-sm">
-    <strong className="text-pine">{label}</strong>
-    <span className="text-ink-muted">累計得点{phase !== "confirmed" &&
-      `　第${leg}区${second ? "・" + second + "秒時点" : "開始時点"}`}</span>
-    {pending && <p className="w-full text-xs text-ink-muted">未確定　{pending.map(i => "第" + i + "区").join("、")}</p>}
-  </div>;
-}
-
-function Difference({ board }: { board: RelayScoreboard }) {
-  const { phase, gap, leader, noRecord, leg } = board;
-  const final = phase === "final";
-  const comparable = (phase === "live" || phase === "confirmed" || final) && gap !== undefined && leader;
-  if (final && !comparable) return null;
-  return <div className="mt-3">
-    <p className="text-lg font-bold sm:text-xl">
-      {!comparable ? "点差　—" : leader === "draw" ? "同点" :
-        final ? gap.toLocaleString() + "点差" :
-        <><TeamLabel team={leader} />が<span className="mx-1 font-mono">{gap.toLocaleString()}</span>点リード</>}
-    </p>
-    {!final && !!noRecord?.length && phase !== "no-record" && <p className="mt-1 text-sm text-ink-muted">
-      第{leg}区・{noRecord.length === 2 ? "両者記録なし" : teamNames[noRecord[0]] + "は記録なし"}
-    </p>}
-  </div>;
 }
 
 function LegResults({ relay }: { relay: RelayView }) {
@@ -161,26 +121,27 @@ function LegResults({ relay }: { relay: RelayView }) {
 }
 
 export function RelayBoard({ relay, session, board }: RelayProps & { board: RelayScoreboard }) {
+  const id = useId();
+  if (!relay.watch) return null;
   const final = board.phase === "final";
+  const heading = final ? "live-results" : board.multi ? "relay-heading" : id;
   const field = (leg: number) => <>
     {!final && "transfer" in session && <div className="text-center"><RelaySeat relay={relay} session={session} leg={leg} /></div>}
     <MultiRelayBoard relay={relay} board={board} leg={leg} session={session} reasons={reasons} />
   </>;
-  return <section className={final ? "relay-board live-sheet my-5 p-4 sm:p-7" : "relay-board live-sheet live-stage"}
-    aria-labelledby={final ? "live-results" : "relay-heading"} data-phase={board.phase}
+  const { me } = relay;
+  const { view } = session.snapshot();
+  // A new role or seat gets a new, empty local chart even when React keeps
+  // the room page mounted. Tournament revisions are not seat versions.
+  const scope = JSON.stringify([relay.id, relay.firstStartsAt, relay.teamSize, view?.owner, view?.temporary?.hostingElsewhere,
+    me?.team, me?.leg, me?.seat, me?.absent, "transfer" in session && me?.seatVersion]);
+  return <section className={`relay-board live-sheet ${final ? "my-5 p-4 sm:p-7" : "live-stage"}${board.multi ? "" : " relay-duel-board"}`}
+    aria-labelledby={heading} data-phase={board.phase}
     data-leg={board.leg} data-second={board.second} data-teams={relay.teamCount}>
     {board.multi ? final ? field(relay.leg) : <RelayClock relay={relay} session={session}>{field}</RelayClock> : <>
-    <div className="text-center">
-      {final ? <>
-        <h2 id="live-results" className="text-lg font-bold">打鍵リレーの結果</h2>
-        {board.outcome && <p className="mt-2 text-3xl font-bold" role="status"><Verdict outcome={board.outcome} headline /></p>}
-      </> : <RelayClock relay={relay} session={session} />}
-      <Status relay={relay} board={board} />
-      <ScoreBands values={board.values} outcome={final ? board.outcome : undefined} noRecord={final ? board.noRecord : undefined} />
-      <Difference board={board} />
-      {!final && "transfer" in session && <RelaySeat relay={relay} session={session} />}
-    </div>
-    <LegResults relay={relay} />
+      <RelaySpectator key={scope} relay={relay} board={board} session={session} heading={heading} />
+      {!final && "transfer" in session && <div className="text-center"><RelaySeat relay={relay} session={session} /></div>}
+      <LegResults relay={relay} />
     </>}
   </section>;
 }

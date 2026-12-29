@@ -1,9 +1,13 @@
 import { useEffect, useId, useState, type Ref } from "react";
+import type { CupRound } from "../../shared/cup";
 import { exchangeTeams } from "../../shared/exchange";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
 import type { RelayView } from "../../shared/relay";
 import { GroupStartCue, preventCountdownScroll, TypingGame } from "../components/TypingGame";
 import { ExchangeSummary } from "./ExchangeBoard";
+import { modes } from "./exchange";
+import { RoomMatchClock } from "./MatchClock";
+import { CupScores } from "./CupScores";
 import { TeamLabel } from "./TeamLabel";
 import type { Attempt, LiveSession } from "./session";
 
@@ -36,9 +40,9 @@ export function Outcome({ attempt, previous = false, missedHint = "" }: {
   </p>;
 }
 
-export function Results({ result, attempt, past = false, temporary = false, announce = false, relay, cup = false, ranking }: {
+export function Results({ result, attempt, past = false, temporary = false, announce = false, relay, cup, ranking }: {
   ranking?: { viewport: Ref<HTMLDivElement>; expanded: boolean; toggle: () => void };
-  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView; cup?: boolean;
+  result: LiveResult; attempt?: Attempt; past?: boolean; temporary?: boolean; announce?: boolean; relay?: RelayView; cup?: CupRound;
 }) {
   const unique = useId();
   const id = past || cup ? unique : "live-results";
@@ -46,6 +50,7 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   const received = result.rows.length;
   const own = !past && attempt?.id === result.id ? attempt : undefined;
   const [open, setOpen] = useState(false);
+  if (cup && cup.number !== result.number) return null;
   const expanded = ranking?.expanded ?? open;
   const mine = result.rows.find(row => row.me);
   const exchange = result.exchange;
@@ -106,24 +111,32 @@ export function Results({ result, attempt, past = false, temporary = false, anno
         </tr>;
         })}
       </tbody>
-    </table></div>}
+    </table>
+    {cup && <CupScores round={cup} rows={result.rows} />}
+    </div>}
   </section>;
 }
 
 function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
-  const { view, attempt, exchangeNotice } = session.snapshot();
+  const { view, attempt, exchangeNotice, status, hidden } = session.snapshot();
   const relay = game.exchange?.mode === "relay";
-  const [now, setNow] = useState(session.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(session.now()), 100);
-    return () => window.clearInterval(timer);
-  }, [session]);
   const own = attempt?.id === game.id ? attempt : game.receipt ? { id: game.id, outcome: game.receipt } : undefined;
   const involved = game.participant || view?.owner;
+  // A player waiting for the word order still needs the normal start cue.
+  const watching = involved && !relay && (game.exchange || game.cup) && (!game.canPlay || !!own);
+  const [now, setNow] = useState(session.now);
+  useEffect(() => {
+    if (watching) return;
+    const timer = window.setInterval(() => setNow(session.now()), 100);
+    return () => window.clearInterval(timer);
+  }, [session, watching]);
   const ended = now >= game.endsAt || game.received !== undefined || game.exchange?.collecting || game.cup?.collecting;
   // Regular rooms keep the manager's projector free of personal prompts.
   // A temporary host can also move their directing role during a game.
   const guidePlayer = view?.temporary ? !ended : !view?.owner;
+  const guide = game.participant && !game.canPlay && !own &&
+    <p className="mt-5 text-sm text-ink-muted">{!view?.temporary ? "参加したタブでのみ打てます。ここでは発表をお待ちください。" :
+      game.playingElsewhere ? "打つには、参加したタブに戻ってください。" : "ここでは打鍵を再開できません。結果発表をお待ちください。"}</p>;
   const seconds = Math.ceil((Math.min(game.endsAt, Math.max(now, game.startsAt)) - game.startsAt) / 1000);
   const countdown = Math.ceil((game.startsAt - now) / 1000);
   const awaitingOrder = game.canPlay && !own && countdown > 0;
@@ -137,7 +150,11 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
       <p>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
       <span>{game.exchange?.team && <TeamLabel team={game.exchange.team} />}{game.count}人</span>
     </div>
-    {ended ? <div role="status">
+    {watching ? status === "online" && !hidden && <RoomMatchClock session={session} game={game} finishCue
+      title={game.exchange ? modes[game.exchange.mode] : "打鍵杯"}
+      playingLabel={exchangeNotice?.kind === "start" ? "交流戦・対戦中" : "対戦中"}>
+      {view?.temporary && guide}
+    </RoomMatchClock> : ended ? <div role="status">
       <div className="stage-head" />
       <h2 className="stage-cue text-3xl font-bold text-pine">{relay ? "打鍵リレー" : involved ? "そこまで！" : "練習が終わりました"}</h2>
       <p className="mt-4 text-xl font-bold">{relay ? "現在の区間を確認しています…" : "集計中"}{involved && !game.exchange && !game.cup && `　${game.received ?? 0}人／${game.count}人`}</p>
@@ -161,9 +178,7 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
       !involved ? <p className="mt-5 text-sm text-ink-muted">{game.exchange
       ? "このルームの参加受付は終了しました。" : "次の回をお待ちください。"}</p> :
       own ? <Outcome attempt={own} missedHint={view?.temporary?.closed ? "結果発表をお待ちください。" : "次の回をお待ちください。"} /> :
-      guidePlayer && game.participant && !game.canPlay && !game.receipt &&
-        <p className="mt-5 text-sm text-ink-muted">{!view?.temporary ? "参加したタブでのみ打てます。ここでは発表をお待ちください。" :
-          game.playingElsewhere ? "打つには、参加したタブに戻ってください。" : "ここでは打鍵を再開できません。結果発表をお待ちください。"}</p>}
+      (!watching || !view?.temporary) && guidePlayer && guide}
   </section>;
 }
 

@@ -148,3 +148,34 @@
   .cup-places li { grid-template-columns: 2.75rem minmax(0, 1fr); }
   .cup-winner { padding-inline: .5rem; }
 }
+
+/* Keep comparisons inside the reader's existing score sheet. Each list
+   item uses the same two-row scale as the team results, without badges. */
+[data-cup-score] { container: cup-sheet / inline-size }
+@container cup-sheet (width < 15rem) {
+  [data-cup-score] .live-ranking { font-size: .6875rem }
+  [data-cup-score] .live-ranking :is(th, td) { padding-inline: .125rem }
+}
+.cup-scores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  column-gap: 1.5rem;
+  margin-block: .75rem;
+  font-size: .875rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.cup-scores > li { min-width: 0; padding-block: .625rem; border-top: 1px solid var(--color-pine) }
+.cup-scores p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .625rem;
+  margin-bottom: .5rem;
+  color: var(--color-ink-muted);
+}
+.cup-scores p strong { color: var(--color-pine); font-size: 1rem }
+.cup-scores p .font-mono { font-size: 1.25rem; margin-right: .125em }
+.cup-scores .score-row { --rail: 1rem; --digits: 1.125rem; --space: .5rem; --number-width: 5.25rem }
+.cup-scores .score-row + .score-row { margin-top: .375rem }

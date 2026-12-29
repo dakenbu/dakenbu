@@ -894,6 +894,60 @@ it("does not display an unpublished result or disclose individual marks to a vis
   expect(button("このルームの履歴")).toBeUndefined();
 });
 
+it("binds each cup comparison to its own authorized result and removes an open sheet on a role change", async () => {
+  const names = ["甲", "乙", "丙", "丁"];
+  const first: LiveResult = { ...info, count: 4, total: 120, participant: false, revealedAt: Date.now() - 70000,
+    rows: names.map((name, i) => ({ name, score: 900 - i, rank: i + 1, me: false, accuracy: 100, correctKeys: 50 })) };
+  const second: LiveResult = { ...first, id: "second", number: 2, revealedAt: Date.now(),
+    rows: first.rows.map((row, i) => ({ ...row, score: 800 - i })) };
+  const state = snapshot(null, true, 1, second);
+  state.view.cup = { size: 4, signupMinutes: 10, replySeconds: 60,
+    rounds: [{ number: 1, slots: names, outcomes: ["left", "left"] },
+      { number: 2, slots: ["甲", "丙", "乙", "丁"], outcomes: ["left", "left"] }],
+    ranks: [["甲"], ["丙"], ["乙"], ["丁"]] };
+  await visit(state);
+  expect(find('[data-cup-score="2"] .cup-scores li').textContent).toBe("第1組2点差甲800点丙798点");
+  expect(find(".cup-board").textContent).not.toMatch(/800|798|点差/);
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [second, first] });
+  await click("各回の個人得点表");
+  const panel = find('[aria-label="打鍵杯の履歴"]');
+  const buttons = panel.querySelectorAll<HTMLButtonElement>("button[aria-expanded=false]");
+  await act(async () => buttons[1].click());
+  expect(panel.querySelector(".cup-scores li")?.textContent).toBe("第1組1点差甲900点乙899点");
+  await act(async () => buttons[0].click());
+  expect(panel.textContent).not.toContain("900点");
+  expect(panel.querySelector(".cup-scores li")?.textContent).toBe("第1組2点差甲800点丙798点");
+  state.view = { ...state.view, owner: false, version: 2, cup: { ...state.view.cup, me: "甲" } };
+  await deliver(state);
+  expect(find(".cup-draw")).not.toBeNull();
+  expect(find("[data-cup-score], .cup-scores, .live-ranking")).toBeNull();
+  expect(host.textContent).not.toMatch(/800|798|900|点差/);
+  await act(async () => Socket.current.onclose?.({ code: 1006 }));
+  expect(find(".cup-board, .cup-scores")).toBeNull();
+});
+
+it("never joins a personal sheet to the pending cup draw or a future announcement", async () => {
+  const slots = ["甲", "乙", "丙", "丁"];
+  const result: LiveResult = { ...info, count: 4, total: 10, participant: true, revealedAt: Date.now(),
+    rows: slots.map((name, i) => ({ name, score: 3210 - i, rank: i + 1, me: !i, accuracy: 100, correctKeys: 10 })) };
+  const state = snapshot(null, false, 1, result);
+  state.view.cup = { size: 4, signupMinutes: 10, replySeconds: 60, me: "甲", rounds: [], current: { number: 1, slots } };
+  await visit(state);
+  expect(find(".cup-draw")).not.toBeNull();
+  expect(host.textContent).not.toMatch(/3,?210|点差/);
+  expect(find("[data-cup-score]")).toBeNull();
+  state.view.cup.rounds = [{ number: 1, slots, outcomes: ["left", "left"] }];
+  delete state.view.cup.current;
+  state.view.version++;
+  result.revealedAt++;
+  await deliver(state);
+  expect(find("[data-cup-score]")).toBeNull();
+  state.view.version++;
+  result.revealedAt--;
+  await deliver(state);
+  expect(find(".cup-scores").textContent).toContain("3,210点");
+});
+
 it("highlights the player's pair even without an individual ranking row", async () => {
   const result = standings("wins");
   result.rows = result.rows.filter(row => !row.me);

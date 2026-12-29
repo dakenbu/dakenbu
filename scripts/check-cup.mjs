@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as wait } from "node:timers/promises";
 import { matchBrowser } from "./live-browser.mjs";
-import { button, capture, checkCleared, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
+import { button, capture, checkCleared, checkCupScores, checkMatchClock, checkStart, close, typeKeys, watchPrompts } from "./exchange-browser.mjs";
 import { liveHeaderChecks, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const size = Number(process.env.LIVE_PLAYERS ?? 4);
@@ -116,7 +116,7 @@ async function tournament() {
   const checkVisitor = async () => {
     await visitor.page.getByText(/このルームの参加受付は終了しました/).waitFor();
     assert.equal(visitor.view.round, null);
-    assert.equal(await visitor.page.locator(".cup-board, .live-stage, [data-cup-score]").count(), 0);
+    assert.equal(await visitor.page.locator(".cup-board, .live-stage, [data-cup-score], .cup-scores, .match-clock").count(), 0);
     assert.ok(await visitor.page.getByRole("link", { name: "全体練習に戻る", exact: true }).isVisible());
   };
   const entrants = await Promise.all(names.slice(0, size).map(async (name, i) => {
@@ -213,6 +213,7 @@ async function tournament() {
       previousOrder = order;
       for (const c of playing) assert.deepEqual(c.orders.get(id), order);
       for (const c of resting) assert.ok(!c.orders.has(id));
+      await Promise.all(members.map(c => checkMatchClock(c.page, playing.includes(c))));
       if (resting.length) await capture(resting[0].page, "watch-" + number);
       const opened = await Promise.all(playing.map(c => c.page.evaluate(() => window.cupMarks.opened.at(-1))));
       const spread = Math.max(...opened) - Math.min(...opened);
@@ -258,6 +259,10 @@ async function tournament() {
     for (const c of members) {
       assert.deepEqual(c.view.cup.rounds, board.rounds);
       if (!c.view.owner && !playing.includes(c)) assert.notEqual(c.view.result?.number, number);
+      const sheet = c.page.locator(`[data-cup-score="${number}"]`);
+      if (c.view.result?.number === number) await checkCupScores(sheet, row, c.view.result.rows);
+      else assert.equal(await sheet.count(), 0);
+      assert.equal(await c.page.locator(".cup-board .score-bars").count(), 0);
     }
     const width = size / 2 ** (number - 1);
     const places = Array.from({ length: size }, () => []);
@@ -301,6 +306,16 @@ async function tournament() {
       row.outcomes.some(out => !["empty", "bye"].includes(out))).map(row => row.number) : c.results;
     assert.deepEqual(results.map(result => result.number), [...allowed].reverse());
     assert.equal(await c.page.locator("[data-cup-rank]").count(), size);
+    if (c === entrants[1]) {
+      const viewport = c.page.viewportSize();
+      await c.page.setViewportSize({ ...viewport, width: 320 });
+      const history = c.page.getByRole("region", { name: "打鍵杯の履歴" });
+      await history.getByRole("button").filter({ hasText: /第1回/ }).click();
+      const first = results.find(result => result.number === 1);
+      await checkCupScores(history.locator('[data-cup-score="1"]'), c.view.cup.rounds[0], first.rows);
+      assert.ok(await c.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await c.page.setViewportSize(viewport);
+    }
   }));
   for (const number of Array.from({ length: rounds }, (_, i) => i + 1)) {
     await page.getByRole("group", { name: "対戦表の回を選ぶ" }).getByRole("button", { name: "第" + number + "回" }).click();

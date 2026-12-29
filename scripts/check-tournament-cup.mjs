@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkCupScores, checkMatchClock } from "./exchange-browser.mjs";
 import { button, checkWidth, click, competition, typeRound, until } from "./tournament-match.mjs";
 
 const size = Number(process.env.LIVE_PLAYERS ?? 4);
@@ -71,12 +72,20 @@ await competition(
       game = field[0].player.game.roundId;
       assert.ok(field.every((c) => c.player.game.roundId === game));
       await typeRound(field, () => 2);
+      await checkMatchClock(host.page, dual);
       console.log("Verified cup draw and inputs", round, "of", count);
     }
     await until(() => host.director.phase === "published", "cup finish", 75000);
     await host.page.getByText(decline ? "打鍵杯の結果" : "同時優勝", { exact: true }).waitFor();
     assert.equal(await host.page.locator("[data-cup-rank]").count(), size);
     await until(() => field.every((c) => c.player.phase === "published"), "player finish");
+    const client = field[1];
+    const sheet = client.page.locator(".cup-board details").filter({ hasText: "第1回の個人得点" });
+    await sheet.locator("summary").click();
+    const { rounds, players } = client.player.result;
+    await checkCupScores(sheet, rounds[0], players.filter(p => p.round === 1));
+    assert.equal(await client.page.locator(".cup-draw .score-bars, .cup-places .score-bars").count(), 0);
+    await checkWidth([client], "cup individual scores");
     if (decline) assert.ok(field.every((c) => c.player.result.players.every((p) => p.round < count)));
     return (result) => {
       assert.equal(result.rounds.length, count);
