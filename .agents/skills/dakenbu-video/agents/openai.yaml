@@ -1,3 +1,3 @@
 interface:
   display_name: "打鍵部の動画制作"
-  short_description: "打鍵部の実画面と音声を使い、検索枠付きロゴで締める告知動画と確認用プレビューを作成"
+  short_description: "打鍵部の実画面に声と打鍵音、動画に合うBGMを付け、検索枠付きロゴで締める告知動画とプレビューを作成"
