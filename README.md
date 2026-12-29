@@ -408,8 +408,13 @@ Google Chrome が使える環境で `node scripts/generate-open-og.mjs` を実�
 | `APP_URL` | 公開時に使うサイトの URL。例として `https://typing.example.org` のようにパスなしで指定します。 |
 | `VITE_CONTACT_URL` | 自分のサイトの問い合わせページの公開 URL（任意）。例として `https://typing.example.org/contact` のように HTTPS で指定します。 |
 | `VITE_X_ACCOUNT` | 任意の公式Xアカウント名。先頭の `@` は省略できます。未設定・空欄・形式が不正な場合はフッターに表示しません。 |
-| `EMAIL_FROM` | 任意の確認メール送信元。省略時は `noreply@<公開先のホスト名>` を使います。 |
+| `EMAIL_FROM` | 確認メールと大会運営の申請通知の送信元（任意）。省略時は `noreply@<公開先のホスト名>` を使います。 |
+| `ORGANIZER_REVIEW_URL` | 大会運営の申請を審査する固定の HTTPS URL（Worker 専用、任意）。例は `https://typing.example.org/sample-review?panel=applications` です。未設定時は通知しません。 |
 | `D1_DATABASE_ID` | 既存の D1 を ID で指定する場合に設定します。省略時は `wrangler.jsonc` の DB 名を使います。 |
+
+審査 URL には画面を選ぶ固定のクエリを指定できます。認証情報やトークンなどの機密情報は含めないでください。
+`APP_URL`、審査 URL、申請リクエストの送信先が同じ HTTPS オリジンのときだけ、初回申請・再申請の受理ごとに `EMAIL` で `tournament@<公開先のホスト名>` への送信を1回試みます。
+本文は新着のお知らせと審査 URL だけです。送信に失敗しても申請は保存され、再送しません。
 
 `APP_URL` は Cloudflare のカスタムドメイン、招待・成績共有リンク、SNS プレビュー、認証、通知、Teams の配布ファイルで共通です。
 「打鍵部について」の公式運営者とメール窓口は、表示中のサイトが `https://dakenbu.com` で、`APP_URL` も同じか未設定の場合だけ表示します。

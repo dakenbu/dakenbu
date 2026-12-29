@@ -13,7 +13,7 @@ const runWorkerFirst =
 const crons = [...new Set<string>([...config.triggers.crons, ...(local.triggers?.crons ?? [])])];
 
 export default defineConfig(({ mode }) => {
-  const { appUrl, emailFrom, acceptPhraseReveal } = loadSiteConfig(mode);
+  const { appUrl, emailFrom, organizerReviewUrl, acceptPhraseReveal } = loadSiteConfig(mode);
   const db = databaseConfig(mode);
   const extra = local.database ? extraDatabase(mode ?? "production", local.database) : undefined;
   return {
@@ -51,6 +51,7 @@ export default defineConfig(({ mode }) => {
         EMAIL: bindings.sendEmail(),
         APP_URL: bindings.text(appUrl?.origin ?? (mode === "development" ? "http://localhost:5173" : "")),
         EMAIL_FROM: bindings.text(emailFrom),
+        ORGANIZER_REVIEW_URL: bindings.text(organizerReviewUrl),
         LIVE_PHRASE_REVEAL: bindings.text(acceptPhraseReveal ? "1" : ""),
       },
     },

@@ -6,6 +6,7 @@ import { checkRateLimit } from "../lib/rate-limit";
 import { organizerAccess } from "../tournament/organizers";
 import { getSignedSession } from "../lib/auth";
 import type { AppBindings } from "../lib/env";
+import { queueOrganizerEmail } from "../lib/organizer-email";
 import { queueTournamentNotices } from "../lib/tournament-maintenance";
 import { deleteTournament } from "../tournament/lifecycle";
 import { createTournament, updateTournament } from "../tournament/management";
@@ -58,6 +59,7 @@ tournamentRoutes.on(["GET", "POST"], "/organizer", async c => {
     const { access, changed } = await organizerAccess(c.env.DB, identity, command);
     if (!access) return error(c, "unauthenticated");
     if (command && !changed) return error(c, "application-changed");
+    if (command?.op === "apply") queueOrganizerEmail(c);
     return c.json(access);
   } catch {
     return error(c, "unconfirmed");

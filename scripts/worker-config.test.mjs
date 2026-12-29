@@ -6,6 +6,19 @@ const valid = { binding: "EXTRA_DB", database_name: "separate-test" };
 const id = "0000000a-0000-4000-a000-000000000001";
 afterEach(() => vi.unstubAllEnvs());
 
+it("loads the optional organizer review link with its fixed panel selection", () => {
+  const url = "https://typing.example.org/sample-review?panel=applications";
+  vi.stubEnv("ORGANIZER_REVIEW_URL", "  " + url + "  ");
+  expect(loadSiteConfig("test").organizerReviewUrl).toBe(url);
+  const path = "https://typing.example.org/大会\u3000審査\u3000";
+  vi.stubEnv("ORGANIZER_REVIEW_URL", "  " + path + "  ");
+  expect(loadSiteConfig("test").organizerReviewUrl).toBe(path);
+  vi.stubEnv("ORGANIZER_REVIEW_URL", "\u3000" + url);
+  expect(loadSiteConfig("test").organizerReviewUrl).toBe("\u3000" + url);
+  vi.stubEnv("ORGANIZER_REVIEW_URL", "");
+  expect(loadSiteConfig("test").organizerReviewUrl).toBe("");
+});
+
 it.each([["", false, false], ["invalid", false, false], ["server", true, false], ["1", true, true]])(
   "gates the temporary-room creation UI behind a supported server (%s)", (phase, accept, offer) => {
     vi.stubEnv("LIVE_PHRASE_REVEAL", phase);

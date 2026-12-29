@@ -12,13 +12,14 @@ export interface OpenRankingUpdate {
   nickname: string;
 }
 
-export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"> {
+export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM" | "ORGANIZER_REVIEW_URL"> {
   observeLive?: ObserveLive;
   liveMeasuresPaused?: boolean;
   LIVE_PHRASE_REVEAL?: string;
   OPEN_V2_PAUSED?: string;
   onOpenRankingUpdate?: (update: OpenRankingUpdate) => Promise<void>;
   EMAIL_FROM?: string;
+  ORGANIZER_REVIEW_URL?: string;
   ASSETS?: Fetcher;
   EMAIL?: SendEmail;
   SESSION_SECRET?: string;
