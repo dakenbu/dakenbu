@@ -579,13 +579,36 @@ it("gives the second weekly GET its own order after a selection during the wait"
 });
 
 it("keeps a pending score after a truncated room response at the start of a new week", async () => {
-  vi.spyOn(api, "submitScore").mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(storedScore);
+  const send = vi.fn<(init: RequestInit) => Promise<Response>>()
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(Response.json({
+      result: { ...storedScore.result, weekKey: "2026-W51", serverWeekKey: "2026-W52" },
+    }));
+  const lookup = vi.fn().mockResolvedValueOnce(new Response('{"room":'))
+    .mockResolvedValueOnce(Response.json({ room: { ...sundayRoom, weekKey: "2026-W52", weeklyTotalKeys: 3 } }));
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+    url === "/api/r/lab/scores" ? send(init) : lookup(url, init));
   await finishRun();
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ method: "POST", body: expect.any(String) }));
+  const body = send.mock.calls[0][0].body;
+  const original = JSON.parse(String(body));
+  expect(original).toMatchObject({ sessionId: "run", submissionId: expect.stringMatching(/^[0-9a-f]{32}$/), correctKeys: 21 });
+  expect(original.wordLogs.length).toBeGreaterThan(0);
   vi.mocked(api.getRoomPublic).mockRestore();
-  vi.stubGlobal("fetch", vi.fn(async () => new Response('{"room":')));
   vi.setSystemTime(new Date("2026-12-21T00:00:05+09:00"));
   await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+  expect(lookup).toHaveBeenCalledExactlyOnceWith("/api/r/lab", expect.anything());
+  expect(button("今週合計を再取得")).toBeTruthy();
+  expect(send).toHaveBeenCalledOnce();
   expect(host.textContent).toContain("210pt");
+  expect(host.textContent).toContain("この記録票は端末で計算したものです");
+  expect(button("記録を再送")?.disabled).toBe(false);
   await click("記録を再送");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenNthCalledWith(2, expect.objectContaining({ method: "POST", body }));
+  expect(button("記録を再送")).toBeUndefined();
+  expect(host.textContent).not.toContain("この記録票は端末で計算したものです");
   expect(host.textContent).toContain("記録票　甲の問題集");
+  expect(host.textContent).toContain("記録した週 3位");
+  expect(host.textContent).toContain("今週合計 3 打鍵");
 });
