@@ -1,7 +1,7 @@
 import { parseWordListText } from "../../shared/csv-import";
 import course from "../../../data/training.json";
 import trainingExams from "virtual:training-exams";
-import { DEFAULT_NOTIFY_CONFIG, type RoomMemberInfo } from "../../shared/types";
+import { DEFAULT_NOTIFY_CONFIG, type RoomMemberInfo, type WordPlayLog } from "../../shared/types";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { readFileSync } from "node:fs";
 import { pbkdf2Sync } from "node:crypto";
@@ -484,13 +484,35 @@ describe("Score anti-cheat validation", () => {
       method: "POST",
       body: JSON.stringify({ nickname: "部員A" }),
     });
+    expect(joinRes.status).toBe(201);
     const { anonymousToken } = (await joinRes.json()) as { anonymousToken: string };
     const sessRes = await apiFetch(`/api/r/${slug}/sessions`, {
       method: "POST",
       body: JSON.stringify({ anonymousToken, packId }),
     });
+    expect(sessRes.status).toBe(200);
     const { sessionId } = (await sessRes.json()) as { sessionId: string };
     return { anonymousToken, sessionId };
+  }
+
+  const python = { wordId: "w-2", completedAtMs: 5000, correctKeys: 6, missKeys: 0, completed: true };
+
+  async function scoreSubmitter() {
+    const { slug, packId } = await seedRoomAndPack();
+    const session = await startPlaySession(slug, packId);
+    return (wordLogs: WordPlayLog[], durationMs = 60_000) => apiFetch(`/api/r/${slug}/scores`, {
+      method: "POST", body: JSON.stringify({
+        ...session, durationMs, wordLogs,
+        correctKeys: wordLogs.reduce((total, log) => total + log.correctKeys, 0),
+        missKeys: wordLogs.reduce((total, log) => total + log.missKeys, 0),
+        completedWords: wordLogs.filter(log => log.completed).length,
+      }),
+    });
+  }
+
+  async function expectScoreError(response: Response, error: string) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
   }
 
   it("checks the greeting key count and only accepts it as the first room prompt", async () => {
@@ -506,8 +528,8 @@ describe("Score anti-cheat validation", () => {
         wordLogs: words.map((word, i) => ({ ...word, completedAtMs: (i + 1) * 5000, missKeys: 0, completed: true })),
       }),
     });
-    expect((await submit([{ ...greeting, correctKeys: 1 }])).status).toBe(400);
-    expect((await submit([packWord, greeting])).status).toBe(400);
+    await expectScoreError(await submit([{ ...greeting, correctKeys: 1 }]), "打鍵数に異常値が検出されました");
+    await expectScoreError(await submit([packWord, greeting]), "不正なお題IDが含まれています");
     expect((await submit([greeting, packWord])).status).toBe(200);
   });
 
@@ -525,31 +547,63 @@ describe("Score anti-cheat validation", () => {
         wordLogs: [{ wordId: "w-1", completedAtMs: 3000, correctKeys, missKeys: 0, completed: true }],
       }),
     });
-    expect((await submit(2)).status).toBe(400);
-    expect((await submit(gap)).status).toBe(400);
-    expect((await submit("myounichi".length)).status).toBe(400);
+    for (const keys of [2, gap, "myounichi".length]) {
+      await expectScoreError(await submit(keys), "打鍵数に異常値が検出されました");
+    }
     expect((await submit(valid.length)).status).toBe(200);
   });
 
   it("rejects early submissions even with small keystroke counts", async () => {
-    const { slug, packId } = await seedRoomAndPack();
-    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+    const submit = await scoreSubmitter();
+    for (const elapsed of [10_000, 54_999]) {
+      vi.mocked(Date.now).mockReturnValue(BASE_TIME + elapsed);
+      await expectScoreError(await submit([python], elapsed), "経過時間が不整合のためスコアを拒否しました");
+    }
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 55_000);
+    expect((await submit([python])).status).toBe(200);
+  });
 
-    // Only 10s elapsed (< 55s minimum)
-    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 10_000);
-    const res = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId,
-        durationMs: 60_000,
-        correctKeys: 6,
-        missKeys: 0,
-        completedWords: 1,
-        wordLogs: [{ wordId: "w-2", completedAtMs: 5000, correctKeys: 6, missKeys: 0, completed: true }],
-      }),
+  it("limits reported duration to 70 seconds independently of typing speed", async () => {
+    const submit = await scoreSubmitter();
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
+    await expectScoreError(await submit([python], 65_001), "プレイ時間が不整合のためスコアを拒否しました");
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 120_000);
+    for (const duration of [120_000, 70_001]) {
+      await expectScoreError(await submit([python], duration), "スコアデータの形式が不正です");
+    }
+    const valid = await submit([python], 70_000);
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ result: { correctKeys: 6, score: 60 } });
+  });
+
+  it.each([
+    [60_000, 60_000],
+    [65_000, 60_000],
+    [60_000, 59_900],
+    [65_000, 59_900],
+    [65_000, 60_100],
+  ] as const)("enforces 18 keys/sec over 60 seconds for a reported %i ms (last key at %i ms)", async (duration, lastKeyMs) => {
+    const submit = await scoreSubmitter();
+    vi.mocked(Date.now).mockReturnValue(BASE_TIME + duration + 1000);
+    const run = (keys: number) => {
+      const length = Math.ceil(keys / 6);
+      const wordLogs = Array.from({ length }, (_, i) => {
+        const correctKeys = Math.min(6, keys - i * 6);
+        const completedAtMs = Math.floor((i + 1) * lastKeyMs / length);
+        return { ...python, correctKeys, completed: correctKeys === 6, completedAtMs };
+      });
+      expect(wordLogs.reduce((total, log) => total + log.correctKeys, 0)).toBe(keys);
+      expect(wordLogs.at(-1)?.completedAtMs).toBe(lastKeyMs);
+      return submit(wordLogs, duration);
+    };
+    for (const keys of [1081, 1140, 2160]) {
+      await expectScoreError(await run(keys), "物理的に不可能な打鍵速度のため拒否しました");
+    }
+    const valid = await run(1080);
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({
+      result: { correctKeys: 1080, missKeys: 0, completedWords: 180, keysPerSec: 18, wpm: 216, accuracy: 100, score: 10800 },
     });
-    expect(res.status).toBe(400);
   });
 
   it("never accepts client-reported score when wordLogs is empty", async () => {
@@ -570,66 +624,23 @@ describe("Score anti-cheat validation", () => {
       }),
     });
     expect(res.status).toBe(200);
-    const { result } = (await res.json()) as { result: { score: number; correctKeys: number } };
-    expect(result.score).toBe(0);
-    expect(result.correctKeys).toBe(0);
+    expect(await res.json()).toMatchObject({ result: { score: 0, correctKeys: 0, completedWords: 0 } });
+    expect(db.sqlite.prepare("SELECT score, correct_keys, completed_words FROM scores").all())
+      .toEqual([{ score: 0, correct_keys: 0, completed_words: 0 }]);
   });
 
   it("rejects out-of-bounds keystrokes, non-monotonic timestamps, and mid-run incomplete logs", async () => {
-    const { slug, packId } = await seedRoomAndPack();
-    const { anonymousToken, sessionId } = await startPlaySession(slug, packId);
+    const submit = await scoreSubmitter();
     vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
-
-    // Inflated keystrokes on w-2 ("python" exact bounds: 6..6)
-    const inflated = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId,
-        durationMs: 60_000,
-        correctKeys: 12,
-        missKeys: 0,
-        completedWords: 1,
-        wordLogs: [{ wordId: "w-2", completedAtMs: 1000, correctKeys: 12, missKeys: 0, completed: true }],
-      }),
-    });
-    expect(inflated.status).toBe(400);
-
-    // Non-monotonic timestamps
-    const nonMonotonic = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId,
-        durationMs: 60_000,
-        correctKeys: 8,
-        missKeys: 0,
-        completedWords: 2,
-        wordLogs: [
-          { wordId: "w-1", completedAtMs: 20_000, correctKeys: 2, missKeys: 0, completed: true },
-          { wordId: "w-2", completedAtMs: 10_000, correctKeys: 6, missKeys: 0, completed: true },
-        ],
-      }),
-    });
-    expect(nonMonotonic.status).toBe(400);
-
-    // Incomplete log before final entry
-    const midIncomplete = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId,
-        durationMs: 60_000,
-        correctKeys: 8,
-        missKeys: 0,
-        completedWords: 1,
-        wordLogs: [
-          { wordId: "w-1", completedAtMs: 10_000, correctKeys: 1, missKeys: 0, completed: false },
-          { wordId: "w-2", completedAtMs: 20_000, correctKeys: 6, missKeys: 0, completed: true },
-        ],
-      }),
-    });
-    expect(midIncomplete.status).toBe(400);
+    const first = { wordId: "w-1", completedAtMs: 10_000, correctKeys: 2, missKeys: 0, completed: true };
+    const last = { ...python, completedAtMs: 20_000 };
+    await expectScoreError(await submit([{ ...python, correctKeys: 12 }]), "打鍵数に異常値が検出されました");
+    await expectScoreError(await submit([first, python]), "プレイ時刻に異常値が検出されました");
+    await expectScoreError(await submit([{ ...first, correctKeys: 1, completed: false }, last]), "プレイログの形式が不正です");
+    expect(db.sqlite.prepare("SELECT id FROM scores").all()).toEqual([]);
+    const accepted = await submit([first, last]);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toMatchObject({ result: { correctKeys: 8, completedWords: 2, score: 80 } });
   });
 
   it("accepts legitimate kunrei/hepburn runs with trailing incomplete word and blocks session replay", async () => {
@@ -669,7 +680,8 @@ describe("Score anti-cheat validation", () => {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    expect(replay.status).toBe(400);
+    await expectScoreError(replay, "セッションが無効または送信済みです");
+    expect(db.sqlite.prepare("SELECT correct_keys FROM scores").all()).toEqual([{ correct_keys: 14 }]);
   });
 });
 
@@ -740,7 +752,7 @@ describe("Auth, visits, and webhook test rate limits", () => {
     expect((await send()).status).toBe(200);
   });
 
-  it("rate-limits /sessions bursts per member and rejects >18 keys/sec runs", async () => {
+  it("rate-limits /sessions bursts per member across isolates", async () => {
     const { slug, packId } = await seedRoomAndPack();
     const joinRes = await apiFetch(`/api/r/${slug}/join`, {
       method: "POST",
@@ -748,14 +760,13 @@ describe("Auth, visits, and webhook test rate limits", () => {
     });
     const { anonymousToken } = (await joinRes.json()) as { anonymousToken: string };
 
-    let lastSessionId = "";
     for (let i = 0; i < 10; i++) {
       const r = await apiFetch(`/api/r/${slug}/sessions`, {
         method: "POST",
         body: JSON.stringify({ anonymousToken, packId }),
       });
       expect(r.status).toBe(200);
-      lastSessionId = ((await r.json()) as { sessionId: string }).sessionId;
+      expect(await r.json()).toMatchObject({ sessionId: expect.any(String) });
     }
     // A new Worker isolate must still see the D1-backed member limit.
     clearRateLimits();
@@ -764,73 +775,6 @@ describe("Auth, visits, and webhook test rate limits", () => {
       body: JSON.stringify({ anonymousToken, packId }),
     });
     expect(blocked.status).toBe(429);
-
-    // Inflating durationMs must NEVER bypass the 18 keys/sec cap
-    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 56_000);
-    const inflatedDuration120s = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId: lastSessionId,
-        durationMs: 120_000,
-        correctKeys: 2160,
-        missKeys: 0,
-        completedWords: 360,
-        wordLogs: Array.from({ length: 360 }, (_, idx) => ({
-          wordId: "w-2",
-          completedAtMs: (idx + 1) * 150,
-          correctKeys: 6,
-          missKeys: 0,
-          completed: true,
-        })),
-      }),
-    });
-    expect(inflatedDuration120s.status).toBe(400);
-
-    // Even with a plausible slightly lagged durationMs (65s at 66s elapsed), speed is still divided by 60s
-    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 66_000);
-    const inflatedDuration65s = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId: lastSessionId,
-        durationMs: 65_000,
-        correctKeys: 1140,
-        missKeys: 0,
-        completedWords: 190,
-        wordLogs: Array.from({ length: 190 }, (_, idx) => ({
-          wordId: "w-2",
-          completedAtMs: (idx + 1) * 300,
-          correctKeys: 6,
-          missKeys: 0,
-          completed: true,
-        })),
-      }),
-    });
-    expect(inflatedDuration65s.status).toBe(400);
-
-    // 190 * 6 = 1140 keys in 60s => 19 keys/sec > MAX_PLAUSIBLE_KEYS_PER_SEC (18)
-    vi.mocked(Date.now).mockReturnValue(BASE_TIME + 60_000);
-    const superhumanLogs = Array.from({ length: 190 }, (_, idx) => ({
-      wordId: "w-2",
-      completedAtMs: (idx + 1) * 300,
-      correctKeys: 6,
-      missKeys: 0,
-      completed: true,
-    }));
-    const tooFast = await apiFetch(`/api/r/${slug}/scores`, {
-      method: "POST",
-      body: JSON.stringify({
-        anonymousToken,
-        sessionId: lastSessionId,
-        durationMs: 60_000,
-        correctKeys: 1140,
-        missKeys: 0,
-        completedWords: 190,
-        wordLogs: superhumanLogs,
-      }),
-    });
-    expect(tooFast.status).toBe(400);
   });
 
   it("prevents Google OAuth pre-hijacking of unverified password accounts and unverified emails", async () => {
