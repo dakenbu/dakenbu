@@ -123,14 +123,25 @@ describe("かな入力の基礎練習　別表の初版", () => {
     },
   );
 
-  it.each(["\u00a0", "\u2009", "\u200b", "\u0661", "²", "①", "Ⅲ", "〇", "〡", "〩"])("通常課題と試験で半角以外の空白や数字を検出する %s", extra => {
-    for (const exam of [false, true]) {
-      const data = structuredClone(source);
-      const item = exam ? data[9].exam.words[0] : data[9].lessons[0].moves[1].examples[0];
-      item[0] = item[0].replace(/(?=[0-9])/, extra);
-      expect(() => compileKanaTraining(data)).toThrow();
-    }
+  const invalidText = (...path) => expect.objectContaining({
+    issues: [expect.objectContaining({ code: "custom", path })],
   });
+  it.each(["\u00a0", "\u2009", "\u200b", "\u3000", "１", "\u0661", "²", "①", "Ⅲ", "〇", "〡", "〩"])(
+    "通常課題と試験で半角以外の空白や数字を検出する %s", extra => {
+      // A plain word has no separate reading that could fail the later comparison.
+      const plain = structuredClone(source);
+      plain[0].lessons[0].words[0] = "は" + extra + "ま";
+      expect(() => compileKanaTraining(plain)).toThrow(invalidText(0, "lessons", 0, "words", 0));
+      for (const exam of [false, true]) {
+        const data = structuredClone(source);
+        const item = exam ? data[9].exam.words[0] : data[9].lessons[0].moves[1].examples[0];
+        item[0] = item[0].replace(/(?=[0-9])/, extra);
+        expect(() => compileKanaTraining(data)).toThrow(exam
+          ? invalidText(9, "exam", "words", 0, 0)
+          : invalidText(9, "lessons", 0, "moves", 1, "examples", 0, 0));
+      }
+    },
+  );
   it.each([
     ["おんど は45どです。", "おん どは45どです。", 70],
     ["おん45どはどです。", "おんどは45どです。", 69],
