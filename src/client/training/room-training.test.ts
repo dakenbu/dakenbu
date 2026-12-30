@@ -1,8 +1,12 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { trainingVersion } from "virtual:training-course";
 import type { RoomMemberInfo } from "../../shared/types";
 import { physicalKey, shiftLegend } from "../../shared/training-keyboard";
+import { api } from "../lib/api";
 import * as cheerAudio from "./cheer-voices";
 import { KeyboardDiagram, keyHint } from "./KeyboardDiagram";
 import { createProgressWriter, fresh, listenForProgress, readProgress, saveLayout, saveProgress, syncHistory } from "./progress";
@@ -143,6 +147,7 @@ describe("room and private training", () => {
 
   it("shows the layout before the first Space and offers an unchecked, member-only notification choice", () => {
     setup();
+    vi.stubGlobal("document", undefined);
     const solo = renderToStaticMarkup(createElement(TrainingPage, {}));
     expect(solo).toContain('aria-label="練習設定"');
     const outsideDialog = solo.replace(/<dialog\b[\s\S]*?<\/dialog>/g, "");
@@ -855,26 +860,32 @@ describe("room and private training", () => {
     expect(readProgress()).toEqual({ ...fresh(), guide: false });
   });
 
-  it("restores unsubmitted passes in course order and never sends them merely by opening the page", () => {
-    const local = setup();
+  function unsubmittedPasses() {
+    const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", member, returnTo: "/r/lab" };
     const progress = fresh();
     progress.completed = ["intro"];
     progress.exams.test5 = ["guided"];
     progress.exams.test4 = ["solo"];
     const first = { examId: "test5", guided: true, correctKeys: 40, missKeys: 4, notifyTarget: "target-a" };
     const second = { examId: "test4", guided: false, correctKeys: 40, missKeys: 3 };
+    return { room, progress, first, second };
+  }
+
+  it("restores unsubmitted passes in course order and offers a retake when the score is missing", () => {
+    const local = setup();
+    vi.stubGlobal("document", undefined);
+    const { room, progress, first, second } = unsubmittedPasses();
     const withExtras = { ...first, anonymousToken: "never-cache", nickname: "部員A" };
     keepRetry(member.id, second);
     keepRetry(member.id, withExtras);
     expect(local.size).toBe(0);
     expect(window.sessionStorage.getItem("dakenbu_training_retry:member-a:test5")).not.toMatch(/never-cache|部員A/);
-    saveProgress(progress, member.id);
+    expect(saveProgress(progress, member.id)).toBe(true);
     const restored = unsavedPasses(member, readProgress(member));
     expect(Object.keys(restored)).toEqual(["test5", "test4"]);
     expect(restored.test5.retry).toEqual(first);
     expect(restored.test4.retry).toEqual(second);
     expect(unsavedPasses({ ...member, id: "member-b" }, progress).test5.retry).toBeUndefined();
-    const room = { name: "研究室", slug: "lab", anonymousToken: "member-secret", member, returnTo: "/r/lab" };
     const html = renderToStaticMarkup(createElement(TrainingPage, { room }));
     expect(html).toContain("もう一度保存する");
     expect(html).toContain("先に5級の合格を保存してください");
@@ -884,6 +895,225 @@ describe("room and private training", () => {
     const legacy = renderToStaticMarkup(createElement(TrainingPage, { room }));
     expect(legacy).toContain("5級の力だめしを受け直す");
     expect(legacy).not.toContain("もう一度保存する");
+  });
+
+  it.for([
+    { clickSave: false, history: "none" },
+    { clickSave: true, history: "none" },
+    { clickSave: false, history: "before" },
+    { clickSave: true, history: "before" },
+    { clickSave: true, history: "after" },
+    { clickSave: false, history: "direct unmount" },
+    { clickSave: true, history: "direct unmount" },
+    { clickSave: true, history: "pagehide while saving" },
+    { clickSave: true, history: "restore while saving" },
+    { clickSave: true, history: "success on restore while saving" },
+    { clickSave: true, history: "switch tabs while saving" },
+    { clickSave: true, history: "unmount while saving" },
+  ] as const)("sends a restored pass only when the member clicks save (click: $clickSave, restore: $history)", async ({ clickSave, history }, { onTestFinished }) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let hidden = false;
+    vi.spyOn(Document.prototype, "hidden", "get").mockImplementation(() => hidden);
+    vi.spyOn(Document.prototype, "visibilityState", "get").mockImplementation(() => hidden ? "hidden" : "visible");
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    const passUrl = "/api/r/lab/training/passes";
+    const successOnRestore = history === "success on restore while saving";
+    const switchTabs = history === "switch tabs while saving";
+    const delayed = history.endsWith("while saving");
+    let waitingForResponse = false;
+    let release!: () => void;
+    let hold: Promise<void> | undefined;
+    const requests: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/training/version" && (init?.method ?? "GET") === "GET") {
+        return Response.json({ version: trainingVersion });
+      }
+      requests.push({ url, init });
+      if (url === passUrl && init?.method === "POST") {
+        if (hold) {
+          waitingForResponse = true;
+          await hold;
+          waitingForResponse = false;
+        }
+        return Response.json({ status: "saved" });
+      }
+      return new Response(null, { status: 404 });
+    });
+    const save = vi.spyOn(api, "saveTrainingPass");
+    const { room, progress, first, second } = unsubmittedPasses();
+    const flushPendingTimers = () => act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    onTestFinished(() => {
+      host.remove();
+      localStorage.clear();
+      sessionStorage.clear();
+    });
+    const readFirst = () => sessionStorage.getItem("dakenbu_training_retry:member-a:test5");
+    const readSecond = () => sessionStorage.getItem("dakenbu_training_retry:member-a:test4");
+    let storedFirst: string | null;
+    let storedSecond: string | null;
+    const expectRecords = (firstSaved: boolean) => {
+      expect(readFirst()).toBe(firstSaved ? null : storedFirst);
+      expect(readSecond()).toBe(storedSecond);
+      const current = readProgress(member);
+      expect(current.exams.test5).toStrictEqual(["guided"]);
+      expect(current.exams.test4).toStrictEqual(["solo"]);
+      const pending = unsavedPasses(member, current);
+      expect(pending.test4).toBeTruthy();
+      expect(pending.test4.retry).toStrictEqual({ ...second, notifyTarget: undefined });
+      if (!firstSaved) {
+        expect(Object.keys(pending)).toEqual(["test5", "test4"]);
+        expect(pending.test5).toBeTruthy();
+        expect(pending.test5.retry).toStrictEqual(first);
+      }
+    };
+    const expectBothPending = () => {
+      expect(save).not.toHaveBeenCalled();
+      expect(requests).toHaveLength(0);
+      expectRecords(false);
+    };
+    const expectOnlyFirstSent = () => {
+      expect(save).toHaveBeenCalledOnce();
+      expect(requests).toHaveLength(1);
+      expect(save).toHaveBeenCalledWith(room.slug, { ...first, anonymousToken: room.anonymousToken, notifyTarget: undefined });
+      const [{ url, init }] = requests;
+      expect(url).toBe(passUrl);
+      expect(init?.method).toBe("POST");
+      const { examId, guided, correctKeys, missKeys } = first;
+      expect(JSON.parse(String(init?.body))).toStrictEqual({
+        examId, guided, correctKeys, missKeys, anonymousToken: room.anonymousToken,
+      });
+    };
+    const expectSaving = () => {
+      expectOnlyFirstSent();
+      expectRecords(false);
+    };
+    const expectOnlyFirstSaved = () => {
+      expectOnlyFirstSent();
+      expectRecords(true);
+    };
+    let check = expectBothPending;
+    try {
+      expect(saveProgress(progress, member.id)).toBe(true);
+      keepRetry(member.id, second);
+      storedSecond = readSecond();
+      keepRetry(member.id, first);
+      storedFirst = readFirst();
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      onTestFinished(() => { vi.useRealTimers(); });
+      if (delayed) {
+        hold = new Promise<void>(resolve => { release = resolve; });
+        onTestFinished(async () => {
+          release();
+          await Promise.allSettled(save.mock.results.map(result => result.value));
+        });
+      }
+      await act(async () => root.render(createElement(TrainingPage, { room })));
+      await flushPendingTimers();
+      expectBothPending();
+      const completeMountedSave = async () => {
+        expect(waitingForResponse).toBe(true);
+        expect(host.isConnected).toBe(true);
+        expect(host.childElementCount).toBeGreaterThan(0);
+        await act(async () => {
+          release();
+          await expect(save.mock.results[0].value).resolves.toEqual({ status: "saved" });
+        });
+        check = expectOnlyFirstSaved;
+        check();
+        expect(host.textContent).toContain("合格をルームに記録しました");
+      };
+      const dispatchAndCheck = async (target: EventTarget, event: Event) => {
+        act(() => { target.dispatchEvent(event); });
+        if (delayed) check();
+        if (successOnRestore && event.type === "pageshow") await completeMountedSave();
+        await flushPendingTimers();
+        check();
+      };
+      const visibility = (next: boolean) => {
+        hidden = next;
+        return dispatchAndCheck(document, new Event("visibilitychange", { bubbles: true }));
+      };
+      const focus = (next: boolean) => {
+        focused.mockReturnValue(next);
+        return dispatchAndCheck(window, new Event(next ? "focus" : "blur"));
+      };
+      const checkResumeEvents = async () => {
+        await focus(false);
+        await focus(true);
+        online.mockReturnValue(false);
+        await dispatchAndCheck(window, new Event("offline"));
+        online.mockReturnValue(true);
+        await dispatchAndCheck(window, new Event("online"));
+        await focus(false);
+        await visibility(true);
+        await visibility(false);
+        await focus(true);
+      };
+      await checkResumeEvents();
+      const restore = async () => {
+        await dispatchAndCheck(window, new PageTransitionEvent("pagehide", { persisted: true }));
+        await visibility(true);
+        await visibility(false);
+        await dispatchAndCheck(window, new PageTransitionEvent("pageshow", { persisted: true }));
+      };
+      if (history === "before") await restore();
+      expect(host.textContent).toContain("先に5級の合格を保存してください");
+      const retry = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "もう一度保存する");
+      expect(retry?.disabled).toBe(false);
+      if (clickSave) {
+        await act(async () => retry!.click());
+        check = delayed ? expectSaving : expectOnlyFirstSaved;
+        if (delayed) check();
+        await flushPendingTimers();
+        check();
+        if (!delayed) {
+          expect(host.textContent).toContain("合格をルームに記録しました");
+          await checkResumeEvents();
+        }
+      }
+      if (switchTabs) {
+        await focus(false);
+        await visibility(true);
+        expect(document.hidden).toBe(true);
+        expect(document.visibilityState).toBe("hidden");
+        expect(document.hasFocus()).toBe(false);
+        await completeMountedSave();
+        await flushPendingTimers();
+        check();
+        await visibility(false);
+        await focus(true);
+      }
+      if (history === "restore while saving" || successOnRestore) {
+        await restore();
+        await checkResumeEvents();
+      }
+      if (history === "after") {
+        await restore();
+        expect(host.textContent).toContain("合格をルームに記録しました");
+      }
+      if (history !== "direct unmount" && history !== "unmount while saving") {
+        await dispatchAndCheck(window, new PageTransitionEvent("pagehide", { persisted: false }));
+        await visibility(true);
+      }
+    } finally {
+      act(() => root.unmount());
+    }
+    check();
+    await flushPendingTimers();
+    check();
+    if (delayed && !successOnRestore && !switchTabs) {
+      release();
+      await expect(save.mock.results[0].value).resolves.toEqual({ status: "saved" });
+      check();
+      await flushPendingTimers();
+      check();
+    }
   });
 
   it("keeps only attempts made since the last clear and never sends the local generation", () => {
