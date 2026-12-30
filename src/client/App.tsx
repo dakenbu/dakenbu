@@ -10,10 +10,11 @@ import { api } from "./lib/api";
 import { asyncPage } from "./lib/async-page";
 import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
 import { updateSeo } from "./lib/seo";
-import { navigate, useLocationPath } from "./lib/router";
+import { Link, navigate, useLocation } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
+import { PasswordResetForm, ResetNotice, useResetReturn } from "./pages/PasswordResetForm";
 import { RoomPlayPage } from "./pages/RoomPlayPage";
 import { RoomRankingPage } from "./pages/RoomRankingPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
@@ -37,10 +38,12 @@ const TemporaryStart = asyncPage("一時ルーム", () => import("./live/Tempora
 const ChallengePage = asyncPage("お題", () => import("./pages/ChallengePage")).Page;
 
 export function App() {
-  const path = useLocationPath();
+  const { pathname: path, search } = useLocation();
   useLayoutEffect(() => updateSeo(path), [path]);
   const redirectTarget = legacyChallengeRedirect(path);
   const route = matchPage(path);
+  // A challenge replaces Site, but a submitted reset still belongs to this document.
+  const resetReturn = useResetReturn(route?.page === "/login");
   // A trip to the home page must not cancel an accepted save or erase.
   // Entering a room ends the personal visit, including queued operations.
   const [personal] = useState<KanaSlot>({});
@@ -66,14 +69,17 @@ export function App() {
 
   const topic = challengeForPath(path);
   if (topic) return <ChallengePage key={topic} topic={topic} />;
-  return <Site route={route} personal={personal} />;
+  return <Site route={route} personal={personal} resetReturn={resetReturn}
+    reset={route?.page === "/login" && new URLSearchParams(search).get("mode") === "reset"} />;
 }
 
 function isTournament(route: PageRoute | null) {
   return route?.page === "/dashboard/tournaments" || route?.page === "tournament" || route?.page === "/tournaments/join";
 }
 
-function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot }) {
+function Site({ route, personal, reset, resetReturn }: {
+  route: PageRoute | null; personal: KanaSlot; reset: boolean; resetReturn: ReturnType<typeof useResetReturn>;
+}) {
   const page = route?.page;
   const room = page === "room" ? route : null;
   const isHome = page === "/" || page === "/demo";
@@ -90,14 +96,18 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
   const [signOutRevision, setSignOutRevision] = useState(0);
   const user = identity ?? null;
   const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [passwordResetEnabled, setPasswordResetEnabled] = useState<boolean>();
   const [authStatus, setAuthStatus] = useState<"loading" | "refreshing" | "settled">("loading");
   const authLoaded = authStatus === "settled";
+  const { pending, atLink, returned, startConfirmation, requestAgain, clearResult, markShown } = resetReturn;
+  const holdLogin = pending || !!returned;
 
   const authRequest = useRef<{request: AbortController; update?: symbol} | null>(null);
   const changeUser = (next: AuthUser | null) => {
     authRequest.current?.request.abort();
     authRequest.current = null;
     setUser(next);
+    if (next) clearResult();
     if (next === null) setSignOutRevision(n => n + 1);
     setAuthStatus("settled");
   };
@@ -121,6 +131,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
       setUser(res.user);
       if (res.user === null) setSignOutRevision(n => n + 1);
       setGoogleEnabled(res.googleEnabled);
+      setPasswordResetEnabled(res.passwordResetEnabled === true);
     }).catch(() => {
       if (!request.signal.aborted) setUser(undefined);
     }).finally(() => {
@@ -145,6 +156,17 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     };
   }, [refresh]);
 
+  // A logout can settle the identity before /me returns the login options.
+  // Only fetch them on /login. A failed check leaves identity undefined.
+  const needsLoginOptions = page === "/login" && authLoaded && identity === null && passwordResetEnabled === undefined;
+  useEffect(() => {
+    if (needsLoginOptions && !authRequest.current) refresh();
+  }, [needsLoginOptions, refresh, signOutRevision]);
+
+  useLayoutEffect(() => {
+    if (page === "/login" && !pending && authLoaded && !needsLoginOptions) markShown();
+  }, [page, pending, authLoaded, needsLoginOptions, markShown]);
+
   useEffect(() => {
     if (isHome) {
       document.title = homeTitle;
@@ -154,7 +176,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     } else if (page === "/training" || room?.section === "training") {
       document.title = trainingTitle;
     } else if (page === "/login") {
-      document.title = "ログイン・新規登録 | 打鍵部";
+      document.title = reset ? "パスワードの再設定 | 打鍵部" : "ログイン・新規登録 | 打鍵部";
     } else if (page === "/verify-email") {
       document.title = "メールアドレスの確認 | 打鍵部";
     } else if (page === "/dashboard") {
@@ -194,7 +216,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     } else {
       document.title = "ページが見つかりません | 打鍵部";
     }
-  }, [route?.path]);
+  }, [route?.path, reset]);
 
   // Perform auth route redirects inside useEffect (never synchronously during render)
   useEffect(() => {
@@ -202,10 +224,10 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     const isProtected = page === "/dashboard" || page === "settings";
     if (isProtected && identity === null) {
       navigate("/login");
-    } else if (page === "/login" && identity) {
+    } else if (page === "/login" && !reset && !holdLogin && identity) {
       navigate("/dashboard");
     }
-  }, [authLoaded, page, identity]);
+  }, [authLoaded, page, identity, reset, holdLogin]);
 
   const renderPage = () => {
     if (isHome) {
@@ -240,8 +262,27 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
     }
 
     if (page === "/login") {
-      if (authLoaded && user) return null;
-      return <LoginPage googleEnabled={googleEnabled} onAuthSuccess={changeUser} />;
+      const session = !authLoaded || needsLoginOptions ? "checking"
+        : identity === undefined ? "unknown" : user ? "signed-in" : "signed-out";
+      const showResetForm = reset && (atLink || (!pending && (!returned || returned.requesting)));
+      const login = <LoginPage googleEnabled={googleEnabled} passwordResetEnabled={passwordResetEnabled}
+        onResetRequest={requestAgain} onAuthSuccess={changeUser}
+        retryOptions={session === "unknown" && passwordResetEnabled === undefined ? refresh : undefined} />;
+      if (!reset && !holdLogin) return authLoaded && user ? null : login;
+      if (!showResetForm && pending) {
+        return <p role="status" className="mx-auto max-w-md px-5 py-14">パスワードの変更結果を確認しています…</p>;
+      }
+      return <>
+        {returned && <div className="mx-auto max-w-md space-y-3 px-5 pt-8 text-sm leading-relaxed">
+          <ResetNotice outcome={returned.status} session={session} refresh={refresh}
+            onRequest={showResetForm ? undefined : requestAgain} />
+          {reset && !showResetForm && session === "signed-out" &&
+            <Link className="btn-keycap w-full min-h-11 px-3 py-2.5 text-sm font-bold" to="/login">ログイン画面へ</Link>}
+        </div>}
+        {showResetForm ? <PasswordResetForm enabled={passwordResetEnabled} googleEnabled={googleEnabled}
+          session={session} refresh={refresh} startConfirmation={startConfirmation} restarting={!!returned} onRequestStart={clearResult} />
+          : !reset && session === "signed-out" && login}
+      </>;
     }
 
     if (page === "/verify-email") {

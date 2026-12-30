@@ -39,7 +39,7 @@ export function canRetryScore(error: unknown) {
   return !(error instanceof ApiError) || error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
-async function request<T>(path: string, init?: RequestInit, fallbackMessage?: string): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, fallbackMessage?: string, expectedStatus?: number): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: {
@@ -51,16 +51,19 @@ async function request<T>(path: string, init?: RequestInit, fallbackMessage?: st
 
   const data = await res.json().catch(() => null) as T & { error?: string; code?: string } | null;
   if (!res.ok) {
+    if (expectedStatus && (typeof data?.error !== "string" || !data.error)) throw new Error("unconfirmed");
     const code = data?.code ?? (data?.error ? undefined : "response_unreadable");
     throw new ApiError(data?.error || fallbackMessage || `エラーが発生しました (${res.status})`, res.status, code);
   }
-  if (data === null) throw new Error("unconfirmed");
+  if (data === null || (expectedStatus && res.status !== expectedStatus)) throw new Error("unconfirmed");
   return data;
 }
 
 // Losing a response does not undo the operation. End the wait locally,
 // but never report success on a truncated body or resend automatically.
-async function requestChecked<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean, fallback?: string) {
+async function requestChecked<T>(path: string, init: RequestInit, confirmed: (data: T) => boolean,
+  fallback?: string, expectedStatus?: number,
+) {
   const waitMs = 15_000;
   const deadline = performance.now() + waitMs;
   const controller = new AbortController();
@@ -74,7 +77,7 @@ async function requestChecked<T>(path: string, init: RequestInit, confirmed: (da
   try {
     // Include the body in the deadline even when a stream ignores abort.
     // A delayed timer must not let a late success or error change the UI.
-    const response = request<T>(path, { ...init, signal: controller.signal }, fallback)
+    const response = request<T>(path, { ...init, signal: controller.signal }, fallback, expectedStatus)
       .then(data => ({ data }), (error: unknown) => ({ error }));
     const result = await Promise.race([timeout, response]);
     if (controller.signal.aborted || performance.now() >= deadline) throw new Error("unconfirmed");
@@ -90,6 +93,14 @@ async function requestChecked<T>(path: string, init: RequestInit, confirmed: (da
 function requestConfirmation(path: string, init: RequestInit) {
   return requestChecked<{ ok: boolean }>(path, init, data => data?.ok === true,
     "処理の完了を確認できませんでした。画面を更新してください。");
+}
+
+function resetPost(action: "request" | "confirm", body: object, signal: AbortSignal) {
+  const receipt = action === "request" ? "accepted" : "ok";
+  return requestChecked<Record<string, unknown>>(`/api/auth/password-reset/${action}`, {
+    method: "POST", body: JSON.stringify(body), signal, credentials: "omit",
+    cache: "no-store", referrerPolicy: "no-referrer", redirect: "error",
+  }, data => data[receipt] === true && Object.keys(data).length === 1, undefined, action === "request" ? 202 : 200);
 }
 
 function sendNotification(roomId: string, kind: "test" | "digest", version?: string) {
@@ -140,9 +151,12 @@ function validRoom(room: RoomSummary) {
 
 export const api = {
   // Auth
-  getMe: (signal?: AbortSignal) => requestChecked<{ user: AuthUser | null; googleEnabled: boolean }>(
+  getMe: (signal?: AbortSignal) => requestChecked<{ user: AuthUser | null; googleEnabled: boolean; passwordResetEnabled?: boolean }>(
     "/api/auth/me", { signal }, ({ user }) => user === null || (typeof user?.id === "string" && !!user.id &&
       typeof user.name === "string" && typeof user.email === "string")),
+  requestPasswordReset: (email: string, signal: AbortSignal) => resetPost("request", { email }, signal),
+  confirmPasswordReset: (payload: { email: string; token: string; password: string }, signal: AbortSignal) =>
+    resetPost("confirm", payload, signal),
   register: (payload: { email: string; name: string; password: string }) =>
     request<{ pendingVerification: true; email: string } | { user: AuthUser }>(
       "/api/auth/register",

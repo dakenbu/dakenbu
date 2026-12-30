@@ -2,10 +2,13 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
 import type { AuthUser } from "../../shared/types";
 import { ApiError, api } from "../lib/api";
-import { navigate, useLocation } from "../lib/router";
+import { Link, navigate, useLocation } from "../lib/router";
 
 interface LoginPageProps {
   googleEnabled: boolean;
+  passwordResetEnabled?: boolean;
+  onResetRequest?: () => void;
+  retryOptions?: () => void;
   onAuthSuccess: (user: AuthUser) => void;
 }
 
@@ -25,7 +28,7 @@ function authErrorMessage(code: string | null): string | null {
   }
 }
 
-export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
+export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest, retryOptions, onAuthSuccess }: LoginPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
   const initialMode = params.get("mode") === "register" ? "register" : "login";
@@ -296,6 +299,16 @@ export function LoginPage({ googleEnabled, onAuthSuccess }: LoginPageProps) {
               placeholder="8文字以上"
               className="w-full border border-[#B8B4A4] bg-[#F7F6F0] px-3 py-2 text-sm text-[#202622] placeholder:text-ink-muted focus:border-[#176448] focus:outline-none"
             />
+            {mode === "login" && retryOptions && <div className="mt-2 text-xs">
+              <p role="alert">利用できるログイン方法を確認できませんでした。</p>
+              <button type="button" className="min-h-11 font-bold text-pine underline underline-offset-4"
+                onClick={() => retryOptions()}>ログイン方法を再確認する</button>
+            </div>}
+            {mode === "login" && passwordResetEnabled &&
+              <Link to={tournament ? "/login?mode=reset&next=tournament" : "/login?mode=reset"} onNavigate={onResetRequest}
+                className="inline-flex min-h-11 items-center text-xs font-bold text-pine underline underline-offset-4">
+                パスワードを忘れた方
+              </Link>}
           </div>
 
           <button
