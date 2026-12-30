@@ -34,9 +34,12 @@ async function createSignedJwt(params: {
 }
 
 describe("Teams Bot helpers", () => {
+  const originalFetch = globalThis.fetch;
   afterEach(() => {
     clearTeamsBotCaches();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    expect(globalThis.fetch).toBe(originalFetch);
   });
 
   it("allows official Bot Framework / Teams service URLs and blocks SSRF targets", () => {
