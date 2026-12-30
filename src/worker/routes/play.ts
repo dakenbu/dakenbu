@@ -191,11 +191,10 @@ playRoutes.post("/r/:slug/join", async (c) => {
       })
     : undefined;
 
-  let login = await getSignedLogin(c);
-  if (login && !await loginActive(c.env.DB, login)) {
-    if (!existing || existing.userId === login.userId) throw new LoginEnded();
-    login = null; // The supplied room token belongs to an independent member.
-  }
+  const signed = await getSignedLogin(c);
+  const login = signed && await loginActive(c.env.DB, signed) ? signed : null;
+  const endedUserId = login ? undefined : signed?.userId;
+  if (endedUserId && (!existing || existing.userId === endedUserId)) throw new LoginEnded();
   const userId = login?.userId ?? null;
   if (!existing && userId) {
     existing = await db.query.roomMembers.findFirst({
@@ -246,21 +245,27 @@ playRoutes.post("/r/:slug/join", async (c) => {
     // participant. Compare and return the actual name in the same update.
     // Older clients and live forms omit the precondition.
     const { expectedNickname } = parsed.data;
-    const { nickname: names, nicknameRevision: revision } = schema.roomMembers;
+    const { nickname: names, nicknameRevision: revision, userId: linked } = schema.roomMembers;
     // A first entry may find a logged-in member even without a saved
     // browser token. Recover the actual name instead of undoing a rename.
     const next = joinRequest && !parsed.data.anonymousToken ? names : expectedNickname === undefined ? nickname
       : sql`case when ${names} = ${expectedNickname} then ${nickname} else ${names} end`;
-    // SQLite evaluates both assignments against the same row. Only an
-    // actual change advances the revision, even for older clients.
+    // Another join can link this member after the lookup. Only fill an
+    // empty link in the guarded write, and return what SQLite actually saved.
     const rename = db.update(schema.roomMembers).set({
       nickname: next,
       nicknameRevision: sql`${revision} + case when ${names} <> ${next} then 1 else 0 end`,
-      userId: existing.userId ?? userId,
-    }).where(eq(schema.roomMembers.id, existing.id)).returning({ nickname: names, nickname_revision: revision });
+      userId: login && existing.userId === null ? sql`coalesce(${linked}, ${login.userId})` : undefined,
+    }).where(and(
+      eq(schema.roomMembers.id, existing.id),
+      // With an ended login, the room token must still belong to an
+      // independent member at write time. An unlinked member counts too.
+      endedUserId ? sql`${linked} IS NOT ${endedUserId}` : undefined,
+    )).returning({ nickname: names, nickname_revision: revision, user_id: linked });
     const [row] = login && (!existing.userId || existing.userId === userId)
-      ? await loginWrite(c.env.DB, login, rename) as { nickname: string; nickname_revision: number }[]
+      ? await loginWrite(c.env.DB, login, rename) as Awaited<typeof rename>
       : await rename;
+    if (!row && endedUserId) throw new LoginEnded();
     if (!row) return c.json({ error: "もう一度ルームに入室してください。" }, 401);
 
     return c.json({
@@ -268,7 +273,7 @@ playRoutes.post("/r/:slug/join", async (c) => {
         id: existing.id,
         nickname: row.nickname,
         nicknameRevision: row.nickname_revision,
-        linkedUserId: existing.userId ?? userId,
+        linkedUserId: row.user_id,
         training: await memberTraining(db, room, existing.id, row.nickname),
       },
       anonymousToken: existing.anonymousToken,

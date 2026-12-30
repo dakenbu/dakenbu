@@ -386,6 +386,59 @@ it("rechecks the live owner login if a reset completes while loading the pack", 
   expect(roomCommand).not.toHaveBeenCalled();
 });
 
+it.each(["guest", "other", "owner"] as const)("keeps the committed member link when a delayed join resumes after reset (%s)", async visitor => {
+  const owner = await roomOwner();
+  const id = (await me(owner)).user!.id;
+  const { sqlite } = store;
+  const anonymousToken = crypto.randomUUID();
+  sqlite.prepare("UPDATE room_members SET user_id=NULL, anonymous_token=? WHERE id='member'").run(anonymousToken);
+  const other = "dakenbu_session=" + await signSessionToken({ uid: "other", exp: now + lifetime }, env.SESSION_SECRET!);
+  const join = (cookie: string, nickname: string) =>
+    call("/api/r/lab/join", { anonymousToken, nickname, expectedNickname: "部員" }, cookie);
+  await request();
+
+  // Pause only the first request between the membership lookup and its write.
+  let pause!: () => void, resume!: () => void;
+  const read = new Promise<void>(resolve => { pause = resolve; });
+  const proceed = new Promise<void>(resolve => { resume = resolve; });
+  const getLogin = auth.getSignedLogin;
+  vi.spyOn(auth, "getSignedLogin").mockImplementationOnce(async c => {
+    pause();
+    await proceed;
+    return getLogin(c);
+  });
+  const delayed = join({ guest: "", other, owner }[visitor], "旧名");
+  await read;
+  // When the two logins belong to the same user, leave the original name
+  // in place. The nickname precondition alone would allow the stale rename.
+  const saved = {
+    id: "member", linkedUserId: id,
+    nickname: visitor === "owner" ? "部員" : "新名", nicknameRevision: visitor === "owner" ? 0 : 1,
+  };
+  try {
+    expect(await (await join(owner, saved.nickname)).json()).toMatchObject({ member: saved });
+    expect((await confirm(link())).status).toBe(200);
+  } finally {
+    resume();
+  }
+  const response = await delayed;
+  if (visitor === "owner") {
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "signed-out" });
+  } else {
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ member: saved });
+  }
+  expect(sqlite.prepare(`SELECT id, user_id AS linkedUserId, nickname, nickname_revision AS nicknameRevision
+    FROM room_members`).all()).toEqual([saved]);
+  // A new browser recovers this exact membership and its score without the room token.
+  const fresh = session(await login(password));
+  const recovered = await call("/api/r/lab/join", { nickname: saved.nickname }, fresh);
+  expect(recovered.status).toBe(200);
+  expect(await recovered.json()).toMatchObject({ member: saved });
+  expect(sqlite.prepare("SELECT member_id, score FROM scores").all()).toEqual([{ member_id: "member", score: 900 }]);
+});
+
 it.each(["other", null])("keeps independent live membership (%s) after the shared device owner's reset", async userId => {
   const cookie = await roomOwner();
   const { sqlite } = store;
