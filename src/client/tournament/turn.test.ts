@@ -418,6 +418,10 @@ it.for(["playing","saving","direct","retry","backup","early","throttled"] as con
     rankingDomText+=rowDomText;
     expect(visibleText(row)).toBe(rowText);
     expect(row.textContent,label).toBe(rowDomText);
+    const ariaLabel=(row.getAttribute("aria-label") ?? "").normalize("NFKC").replace(/−/g,"-");
+    for (const [,shown] of ariaLabel.matchAll(/([+-]?\d[\d,]*)\s*点(?!数)/g)) {
+      expect([String(player.score),points],`${label}の個人番付 li の aria-label「${ariaLabel}」`).toContain(shown);
+    }
     const strong=row.querySelector("strong");
     const paragraph=row.querySelector("p");
     assert(strong, label+"の得点を示す strong がある");
