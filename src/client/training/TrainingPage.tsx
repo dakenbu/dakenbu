@@ -1,3 +1,4 @@
+import { trainingDescription } from "../../shared/search-copy";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { asyncPage } from "../lib/async-page";
@@ -531,6 +532,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     <div className={kana ? "order-last mb-4 empty:hidden sm:order-none sm:mb-5" : "mb-5 empty:hidden"}>
       {kana ? kanaHeader?.rank : !active && <Rank exams={progress.exams} />}
     </div>
+    {!inSession && !room && <p className="mb-4 w-full text-sm leading-6 text-ink-muted">{trainingDescription}</p>}
     {!inSession && <div className="w-full" {...modeKeys}
       onPointerDownCapture={cancelStart} onFocusCapture={cancelStart} onClick={cancelStart}>
       {modes}

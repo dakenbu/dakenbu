@@ -1,3 +1,4 @@
+import { practiceDescription } from "../../shared/search-copy";
 import { useEffect } from "react";
 import { PracticeChoice, PracticeMethod, romanReady, usePersonalMethod, type PersonalMethod } from "../components/PracticeMethod";
 import { asyncPage } from "../lib/async-page";
@@ -62,6 +63,7 @@ function PracticeContent({ route, choice }: { route: PracticeRoute; choice: Pers
   }
   return (
     <PracticeLayout route={route}>
+      <p className="mb-4 text-sm leading-6">{practiceDescription}</p>
       {methods}
       {practiceMenus.map(menu => (
         <Link key={menu.path} to={menu.path} {...(menu.available && practicePages[menu.path].intent)} className={row}>

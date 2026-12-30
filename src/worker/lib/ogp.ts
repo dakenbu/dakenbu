@@ -1,10 +1,12 @@
 /// <reference types="vite/client" />
+import { guides, pageCards, roomCards, searchDescription } from "../../shared/search-copy";
 import cards from "./page-cards.json";
 import { challengeForPath, mapChallenges } from "../../shared/challenges";
-import { type FixedPage, matchPage, type RoomSection } from "../../shared/page-routes";
+import { matchPage } from "../../shared/page-routes";
 import { trainingTitle } from "../../shared/training-page";
 
 export interface OgpMeta {
+  heading: string;
   title: string;
   description: string;
   path: string;
@@ -13,37 +15,6 @@ export interface OgpMeta {
 }
 
 type Card = keyof typeof cards;
-
-const pageCards = {
-  "/demo": "demo",
-  "/training": "training",
-  "/practice": "practice",
-  "/practice/long-text": "long-text",
-  "/practice/endurance": "endurance",
-  "/practice/overtime": "overtime",
-  "/guide/romaji": "romaji",
-  "/guide/start": "room",
-  "/guide/room": "settings",
-  "/guide/teams": "teams",
-  "/guide/google-chat": "google-chat",
-  "/docs/api": "ranking-api",
-  "/about": "about",
-  "/terms": "terms",
-  "/privacy": "privacy",
-  "/login": "login",
-  "/verify-email": "verify-email",
-  "/dashboard": "dashboard",
-  "/dashboard/tournaments": "tournaments",
-  "/tournaments/join": "tournament-join",
-  "/live": "temporary-live",
-} satisfies Record<FixedPage, Card>;
-
-const roomCards = {
-  "": "room",
-  live: "live",
-  ranking: "ranking",
-  training: "training",
-} satisfies Record<RoomSection, Card>;
 
 // Import only published titles, keeping manuscript text out of the Worker.
 const passageTitles = import.meta.glob<string>("../../../data/practice/*.json", {
@@ -54,7 +25,7 @@ function pageMeta(path: string, card: Card): OgpMeta {
   const [label, description, imageVersion] = cards[card];
   const version = imageVersion ? `?v=${imageVersion}` : "";
   return {
-    path, description,
+    path, description, heading: label,
     title: card === "training" ? trainingTitle : label + "｜打鍵部",
     imagePath: `/og-${card}.png${version}`,
     imageAlt: label + "｜打鍵部",
@@ -80,23 +51,25 @@ export function pageOgp(pathname: string): OgpMeta | null {
     if (!title) return null;
     return {
       ...pageMeta(path, "long-text"),
+      heading: title,
       title: `${title}｜長文打ち｜打鍵部`,
       description: `「${title}」を自分のペースで最後まで打つタイピング練習です。`,
     };
   }
 
   const meta = pageMeta(path, pageCards[page]);
-  if (page === "/guide/start") {
-    meta.title = "研究室・チームで打鍵部を始める｜打鍵部";
-    meta.description = "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。";
-  } else if (page === "/guide/room") {
-    meta.title = "ルーム設定ガイド｜打鍵部";
-    meta.description = "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
+  if (page === "/guide/start" || page === "/guide/room") {
+    meta.heading = guides[page][0];
+    meta.title = meta.heading + "｜打鍵部";
+    meta.description = page === "/guide/start"
+      ? "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。"
+      : "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。";
   }
   return meta;
 }
 
 export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({
+  heading: course.title,
   title: `${course.title}（${course.og.countPrefix ?? "全"}${course.wordCount}問・公開番付）| 打鍵部`,
   description: course.og.description,
   path: course.path,
@@ -104,12 +77,17 @@ export const OPEN_CHALLENGE_OGP = mapChallenges((_, course): OgpMeta => ({
   imageAlt: course.og.imageAlt,
 }));
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
+}
+
+export function rewriteSearch(html: string, title: string, description: string) {
+  const out = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(title)}</title>`);
+  return replaceMetaContent(out, "name", "description", description);
 }
 
 function replaceMetaContent(
@@ -163,8 +141,7 @@ export function rewriteHtmlOgp(html: string, meta: OgpMeta, appUrl: string): str
   const canonicalUrl = `${baseUrl}${meta.path}`;
   const imageUrl = `${baseUrl}${meta.imagePath}`;
 
-  let out = html.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escapeHtml(meta.title)}</title>`);
-  out = replaceMetaContent(out, "name", "description", meta.description);
+  let out = rewriteSearch(html, meta.title, searchDescription(meta.path, meta.heading));
   out = replaceMetaContent(out, "property", "og:title", meta.title);
   out = replaceMetaContent(out, "property", "og:description", meta.description);
   out = replaceMetaContent(out, "property", "og:url", canonicalUrl);

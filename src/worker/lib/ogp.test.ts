@@ -19,6 +19,16 @@ function metaContent(html: string, key: string) {
   return value;
 }
 
+const shareDescriptions: Record<string, string> = {
+  "/guide/start": "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。",
+  "/guide/room": "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。",
+  "/training": "F と J に指を置くところから始めるタイピング練習。指の動きを見ながら、時間制限なしで自分のペースで進めます。",
+  "/practice": "長文打ち、耐久練習、延長戦から、目的に合う練習を選べます。",
+  "/practice/long-text": "好きな文章を選んで、自分のペースで最後まで打ちます。",
+  "/practice/endurance": "3分・5分・10分から練習時間を選んで、打つペースと正確率の変化を確認できます。",
+  "/practice/overtime": "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
+};
+
 function expectShareCard(html: string, origin: string, canonical: string) {
   expect(metaContent(html, "og:url")).toBe(origin + canonical);
   expect(metaContent(html, "twitter:card")).toBe("summary_large_image");
@@ -31,8 +41,14 @@ function expectShareCard(html: string, origin: string, canonical: string) {
     return value;
   });
   const [title, description, imageUrl] = fields;
-  expect(html).toContain(`<title>${title}</title>`);
-  expect(metaContent(html, "description")).toBe(description);
+  if (canonical === "/demo") {
+    expect(html).toContain("<title>打鍵部 — ひとりでもチームでも楽しめるタイピング練習</title>");
+    expect(metaContent(html, "description")).toBe(metaContent(baseHtml, "description"));
+  } else {
+    expect(html).toContain(`<title>${title}</title>`);
+    const search = metaContent(html, "description");
+    expect(description).toBe(shareDescriptions[canonical] ?? search);
+  }
   const image = new URL(imageUrl);
   expect(image.origin).toBe(origin);
   expect(image.pathname).not.toBe("/og-image.png");

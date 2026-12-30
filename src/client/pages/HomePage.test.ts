@@ -27,8 +27,8 @@ describe("home practice navigation", () => {
 
   it("腕試しの読み込み前から、紹介・公開タイピング・ルーム・練習の順に案内する", () => {
     const page = home(null);
-    expect(page.querySelector("p")?.textContent).toBe("打鍵部は、ひとりでも仲間とも楽しめるタイピング練習サイトです。");
-    expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒で何問打てる？`);
+    expect(page.querySelector("p")?.textContent).toBe("打鍵部は、ひとりでもチームでも楽しめるタイピング練習サイトです。");
+    expect(page.querySelector("h1")?.textContent).toBe(`${GAME_DURATION_SEC}秒タイピング、何問打てる？`);
     expect(page.querySelector("img")?.alt).toContain("キーボード");
     expect(Array.from(page.querySelectorAll("h2"), h => h.textContent)).toEqual([
       "今すぐ挑戦できる公開タイピング", "仲間と使う「ルーム」って？",

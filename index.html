@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>打鍵部 — ひとりでも仲間とも楽しめるタイピング練習</title>
+    <title>打鍵部 — ひとりでもチームでも楽しめるタイピング練習</title>
     <meta
       name="description"
-      content="打鍵部は、ひとりでも仲間とも楽しめるタイピング練習サイトです。登録なしで60秒の腕試し。研究室や職場の仲間と同じ問題集で、毎週の最高得点も競えます。"
+      content="打鍵部は、ひとりでもチームでも楽しめるタイピング練習サイトです。登録なしで60秒の腕試し。基礎練習や長文打ち、耐久練習に無料で取り組めます。研究室や職場での全体練習にも使えます。"
     />
     <meta name="theme-color" content="#176448" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <meta property="og:title" content="打鍵部（だけんぶ）— ひとりでも仲間とも楽しめるタイピング練習" />
+    <meta property="og:title" content="打鍵部（だけんぶ）— ひとりでもチームでも楽しめるタイピング練習" />
     <meta
       property="og:description"
       content="60秒で何問打てる？ 日常のことばや物理あるあるに登録なしで挑戦。研究室や職場の仲間と毎週の最高得点も競えます。"
@@ -23,7 +23,7 @@
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="640" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="打鍵部（だけんぶ）— ひとりでも仲間とも楽しめるタイピング練習" />
+    <meta name="twitter:title" content="打鍵部（だけんぶ）— ひとりでもチームでも楽しめるタイピング練習" />
     <meta
       name="twitter:description"
       content="60秒で何問打てる？ 日常のことばや物理あるあるに登録なしで挑戦。研究室や職場の仲間と毎週の最高得点も競えます。"
@@ -37,6 +37,16 @@
       rel="preload"
       as="style"
     />
+    <style>
+      .page-intro { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.8; overflow-wrap: anywhere }
+      .page-intro h1 { font-size: 1.5rem; font-weight: bold }
+      .page-intro h1 span { display: inline-block; max-width: 100% }
+      .page-intro a { color: #176448; text-decoration: underline }
+      @media (scripting: enabled) {
+        .page-intro { animation: show-intro 0s .3s backwards }
+        @keyframes show-intro { from { visibility: hidden } to { visibility: visible } }
+      }
+    </style>
   </head>
   <body class="bg-[#F7F6F0] text-[#202622] antialiased selection:bg-[#176448]/15 selection:text-[#176448]">
     <div id="root"></div>

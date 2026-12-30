@@ -1,5 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import { homeQuestion } from "../../../shared/search-copy";
 import { GAME_DURATION_SEC } from "../../../shared/scoring";
 import type { AuthUser } from "../../../shared/types";
 import { PageLinkIcon } from "../../components/PageLinkIcon";
@@ -23,12 +24,12 @@ export function Introduction() {
   );
   return (
     <>
-      <p className="home-definition text-[15px] leading-relaxed sm:text-base md:text-[17px]">
-        <span className="inline-block">打鍵部は、ひとりでも仲間とも楽しめる</span>
+      <p className="home-definition leading-relaxed sm:text-base md:text-[17px]">
+        <span className="inline-block">打鍵部は、ひとりでもチームでも楽しめる</span>
         <span className="inline-block"><strong className="text-pine">タイピング練習サイト</strong>です。</span>
       </p>
       <h1 className="home-question font-black leading-snug">
-        <span className="inline-block">{GAME_DURATION_SEC}秒で</span><span className="inline-block">何問打てる？</span>
+        {homeQuestion.map(part => <span key={part} className="inline-block">{part}</span>)}
       </h1>
       <img
         src={image}

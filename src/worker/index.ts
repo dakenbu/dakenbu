@@ -1,9 +1,12 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { matchedRoutes } from "hono/route";
+import { getMimeType } from "hono/utils/mime";
 import { canonicalPath } from "../shared/seo";
 import { robotsTxt, sitemapXml } from "./lib/seo";
 import { legacyChallengeRedirect } from "../shared/challenges";
+import { homeDescription, homeTitle } from "../shared/search-copy";
+import { notFoundHtml, pageHtml } from "./lib/page-html";
 import { fixedPages } from "../shared/page-routes";
 import { isTrainingPath } from "../shared/training-page";
 import { maintainTournaments, TOURNAMENT_CRON } from "./lib/tournament-maintenance";
@@ -12,7 +15,7 @@ import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
-import { pageOgp, rewriteHomeOgp, rewriteHtmlOgp, rewriteSeo } from "./lib/ogp";
+import { pageOgp, rewriteHomeOgp, rewriteHtmlOgp, rewriteSearch, rewriteSeo } from "./lib/ogp";
 import { pruneLiveLogins } from "./live/logins";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
@@ -166,7 +169,7 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
 
   const canonical = canonicalPath(path);
   const meta = pageOgp(path);
-  if (path !== "/" && !meta) return c.notFound();
+  if (path !== "/" && !meta) return pageNotFound(c);
 
   const asset = await c.env.ASSETS?.fetch(new Request(new URL("/", c.req.url), {
     headers: { Accept: "text/html" },
@@ -179,6 +182,10 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     html = html.replace(/<template id="training-preload">([\s\S]*?)<\/template>/, "$1");
   }
   html = meta ? rewriteHtmlOgp(html, meta, origin) : rewriteHomeOgp(html, origin);
+  if (canonical === "/") html = rewriteSearch(html, homeTitle, homeDescription);
+  if (canonical) {
+    html = html.replace('<div id="root"></div>', () => `<div id="root">${pageHtml(canonical, meta)}</div>`);
+  }
   const headers = new Headers(asset.headers);
   headers.set("Content-Type", "text/html; charset=UTF-8");
   if (!canonical) headers.set("X-Robots-Tag", "noindex");
@@ -216,6 +223,29 @@ for (const route of [
 ]) {
   app.get(route, handlePublicPage);
 }
+
+function standardNotFound(c: Context<{ Bindings: AppBindings }>) {
+  return c.text("404 Not Found", 404);
+}
+
+function pageNotFound(c: Context<{ Bindings: AppBindings }>) {
+  const path = c.req.path;
+  if (!["GET", "HEAD"].includes(c.req.method) || /^\/(api|assets)(\/|$)/.test(path) || getMimeType(path) || /\.(?:wav|ogg)$/i.test(path)) {
+    return standardNotFound(c);
+  }
+  c.header("X-Robots-Tag", "noindex");
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("Cache-Control", "no-store");
+  return c.html(notFoundHtml, 404);
+}
+
+app.get("*", async (c, next) => {
+  // Keep explicit c.notFound() calls in later routes standard for this request.
+  // Hono calls app.notFound directly when next() exhausts the route chain.
+  Object.defineProperty(c, "notFound", { value: () => standardNotFound(c), configurable: true });
+  await next();
+});
+app.notFound(pageNotFound);
 
 export default {
   fetch: app.fetch,

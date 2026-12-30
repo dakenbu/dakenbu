@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { matchPage, type PageRoute } from "../shared/page-routes";
+import { homeTitle } from "../shared/search-copy";
 import { trainingTitle } from "../shared/training-page";
 import type { AuthUser } from "../shared/types";
 import { Footer } from "./components/Footer";
@@ -146,7 +147,7 @@ function Site({ route, personal }: { route: PageRoute | null; personal: KanaSlot
 
   useEffect(() => {
     if (isHome) {
-      document.title = "打鍵部 — ひとりでも仲間とも楽しめるタイピング練習";
+      document.title = homeTitle;
     } else if (practice) {
       // PassageRun sets its own title when the selected manuscript opens.
       if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";

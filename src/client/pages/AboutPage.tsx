@@ -68,7 +68,7 @@ export default function AboutPage() {
         打鍵部について
       </h1>
       <p tabIndex={-1} className={`mt-6 text-base font-bold leading-relaxed sm:text-lg ${readingFocus}`}>
-        打鍵部は、ひとりでも仲間とも楽しめる<span className="inline-block">タイピング練習サイトです。</span>
+        打鍵部は、ひとりでもチームでも楽しめる<span className="inline-block">タイピング練習サイトです。</span>
       </p>
       <p tabIndex={-1} className={`mt-3 ${readingFocus}`}>
         研究室やゼミの仲間とは、

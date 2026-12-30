@@ -6,9 +6,10 @@
   column-gap: 2%;
   align-items: center;
 }
-.home-definition { grid-area: definition }
+.home-definition { grid-area: definition; text-wrap: balance }
 .home-question {
   grid-area: question;
+  text-wrap: balance;
   margin-top: 1rem;
   font-size: clamp(1.55rem, 3.9vw, 2.25rem);
 }
@@ -145,9 +146,9 @@
     grid-template-columns: minmax(0, 1fr) 40%;
     grid-template-areas: "definition definition" "question picture" "courses courses" "demo demo";
   }
+  .home-definition { font-size: clamp(.875rem, 4.3vw, .9375rem) }
   .home-definition span { display: block }
-  .home-question { font-size: clamp(1.35rem, 6.5vw, 1.85rem); margin: 0 }
-  .home-question span { display: block }
+  .home-question { font-size: clamp(1.125rem, 5.9vw, 1.85rem); margin: 0 }
   .home-picture { margin-block: .375rem .5rem }
   .home-courses { padding-block: .625rem }
   .home-courses > .grid { margin-top: .5rem; gap: .5rem }
