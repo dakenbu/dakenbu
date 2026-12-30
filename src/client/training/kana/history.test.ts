@@ -137,9 +137,18 @@ describe("かな入力の排他保存と一時記録", () => {
     expect(a.attempts.size).toBe(0);
     expect(f.env.write).not.toHaveBeenCalled();
     expect(f.get()).toEqual(initialProgress(1));
-    await a.change(trial);
-    expect(f.get().generation).toBe(1);
+    expect(a.snapshot.progress).toEqual(initialProgress(1));
+    expect(await a.change({ ...trial, misses: 1 })).toBe(true);
+    const saved = {
+      ...initialProgress(), generation: 1, resume: course[1].lessons[0].id, resumeEpoch: 1,
+      completed: { "jk-trial": { revision: course[0].lessons[0].revision, misses: 1 } },
+    };
+    expect(f.env.write).toHaveBeenCalledOnce();
+    expect(f.get()).toEqual(saved);
+    expect(a.snapshot.progress).toEqual(saved);
     expect(await a.clear(before)).toBe(false);
+    expect(f.get()).toEqual(saved);
+    expect(a.snapshot.progress).toEqual(saved);
   });
 
   it("停止中は別タブの設定を取り込まず、消去があれば新しい世代の仮入部から再開", async () => {
