@@ -72,7 +72,7 @@ it("generates a single sample with the explicitly selected model, respecting rat
   await generateCheers(["--voice", "abc123", "--model", "s3-pro", "--only", "good-0"], directory);
   expect(request).toHaveBeenCalledTimes(2);
   expect(request.mock.calls[1][1].headers.model).toBe("s3-pro");
-  expect(readdirSync(join(directory, "abc123"))).toEqual(["good-0.mp3", "name.txt"]);
+  expect(readdirSync(join(directory, "abc123")).sort()).toEqual(["good-0.mp3", "name.txt"]);
 });
 
 it("keeps partial results on API failure and skips WAV even with --force", async () => {
@@ -81,7 +81,7 @@ it("keeps partial results on API failure and skips WAV even with --force", async
   request.mockResolvedValueOnce(new Response(mp3)).mockResolvedValueOnce(new Response("private", { status: 401 }));
   await expect(generateCheers([...args, "--force"], directory)).rejects.toThrow(/good-2.*401/);
   expect(request).toHaveBeenCalledTimes(2);
-  expect(readdirSync(folder)).toEqual(["good-0.wav", "good-1.mp3", "name.txt"]);
+  expect(readdirSync(folder).sort()).toEqual(["good-0.wav", "good-1.mp3", "name.txt"]);
   request.mockClear();
   await generateCheers(args, directory);
   // The WAV and the first successful MP3 are both skipped on resume.
