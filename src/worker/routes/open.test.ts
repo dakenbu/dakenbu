@@ -550,12 +550,21 @@ describe("Open challenge public rankings (/api/open/*)", () => {
       }),
     });
     expect(expiredRes.status).toBe(400);
+    expect(await expiredRes.json()).toMatchObject({ code: "session_expired" });
+    expect(db.sqlite.prepare("SELECT id FROM open_play_sessions").all()).toEqual([]);
+  });
 
-    // 6. Prune cleans up old expired sessions
-    currentNow += 4_000_000;
+  it("prunes sessions only after the full hour following expiry", async () => {
+    const insert = db.sqlite.prepare(`INSERT INTO open_play_sessions (id, topic, started_at, expires_at)
+      VALUES (?, 'physics', ?, ?)`);
+    for (const [id, age] of [["recent", 3_599_999], ["boundary", 3_600_000], ["older", 3_600_001]] as const) {
+      const expires = currentNow - age;
+      insert.run(id, expires - 360_000, expires);
+    }
+    const sessions = db.sqlite.prepare("SELECT id FROM open_play_sessions ORDER BY expires_at DESC");
+    expect(sessions.all()).toEqual([{ id: "recent" }, { id: "boundary" }, { id: "older" }]);
     await pruneOpenSessions(db.d1, currentNow);
-    const remaining = db.sqlite.prepare("SELECT COUNT(*) as c FROM open_play_sessions").get() as { c: number };
-    expect(remaining.c).toBe(0);
+    expect(sessions.all()).toEqual([{ id: "recent" }, { id: "boundary" }]);
   });
 
   it("self-heals when 0005_open_rankings migration has not been applied and allows localhost dev Origin", async () => {

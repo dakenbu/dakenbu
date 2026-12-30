@@ -276,9 +276,17 @@ it("recovers the exact first registration through +66 minutes, even after a revi
     });
   }
   now++;
-  expect(await (await request("v2/scores", data)).json()).toMatchObject({ code: "result_unavailable" });
+  const sessions = db.sqlite.prepare("SELECT id, consumed FROM open_play_sessions ORDER BY started_at");
+  const unavailable = async () => {
+    const response = await request("v2/scores", data);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "result_unavailable" });
+  };
+  await unavailable();
+  expect(sessions.all()).toEqual([{ id: data.sessionId, consumed: 1 }, { id: other.sessionId, consumed: 1 }]);
   await pruneOpenSessions(db.d1, now);
-  expect(await (await request("v2/scores", data)).json()).toMatchObject({ code: "result_unavailable" });
+  expect(sessions.all()).toEqual([{ id: other.sessionId, consumed: 1 }]);
+  await unavailable();
   expect(await board()).toMatchObject({
     weeklyTotalPlays: 2, weeklyTotalKeys: 550, weeklyTotalPlayers: 1, allTimeTotalPlayers: 1,
     weeklyRanking: [{ nickname: "改名後", method: "kana", score: 3000, memberId: a.playerId }],
