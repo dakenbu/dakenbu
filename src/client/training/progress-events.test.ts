@@ -114,26 +114,48 @@ it.each(["before migration", "after a partial save"].flatMap(previous =>
   },
 );
 
-it.each(["absent", "cleared", "existing"])("does not leave an untracked v1 when both v2 writes fail (%s)", initial => {
+it.each(["absent", "cleared", "existing"])("rolls back a failed v2 save without leaving an untracked v1 (%s)", initial => {
   const key = "dakenbu_training_v2";
   const oldKey = "dakenbu_training_v1";
   const data = new Map<string, string>();
-  let full = false;
+  const writes: [string, unknown][] = [];
+  let failuresLeft = 0;
   vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: {
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, value: string) => {
-      if (full && k === key) throw new Error("quota");
+      writes.push([k, JSON.parse(value)]);
+      // Allow the reservation and v1 placeholder, then fail the full record and its fallback.
+      if (k === key && data.has(oldKey) && failuresLeft > 0) {
+        failuresLeft--;
+        throw new Error("quota");
+      }
       data.set(k, value);
     },
-    removeItem: (k: string) => data.delete(k),
+    removeItem: (k: string) => {
+      writes.push([k, null]);
+      data.delete(k);
+    },
   } }));
   if (initial === "existing") expect(saveProgress(fresh())).toBe(true);
   if (initial === "cleared") expect(saveProgress(null)).toBe(true);
   const before = new Map(data);
-  full = true;
+  writes.length = 0;
+  failuresLeft = initial === "existing" ? 1 : 2;
   expect(saveProgress({ ...fresh(), completed: ["intro"] })).toBe(false);
+  expect(failuresLeft).toBe(0);
+  const progress = expect.objectContaining({ completed: ["intro"] });
+  expect(writes).toEqual(initial === "existing" ? [[key, progress]] : [
+    [key, expect.objectContaining({ state: initial })],
+    [oldKey, expect.objectContaining({ v2Placeholder: true })],
+    [key, progress],
+    [key, expect.objectContaining({ state: initial === "absent" ? "legacy" : "linked" })],
+    [oldKey, null],
+    ...(initial === "absent" ? [[key, null]] : []),
+  ]);
   expect(data).toEqual(before);
   expect(data.has(oldKey)).toBe(initial === "existing");
+  expect(saveProgress({ ...fresh(), completed: ["intro"] })).toBe(true);
+  expect(readProgress().completed).toEqual(["intro"]);
 });
 
 function limitedStore() {
