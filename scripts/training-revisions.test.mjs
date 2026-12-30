@@ -98,10 +98,26 @@ describe("publication of a practice revision", () => {
   });
 
   it("rejects rewriting or deleting a published entry even if the new digest matches", () => {
-    const rewritten = structuredClone(published);
-    rewritten[1].digest = trainingSnapshot(change("mix,glad,", "mix,half,")).digest;
-    for (const list of [rewritten, published.slice(0, 1)])
-      expect(() => checkPublication(published, list, () => current)).toThrow(/公開台帳/);
+    const edition = (word, revision) => {
+      const course = change("mix,glad,", `mix,${word},`);
+      lesson(course, "mix").revision = revision;
+      return trainingSnapshot(course);
+    };
+    const third = edition("half", 3), replacement = edition("flag", 3), fourth = edition("glad", 4);
+    const load = entry => [current, third, replacement, fourth].find(s => s.digest === entry.digest);
+    const history = updateLedger(published, proposeRelease(published, third, edit, load)).releases;
+    checkPublication(published, history, load);
+    const next = proposeRelease(history, fourth, edit, load);
+    const { releases } = updateLedger(history, next);
+    expect(editions(releases, "mix")).toEqual([3, 4]);
+    checkPublication(history, releases, load);
+
+    // Replay the same fourth edition in each case. The published third must survive unchanged.
+    const rewritten = structuredClone(releases);
+    rewritten.find(entry => entry.lessons.mix === 3).digest = replacement.digest;
+    const deleted = releases.filter(entry => entry.lessons.mix !== 3);
+    for (const list of [rewritten, deleted])
+      expect(() => checkPublication(history, list, load)).toThrow(/公開台帳の更新案と一致しません/);
   });
 
   it.each([0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1, "2", null])("rejects revision %s", revision => {
