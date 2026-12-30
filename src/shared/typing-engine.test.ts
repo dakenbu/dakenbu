@@ -15,6 +15,13 @@ function typeAll(reading: string, keys: string) {
   return { engine, results };
 }
 
+// A rejected key can be skipped while the remaining keys still complete the word.
+function accepts(reading: string, keys: string) {
+  const { engine, results } = typeAll(reading, keys);
+  expect(results.every(r => r.accepted), keys).toBe(true);
+  expect(engine.isCompleted(), keys).toBe(true);
+}
+
 describe("JapaneseTypingEngine", () => {
   it("offers exactly the next keys for the current spelling, including contextual kana", () => {
     const engine = new JapaneseTypingEngine("じ");
@@ -60,40 +67,39 @@ describe("JapaneseTypingEngine", () => {
 
   it("handles hatsuon (ん) with single n before consonants and nn before vowels/y/n/end", () => {
     // Before consonant: both single n and nn work
-    expect(typeAll("しんちょく", "shinchoku").engine.isCompleted()).toBe(true);
-    expect(typeAll("しんちょく", "shinnchoku").engine.isCompleted()).toBe(true);
-    expect(typeAll("しんちょく", "sintyoku").engine.isCompleted()).toBe(true);
-    expect(typeAll("しんちょく", "sinntyoku").engine.isCompleted()).toBe(true);
+    for (const keys of ["shinchoku", "shinnchoku", "sintyoku", "sinntyoku"]) accepts("しんちょく", keys);
 
     // Before vowel / y / n / end: single n MUST NOT complete early
     expect(typeAll("ほんや", "honya").engine.isCompleted()).toBe(false);
-    expect(typeAll("ほんや", "honnya").engine.isCompleted()).toBe(true);
-    expect(typeAll("ほんや", "hoxnya").engine.isCompleted()).toBe(true);
+    accepts("ほんや", "honnya");
+    accepts("ほんや", "hoxnya");
 
     expect(typeAll("こんな", "kona").engine.isCompleted()).toBe(false);
-    expect(typeAll("こんな", "konnna").engine.isCompleted()).toBe(true);
+    const short = typeAll("こんな", "konna");
+    expect(short.results.at(-1)?.accepted).toBe(false);
+    expect(short.engine.isCompleted()).toBe(false);
+    const konna = new JapaneseTypingEngine("こんな");
+    expect(konna.getDisplayState().remainingRomaji).toBe("konnna");
+    expect(estimateKeystrokeBounds("こんな")).toEqual({ min: 6, max: 6 });
+    for (const key of "konnna") expect(konna.inputKey(key).accepted).toBe(true);
+    expect(konna.isCompleted()).toBe(true);
 
     const ani = typeAll("あんい", "ani");
     expect(ani.engine.isCompleted()).toBe(false);
     const annni = typeAll("あんい", "annni");
     expect(annni.results.every((r) => r.accepted)).toBe(false);
-    const anni = typeAll("あんい", "anni");
-    expect(anni.results.every((r) => r.accepted)).toBe(true);
-    expect(anni.engine.isCompleted()).toBe(true);
+    accepts("あんい", "anni");
 
     // End of word requires nn / xn / n'
     expect(typeAll("ろんぶん", "ronbun").engine.isCompleted()).toBe(false);
-    expect(typeAll("ろんぶん", "ronbunn").engine.isCompleted()).toBe(true);
-    expect(typeAll("ろんぶん", "ronbuxn").engine.isCompleted()).toBe(true);
+    for (const keys of ["ronbunn", "ronbuxn", "ronbun'"]) accepts("ろんぶん", keys);
   });
 
   it("supports mixed alphanumeric passthrough and long vowel mark", () => {
-    expect(typeAll("apiれんけい", "apirenkei").engine.isCompleted()).toBe(true);
-    expect(typeAll("こーひー", "ko-hi-").engine.isCompleted()).toBe(true);
-    expect(typeAll("けいさんりょうo(n log n)", "keisanryouo(n log n)").engine.isCompleted()).toBe(
-      true,
-    );
-    expect(typeAll("gitでぷるりくえすと", "gitdepururikuesuto").engine.isCompleted()).toBe(true);
+    accepts("apiれんけい", "apirenkei");
+    accepts("こーひー", "ko-hi-");
+    accepts("けいさんりょうo(n log n)", "keisanryouo(n log n)");
+    accepts("gitでぷるりくえすと", "gitdepururikuesuto");
   });
 
   it("rejects wrong keys without corrupting engine state", () => {
