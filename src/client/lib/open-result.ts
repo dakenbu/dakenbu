@@ -77,6 +77,6 @@ export function validRanking(data: OpenRankingResponse, topic: string) {
     rows.every((row, i) => method(row?.method) && row.rank === i + 1 && text(row.memberId) && text(row.nickname) &&
       count(row.score) && row.rankGrade === getRankGrade(row.score) && Number.isFinite(row.keysPerSec) &&
       Number.isFinite(row.accuracy) && count(row.completedWords) && count(row.achievedAt));
-  return data?.topic === topic && validWeek(data.weekKey) && count(data.weeklyTotalKeys) && count(data.weeklyTotalPlays) &&
+  return data?.topic === topic && validWeek(data.weekKey) && count(data.allTimeTotalKeys) && count(data.weeklyTotalKeys) && count(data.weeklyTotalPlays) &&
     valid(data.weeklyRanking, data.weeklyTotalPlayers) && valid(data.allTimeRanking, data.allTimeTotalPlayers);
 }

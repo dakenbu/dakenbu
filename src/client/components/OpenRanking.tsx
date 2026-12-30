@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useId, useState } from "react";
+import { OPEN_WEEKLY_ENABLED } from "../../shared/challenges";
 import type { OpenRankingResponse } from "../../shared/types";
 import { methodName } from "../lib/open-result";
 
@@ -22,10 +23,11 @@ export function OpenRanking({
   loading,
   error,
   myPlayerId,
-  scope,
+  scope: selectedScope,
   onScopeChange,
   onRetryFetch,
 }: OpenRankingProps) {
+  const scope = OPEN_WEEKLY_ENABLED ? selectedScope : "all";
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const select = (next: OpenRankingProps["scope"]) => {
@@ -65,7 +67,7 @@ export function OpenRanking({
             <p className="open-ranking-meta">
               {scope === "weekly"
                 ? `対象週 ${ranking.weekKey}（毎週月曜リセット）· ${ranking.weeklyTotalPlayers.toLocaleString("ja-JP")}人参加 · 累計 ${ranking.weeklyTotalKeys.toLocaleString("ja-JP")} 打鍵`
-                : `歴代ベスト · ${ranking.allTimeTotalPlayers.toLocaleString("ja-JP")}人参加`}
+                : `歴代ベスト · ${ranking.allTimeTotalPlayers.toLocaleString("ja-JP")}人参加 · 累計 ${ranking.allTimeTotalKeys.toLocaleString("ja-JP")} 打鍵`}
             </p>
           )}
         </div>
@@ -75,7 +77,7 @@ export function OpenRanking({
           aria-disabled={loading} onClick={loading ? undefined : onRetryFetch}>
           {error ? "再読み込み" : "番付を更新"}
         </button>
-        <div className="open-ranking-tabs" role="tablist" aria-label="集計期間の切り替え">
+        {OPEN_WEEKLY_ENABLED && <div className="open-ranking-tabs" role="tablist" aria-label="集計期間の切り替え">
           {periods.map(([period, label], index) => (
             <button key={period} type="button" role="tab" id={id + period}
               aria-controls={id + "scores"} aria-selected={scope === period} tabIndex={scope === period ? 0 : -1}
@@ -83,10 +85,10 @@ export function OpenRanking({
               onKeyDown={event => moveTab(event, index)}
             >{label}</button>
           ))}
-        </div>
+        </div>}
       </div>
 
-      <div role="tabpanel" id={id + "scores"} aria-labelledby={id + scope} tabIndex={0}
+      <div {...(OPEN_WEEKLY_ENABLED ? { role: "tabpanel", id: id + "scores", "aria-labelledby": id + scope, tabIndex: 0 } : {})}
         className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-pine">
         {loading && !ranking ? (
           <div className="open-ranking-empty">番付を集計中…</div>

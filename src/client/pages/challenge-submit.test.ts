@@ -8,7 +8,14 @@ import { getJstWeekKey } from "../../shared/scoring";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import ChallengePage from "./ChallengePage";
 
-it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps the registration and displays the correct week across Monday (%s)", async mode => {
+const config = vi.hoisted(() => ({ weekly: false }));
+vi.mock("../../shared/challenges", async original => ({
+  ...await original<typeof import("../../shared/challenges")>(),
+  get OPEN_WEEKLY_ENABLED() { return config.weekly; },
+}));
+
+for (const weekly of [false, true]) it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)(`keeps the registration across Monday (weekly=${weekly}, %s)`, async mode => {
+  config.weekly = weekly;
   const monday = mode === "retry" || mode === "late-retry";
   vi.stubEnv("VITE_X_ACCOUNT", "dakenbu");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -19,12 +26,12 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const ranking = { topic: "physics", weekKey: mode === "behind" ? "2026-W52" : "2026-W51", weeklyRanking: [], allTimeRanking: [],
-    weeklyTotalKeys: 0, weeklyTotalPlays: 0, weeklyTotalPlayers: 0, allTimeTotalPlayers: 0 };
+    weeklyTotalKeys: 0, weeklyTotalPlays: 0, weeklyTotalPlayers: 0, allTimeTotalPlayers: 0, allTimeTotalKeys: 0 };
   let initial!: (res: typeof ranking) => void;
   const refresh = vi.spyOn(api, "getOpenRanking").mockImplementationOnce(() => new Promise(resolve => { initial = resolve; }))
     .mockImplementation(async () => {
       const next = monday || getJstWeekKey() > ranking.weekKey;
-      return { ...ranking, weekKey: next ? "2026-W52" : ranking.weekKey, weeklyTotalPlayers: next ? 0 : 1 };
+      return { ...ranking, weekKey: next ? "2026-W52" : ranking.weekKey, allTimeTotalPlayers: 1, allTimeTotalKeys: 10, weeklyTotalPlayers: next ? 0 : 1 };
     });
   vi.spyOn(api, "startOpenSession").mockImplementation(async (_, request) => ({
     ...request, sessionId: "session", startedAt: Date.now(), seed: 123,
@@ -35,7 +42,7 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
   })).mockResolvedValue({
     playerId: "player", nickname: "部員", playerToken: "saved-token",
     weeklyBest: { rank: 1, score: 100, method: "roman", isThisScore: true },
-    allTimeBest: { rank: 1, score: 100, method: "roman", isThisScore: true },
+    allTimeBest: { rank: 2, score: 100, method: "roman", isThisScore: true },
     result: {
       id: "score", topic: "physics", method: "roman", weekKey: ranking.weekKey, serverWeekKey: mode === "late-retry" ? "2026-W52" : ranking.weekKey,
       score: 100, rankGrade: "D", keysPerSec: 0.17, wpm: 2, accuracy: 100,
@@ -73,6 +80,7 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
     expect(submit).not.toHaveBeenCalled();
     await send();
     expect(submit.mock.calls[0][1].shareOnX).toBe(mode !== "retry");
+    expect(submit.mock.calls[0][1].shareWeeklyOnX).toBe(weekly && mode !== "retry");
     expect(boardOnly.disabled).toBe(true);
     expect(host.textContent).toContain("登録中");
     readCard();
@@ -91,15 +99,16 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
     readCard();
     const label = mode === "behind" ? "12月21日の週" : "12月14日の週";
     const card = host.querySelector(".open-register-done")!;
-    expect(card.textContent).toContain(label + "の自己ベスト100 pt（ローマ字） 1位");
-    expect(card.textContent).toContain("歴代の自己ベスト100 pt（ローマ字） 1位");
+    expect(card.textContent?.includes(label + "の自己ベスト100 pt（ローマ字） 1位")).toBe(weekly);
+    expect(card.textContent).toContain("歴代の自己ベスト100 pt（ローマ字） 2位");
     await act(async () => initial(ranking));
     const board = host.querySelector(".open-ranking-meta")?.textContent;
-    expect(board).toContain(monday ? "2026-W52" : ranking.weekKey);
-    expect(board).toContain(monday ? "0人参加" : "1人参加");
+    expect(board).toContain(weekly ? (monday ? "2026-W52" : ranking.weekKey) : "歴代ベスト");
+    expect(board).toContain(weekly && monday ? "0人参加" : "1人参加");
     expect(refresh).toHaveBeenCalledTimes(2);
     const share = host.querySelector<HTMLAnchorElement>('a[href*="intent/tweet"]')!;
-    expect(new URL(share.href).searchParams.get("text")?.includes(label + " 1位")).toBe(!monday);
+    expect(new URL(share.href).searchParams.get("text")?.includes(label + " 1位")).toBe(weekly && !monday);
+    expect(new URL(share.href).searchParams.get("text")?.includes("ローマ字｜歴代 2位")).toBe(!weekly);
     if (mode === "behind") return;
     if (mode === "timeout") {
       await act(async () => { vi.advanceTimersByTime(70_000); });
@@ -107,11 +116,12 @@ it.each(["retry", "timeout", "resume", "behind", "late-retry"] as const)("keeps 
       vi.setSystemTime(new Date("2026-12-21T00:01:00+09:00"));
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     }
-    expect(card.textContent).toContain(label + "の自己ベスト100 pt（ローマ字） 1位");
+    expect(card.textContent?.includes(label + "の自己ベスト100 pt（ローマ字） 1位")).toBe(weekly);
     expect(host.textContent).not.toContain("今週 1位");
     expect(new URL(share.href).searchParams.get("text")).not.toContain("1位");
-    expect(host.querySelector(".open-ranking-meta")?.textContent).toContain("2026-W52");
-    expect(refresh).toHaveBeenCalledTimes(monday ? 2 : 3);
+    expect(host.querySelector(".open-ranking-meta")?.textContent).toContain(weekly ? "2026-W52" : "累計 10 打鍵");
+    expect(new URL(share.href).searchParams.get("text")?.includes("歴代 2位")).toBe(!weekly);
+    expect(refresh).toHaveBeenCalledTimes(!weekly || monday ? 2 : 3);
     expect(submit).toHaveBeenCalledTimes(2);
   } finally {
     act(() => root.unmount());

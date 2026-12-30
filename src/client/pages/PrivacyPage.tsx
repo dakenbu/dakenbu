@@ -2,7 +2,7 @@ import { IssueNotice } from "../components/IssueNotice";
 import { hasUsage } from "../lib/usage";
 import { Link, restoreArticlePosition } from "../lib/router";
 import { isOfficialSite, officialXAccount } from "../lib/site";
-import { CHALLENGES, CHALLENGE_IDS, OPEN_NOTICE_LIMIT } from "../lib/challenges";
+import { CHALLENGES, CHALLENGE_IDS, OPEN_NOTICE_LIMIT, OPEN_WEEKLY_ENABLED } from "../lib/challenges";
 
 export default function PrivacyPage() {
   const xAccount = officialXAccount();
@@ -85,7 +85,7 @@ export default function PrivacyPage() {
               同じブラウザからの再挑戦を識別するために保存する匿名トークンは公開しません。
               {xAccount && (
                 <p>
-                  週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{xAccount}）でコース名、番付の種類、更新時刻とともにニックネームと得点を公開することがあります。
+                  {OPEN_WEEKLY_ENABLED ? "週間・歴代いずれかの番付" : "歴代番付"}で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{xAccount}）でコース名、番付の種類、更新時刻とともにニックネームと得点を公開することがあります。
                   「このページの番付だけに掲載する」を選んだ記録や、登録時に公式Xへの掲載案内がなかった記録は対象外です。
                   個人の順位や匿名トークンは投稿しません。
                 </p>
@@ -171,7 +171,9 @@ export default function PrivacyPage() {
           <p className="mt-2.5 text-[#58605A]">長文打ちの結果画面で「Xで共有」を選ぶと、文章のタイトルとレベル、所要時間、スコア、正確率、その文章の公開URLを含む投稿案をXに渡します。投稿するかどうかはXの画面で選べます。</p>
           <p className="mt-2.5 text-[#58605A]">耐久練習の完走後に「Xで共有」を選ぶと、問題集名、練習時間、スコア、正打数、正確率、耐久練習の公開URLを含む投稿案をXに渡します。投稿するかどうかはXの画面で選べます。</p>
           <p className="mt-2.5 text-[#58605A]">延長戦の結果画面で「Xで共有」を選ぶと、問題集名、合計時間、延長があればその秒数、正打数、正確率、延長戦の公開URLを含む投稿案をXに渡します。投稿するかどうかはXの画面で選べます。</p>
-          <p className="mt-2.5 text-[#58605A]">公開コースの「Xで共有」を選ぶと、コース名、入力方式、今回の得点などを含む投稿案をXに渡します。今回が今週の自己ベストとして番付に載った場合は、対象週と確認時の週間順位も含めます。公開するかどうかはXの画面で選べます。</p>
+          <p className="mt-2.5 text-[#58605A]">公開コースの「Xで共有」を選ぶと、コース名、入力方式、今回の得点などを含む投稿案をXに渡します。{OPEN_WEEKLY_ENABLED
+              ? "今回の記録が今週の自己ベストに採用されたときだけ、対象週と登録確認時の週間順位も含めます。"
+              : "今回の記録が歴代の自己ベストに採用されたときだけ、登録確認時の歴代順位も含めます。"}一覧に表示されない51位以下でも順位を含めます。公開するかどうかはXの画面で選べます。</p>
           {xAccount && <p className="mt-2.5 text-[#58605A]">公開番付の更新を公式Xでお知らせする場合は、上記の掲載内容をXに送信します。Xへの掲載を希望しない場合は、登録時に「このページの番付だけに掲載する」を選んでください。</p>}
         </section>
 

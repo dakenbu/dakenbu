@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
+import { OPEN_WEEKLY_ENABLED, CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
 import { prepareKanaPack } from "../../shared/kana-input-engine";
 import { CHALLENGE_REVISIONS, CHALLENGE_WORDS } from "../../shared/physics-words";
 import { getJstWeekKey } from "../../shared/scoring";
@@ -22,6 +22,13 @@ const methods = ["roman", "kana"] as const;
 let db: ReturnType<typeof createTestD1>;
 let env: AppBindings;
 let now: number;
+const config = vi.hoisted(() => ({ weekly: undefined as boolean | undefined }));
+vi.mock("../../shared/challenges", async original => {
+  const actual = await original<typeof import("../../shared/challenges")>();
+  return { ...actual, get OPEN_WEEKLY_ENABLED() { return config.weekly ?? actual.OPEN_WEEKLY_ENABLED; } };
+});
+afterEach(() => { config.weekly = undefined; });
+
 const notices = vi.fn(async (_update: OpenRankingUpdate) => {});
 const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 
@@ -215,7 +222,7 @@ it("recovers the exact first registration through +66 minutes, even after a revi
   expect(a).toEqual(b);
   expect(notices).toHaveBeenCalledOnce();
   expect(notices.mock.calls[0][0]).toEqual({
-    topic: "quantum", nickname: data.nickname, scoreId: a.result.id, updatedAt: now, weekly: true, allTime: true,
+    topic: "quantum", nickname: data.nickname, scoreId: a.result.id, updatedAt: now, weekly: OPEN_WEEKLY_ENABLED, allTime: true,
   });
   db.sqlite.exec("UPDATE open_play_sessions SET revision = 'old', first_word_id = 'retired'");
   const other = await play("roman", 250);
@@ -244,6 +251,28 @@ it("recovers the exact first registration through +66 minutes, even after a revi
   expect(notices).toHaveBeenCalledOnce();
 });
 
+it("limits paused-form consent to all-time even after weekly notices resume", async () => {
+  now = monday - 128000;
+  config.weekly = false;
+  const data = { ...await play("roman", 300), shareWeeklyOnX: false };
+  const a = await save(data);
+  config.weekly = true;
+  expect((await save(data)).result.id).toBe(a.result.id);
+  const next = await play("kana", 200);
+  now = monday;
+  const b = await save({ ...next, playerToken: a.playerToken, shareWeeklyOnX: false });
+  expect(b.weeklyBest.isThisScore).toBe(true);
+  expect(b.allTimeBest.isThisScore).toBe(false);
+  expect(notices).toHaveBeenCalledOnce();
+  expect(notices.mock.calls[0][0]).toMatchObject({ weekly: false, allTime: true, scoreId: a.result.id });
+  for (const scope of [{ shareWeeklyOnX: false }, { shareWeeklyOnX: true }, {}]) {
+    const entry = await save({ ...await play("kana", 100), ...scope });
+    expect(notices).toHaveBeenLastCalledWith(expect.objectContaining({
+      weekly: scope.shareWeeklyOnX !== false, allTime: true, scoreId: entry.result.id,
+    }));
+  }
+});
+
 it("uses the first saved time across Monday for both starts and retries", async () => {
   now = monday - 128000;
   const sunday = await play("roman", 300);
@@ -260,9 +289,10 @@ it("uses the first saved time across Monday for both starts and retries", async 
   expect(await board()).toMatchObject({
     weeklyRanking: [{ method: "kana", score: 3000, achievedAt: monday }],
     allTimeRanking: [{ method: "roman", score: 3000 }], weeklyTotalKeys: 300, weeklyTotalPlays: 1,
+    allTimeTotalKeys: 600, allTimeTotalPlayers: 1,
   });
-  expect(notices).toHaveBeenCalledTimes(2);
-  expect(notices.mock.calls[1][0]).toMatchObject({ weekly: true, allTime: false });
+  expect(notices).toHaveBeenCalledTimes(OPEN_WEEKLY_ENABLED ? 2 : 1);
+  if (OPEN_WEEKLY_ENABLED) expect(notices.mock.calls[1][0]).toMatchObject({ weekly: true, allTime: false });
 });
 
 it("selects the earliest tied row with all its metrics, then replaces it on improvement", async () => {
@@ -302,6 +332,9 @@ it.each([20, 21, 50, 51])("numbers all players, returns 50 and announces 20 (ran
   expect(a.allTimeBest.rank).toBe(rank);
   const snapshot = await board();
   expect(snapshot.weeklyRanking).toHaveLength(Math.min(50, rank));
+  expect(snapshot.allTimeRanking).toHaveLength(Math.min(50, rank));
+  expect(snapshot.allTimeTotalPlayers).toBe(rank);
+  expect(snapshot.allTimeRanking.some(entry => entry.memberId === a.playerId)).toBe(rank <= 50);
   expect(snapshot.allTimeRanking[0].memberId).toBe("m000");
   expect(snapshot.weeklyTotalPlayers).toBe(rank);
   expect(snapshot.weeklyRanking.some(entry => entry.memberId === a.playerId)).toBe(rank <= 50);

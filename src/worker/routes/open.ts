@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { Hono, type Handler } from "hono";
 import { z } from "zod";
-import { mapChallenges, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT } from "../../shared/challenges";
+import { mapChallenges, canAnnounceNickname, isChallengeId, OPEN_NOTICE_LIMIT, OPEN_WEEKLY_ENABLED } from "../../shared/challenges";
 import { CHALLENGE_REVISIONS, CHALLENGE_WORDS } from "../../shared/physics-words";
 import { GAME_DURATION_SEC, OPEN_SESSION_MS } from "../../shared/scoring";
 import type { WordKeyCountCache } from "../../shared/word-typing";
@@ -37,6 +37,8 @@ const submitOpenScoreSchema = z.object({
   playerToken: z.string().trim().min(8).max(128).optional(),
   // Older forms only disclosed publication on the site's leaderboard.
   shareOnX: z.boolean().default(false),
+  // No default: omitted fields must stay absent from the original submission ID.
+  shareWeeklyOnX: z.boolean().optional(),
   sessionId: z.string().trim().min(1).max(128),
   ...soloScoreFields,
 });
@@ -275,7 +277,8 @@ const submitScore = (v2: boolean): OpenHandler => async c => {
 
   const { weeklyBest, allTimeBest, previousPersonalBest, previousLeader, serverWeekKey } =
     await openBests(c.env.DB, topic, weekKey, playerId, scoreId);
-  const weekly = weeklyBest.isThisScore && weeklyBest.rank <= OPEN_NOTICE_LIMIT;
+  const weekly = OPEN_WEEKLY_ENABLED && data.shareWeeklyOnX !== false &&
+    weeklyBest.isThisScore && weeklyBest.rank <= OPEN_NOTICE_LIMIT;
   const allTime = allTimeBest.isThisScore && allTimeBest.rank <= OPEN_NOTICE_LIMIT;
   const notify = c.env.onOpenRankingUpdate;
   if (saved.created && data.shareOnX && canAnnounceNickname(data.nickname) && (weekly || allTime) && notify) {

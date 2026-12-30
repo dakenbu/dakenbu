@@ -246,6 +246,8 @@ export type OpenSubmission = Omit<ScoreSubmissionPayload, "missKeyCounts"> & {
   playerToken?: string;
   submissionId: string;
   shareOnX: boolean;
+  /** Older forms disclosed both periods. A paused form explicitly excludes weekly notices. */
+  shareWeeklyOnX?: boolean;
   method: InputMethod;
 };
 
@@ -279,6 +281,7 @@ export interface OpenRankingResponse {
   weeklyTotalPlays: number;
   weeklyTotalPlayers: number;
   allTimeTotalPlayers: number;
+  allTimeTotalKeys: number;
 }
 
 export interface OpenScoreSubmitResponse {

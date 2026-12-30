@@ -1,17 +1,31 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as challenges from "./challenges";
+import { OPEN_WEEKLY_ENABLED } from "./challenges";
 import { Footer } from "../components/Footer";
 import { RegistrationNotice } from "../pages/ChallengePage";
 import PrivacyPage from "../pages/PrivacyPage";
 import { contactPageUrl, isOfficialSite, siteOrigin } from "./site";
 
+const flags: { readonly OPEN_WEEKLY_ENABLED: boolean } = challenges;
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
 describe("public links", () => {
+  it.each([false, true])("explains sharing personal bests outside the list (weekly=%s)", weekly => {
+    vi.spyOn(flags, "OPEN_WEEKLY_ENABLED", "get").mockReturnValue(weekly);
+    const privacy = renderToStaticMarkup(createElement(PrivacyPage));
+    const rule = weekly
+      ? "今回の記録が今週の自己ベストに採用されたときだけ、対象週と登録確認時の週間順位も含めます。"
+      : "今回の記録が歴代の自己ベストに採用されたときだけ、登録確認時の歴代順位も含めます。";
+    expect(privacy).toContain(rule + "一覧に表示されない51位以下でも順位を含めます。");
+  });
+
   it("discloses named X notices before registration and provides a board-only choice", () => {
     const notice = (nickname: string, boardOnly = false, disabled = false) => renderToStaticMarkup(createElement(RegistrationNotice,
       { nickname, boardOnly, disabled, onBoardOnlyChange: () => {} }));
@@ -19,7 +33,7 @@ describe("public links", () => {
     const registration = notice("量子猫");
     const privacy = renderToStaticMarkup(createElement(PrivacyPage));
     for (const page of [registration, privacy]) {
-      expect(page).toContain("上位20件");
+      expect(page).toContain(OPEN_WEEKLY_ENABLED ? "週間・歴代いずれかの番付で上位20件" : "歴代番付で上位20件");
       expect(page).toContain("公式X（@dakenbu）");
       expect(page).toContain("ニックネームと得点");
       expect(page).toContain("このページの番付だけに掲載する");

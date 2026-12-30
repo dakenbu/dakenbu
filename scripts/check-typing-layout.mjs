@@ -1,5 +1,6 @@
 // Run after npm run build. All pages use a disposable local Worker and D1.
 import assert from "node:assert/strict";
+import { OPEN_WEEKLY_ENABLED } from "../src/shared/challenges.ts";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
@@ -1091,6 +1092,12 @@ test("公開番付の期間を矢印で選び、Tabでその集計へ進める",
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   const { start } = await openBoard(page, "/open/quantum");
+  if (!OPEN_WEEKLY_ENABLED) {
+    await page.locator(".open-ranking-meta").waitFor();
+    assert.equal(await page.locator(".open-ranking :is([role=tablist], [role=tab], [role=tabpanel])").count(), 0);
+    assert.doesNotMatch(await page.locator(".open-ranking").innerText(), /今週|対象週/);
+    return;
+  }
   const weekly = page.getByRole("tab", { name: "今週" });
   const all = page.getByRole("tab", { name: "歴代ベスト" });
   await weekly.focus();

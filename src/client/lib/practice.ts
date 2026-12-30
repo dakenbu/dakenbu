@@ -51,9 +51,10 @@ export function resultText(
   title: string,
   result: ScoreResultData,
   seconds: number,
-  options?: { path?: string; weeklyRank?: number; week?: string; method?: string },
+  options?: { path?: string; allTimeRank?: number; weeklyRank?: number; week?: string; method?: string },
 ) {
-  const rankSuffix = options?.weeklyRank && isCurrentWeek(result.weekKey, result.serverWeekKey)
+  const rankSuffix = options?.allTimeRank ? `｜歴代 ${options.allTimeRank}位`
+    : options?.weeklyRank && isCurrentWeek(result.weekKey, result.serverWeekKey)
     ? `｜${options.week ?? "今週"} ${options.weeklyRank}位` : "";
   const origin = siteOrigin();
   return [

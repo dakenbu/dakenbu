@@ -4,8 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InputMethod, OpenRankingResponse, OpenReceipt, OpenSubmission } from "../../shared/types";
 import { computeScoreMetrics, getJstWeekKey } from "../../shared/scoring";
+import * as challenges from "../../shared/challenges";
+import { OPEN_WEEKLY_ENABLED } from "../../shared/challenges";
 import { api } from "../lib/api";
 import ChallengePage from "./ChallengePage";
+
+const flags: { readonly OPEN_WEEKLY_ENABLED: boolean } = challenges;
 
 let root: Root, host: HTMLDivElement;
 const methodKey = "dakenbu_training_method_v1";
@@ -30,7 +34,7 @@ function list(players = 1): OpenRankingResponse {
   }));
   return { topic, weekKey: key, weeklyRanking: rows, allTimeRanking: rows.map((r, i) =>
     ({ ...r, nickname: "歴代" + (i + 1) + "号", method: "roman" })),
-    weeklyTotalPlays: players, weeklyTotalPlayers: players, allTimeTotalPlayers: players, weeklyTotalKeys: players * 60 };
+    weeklyTotalPlays: players, weeklyTotalPlayers: players, allTimeTotalPlayers: players, allTimeTotalKeys: players * 100, weeklyTotalKeys: players * 60 };
 }
 
 function receipt(sent: OpenSubmission): OpenReceipt {
@@ -93,7 +97,7 @@ it("keeps the receipt if its GET fails and replaces both periods only on a manua
   expect(host.textContent).toContain("公開番付に登録しました");
   expect(host.textContent).toContain("番付を取得できません");
   expect(host.textContent).not.toMatch(/週間1号|まだ記録が/);
-  expect(share()).toContain("ローマ字｜12月14日の週 1位");
+  expect(share()).toContain(OPEN_WEEKLY_ENABLED ? "ローマ字｜12月14日の週 1位" : "ローマ字｜歴代 1位");
   expect(share()).not.toContain("stored-id");
   get.mockResolvedValueOnce(list(51));
   await click("再読み込み");
@@ -101,39 +105,92 @@ it("keeps the receipt if its GET fails and replaces both periods only on a manua
   expect(host.textContent).toContain("51人参加");
   await click("上位50件");
   expect(host.querySelectorAll("tbody tr")).toHaveLength(50);
-  expect(host.querySelector("tbody")?.textContent).toContain("週間50号かな");
-  await click("歴代ベスト");
-  expect(host.querySelectorAll("tbody tr")).toHaveLength(20);
+  if (OPEN_WEEKLY_ENABLED) {
+    expect(host.querySelector("tbody")?.textContent).toContain("週間50号かな");
+    await click("歴代ベスト");
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(20);
+  } else {
+    expect(host.querySelector(".open-ranking [role]")).toBeNull();
+    expect(host.textContent).not.toMatch(/今週|週間|対象週|日の週/);
+    expect(host.textContent).toContain("歴代50号ローマ字");
+  }
+  expect(host.textContent).toContain("累計 5,100 打鍵");
   expect(host.querySelector("tbody")?.textContent).toContain("歴代1号ローマ字");
   expect(get).toHaveBeenCalledTimes(3);
   expect(send).toHaveBeenCalledOnce();
   expect(host.querySelector(".open-register-done")).not.toBeNull();
 });
 
-it.each(["method", "week", "topic", "count", "grade"])("hides both lists after an invalid %s instead of retrying or guessing", async kind => {
+it.each(["method", "week", "topic", "count", "grade", "keys"])("hides both lists after an invalid %s instead of retrying or guessing", async kind => {
   const data = list();
   const old = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) =>
     String(input).endsWith("/ranking") ? Response.json(data) : old(input, init));
   if (kind === "week") data.weekKey = "2026-W50";
   if (kind === "topic") data.topic = "physics";
+  if (kind === "keys") Reflect.deleteProperty(data, "allTimeTotalKeys");
   if (kind === "count") data.weeklyTotalPlayers++;
   if (kind === "grade") data.allTimeRanking[0].rankGrade = "S+";
   if (kind === "method") Reflect.deleteProperty(data.allTimeRanking[0], "method");
   const read = vi.spyOn(api, "getOpenRanking");
   await show();
   await advance(16000);
-  await click("歴代ベスト");
+  if (kind === "week" && !OPEN_WEEKLY_ENABLED) {
+    expect(host.textContent).toContain("歴代1号");
+    expect(read).toHaveBeenCalledOnce();
+    return;
+  }
+  if (OPEN_WEEKLY_ENABLED) await click("歴代ベスト");
   expect(host.textContent).toContain("番付を取得できません");
   expect(host.textContent).not.toMatch(/週間1号|歴代1号|0人参加/);
   expect(read).toHaveBeenCalledOnce();
   Object.assign(data, list());
   await click("再読み込み");
   expect(host.textContent).toContain("歴代1号");
-  await click("今週");
-  expect(host.textContent).toContain("週間1号");
+  if (OPEN_WEEKLY_ENABLED) {
+    await click("今週");
+    expect(host.textContent).toContain("週間1号");
+  }
   await click("番付を更新");
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+for (const weekly of [false, true]) {
+  it.each([50, 51])(`shares confirmed rank %i with only 50 rows visible (weekly=${weekly})`, async rank => {
+    vi.spyOn(flags, "OPEN_WEEKLY_ENABLED", "get").mockReturnValue(weekly);
+    vi.spyOn(api, "getOpenRanking").mockResolvedValue(list(52));
+    vi.spyOn(api, "submitOpenScore").mockImplementationOnce(async (_, sent) => {
+      const data = receipt(sent);
+      return {
+        ...data,
+        weeklyBest: { ...data.weeklyBest, rank: weekly ? rank : rank - 1 },
+        allTimeBest: { ...data.allTimeBest, rank: weekly ? rank + 1 : rank },
+      };
+    });
+    await show();
+    await finish();
+    await click("番付に登録");
+    await click("上位50件");
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(50);
+    expect(host.querySelector("tbody")?.textContent).toContain(weekly ? "週間50号" : "歴代50号");
+    expect(share()).toContain(weekly ? `12月14日の週 ${rank}位` : `歴代 ${rank}位`);
+    expect(share()).not.toContain(weekly ? "歴代" : "日の週");
+  });
+}
+
+it.each([false, true])("does not share an earlier tied best or its method (weekly=%s)", async weekly => {
+  vi.spyOn(flags, "OPEN_WEEKLY_ENABLED", "get").mockReturnValue(weekly);
+  await show();
+  await finish();
+  vi.spyOn(api, "submitOpenScore").mockImplementationOnce(async (_, sent) => {
+    const data = receipt(sent);
+    const earlier = { ...data.allTimeBest, method: "kana" as const, rank: 51, isThisScore: false };
+    return { ...data, weeklyBest: earlier, allTimeBest: earlier, result: { ...data.result, isPersonalBest: false } };
+  });
+  await click("番付に登録");
+  expect(host.textContent).toContain("（かな） 51位");
+  expect(share()).toContain("ローマ字");
+  expect(share()).not.toMatch(/位|かな/);
 });
 
 it("offers the original request after a malformed confirmation and rechecks manual copy on Monday", async () => {
@@ -152,14 +209,19 @@ it("offers the original request after a malformed confirmation and rechecks manu
   expect(localStorage.getItem(tokenKey)).toBe("stored-id");
   await click("結果をコピー");
   const area = host.querySelector("textarea")!;
-  expect(area.value).toContain("12月14日の週 1位");
+  expect(area.value).toContain(OPEN_WEEKLY_ENABLED ? "12月14日の週 1位" : "歴代 1位");
   vi.setSystemTime(new Date("2026-12-21T00:00:00+09:00"));
   const setData = vi.fn();
   const copy = new Event("copy", { cancelable: true, bubbles: true });
   Object.defineProperty(copy, "clipboardData", { value: { setData } });
   area.dispatchEvent(copy);
-  expect(setData).toHaveBeenCalledWith("text/plain", expect.stringContaining("ローマ字"));
-  expect(setData.mock.calls[0][1]).not.toContain("位");
+  if (OPEN_WEEKLY_ENABLED) {
+    expect(setData).toHaveBeenCalledWith("text/plain", expect.stringContaining("ローマ字"));
+    expect(setData.mock.calls[0][1]).not.toContain("位");
+  } else {
+    expect(copy.defaultPrevented).toBe(false);
+    expect(area.value).toContain("ローマ字｜歴代 1位");
+  }
   await click("もう一度打つ");
   await finish();
   expect(boardOnly().checked).toBe(true);
@@ -307,7 +369,7 @@ it.each(["sessions", "scores", "ranking", "revision"])("ignores a %s response af
     expect(host.textContent).toContain("番付を取得できません");
     delay(14999);
     await click("再読み込み");
-    expect(host.textContent).toContain("週間1号");
+    expect(host.textContent).toContain(OPEN_WEEKLY_ENABLED ? "週間1号" : "歴代1号");
     return;
   }
   await show();

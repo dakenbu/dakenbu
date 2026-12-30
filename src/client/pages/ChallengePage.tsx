@@ -16,7 +16,7 @@ import { copyRank, methodName, registrationLimit, weekLabel } from "../lib/open-
 import { useOpenRanking } from "../lib/useOpenRanking";
 import { randomRequestId } from "../lib/request-id";
 import { ApiError, api, canRetryScore } from "../lib/api";
-import { canAnnounceNickname, CHALLENGES, CHALLENGE_IDS, challengeNumber, type ChallengeId, OPEN_NOTICE_LIMIT } from "../lib/challenges";
+import { canAnnounceNickname, CHALLENGES, CHALLENGE_IDS, challengeNumber, type ChallengeId, OPEN_NOTICE_LIMIT, OPEN_WEEKLY_ENABLED } from "../lib/challenges";
 import { CopyResult } from "../components/CopyResult";
 import { CHALLENGE_REVISIONS, CHALLENGE_WORDS } from "../lib/physics-words";
 import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
@@ -65,7 +65,7 @@ export function RegistrationNotice({ nickname, disabled, boardOnly, onBoardOnlyC
       <p>ニックネーム、記録、入力方式をこのページの番付に公開します。</p>
       {account && (
         <>
-          <p>週間・歴代いずれかの番付で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{account}）にもニックネームと得点を掲載することがあります。</p>
+          <p>{OPEN_WEEKLY_ENABLED ? "週間・歴代いずれかの番付" : "歴代番付"}で上位{OPEN_NOTICE_LIMIT}件に入ると、公式X（@{account}）にもニックネームと得点を掲載することがあります。</p>
           <label className="mt-1.5 flex min-h-11 cursor-pointer items-center gap-2 font-medium text-ink has-disabled:cursor-default">
             <input name="boardOnly" type="checkbox" disabled={disabled} checked={boardOnly}
               onChange={e => onBoardOnlyChange(e.target.checked)} className="size-4 shrink-0 accent-[#176448]" />
@@ -148,7 +148,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
       window.removeEventListener("pageshow", check);
     };
   }, [deadline, expire]);
-  const [rankingScope, setRankingScope] = useState<"weekly" | "all">("weekly");
+  const [rankingScope, setRankingScope] = useState<"weekly" | "all">(OPEN_WEEKLY_ENABLED ? "weekly" : "all");
 
   const [record, setRecord] = useState(() => topic === "world" ? readWorld(CHALLENGE_WORDS.world) : null);
   const currentRecord = useRef(record);
@@ -270,7 +270,8 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     // If confirmation is lost, keep the original name and publication
     // choice with the same submission key until the player retries.
     const payload = pending ?? {
-      nickname: trimmed, shareOnX, playerToken: myPlayerToken || undefined,
+      nickname: trimmed, shareOnX, shareWeeklyOnX: shareOnX && OPEN_WEEKLY_ENABLED,
+      playerToken: myPlayerToken || undefined,
       sessionId: attempt.sessionId, method: attempt.method, submissionId: randomRequestId(),
       durationMs: lastSummary.durationMs, correctKeys: lastSummary.correctKeys,
       missKeys: lastSummary.missKeys, completedWords: lastSummary.completedWords, wordLogs: lastSummary.wordLogs,
@@ -341,8 +342,12 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   const shareText = () => displayResult ? resultText(challenge.title, displayResult, GAME_DURATION_SEC, {
     path: online ? challenge.path : "/",
     method: attempt ? methodName[attempt.method] : undefined,
-    weeklyRank: copyRank(submitted, board.serverWeek),
-    week: submitted ? weekLabel(submitted.result.weekKey) : undefined,
+    ...(OPEN_WEEKLY_ENABLED ? {
+      weeklyRank: copyRank(submitted, board.serverWeek),
+      week: submitted ? weekLabel(submitted.result.weekKey) : undefined,
+    } : {
+      allTimeRank: submitted?.allTimeBest.isThisScore ? submitted.allTimeBest.rank : undefined,
+    }),
   }) : "";
   const reason = attempt?.reason ?? limit;
 
@@ -354,7 +359,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             公開番付に登録しました（{submitted.nickname}）
           </div>
           <dl className="mt-2 space-y-1 text-sm text-pine">
-            <Best label={weekLabel(submitted.result.weekKey)} best={submitted.weeklyBest} />
+            {OPEN_WEEKLY_ENABLED && <Best label={weekLabel(submitted.result.weekKey)} best={submitted.weeklyBest} />}
             <Best label="歴代" best={submitted.allTimeBest} />
           </dl>
           <p className="mt-2 text-xs text-ink-muted">順位は登録を確認した時点のものです。</p>

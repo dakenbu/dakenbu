@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { getJstWeekKey } from "../../shared/scoring";
-import type { ChallengeId } from "../../shared/challenges";
+import { type ChallengeId, OPEN_WEEKLY_ENABLED } from "../../shared/challenges";
 import type { OpenRankingResponse } from "../../shared/types";
 import { api } from "./api";
 import { useJstWeek } from "./useJstWeek";
@@ -8,7 +8,7 @@ import { useJstWeek } from "./useJstWeek";
 // Each public course is mounted with its topic as the React key.
 // One GET replaces both periods. A receipt only advances the known week.
 export function useOpenRanking(topic: ChallengeId, online: boolean) {
-  const local = useJstWeek();
+  const local = useJstWeek(OPEN_WEEKLY_ENABLED);
   const [ranking, setRanking] = useState<OpenRankingResponse | null>(null);
   const [loading, setLoading] = useState(online);
   const [serverWeek, setServerWeek] = useState("");
@@ -35,9 +35,9 @@ export function useOpenRanking(topic: ChallengeId, online: boolean) {
     return () => { latest.current++; };
   }, [refresh, local]);
 
-  const now = getJstWeekKey();
+  const now = OPEN_WEEKLY_ENABLED ? getJstWeekKey() : "";
   const week = now > serverWeek ? now : serverWeek;
-  const visible = ranking?.weekKey === week ? ranking : null;
+  const visible = !OPEN_WEEKLY_ENABLED || ranking?.weekKey === week ? ranking : null;
   return {
     ranking: visible, loading, refresh, serverWeek,
     error: !visible && !loading ? "番付を取得できません。もう一度お試しください。" : null,

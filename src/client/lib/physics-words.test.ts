@@ -108,6 +108,8 @@ describe("guest physics challenges", () => {
       "#打鍵部",
       `https://typing.example.org${expectedPath}`,
     ]);
+    expect(resultText(title, run.result, 60, { method: "ローマ字", allTimeRank: 2 }).split("\n")[0])
+      .toBe(`「${title}」60秒で13問｜ローマ字｜歴代 2位`);
     expect(
       resultText(title, run.result, 60, { path: expectedPath, weeklyRank: 2 }).split("\n"),
     ).toEqual([

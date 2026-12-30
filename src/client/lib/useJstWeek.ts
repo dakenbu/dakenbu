@@ -3,9 +3,10 @@ import { getJstWeekKey } from "../../shared/scoring";
 
 // A result can stay on screen over Monday midnight. An inactive tab may
 // suspend its timer, so also check the clock when the page is restored.
-export function useJstWeek() {
-  const [week, setWeek] = useState(() => getJstWeekKey());
+export function useJstWeek(enabled = true) {
+  const [week, setWeek] = useState(() => enabled ? getJstWeekKey() : "");
   useEffect(() => {
+    if (!enabled) return;
     let timer: number;
     function check() {
       window.clearTimeout(timer);
@@ -25,6 +26,6 @@ export function useJstWeek() {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("pageshow", check);
     };
-  }, []);
+  }, [enabled]);
   return week;
 }

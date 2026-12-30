@@ -45,13 +45,14 @@ export async function openRanking(db: D1Database, topic: ChallengeId, fixedWeek?
     standings(db, topic, weekKey),
     standings(db, topic),
     db.prepare(`SELECT ${CURRENT_WEEK} AS currentWeek, COUNT(DISTINCT player_id) AS allTimeTotalPlayers,
+      COALESCE(SUM(correct_keys), 0) AS allTimeTotalKeys,
       COUNT(DISTINCT CASE WHEN week_key = ?1 THEN player_id END) AS weeklyTotalPlayers,
       COALESCE(SUM(CASE WHEN week_key = ?1 THEN correct_keys ELSE 0 END), 0) AS weeklyTotalKeys,
       COALESCE(SUM(CASE WHEN week_key = ?1 THEN 1 ELSE 0 END), 0) AS weeklyTotalPlays
       FROM open_scores WHERE topic = ?2`).bind(weekKey, topic),
   ]);
   const { currentWeek, ...totals } = stats.results[0] as { currentWeek: string } & Pick<OpenRankingResponse,
-    "allTimeTotalPlayers" | "weeklyTotalPlayers" | "weeklyTotalKeys" | "weeklyTotalPlays">;
+    "allTimeTotalPlayers" | "allTimeTotalKeys" | "weeklyTotalPlayers" | "weeklyTotalKeys" | "weeklyTotalPlays">;
   // If the batch crossed midnight or the clocks disagree, read both periods
   // and all counters once more with the week observed in the same snapshot.
   if (fixedWeek === undefined && weekKey !== currentWeek) return openRanking(db, topic, currentWeek);

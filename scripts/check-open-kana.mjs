@@ -1,6 +1,7 @@
 // Run after npm run build. A disposable Worker and D1 exercise the real API.
 // Fast-forward the page clock and age only this test's local session by 63s.
 import assert from "node:assert/strict";
+import { OPEN_WEEKLY_ENABLED } from "../src/shared/challenges.ts";
 import { after, before, test } from "node:test";
 import { chromium, firefox, webkit } from "playwright-core";
 import places from "../data/world-places.json" with { type: "json" };
@@ -129,8 +130,14 @@ for (const [course, topic] of [["quantum", "quantum"], ["often", "physics"]]) {
     await button(page, "音の設定").press("Enter");
     await page.locator("dialog[open]").waitFor();
     await page.keyboard.press("Escape");
-    await page.getByRole("tab", { name: "歴代ベスト" }).press("Space");
-    await page.getByRole("tab", { name: "今週" }).press("Enter");
+    if (OPEN_WEEKLY_ENABLED) {
+      await page.getByRole("tab", { name: "歴代ベスト" }).press("Space");
+      await page.getByRole("tab", { name: "今週" }).press("Enter");
+    } else {
+      await page.locator(".open-ranking-meta").waitFor();
+      assert.match(await page.locator(".open-ranking-meta").innerText(), /歴代ベスト/);
+      assert.equal(await page.locator(".open-ranking [role=tab]").count(), 0);
+    }
     const refresh = button(page, "番付を更新");
     for (const key of ["Space", "Enter"]) {
       await page.locator(".open-ranking-meta").waitFor();

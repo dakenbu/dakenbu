@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
+import { OPEN_WEEKLY_ENABLED, CHALLENGE_IDS, type ChallengeId } from "../../shared/challenges";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import { getJstWeekKey } from "../../shared/scoring";
 import { JapaneseTypingEngine, estimateKeystrokeBounds } from "../../shared/typing-engine";
@@ -183,6 +183,7 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     expect(ranking.allTimeTotalPlayers).toBe(55);
     expect(ranking.weeklyTotalPlays).toBe(110);
     expect(ranking.weeklyTotalKeys).toBe(1100);
+    expect(ranking.allTimeTotalKeys).toBe(1100);
   });
 
   it("returns the actual rank for a new player below the displayed top 50", async () => {
@@ -244,7 +245,7 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     }
     const body = await submit(10);
     expect(notify).toHaveBeenCalledExactlyOnceWith({
-      topic: "physics", updatedAt: currentNow, weekly: true, allTime: true, nickname: "テスト", scoreId: expect.any(String),
+      topic: "physics", updatedAt: currentNow, weekly: OPEN_WEEKLY_ENABLED, allTime: true, nickname: "テスト", scoreId: expect.any(String),
     });
     expect((await apiFetch("/api/open/physics/scores", { method: "POST", body })).status).toBe(400);
     await apiFetch("/api/open/physics/ranking");
@@ -257,17 +258,18 @@ describe("Open challenge public rankings (/api/open/*)", () => {
     expect(notify).toHaveBeenCalledTimes(2);
     currentNow += 7 * 86_400_000;
     await submit(4);
-    expect(notify).toHaveBeenLastCalledWith({
+    if (OPEN_WEEKLY_ENABLED) expect(notify).toHaveBeenLastCalledWith({
       topic: "physics", updatedAt: currentNow, weekly: true, allTime: false, nickname: "テスト", scoreId: expect.any(String),
     });
-    expect(notify).toHaveBeenCalledTimes(3);
+    expect(notify).toHaveBeenCalledTimes(OPEN_WEEKLY_ENABLED ? 3 : 2);
   });
 
   it.each([
     [19, 0, true, true],
     [19, 1, true, false],
     [20, 0, false, false],
-  ] as const)("uses the top 20 separately from the visible 50 (%i this week, %i earlier)", async (recent, earlier, weekly, allTime) => {
+  ] as const)("uses the top 20 separately from the visible 50 (%i this week, %i earlier)", async (recent, earlier, inWeeklyTop, allTime) => {
+    const weekly = OPEN_WEEKLY_ENABLED && inWeeklyTop;
     const notify = vi.fn(async () => {});
     env.onOpenRankingUpdate = notify;
     const player = db.sqlite.prepare("INSERT INTO open_players VALUES (?,?,?,0,0)");

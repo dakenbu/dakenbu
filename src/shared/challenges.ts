@@ -84,6 +84,7 @@ export function challengeNumber(id: ChallengeId) {
   return String(CHALLENGE_IDS.indexOf(id) + 1).padStart(2, "0");
 }
 
+export const OPEN_WEEKLY_ENABLED = false;
 export const OPEN_NOTICE_LIMIT = 20;
 
 // X notices use a single, plain display name. Do not turn player input
