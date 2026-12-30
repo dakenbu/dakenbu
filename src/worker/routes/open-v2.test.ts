@@ -5,7 +5,9 @@ import { prepareKanaPack } from "../../shared/kana-input-engine";
 import { CHALLENGE_REVISIONS, CHALLENGE_WORDS } from "../../shared/physics-words";
 import { getJstWeekKey } from "../../shared/scoring";
 import { firstAt, typingQueue } from "../../shared/typing-queue";
-import type { InputMethod, OpenRankingResponse, OpenReceipt, OpenSession, OpenSubmission } from "../../shared/types";
+import type {
+  InputMethod, OpenRankingResponse, OpenReceipt, OpenScoreSubmitResponse, OpenSession, OpenSubmission,
+} from "../../shared/types";
 import { createWordEngine } from "../../shared/word-typing";
 import { validRanking, validReceipt, validStart } from "../../client/lib/open-result";
 import { createTestD1 } from "../db/d1.test-helper";
@@ -112,6 +114,12 @@ async function save(data: OpenSubmission, topic: ChallengeId = "quantum") {
   return response;
 }
 
+async function expectRejected(data: OpenSubmission, error: string) {
+  const response = await request("v2/scores", data);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error });
+}
+
 it.each(CHALLENGE_IDS)("starts and scores both methods independently on %s", async topic => {
   expect((await board(topic)).weeklyRanking).toEqual([]);
   for (const method of methods) {
@@ -154,28 +162,55 @@ it("checks the revision before looking up a retired first word and rejects mixed
   expect((await board()).weeklyTotalPlays).toBe(0);
 });
 
-it.each(methods)("checks %s totals, method, order, incomplete tail and impossible completion counts", async method => {
+it.each(methods)("checks %s totals, method, order and impossible completion counts", async method => {
   const keys = method === "roman" ? 14 : 7;
   const data = await play(method, keys, 0, "quantum", quantum.findIndex(w => w.display === "量子もつれ"));
   const other = method === "roman" ? "kana" : "roman";
   const [log] = data.wordLogs;
   expect(log.completed).toBe(true);
   const wrong = method === "roman" ? 7 : 14;
-  for (const patch of [
-    { method: other }, { method: "latin" }, { submissionId: undefined }, { submissionId: "x" },
-    { correctKeys: wrong, wordLogs: [{ ...log, correctKeys: wrong }] },
-    { wordLogs: [{ ...log, wordId: quantum[0].id }] }, { wordLogs: [{ ...log, completedAtMs: 66_000 }] },
-    { correctKeys: 1 }, { missKeys: 1 }, { completedWords: 0 }, { durationMs: -1 },
-    { wordLogs: [{ ...log, completed: false }, log] },
-    { correctKeys: 0, completedWords: 0, wordLogs: [{ ...log, completed: false, correctKeys: 0 }] },
-    { correctKeys: 0, missKeys: 1, completedWords: 0, wordLogs: [{ ...log, completed: false, correctKeys: 0, missKeys: 1 }] },
-  ]) {
+  for (const patch of [{ method: "latin" }, { submissionId: undefined }, { submissionId: "x" }, { durationMs: -1 }]) {
     expect((await request("v2/scores", { ...data, ...patch })).status).toBe(400);
+  }
+  await expectRejected({ ...data, method: other }, "開始時の入力方式と一致しません");
+  await expectRejected({ ...data, correctKeys: wrong, wordLogs: [{ ...log, correctKeys: wrong }] },
+    "打鍵数に異常値が検出されました");
+  await expectRejected({ ...data, wordLogs: [{ ...log, wordId: quantum[0].id }] }, "出題順が一致しません");
+  await expectRejected({ ...data, wordLogs: [{ ...log, completedAtMs: 66_000 }] }, "60秒間の記録だけを登録できます");
+  for (const patch of [{ correctKeys: 1 }, { missKeys: 1 }, { completedWords: 0 }]) {
+    await expectRejected({ ...data, ...patch }, "打鍵記録の合計が一致しません");
   }
   expect((await save(data)).result.score).toBe(keys * 10);
   const equal = await play(method, 12, 0, "quantum", quantum.findIndex(w => w.display === "純粋状態"));
-  expect((await request("v2/scores", { ...equal, method: other })).status).toBe(400);
+  await expectRejected({ ...equal, method: other }, "開始時の入力方式と一致しません");
   expect((await save(equal)).result).toMatchObject({ method, score: 120, completedWords: 1 });
+});
+
+it.each(methods)("rejects an unfinished first word and an empty final word in a scored %s run", async method => {
+  const data = await play(method, 100);
+  const [first, second] = data.wordLogs;
+  expect(first.completed).toBe(true);
+  expect(first.correctKeys).toBeGreaterThan(1);
+  expect(second.completed).toBe(true);
+  const partial = { ...first, correctKeys: 1, completed: false };
+  const empty = { ...second, correctKeys: 0, completed: false };
+  await expectRejected({
+    ...data, correctKeys: 1 + second.correctKeys, completedWords: 1, wordLogs: [partial, second],
+  }, "プレイログの形式が不正です");
+  await expectRejected({
+    ...data, correctKeys: first.correctKeys, completedWords: 1, wordLogs: [first, empty],
+  }, "プレイログの形式が不正です");
+  await expectRejected({
+    ...data, correctKeys: 0, completedWords: 0, wordLogs: [{ ...partial, correctKeys: 0 }],
+  }, "プレイログの形式が不正です");
+  await expectRejected({
+    ...data, correctKeys: 0, missKeys: 1, completedWords: 0,
+    wordLogs: [{ ...partial, correctKeys: 0, missKeys: 1 }],
+  }, "0点の記録は登録できません");
+  expect((await board()).weeklyTotalPlays).toBe(0);
+  const correctKeys = first.correctKeys + second.correctKeys;
+  const accepted = await save({ ...data, correctKeys, completedWords: 2, wordLogs: [first, second] });
+  expect(accepted.result).toMatchObject({ correctKeys, completedWords: 2, score: correctKeys * 10 });
 });
 
 it("accepts a partial kana before dakuten and a final miss-only word", async () => {
@@ -398,16 +433,32 @@ it("recovers a competing commit that wins immediately before conditional expiry"
   expect(notices).toHaveBeenCalledOnce();
 });
 
-it.each(methods)("rejects incomplete times for %s without changing the v1 timing contract", async method => {
+it("accepts the same 60-second log at 55 seconds only on v1", async () => {
+  const old = await ok<OpenSession>(request("sessions", {}));
+  const data = await play("roman", 1);
+  const { method: _, ...legacy } = data;
+  const submitLegacy = () => request("scores", { ...legacy, sessionId: old.sessionId });
+  now = monday + 54_999;
+  const early = await submitLegacy();
+  expect(early.status).toBe(400);
+  expect(await early.json()).toMatchObject({ error: "経過時間が不整合のためスコアを拒否しました" });
+  now++;
+  expect((await ok<OpenScoreSubmitResponse>(submitLegacy())).result).toMatchObject({ correctKeys: 1, score: 10 });
+  await expectRejected(data, "60秒間の記録だけを登録できます");
+  now = monday + 60_000;
+  expect((await save(data)).result).toMatchObject({ correctKeys: 1, score: 10 });
+});
+
+it.each(methods)("rejects incomplete times for %s on v2", async method => {
   const data = await play(method, 1);
   for (const durationMs of [5000, 59999, 60001]) {
     const wordLogs = [{ ...data.wordLogs[0], completedAtMs: durationMs }];
-    expect((await request("v2/scores", { ...data, durationMs, wordLogs })).status).toBe(400);
+    await expectRejected({ ...data, durationMs, wordLogs }, "60秒間の記録だけを登録できます");
   }
   const wordLogs = [{ ...data.wordLogs[0], completedAtMs: 60001 }];
-  expect((await request("v2/scores", { ...data, wordLogs })).status).toBe(400);
+  await expectRejected({ ...data, wordLogs }, "60秒間の記録だけを登録できます");
   now = monday + 59999;
-  expect((await request("v2/scores", data)).status).toBe(400);
+  await expectRejected(data, "60秒間の記録だけを登録できます");
   now++;
   expect((await save(data)).result.correctKeys).toBe(1);
 });
