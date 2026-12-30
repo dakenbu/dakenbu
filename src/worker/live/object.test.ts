@@ -116,7 +116,9 @@ async function readyHost() {
   const host = f.add();
   const ping = (sent: number) => f.message(host.ws, { type: "ping", sent });
   await f.message(host.ws, { type: "auth", ticket: await f.issue(viewer) });
+  expect(f.first).toHaveBeenCalledTimes(1);
   await f.message(host.ws, { type: "join", id });
+  expect(f.first).toHaveBeenCalledTimes(2); // The seat has its own authorization.
   for (let n = 0; n < 3; n++) await ping(n);
   await f.message(host.ws, { type: "ready", id });
   expect(host.messages.at(-1)).toMatchObject({ view: { round: { ready: true } } });
@@ -873,6 +875,22 @@ describe("room connection lifecycle", () => {
     expect(peer.close).toHaveBeenCalledWith(4003, "signed out");
   });
 
+  it("immediately closes other tabs when the one checking a revoked login disconnects", async () => {
+    const f = fixture();
+    const peer = f.add();
+    const other = f.add();
+    await f.message(peer.ws, { type: "auth", ticket: await f.issue(owner) });
+    await f.message(other.ws, { type: "auth", ticket: await f.issue({ ...owner, tab: "other" }) });
+    vi.setSystemTime(base + 15000);
+    f.first.mockImplementationOnce(async () => {
+      f.disconnect(peer.ws);
+      return null;
+    });
+    await f.message(peer.ws, { type: "ping", sent: 15000 });
+    expect(other.messages.at(-1)?.type).toBe("signed-out");
+    expect(other.close).toHaveBeenCalledWith(4003, "signed out");
+  });
+
   it.each(["success", "repeated failure", "revoked", "silent", "logout", "expiry"])(
     "keeps a signed-in host ready across one failed periodic check and handles %s", async outcome => {
       const f = fixture();
@@ -894,7 +912,7 @@ describe("room connection lifecycle", () => {
         vi.setSystemTime(base + sent);
         for (const peer of [host, second]) await f.message(peer.ws, { type: "ping", sent });
       }
-      expect(f.first).toHaveBeenCalledTimes(2);
+      expect(f.first).toHaveBeenCalledTimes(3); // Initial login, seat, first periodic check.
       expect(host.close).not.toHaveBeenCalled();
       expect(host.ws.deserializeAttachment().checkedAt).toBe(base);
       expect(host.messages.at(-1)).toMatchObject({ type: "pong", sent: 15000 });
@@ -914,7 +932,7 @@ describe("room connection lifecycle", () => {
         if (outcome === "revoked") f.first.mockResolvedValueOnce(null);
         vi.setSystemTime(base + 20000);
         await f.message(host.ws, { type: "ping", sent: 20000 });
-        expect(f.first).toHaveBeenCalledTimes(3);
+        expect(f.first).toHaveBeenCalledTimes(4);
       }
       if (outcome === "success") {
         expect(host.close).not.toHaveBeenCalled();
@@ -951,7 +969,7 @@ describe("room connection lifecycle", () => {
         await ping(at);
       }
       expect(host.close).not.toHaveBeenCalled();
-      expect(f.first).toHaveBeenCalledTimes(4);
+      expect(f.first).toHaveBeenCalledTimes(5);
       expect(host.ws.deserializeAttachment().checkedAt).toBe(base + retry);
       expect(f.state().round).toMatchObject({ seats: [{ unreadySince: null }] });
     });
@@ -968,14 +986,14 @@ describe("room connection lifecycle", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await ping(16000);
     expect(host.messages.at(-1)).toMatchObject({ type: "pong", sent: 16000 });
-    expect(f.first).toHaveBeenCalledTimes(2);
+    expect(f.first).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(2000);
     await check;
     expect(host.ws.deserializeAttachment().retryLogin).toBe(true);
     expect(f.state().round).toMatchObject({ seats: [{ lastSeen: base + 16000, unreadySince: null }] });
     await vi.advanceTimersByTimeAsync(2000);
     await ping(20000);
-    expect(f.first).toHaveBeenCalledTimes(3);
+    expect(f.first).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(2000);
     expect(host.close).not.toHaveBeenCalled();
     expect(host.ws.deserializeAttachment().checkedAt).toBe(base + 20000);
@@ -1000,7 +1018,7 @@ describe("room connection lifecycle", () => {
     const retry = ping(20000);
     await vi.advanceTimersByTimeAsync(3000);
     await retry;
-    expect(f.first).toHaveBeenCalledTimes(3);
+    expect(f.first).toHaveBeenCalledTimes(4);
     expect(host.close).toHaveBeenCalledWith(4006, "retry");
     expect(host.messages).toHaveLength(count);
   });
@@ -1020,7 +1038,7 @@ describe("room connection lifecycle", () => {
     await ping(20000);
     stale();
     await abandoned;
-    expect(f.first).toHaveBeenCalledTimes(3);
+    expect(f.first).toHaveBeenCalledTimes(4);
     expect(host.close).not.toHaveBeenCalled();
     expect(host.ws.deserializeAttachment().checkedAt).toBe(base + 20000);
     expect(f.state().round).toMatchObject({ seats: [{ unreadySince: null }] });
@@ -1047,6 +1065,66 @@ describe("room connection lifecycle", () => {
     await f.message(peer.ws, { type: "ping", sent: 26000 });
     expect(peer.close).toHaveBeenCalledWith(4006, "retry");
     expect(peer.messages.map(m => m.type)).toEqual(["state"]);
+  });
+
+  it("ends delivery 25 seconds after receipt even if the successful check took time and the alarm was late", async () => {
+    const f = fixture();
+    const peer = f.add();
+    const guest = f.add();
+    await f.message(peer.ws, { type: "auth", ticket: await f.issue(owner) });
+    await f.message(guest.ws, { type: "auth", ticket: await f.issue(member("B")) });
+    vi.setSystemTime(base + 15000);
+    f.first.mockImplementationOnce(async () => {
+      vi.setSystemTime(base + 17000);
+      return { id: "R" };
+    });
+    await f.message(peer.ws, { type: "ping", sent: 15000 });
+    expect(f.storage.setAlarm).toHaveBeenLastCalledWith(base + 40000);
+    f.reload();
+    vi.setSystemTime(base + 39999);
+    await f.command({ op: "create", viewer: owner, version: 0, roomId: "R", pack }, 1);
+    expect(peer.messages.map(m => m.type)).toEqual(["state", "pong"]);
+    expect(guest.messages.at(-1)).toMatchObject({ type: "state", view: { round: { kind: "lobby" } } });
+    await f.message(peer.ws, { type: "ping", sent: 40000 });
+    expect(peer.close).toHaveBeenCalledWith(4006, "retry");
+    expect(guest.close).not.toHaveBeenCalled();
+  });
+
+  it("does not let a recheck started just before the deadline extend the previous permission", async () => {
+    const f = fixture();
+    const peer = f.add();
+    await f.message(peer.ws, { type: "auth", ticket: await f.issue(owner) });
+    vi.setSystemTime(base + 24999);
+    let release!: () => void;
+    f.first.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ id: "R" }); }));
+    const check = f.message(peer.ws, { type: "ping", sent: 24999 });
+    vi.setSystemTime(base + 25000);
+    release();
+    await check;
+    expect(peer.close).toHaveBeenCalledWith(4006, "retry");
+    expect(peer.messages.map(m => m.type)).toEqual(["state"]);
+  });
+
+  it.each(["revoked", "disconnected", "moved"] as const)("rejects stale seat acquisition when %s during the read", async cause => {
+    const f = fixture();
+    await f.command({ op: "create", viewer: owner, roomId: "R", version: 0, pack });
+    const id = f.state().round!.id;
+    const person = member("A");
+    const peer = f.add();
+    await f.message(peer.ws, { type: "auth", ticket: await f.issue({ ...person, session }) });
+    if (cause === "moved") await f.message(f.add({ ...person, tab: "first" }).ws, { type: "join", id });
+    let finish!: () => void;
+    f.first.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(cause === "revoked" ? null : { id: "R" });
+    }));
+    const acquiring = f.message(peer.ws, { type: cause === "moved" ? "transfer" : "join", id });
+    if (cause === "disconnected") f.disconnect(peer.ws);
+    if (cause === "moved") await f.message(f.add({ ...person, tab: "latest" }).ws, { type: "transfer", id });
+    finish();
+    await acquiring;
+    if (cause === "revoked") expect(peer.close).toHaveBeenCalledWith(4003, "signed out");
+    expect(f.state().round).toMatchObject({ seats: cause === "moved" ? [{ tab: "latest" }] : [] });
+    expect(peer.messages.some(m => m.type === "pack")).toBe(false);
   });
 
   it("retries a failed login check without logging out and never reopens a superseded socket", async () => {

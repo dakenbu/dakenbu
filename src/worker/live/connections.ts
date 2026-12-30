@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EXCHANGE_TEAMS } from "../../shared/exchange";
 import { validLiveName } from "../../shared/temporary-entry";
-import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
+import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
 import type { RoomState, Viewer } from "./round";
 
 const signals = [
@@ -44,9 +44,19 @@ export function attached(ws: WebSocket): Connection {
   return ws.deserializeAttachment();
 }
 
-export function send(ws: WebSocket, message: LiveServerMessage) {
+// Independent of the idle timeout. Pings alone cannot renew a login.
+export function loginDeadline(data: Connection) {
+  return data.viewer?.session
+    ? Math.min(data.viewer.session.expires, (data.checkedAt ?? data.since) + LIVE_HEARTBEAT * 5)
+    : Infinity;
+}
+
+export function send(ws: WebSocket, message: LiveServerMessage, data?: Connection) {
   try {
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const payload = JSON.stringify(message);
+    if (data?.viewer?.session && Date.now() >= Math.min(data.expires, loginDeadline(data))) return;
+    ws.send(payload);
   } catch { /* A closing socket must not prevent delivery to the rest of the room. */ }
 }
 
@@ -59,12 +69,12 @@ export function sendPack(ws: WebSocket, data: Connection, view: LiveView, state:
   if (pack && round && (round.kind === "lobby" ? round.seat === "here" : round.canPlay || waiting)) {
     const id = waiting ? relay.id : round.id;
     if (data.pack !== id) {
-      send(ws, { type: "pack", id, version, words: pack.words });
+      send(ws, { type: "pack", id, version, words: pack.words }, data);
       data.pack = id;
       changed = true;
     }
     if (round.kind === "game" && round.canPlay && data.order !== round.id && state.round?.kind === "game") {
-      send(ws, { type: "order", id: round.id, version, order: state.round.order });
+      send(ws, { type: "order", id: round.id, version, order: state.round.order }, data);
       data.order = round.id;
       changed = true;
     }
