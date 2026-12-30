@@ -138,6 +138,7 @@ export function ExchangePolicy({ mode, teamCount = 2 }: Pick<ExchangeConfig, "mo
   </>;
   if (mode === "relay") return <>
     {teamCount > 2 ? fieldRelay : explanations.relay}
+    <span className="mt-1 block">第1区は合図の10秒後に始まります。出番の10秒前から本人の打鍵画面に予告が出ます。</span>
     <span className="mt-1 block">参加時に打順を選び、全員で名簿を確認します。自分のカウントダウンが始まるまでに準備が済んでいなければ欠場です。欠場・棄権・未提出・正打なしは加点されません。</span>
     <span className="mt-1 block">{teamCount > 2
       ? "有効記録があるチームだけに順位を付けます。1チームだけなら0点でも優勝、全チームに記録がなければ不成立です。"

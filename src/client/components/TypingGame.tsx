@@ -76,6 +76,8 @@ export interface ScheduledStart {
   count: number;
   onMissed: () => void;
   now?: (raw?: number) => number; // Tournament elapsed time includes observed sleep.
+  relayCountdown?: boolean;
+  cueOnly?: boolean; // Keep the relay digit mounted while the start check is suspended.
   roomEnded?: () => boolean; // Tournament time-up at the last now() sample.
   confirmStart?: (raw?: number) => boolean;
   tryAbort?: (elapsedMs: number, at: number) => boolean; // Keep playing if withdrawal has already closed.
@@ -124,18 +126,34 @@ export function inFocusMode(phase: TypingBoardProps["phase"]) {
   return phase !== "ready" && phase !== "starting";
 }
 
-function StartSignal({ startMs, count, now }: ScheduledStart) {
-  const remaining = (at: number) => Math.max(1, Math.ceil((startMs - at) / 1000));
+type RenderSignal = (seconds: number, cue: ReactNode) => ReactNode;
+
+export function StartSignal({ startMs, count, now, relayCountdown, renderSignal }: Pick<ScheduledStart, "count" | "now" | "relayCountdown"> & {
+  startMs: number | (() => number);
+  renderSignal?: RenderSignal;
+}) {
+  const remaining = (at: number) => {
+    const start = typeof startMs === "function" ? startMs() : startMs;
+    return Math.max(1, Math.ceil((start - at) / 1000));
+  };
   const [seconds, setSeconds] = useState(() => remaining(performance.now()));
   useEffect(() => {
-    const timer = window.setInterval(() => setSeconds(remaining(now?.() ?? performance.now())), 40);
+    const timer = window.setInterval(() => {
+      // Still sample the tournament clock for sleep detection. Only the relay
+      // digits follow the reservation on the raw performance timeline.
+      const sampled = now?.();
+      const next = remaining(relayCountdown ? performance.now() : sampled ?? performance.now());
+      // A pending room projection can move later before the order arrives.
+      setSeconds(previous => typeof startMs === "function" ? Math.min(previous, next) : next);
+    }, 40);
     return () => window.clearInterval(timer);
-  }, [startMs, now]);
+  }, [startMs, now, relayCountdown]);
+  const cue = <GroupStartCue seconds={seconds} count={count} />;
   return <div className="text-center">
     <div className="stage-cue">
-      <GroupStartCue seconds={seconds} count={count} />
+      {renderSignal ? renderSignal(seconds, cue) : cue}
     </div>
-    <p className="mt-4 text-sm text-ink-muted">半角英数に切り替えてください</p>
+    <p data-start-hint="" className="mt-4 text-sm text-ink-muted">半角英数に切り替えてください</p>
   </div>;
 }
 
@@ -178,6 +196,8 @@ export interface FirstKeyPreview {
 }
 
 type TypingGameProps = {
+  // null when the room already owns the countdown while awaiting the order.
+  renderSignal?: RenderSignal | null;
   personal?: PersonalMethod;
   packTitle: ReactNode;
   words: WordItem[];
@@ -236,6 +256,7 @@ export function TypingGame({
   onInputBreak,
   onAbort,
   scheduled,
+  renderSignal,
   scheduledPrompt: ScheduledPrompt,
   durationSec = GAME_DURATION_SEC,
   timeBonus,
@@ -816,7 +837,7 @@ export function TypingGame({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [abortGame, kana, mode, scheduled, startGame, typeKey, unavailable, warnIme]);
 
-  if (scheduled?.suspended) return null;
+  if (scheduled?.suspended && !scheduled.cueOnly) return null;
 
   const durationMs = totalMs();
   const timeLeftMs = Math.max(0, durationMs - elapsedMs);
@@ -993,7 +1014,7 @@ export function TypingGame({
           )}
         </>}
       </div>
-      {prompt(!active && scheduled ? <StartSignal {...scheduled} /> : !active ? (
+      {prompt(!active && scheduled ? (renderSignal === null ? null : <StartSignal {...scheduled} renderSignal={renderSignal} />) : !active ? (
         <div className="text-center">
           <div className="stage-cue">
             <p className="stage-title" data-long={typeof packTitle === "string" && packTitle.length > 24}>{words.length ? packTitle : "お題を読み込み中…"}</p>

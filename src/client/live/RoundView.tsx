@@ -1,13 +1,15 @@
-import { useEffect, useId, useState, type Ref } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode, type Ref } from "react";
 import type { CupRound } from "../../shared/cup";
 import { exchangeTeams } from "../../shared/exchange";
 import type { LiveGame, LiveResult } from "../../shared/room-live";
 import type { RelayView } from "../../shared/relay";
-import { GroupStartCue, preventCountdownScroll, TypingGame } from "../components/TypingGame";
+import { GroupStartCue, preventCountdownScroll, StartSignal, TypingGame } from "../components/TypingGame";
 import { ExchangeSummary } from "./ExchangeBoard";
 import { modes } from "./exchange";
 import { RoomMatchClock } from "./MatchClock";
 import { CupScores } from "./CupScores";
+import { RelaySignal } from "./RelayNotice";
+import { roomRunner, type RunnerNotice } from "./relay-notice";
 import { TeamLabel } from "./TeamLabel";
 import type { Attempt, LiveSession } from "./session";
 
@@ -117,7 +119,7 @@ export function Results({ result, attempt, past = false, temporary = false, anno
   </section>;
 }
 
-function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
+function Watch({ game, session, runner }: { game: LiveGame; session: LiveSession; runner?: RunnerNotice }) {
   const { view, attempt, exchangeNotice, status, hidden } = session.snapshot();
   const relay = game.exchange?.mode === "relay";
   const own = attempt?.id === game.id ? attempt : game.receipt ? { id: game.id, outcome: game.receipt } : undefined;
@@ -140,11 +142,8 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   const seconds = Math.ceil((Math.min(game.endsAt, Math.max(now, game.startsAt)) - game.startsAt) / 1000);
   const countdown = Math.ceil((game.startsAt - now) / 1000);
   const awaitingOrder = game.canPlay && !own && countdown > 0;
-  useEffect(() => {
-    if (!awaitingOrder) return;
-    window.addEventListener("keydown", preventCountdownScroll);
-    return () => window.removeEventListener("keydown", preventCountdownScroll);
-  }, [awaitingOrder]);
+  const pendingSignal = awaitingOrder && runner;
+  useCountdownScrollGuard(awaitingOrder);
   return <section className="live-sheet typing-stage live-stage live-watch text-center" data-long={game.title.length > 14}>
     <div className="live-round-heading">
       <p>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{game.title}</p>
@@ -164,7 +163,7 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
           relay ? "打鍵リレー" : game.cup ? "対戦中" : game.exchange ? "交流戦" : "練習中"}</h2>}
       </div>
       <div className="stage-cue">
-        {countdown > 0 ? <GroupStartCue seconds={countdown} count={game.count} /> :
+        {countdown > 0 ? !pendingSignal && <GroupStartCue seconds={countdown} count={game.count} /> :
           <p className="live-timer font-mono text-7xl font-bold leading-none text-pine sm:text-8xl">
             {Math.ceil((game.endsAt - now) / 1000)}<span className="ml-1 text-xl">秒</span>
           </p>}
@@ -182,14 +181,50 @@ function Watch({ game, session }: { game: LiveGame; session: LiveSession }) {
   </section>;
 }
 
+function useCountdownScrollGuard(waiting: boolean) {
+  useEffect(() => {
+    if (!waiting) return;
+    window.addEventListener("keydown", preventCountdownScroll);
+    return () => window.removeEventListener("keydown", preventCountdownScroll);
+  }, [waiting]);
+}
+
 export function RoundView({ game, session }: { game: LiveGame; session: LiveSession }) {
-  const { run, status, exchangeNotice } = session.snapshot();
-  if (!run) return <Watch game={game} session={session} />;
+  const { run, status, exchangeNotice, view, hidden, attempt } = session.snapshot();
   const relay = game.exchange?.mode === "relay";
-  return <section className="live-sheet typing-stage live-stage" data-long={run.title.length > 14}
+  const confirmed = status === "online" && !hidden;
+  const seat = relay && (confirmed || run?.id === game.id) && game.canPlay && game.participant &&
+    !game.receipt && attempt?.id !== game.id && view?.relay?.leg === game.number && roomRunner(view.relay);
+  const runner = seat && seat.leg === game.number && seat.startsAt === game.startsAt ? seat : undefined;
+  const [playing, setPlaying] = useState(false);
+  const onPlaying = useCallback((active: boolean) => {
+    session.playing(active);
+    setPlaying(active);
+  }, [session]);
+  // Use the same conservative projection as LiveSession.lock until the
+  // order freezes it. This read never reserves a start or enables input.
+  const relayStart = useCallback(() => {
+    const { run: locked, view } = session.snapshot();
+    if (locked?.id === game.id) return locked.startMs;
+    // Infinity keeps StartSignal on its waiting message without a countdown.
+    const current = view?.relay && roomRunner(view.relay);
+    if (current?.leg !== game.number || current.startsAt !== game.startsAt) return Infinity;
+    return session.openingStartMs(game.startsAt) ?? Infinity;
+  }, [session, game.id, game.number, game.startsAt]);
+  // Preview history supplies only the animation origin. A late confirmation
+  // can already be inside the countdown when the order is still in transit.
+  const sharedSignal = !!runner && (run ? run.id === game.id : session.relayCountdownReady &&
+    game.received === undefined && !game.exchange?.collecting && performance.now() < relayStart());
+  useCountdownScrollGuard(sharedSignal && !run);
+  if (!run && !sharedSignal) return <Watch game={game} session={session} runner={runner} />;
+  const title = run?.title ?? game.title;
+  const signal = runner && sharedSignal ?
+    (seconds: number, cue: ReactNode) => seconds <= 3 || confirmed ?
+      <RelaySignal now={session.now} owner={session} runner={runner} seconds={seconds} cue={cue}/> : cue : undefined;
+  return <section className="live-sheet typing-stage live-stage" data-long={title.length > 14}
     aria-label={game.cup ? "打鍵杯の打鍵画面" : relay ? "打鍵リレーの打鍵画面" : game.exchange?.mode === "series" ? "3戦マッチの打鍵画面" : game.exchange ? "交流戦の打鍵画面" : "全体練習の打鍵画面"}>
     <div className="live-round-heading">
-      <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{run.title}</h2>
+      <h2 className={status === "online" ? undefined : "sr-only"}>{relay ? `第${game.number}区` : game.exchange?.mode === "series" ? `第${game.number}戦` : game.exchange ? "交流戦" : `第${game.number}回`}　{title}</h2>
       {status === "online" ? <p className="text-pine">{game.cup ? `全${Math.log2(game.cup.size)}回` : game.exchange
         ? <>{game.exchange.team && <TeamLabel team={game.exchange.team} />}{exchangeNotice?.kind === "start" && "・対戦中"}</>
         : <Total game={game} />}</p> :
@@ -197,7 +232,15 @@ export function RoundView({ game, session }: { game: LiveGame; session: LiveSess
           通信が切れています。そのまま打ち続けてください。
         </p>}
     </div>
-    <TypingGame words={run.words} scheduled={run} packTitle={run.title} scheduledPrompt={run.prompt}
-      onPlayingChange={session.playing} onKeyJudged={session.judge} onComplete={session.finish} onAbort={session.abort} />
+    {/* Keep the digit and hint mounted at the prompt's sightline while the
+        order arms the game underneath. Only the game can start input. */}
+    {sharedSignal && !playing && <div className="pointer-events-none relative h-0">
+      <div className="stage-head" />
+      <StartSignal startMs={relayStart} count={game.count} renderSignal={signal}/>
+    </div>}
+    {run && <TypingGame words={run.words} scheduled={run} packTitle={run.title} scheduledPrompt={run.prompt}
+      renderSignal={sharedSignal ? null : signal}
+      onPlayingChange={relay ? onPlaying : session.playing} onKeyJudged={session.judge}
+      onComplete={session.finish} onAbort={session.abort} />}
   </section>;
 }

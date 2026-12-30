@@ -146,6 +146,11 @@ async function visit(path, width = 1080, visitor = false, engine = browser) {
       const now = performance.timeOrigin + performance.now();
       const play = main.querySelector('[aria-label="打鍵リレーの打鍵画面"]');
       const countdown = play?.querySelector(".start-countdown");
+      const notice = document.querySelector("[data-relay-notice]");
+      if (notice && visible(notice)) {
+        marks.notice ??= now;
+        if (countdown || play?.querySelector(".tracking-wider")) marks.overlap = true;
+      }
       if (countdown) {
         if (!marks.countdown && visible(countdown)) marks.countdown = now;
         if (play.querySelector(".room-word, .prompt-reading, .tracking-wider, .animate-caret, .next-prompt")) {
@@ -232,7 +237,8 @@ async function turn({ page }, touch) {
   const remaining = started + countdownTimeout + promptTimeout - Date.now();
   assert.ok(remaining > 0, "relay handoff timed out");
   await guide.waitFor({ timeout: remaining });
-  const { countdown, open, leak, exposed } = await page.evaluate(() => window.relayMarks);
+  const { countdown, open, leak, exposed, notice, overlap } = await page.evaluate(() => window.relayMarks);
+  assert.ok(notice < countdown && !overlap, "missing notice or overlapping countdown");
   assert.ok(countdown <= started + countdownTimeout, "missing or late visible relay countdown");
   assert.ok(open > countdown && open - countdown <= promptTimeout, "missing or late visible relay prompt");
   assert.ok(!leak && !exposed, "scoreboard or prompt visible during handoff");
@@ -469,6 +475,19 @@ async function play() {
   const signal = recovery && host.page.waitForRequest(origin + "/api" + path + "/start");
   const totals = Object.fromEntries(teams.map(team => [team, 0]));
   await button(host.page, "交流戦をスタート").click();
+  await Promise.all(lineup[0].map(async ({ page, team }, i) => {
+    const full = page.locator('[data-relay-notice="full"]');
+    await full.waitFor();
+    assert.equal(await full.locator("[data-exchange-team]").getAttribute("data-exchange-team"), team);
+    assert.match(await full.innerText(), /あなたがトップバッターです/);
+    if (i === 0) {
+      await full.getByRole("button").click();
+      await page.locator('[data-relay-notice="bar"]').waitFor();
+    }
+  }));
+  for (const client of [host, visitor, ...lineup[1]]) {
+    assert.equal(await client.page.locator("[data-relay-notice]").count(), 0);
+  }
   let interruptions;
   for (const [index, pair] of lineup.entries()) {
     const leg = index + 1;

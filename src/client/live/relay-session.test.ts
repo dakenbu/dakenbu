@@ -6,6 +6,7 @@ import type { LiveClientMessage, LiveGame, LiveServerMessage, LiveView } from ".
 import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { api, ApiError } from "../lib/api";
 import * as exchange from "./exchange";
+import { RoomClock } from "./clock";
 import { ExchangePrompt } from "./ExchangePrompt";
 import { RelayObservation } from "./relay-commentary";
 import RoomLivePage from "./RoomLivePage";
@@ -98,6 +99,7 @@ afterEach(() => {
   act(() => root.unmount());
   page.remove();
   sessionStorage.clear();
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -972,4 +974,386 @@ it.each([true, false])("does not award unrecorded teams when one valid zero exis
   expect(rowsOf("relay-first-gap")).toEqual(Array(4).fill("—"));
   expect(board()?.querySelector(".relay-comparisons")).toBeNull();
   expect(board()?.textContent).not.toContain("2位");
+});
+
+it.each(["here", "elsewhere", "unready", "observer", "later"] as const)(
+  "shows the upcoming leg on the prepared page only (%s)", async position => {
+    const first = Date.now() - 52_999;
+    const me = position === "observer" ? undefined : { ...waiting, ready: position !== "unready",
+      seat: position === "elsewhere" ? "elsewhere" as const : "here" as const, leg: position === "later" ? 3 : 2 };
+    const view = frame(first, 1, 1, me, { ...sample, second: 52 });
+    await visit(view);
+    const notice = () => document.querySelector("[data-relay-notice]");
+    await act(async () => {
+      socket.pack("relay", 1);
+      for (let i = 0; i < 3; ++i) socket.ping();
+    });
+    expect(notice()).toBeNull();
+    await advance(1);
+    if (position !== "here") {
+      expect(notice()).toBeNull();
+      return;
+    }
+    expect(notice()?.textContent).toContain("次の青");
+    expect(notice()?.textContent).toContain("次はあなたの番です");
+    expect(notice()?.querySelector("b")?.textContent).toBe("10");
+    expect(board()).toBeTruthy();
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    expect(notice()?.getAttribute("data-relay-notice")).toBe("bar");
+    expect(notice()?.querySelector("button")).toBeNull();
+    await frameOnPage({ ...view, version: 2 });
+    expect(notice()?.getAttribute("data-relay-notice")).toBe("bar");
+    await advance(7000);
+    expect(notice()).toBeNull();
+    expect(board()).toBeNull();
+    await act(async () => {
+      socket.state(frame(first, 2, 3, waiting));
+      socket.pack("leg-2", 3);
+      socket.deliver({ type: "order", id: "leg-2", version: 3, order: [0] });
+    });
+    await advance(45);
+    expect(notice()).toBeNull();
+    expect(page.querySelectorAll(".start-countdown")).toHaveLength(1);
+    expect(page.querySelector(".start-countdown")?.textContent).toContain("3");
+  });
+
+it.each([false, true])("checks the duplicate's slot before transfer even if the mount query was missed (inherited %s)", async inherited => {
+  const sent: unknown[] = [];
+  vi.stubGlobal("BroadcastChannel", class {
+    postMessage(message: unknown) { sent.push(message); }
+    close() {}
+  });
+  const first = Date.now() - 54_000;
+  const key = JSON.stringify(["relay", first + 63000, "blue", 2]);
+  if (inherited) sessionStorage.setItem("relay-notice:" + key, "1");
+  await visit(frame(first, 1, 1, { ...waiting, seat: "elsewhere" }, { ...sample, second: 54 }));
+  expect(button("このタブに移す")).toBeTruthy();
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  expect(sent).toEqual([null, inherited ? { key, dismissed: true } : { key }]);
+});
+
+it.each([0, 100])("shows the final preview frame after a transfer %i ms after the slot query", async elapsed => {
+  vi.stubGlobal("BroadcastChannel", class { postMessage() {} close() {} });
+  const first = Date.now() - 59961 + elapsed;
+  const board = { ...sample, second: 59 };
+  await visit(frame(first, 1, 1, { ...waiting, seat: "elsewhere" }, board));
+  await act(async () => { for (let i = 0; i < 3; i++) socket.ping(); });
+  await advance(elapsed);
+  act(() => button("このタブに移す").click());
+  expect(socket.packets.at(-1)?.type).toBe("transfer");
+  await advance(8);
+  const moved = { ...waiting, seatVersion: 5 };
+  await act(async () => {
+    socket.state(frame(first, 1, 2, { ...moved, ready: false }, board));
+    socket.pack("relay", 2);
+  });
+  expect(socket.packets.at(-1)?.type).toBe("ready");
+  await advance(5);
+  await frameOnPage(frame(first, 1, 3, moved, board));
+  expect(document.querySelector("[data-relay-notice]")?.getAttribute("data-relay-notice")).toBe(elapsed ? "full" : "bar");
+  await advance(26);
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+});
+
+it.each(["unconfirmed", "absent", "no preview"])("does not move a personal digit when %s", async mode => {
+  const first = Date.now() - 59_000;
+  await visit(frame(first, 1, 1, waiting, { ...sample, second: 59 }));
+  await act(async () => {
+    if (mode !== "no preview") socket.pack("relay", 1);
+    for (let i = 0; i < 3; ++i) socket.ping();
+  });
+  expect(!!document.querySelector("[data-relay-notice]")).toBe(mode !== "no preview");
+  await advance(1200);
+  const next = frame(first, 2, 2, mode === "absent" ? { ...waiting, absent: true } : waiting);
+  if (mode === "unconfirmed" && next.round?.kind === "game") next.round.canPlay = false;
+  await frameOnPage(next);
+  expect(page.querySelector("[data-relay-signal], input")).toBeNull();
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  expect(page.textContent).not.toContain("非公開の問題");
+});
+
+function openingLobby(view: LiveView, first: number): LiveView {
+  return { ...view, version: 1, relay: undefined, round: {
+    ...title, id: "relay", number: 1, kind: "lobby", expiresAt: first + 10_000, readyCount: 6,
+    seat: "here", seatVersion: waiting.seatVersion, ready: true, canStart: false,
+    exchange: { mode: "relay", teamSize: 3, signupMinutes: 10, counts: { blue: 3, white: 3 }, revision: 1, hostConfirmed: true },
+  } };
+}
+
+it("has no opening projection without a link or a synchronized clock", () => {
+  const detached = Object.create(LiveSession.prototype) as LiveSession;
+  expect(detached.openingStartMs(Date.now())).toBeUndefined();
+  expect(new LiveSession(slug, true).openingStartMs(Date.now())).toBeUndefined();
+});
+
+it.each([false, true])("keeps the same opening reservation with preview reads: %s", async read => {
+  const first = Date.now() + 10000;
+  const view = frame(first, 1, 2, { ...waiting, leg: 1 });
+  const session = await setup(openingLobby(view, first));
+  socket.state(view);
+  const packets = socket.packets.length;
+  const expected = performance.now() + 10001;
+  if (read) {
+    expect(session.openingStartMs(first)).toBe(expected);
+    expect(session.openingStartMs(first)).toBe(expected);
+  }
+  expect(socket.packets).toHaveLength(packets);
+  expect(session.snapshot().run).toBeUndefined();
+  socket.deliver({ type: "order", id: "relay", version: 2, order: [0] });
+  expect(session.snapshot().run?.startMs).toBe(expected);
+});
+
+it("hides the opening countdown while the clock is unsynchronized", async () => {
+  await visit(frame(Date.now() + 2500, 1, 2, { ...waiting, leg: 1 }));
+  expect(page.querySelector(".start-countdown")).toBeNull();
+});
+
+async function preparedOpening() {
+  const first = Date.now() + 10000;
+  const me = { ...waiting, leg: 1, team: "white" as const };
+  const view = { ...frame(first, 1, 2, me), owner: true };
+  await visit(openingLobby(view, first));
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  await act(async () => {
+    socket.pack("relay", 1);
+    for (let i = 0; i < 3; ++i) socket.ping();
+  });
+  return view;
+}
+
+async function openingPreview() {
+  const view = await preparedOpening();
+  await frameOnPage(view);
+  const preview = document.querySelector("[data-relay-notice=full]");
+  expect(preview?.textContent).toContain("先頭の白");
+  expect(preview?.textContent).toContain("あなたがトップバッターです");
+  expect(preview?.querySelector("b")?.textContent).toBe("10");
+  return view;
+}
+
+it.each([0, 100])("unlocks at the same instant after %i ms of preview reads", async delay => {
+  const projection = vi.spyOn(LiveSession.prototype, "openingStartMs");
+  await openingPreview();
+  await advance(delay);
+  expect(projection).toHaveBeenCalled();
+  await act(async () => socket.deliver({ type: "order", id: "relay", version: 2, order: [0] }));
+  await advance(10000 - delay);
+  expect(page.textContent).not.toContain("非公開の問題");
+  await advance(1);
+  expect(page.textContent).toContain("非公開の問題");
+});
+
+it("does not substitute room time when the opening projection is unavailable", async () => {
+  vi.spyOn(LiveSession.prototype, "openingStartMs").mockReturnValue(undefined);
+  await openingPreview();
+  await advance(8200);
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  expect(page.querySelector(".start-countdown")).toBeNull();
+});
+
+it("keeps the prepared host’s opening preview collapsed across a delayed order", async () => {
+  await openingPreview();
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  await advance(1880);
+  expect(document.querySelector("[data-relay-notice=bar]")).toBeTruthy();
+  await act(async () => {
+    socket.deliver({ type: "order", id: "relay", version: 2, order: [0] });
+  });
+  expect(document.querySelectorAll("[data-relay-notice]")).toHaveLength(1);
+  expect(document.querySelector("[data-relay-notice=bar]")).toBeTruthy();
+  expect(page.querySelector("[aria-label=打鍵リレーの打鍵画面]")).toBeTruthy();
+  expect(page.textContent).toContain("2人で始めます");
+  expect(page.textContent).not.toContain("非公開の問題");
+});
+
+it.each([[194, false], [194, true], [999, false], [1002, false], [1276, false]] as const)(
+  "counts from the anchor's confirmation after %i ms (bar: %s)", async (delay, bar) => {
+    const first = Date.now() - 122_000;
+    const me = { ...waiting, leg: 3 };
+    await visit(frame(first, 2, 1, me, { ...sample, leg: 2, second: 59 }));
+    await act(async () => {
+      socket.pack("relay", 1);
+      for (let i = 0; i < 3; ++i) socket.ping();
+    });
+    expect(document.querySelector("[data-relay-notice=full]")).toBeTruthy();
+    if (bar) act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    const animate = vi.fn(function (this: HTMLElement) { return { cancel: vi.fn() }; });
+    const previous = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = animate as unknown as HTMLElement["animate"];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 96, 96));
+    try {
+      await advance(1000);
+      await advance(delay);
+      await frameOnPage(frame(first, 3, 2, me));
+      expect(document.querySelector("[data-relay-notice]")).toBeNull();
+      const digit = page.querySelector(".start-countdown");
+      if (delay <= 1000) {
+        expect(digit?.textContent).toContain("3");
+        expect(animate.mock.contexts[0]).toBe(digit);
+        expect(animate.mock.contexts[1]?.textContent).toBe("半角英数に切り替えてください");
+        expect(animate).toHaveBeenCalledWith([{ opacity: 0 }, { opacity: 1 }],
+          expect.objectContaining({ delay: 520, fill: "backwards" }));
+      } else {
+        expect(digit?.textContent).toContain("2");
+        expect(animate).not.toHaveBeenCalled();
+      }
+      expect(page.querySelector("input")).toBeNull();
+      await advance(100);
+      const pack = () => socket.pack("leg-3", 2);
+      const order = () => socket.deliver({ type: "order", id: "leg-3", version: 2, order: [0] });
+      await act(async () => bar ? order() : pack());
+      expect(page.querySelector(".start-countdown")).toBe(digit);
+      await advance(bar ? 100 : Math.max(100, 1150 - delay));
+      await act(async () => bar ? pack() : order());
+      expect(page.querySelector("input")).toBeTruthy();
+      expect(page.querySelectorAll(".start-countdown")).toHaveLength(1);
+      expect(page.querySelector(".start-countdown")).toBe(digit);
+      expect(page.textContent).not.toContain("非公開の問題");
+      await advance(bar ? 800 : 200);
+      expect(page.querySelector(".start-countdown")?.textContent).toContain("2");
+      for (const animation of animate.mock.results) expect(animation.value.cancel).not.toHaveBeenCalled();
+      expect(animate.mock.contexts.filter(node => node === digit)).toHaveLength(delay <= 1000 ? 1 : 0);
+    } finally {
+      if (previous) HTMLElement.prototype.animate = previous;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
+it("counts on late confirmation of a prepared anchor without a preview", async () => {
+  const first = Date.now() - 122_000;
+  const me = { ...waiting, leg: 3 };
+  await visit(frame(first, 2, 1, { ...me, ready: false }, { ...sample, leg: 2, second: 59 }));
+  await act(async () => {
+    socket.pack("relay", 1);
+    for (let i = 0; i < 3; ++i) socket.ping();
+  });
+  await advance(1300);
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  await frameOnPage(frame(first, 3, 2, me));
+  expect(page.querySelector("[data-relay-signal] .start-countdown")?.textContent).toContain("3");
+});
+
+it.each([[7300, "3"], [8300, "2"]])("counts immediately on late confirmation at %i ms without a preview", async (delay, expected) => {
+  const view = await preparedOpening();
+  await advance(delay);
+  await frameOnPage(view);
+  const digit = page.querySelector(".start-countdown");
+  expect(digit?.textContent).toContain(expected);
+  expect(document.querySelector("[data-relay-notice], input")).toBeNull();
+  await advance(8300 - delay);
+  await act(async () => socket.deliver({ type: "order", id: "relay", version: 2, order: [0] }));
+  expect(page.querySelectorAll(".start-countdown")).toHaveLength(1);
+  expect(page.querySelector(".start-countdown")).toBe(digit);
+  expect(digit?.textContent).toContain("2");
+  expect(page.textContent).not.toContain("非公開の問題");
+});
+
+it.each([1880, 7290, 8300].flatMap(delay => ["full", "bar", "reduced"].map(mode => ({ delay, mode })))
+  .concat({ delay: 1880, mode: "disconnect" }))(
+  "keeps the opening digit through order delivery at $delay ms ($mode)", async ({ delay, mode }) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: mode === "reduced" }));
+    const view = await openingPreview();
+    if (mode === "bar") act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    const animate = vi.fn(function (this: HTMLElement) { return { cancel: vi.fn() }; });
+    const previous = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = animate as unknown as HTMLElement["animate"];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 96, 96));
+    const order = () => act(async () => {
+      socket.deliver({ type: "order", id: "relay", version: 2, order: [0] });
+    });
+    try {
+      if (delay < 7000) {
+        await advance(delay);
+        await order();
+      }
+      await advance(7060 - (delay < 7000 ? delay : 0));
+      expect(document.querySelector("[data-relay-notice]")).toBeNull();
+      const digit = page.querySelector(".start-countdown");
+      expect(digit?.textContent).toContain("3");
+      if (delay > 7000) {
+        await advance(delay - 7060);
+        expect(page.querySelector("input")).toBeNull();
+        expect(page.textContent).not.toContain("非公開の問題");
+        await order();
+      }
+      expect(page.querySelectorAll(".start-countdown")).toHaveLength(1);
+      expect(page.querySelector(".start-countdown")).toBe(digit);
+      expect(digit?.textContent).toContain(delay === 8300 ? "2" : "3");
+      if (mode === "reduced") expect(animate).not.toHaveBeenCalled();
+      else {
+        expect(animate.mock.contexts).toEqual([digit, page.querySelector("[data-start-hint]")]);
+        for (const animation of animate.mock.results) expect(animation.value.cancel).not.toHaveBeenCalled();
+      }
+      if (mode === "disconnect") {
+        vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "resume" });
+        await advance(60);
+        const disconnected = socket;
+        act(() => socket.onclose!({ code: 1006 }));
+        expect(page.querySelector(".start-countdown")).toBe(digit);
+        expect(document.querySelector("[data-relay-notice]")).toBeNull();
+        for (const animation of animate.mock.results) expect(animation.value.cancel).not.toHaveBeenCalled();
+        await advance(760);
+        expect(socket).not.toBe(disconnected);
+        await frameOnPage({ ...view, version: 3 });
+        expect(page.querySelector(".start-countdown")).toBe(digit);
+        for (const animation of animate.mock.results) expect(animation.value.cancel).not.toHaveBeenCalled();
+      }
+      await advance(9999 - performance.now());
+      expect(page.textContent).not.toContain("非公開の問題");
+      await advance(3);
+      expect(page.textContent).toContain("非公開の問題");
+      expect(page.querySelector(".start-countdown")).toBeNull();
+    } finally {
+      if (previous) HTMLElement.prototype.animate = previous;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
+it("counts on the conservative clock and never rolls back when the order locks a later start", async () => {
+  await openingPreview();
+  const latest = vi.spyOn(RoomClock.prototype, "latestLocal").mockReturnValue(10400);
+  await advance(7100);
+  expect(page.querySelector(".start-countdown")).toBeNull();
+  await advance(400);
+  const digit = page.querySelector(".start-countdown");
+  expect(digit?.textContent).toContain("3");
+  latest.mockReturnValue(10800);
+  await act(async () => socket.deliver({ type: "order", id: "relay", version: 2, order: [0] }));
+  await advance(100);
+  expect(page.querySelector(".start-countdown")).toBe(digit);
+  expect(digit?.textContent).toContain("3");
+  await advance(1300);
+  expect(digit?.textContent).toContain("2");
+  await advance(1899);
+  expect(page.textContent).not.toContain("非公開の問題");
+  await advance(1);
+  expect(page.textContent).toContain("非公開の問題");
+});
+
+it("shows a transferred anchor confirmed after the 400 ms RTT spectator cutoff", async () => {
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await advance(400);
+  const first = Date.now() - 122_080;
+  const scores = { ...sample, leg: 2, second: 59 };
+  const me = { ...waiting, leg: 3 };
+  await frameOnPage(frame(first, 2, 1, { ...me, seat: "elsewhere" }, scores));
+  await act(async () => {
+    for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", sent: performance.now() - 400, now: Date.now() - 200 });
+  });
+  act(() => button("このタブに移す").click());
+  const moved = { ...me, seatVersion: 5 };
+  await advance(400);
+  await act(async () => {
+    socket.state(frame(first, 2, 2, { ...moved, ready: false }, scores));
+    socket.pack("relay", 2);
+  });
+  expect(socket.packets.at(-1)?.type).toBe("ready");
+  await advance(415);
+  expect(board()).toBeNull();
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
+  await frameOnPage(frame(first, 2, 3, moved, scores));
+  expect(board()).toBeNull();
+  expect(document.querySelector("[data-relay-seconds]")?.textContent).toBe("4");
+  await advance(105);
+  expect(document.querySelector("[data-relay-notice]")).toBeNull();
 });

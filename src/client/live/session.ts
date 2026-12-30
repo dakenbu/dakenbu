@@ -14,6 +14,7 @@ import { storeMember } from "../lib/room-member";
 import { soundEngine } from "../lib/sound";
 import { LiveConnection, randomLiveId, type LinkState, type Snapshot } from "./connection";
 import { currentExchangeNotice, loadExchangePrompt, lobbyCapacity } from "./exchange";
+import { dismissals, noticeKey } from "./relay-notice";
 import { RelayObservation } from "./relay-commentary";
 
 interface Run extends ScheduledStart {
@@ -191,6 +192,30 @@ export class LiveSession {
     }, msg => this.message(msg), temporary);
   }
 
+  openingStartMs(serverMs: number) {
+    const clock = this.link?.clock;
+    return clock?.ready ? clock.latestLocal(serverMs) : undefined;
+  }
+
+  private get relayPrepared() {
+    const { view, paused, joining } = this.screen;
+    return !!view?.relay && !paused && !joining && this.link.clock.ready &&
+      !!this.exchangePrompt && this.leaving?.id !== view.relay.id;
+  }
+  get waitingReady() {
+    return this.relayPrepared && this.pack?.id === this.screen.view?.relay?.id;
+  }
+  get canShowWaitingNotice() {
+    const room = this.screen.view?.temporary;
+    // The spectator cutoff can precede the handoff. Keep the room deadlines.
+    return room && this.waitingReady && this.watchTime < Math.min(room.closesAt ?? Infinity, room.expiresAt);
+  }
+  get relayCountdownReady() {
+    const { view } = this.screen;
+    // At handoff the waiting pack is discarded before the leg pack arrives.
+    return view?.relay && view.relay.leg > 1
+      ? this.relayPrepared && this.leaving?.id !== view.round?.id : this.waitingReady;
+  }
   get phrase() { return this.link.phrase; }
   get canReload() { return this.link.access?.canReload ?? true; }
   get hasHostKey() { return !!this.link.access?.proof.host; }
@@ -440,7 +465,10 @@ export class LiveSession {
     } finally {
       this.loadingPrompt = false;
     }
-    if (!this.stopped) this.prepare();
+    if (!this.stopped) {
+      this.prepare();
+      if (this.waitingReady) this.patch({});
+    }
   }
 
   // HTTP can deliver a newer snapshot before the WebSocket delivers the pack
@@ -461,6 +489,7 @@ export class LiveSession {
         if (msg.type === "pack") this.pack = msg;
         else this.order = msg;
         this.synchronize();
+        if (preparation && this.waitingReady) this.patch({});
         break;
       }
       case "state": this.receive(msg, "socket"); break;
@@ -609,6 +638,12 @@ export class LiveSession {
     const { round, result, relay } = view;
     const waiting = waitingSeat(relay);
     const oldSeat = waitingSeat(old?.relay);
+    // A duplicate may have missed the initial broadcast. Ask again as
+    // soon as its seat is known, before the transfer button is rendered.
+    if (relay && waiting?.seat === "elsewhere" && !view.temporary?.hostingElsewhere &&
+        (oldSeat?.seat !== "elsewhere" || old?.relay?.id !== relay.id || oldSeat.seatVersion !== waiting.seatVersion)) {
+      this.checkDismissal(relay, waiting);
+    }
     const waitingHere = waiting?.seat === "here";
     const moving = !!waiting && this.transferring && this.screen.joining === relay?.id;
     if (view.temporary) {
@@ -1025,6 +1060,11 @@ export class LiveSession {
     else if (epoch === this.visibilityEpoch) this.receive(snapshot, "action");
   });
 
+  private checkDismissal(relay: RelayView, seat: NonNullable<RelayView["me"]>) {
+    const { startsAt } = relayTiming(relay.firstStartsAt, seat.leg);
+    dismissals.get(this)?.check(noticeKey({ id: relay.id, startsAt, team: seat.team, leg: seat.leg }));
+  }
+
   transfer = ({ id, version }: { id: string; version?: number }) => {
     const { view, status, hidden, joining, busy, relayBoard } = this.screen;
     const seat = waitingSeat(view?.relay);
@@ -1032,6 +1072,7 @@ export class LiveSession {
       if (!seat || seat.seat !== "elsewhere" || seat.seatVersion !== version || id !== view.relay.id ||
           status !== "online" || hidden || busy || joining || !relayBoard || document.hidden ||
           view.temporary?.hostingElsewhere || this.now() >= relayTiming(view.relay.firstStartsAt, seat.leg).countdownAt) return;
+      this.checkDismissal(view.relay, seat);
       void soundEngine.prepare();
       this.checkJoin = false;
       this.transferring = true;

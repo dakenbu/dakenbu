@@ -16,6 +16,8 @@ import { FinishRoom, Registration, temporaryFallback } from "./TemporaryRoom";
 import { Outcome, Results, RoundView } from "./RoundView";
 import { CupBoard } from "./CupBoard";
 import { SeriesBoard } from "./SeriesBoard";
+import { WaitingNotice } from "./RelayNotice";
+import { listenForDismissals, roomRunner } from "./relay-notice";
 import { RelayBoard } from "./RelayBoard";
 import { LiveSession } from "./session";
 import "./live.css";
@@ -27,6 +29,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
 }) {
   const clicked = useRegistrationClicks();
   const [session] = useState(() => new LiveSession(slug, temporary));
+  useLayoutEffect(() => temporary ? listenForDismissals(session, true) : undefined, [session, temporary]);
   const [room, setRoom] = useState<RoomPublicInfo>();
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -233,6 +236,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   const signedOut = status === "signed-out";
   const fallback = temporary ? temporaryFallback : "通常のルームでも練習できます。";
   const confirmed = !!view && !hidden && status === "online" && !run;
+  const nextRunner = relay && confirmed && session.canShowWaitingNotice && roomRunner(relay);
   const showResults = confirmed && round?.kind !== "game";
   // At capacity the name form gives its own notice, and a disconnected
   // participant cannot act on instructions for the last known lobby.
@@ -388,6 +392,8 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {resultsFirst && previousResults}
       {(nameStep || hostEntry) && view &&
         <TemporaryName view={view} session={session} editing={editingName} stopPlaying={() => setPlayAlong(false)} applicationError={applicationError} />}
+      {nextRunner && relay && nextRunner.leg === relay.leg + 1 &&
+        <WaitingNotice owner={session} runner={nextRunner} now={session.now}/>}
       {matchBoard ? confirmed && (series ? <SeriesBoard series={series} session={session} beforeStart={rememberBoard} /> :
         cup && <CupBoard cup={cup} session={session} beforeStart={rememberBoard} />) :
         relay && relayBoard && confirmed ? <RelayBoard relay={relay} board={relayBoard} session={session} /> :
