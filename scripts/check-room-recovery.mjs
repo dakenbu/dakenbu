@@ -364,31 +364,42 @@ test("削除済みルームの404は一覧へ戻れる", async t => {
   assert.equal(page.url(), origin + "/dashboard");
 });
 
-test("ログアウト後に届いた本人確認の応答で前の管理画面を取り戻さない", async t => {
+test("ログアウト後に届いた本人確認の応答で前の管理画面を取り戻さない", { timeout: 30000 }, async t => {
   const { page, origin } = await fixture(t);
   await page.goto(origin + adminPage);
-  await page.getByText("確認用ルーム", { exact: true }).first().waitFor();
-  let release;
-  const hold = new Promise(resolve => { release = resolve; });
-  const me = origin + "/api/auth/me";
-  await page.route(me, async route => {
-    const before = await localResponse(route);
-    await hold;
-    await route.fulfill({ response: before }).catch(() => {});
-  }, { times: 1 });
+  const room = page.getByText("確認用ルーム", { exact: true });
+  const login = page.getByRole("main").locator("form").first();
+  await room.first().waitFor();
+  const held = Promise.withResolvers();
+  await page.route(origin + "/api/auth/me", held.resolve, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("dakenbu-session-changed")));
+  await page.getByText("認証確認中…").waitFor();
+  const route = await held.promise;
+  const request = route.request();
+  const before = await localResponse(route);
   try {
-    const check = page.waitForRequest(me);
-    await page.evaluate(() => window.dispatchEvent(new Event("dakenbu-session-changed")));
-    await check;
-    await page.getByText("認証確認中…").waitFor();
-    assert.equal(await page.getByText("確認用ルーム", { exact: true }).first().isVisible(), false);
+    assert.equal(before.status(), 200);
+    assert.equal((await before.json()).user?.id, "host");
+    assert.equal(await room.first().isVisible(), false);
     const other = await page.context().newPage();
     await other.goto(origin + "/about");
     await other.evaluate(() => localStorage.setItem("dakenbu_logout", String(Date.now())));
     await page.waitForURL(origin + "/login");
-  } finally { release(); }
-  await page.getByRole("main").locator("form").first().waitFor();
+    await login.waitFor();
+    await page.bringToFront();
+  } finally {
+    await route.fulfill({ response: before }).catch(() => assert.ok(request.failure(), "本人確認の中断"));
+  }
+  // A fulfilled route can still be waiting in the browser's network queue.
+  const response = await request.response();
+  if (response) {
+    assert.equal(response.status(), 200);
+    await response.finished();
+  } else assert.ok(request.failure());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(page.url(), origin + "/login");
+  assert.ok(await login.isVisible());
+  assert.equal(await room.count(), 0);
 });
 
 test("保存後の再取得に失敗したら古い画面を止め、書き込みを繰り返さない", async t => {

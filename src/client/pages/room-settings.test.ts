@@ -57,6 +57,37 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("ignores a successful identity check that settles after logout in another tab", async () => {
+  vi.useRealTimers();
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const session = {
+    user: { id: "teacher", name: "管理者", email: "admin@example.org", plan: "free" as const },
+    googleEnabled: false,
+  };
+  let respond!: (value: typeof session) => void;
+  const held = new Promise<typeof session>(resolve => { respond = resolve; });
+  const getMe = vi.spyOn(api, "getMe").mockResolvedValueOnce(session).mockReturnValueOnce(held);
+  const { App } = await import("../App");
+  await act(async () => { root.render(createElement(App)); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(nameField().value).toBe("研究室");
+
+  await act(async () => { window.dispatchEvent(new Event("dakenbu-session-changed")); });
+  expect(host.textContent).toContain("認証確認中");
+  const signal = getMe.mock.calls[1][0]!;
+  expect(signal.aborted).toBe(false);
+  await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: "dakenbu_logout" })); });
+  expect(signal.aborted).toBe(true);
+  expect(location.pathname).toBe("/login");
+  expect(host.querySelector("main form")).not.toBeNull();
+
+  // A completed request may still have a pending promise callback when the tab signs out.
+  await act(async () => { respond(session); });
+  expect(location.pathname).toBe("/login");
+  expect(host.querySelector("main form")).not.toBeNull();
+  expect(host.textContent).not.toContain("研究室");
+});
+
 function stubOrganizerAccess(userId: string) {
   vi.spyOn(api, "organizerAccess").mockResolvedValue({
     userId, status: "none", applicationId: null, requestedAt: null, decidedAt: null,
