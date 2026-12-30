@@ -1,5 +1,8 @@
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { matchedRoutes } from "hono/route";
+import { canonicalPath } from "../shared/seo";
+import { robotsTxt, sitemapXml } from "./lib/seo";
 import { legacyChallengeRedirect } from "../shared/challenges";
 import { fixedPages } from "../shared/page-routes";
 import { isTrainingPath } from "../shared/training-page";
@@ -9,7 +12,7 @@ import { type AppBindings, getAppUrl } from "./lib/env";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
-import { pageOgp, rewriteHtmlOgp } from "./lib/ogp";
+import { pageOgp, rewriteHomeOgp, rewriteHtmlOgp, rewriteSeo } from "./lib/ogp";
 import { pruneLiveLogins } from "./live/logins";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
@@ -117,7 +120,8 @@ app.use("/api/*", async (c, next) => {
 
 app.onError((err, c) => {
   const isTournament = tournamentApi(c.req.path) || tournamentPage(c.req.path);
-  if (isTournament) {
+  const browserPage = !c.req.path.startsWith("/api/");
+  if (isTournament || matchedRoutes(c).some(route => route.handler === handlePublicPage)) {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     c.header("X-Robots-Tag", "noindex");
@@ -126,9 +130,10 @@ app.onError((err, c) => {
     JSON.stringify({
       level: "error",
       msg: "unhandled_worker_error",
-      path: isTournament ? "/api/tournaments" : c.req.path.startsWith("/api/live/") ? "/api/live" : c.req.path,
+      path: isTournament ? "/api/tournaments" : c.req.path.startsWith("/api/live/") ? "/api/live" : browserPage ? "/page" : c.req.path,
       method: c.req.method,
-      error: isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error" : err.message,
+      error: isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error"
+        : browserPage ? "page_error" : err.message,
     }),
   );
   return c.json({ error: "サーバー内部エラーが発生しました" }, 500);
@@ -159,41 +164,39 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
     return c.redirect(redirectTarget, 301);
   }
 
-  if (!c.env.ASSETS) {
-    return c.notFound();
-  }
-
+  const canonical = canonicalPath(path);
   const meta = pageOgp(path);
-  if (meta) {
-    const indexUrl = new URL("/", c.req.url);
-    const assetRes = await c.env.ASSETS.fetch(
-      new Request(indexUrl.toString(), {
-        method: "GET",
-        headers: { Accept: "text/html" },
-      }),
-    );
-    let html = await assetRes.text();
-    if (isTrainingPath(path)) {
-      html = html.replace(/<template id="training-preload">([\s\S]*?)<\/template>/, "$1");
-    }
-    const rewritten = rewriteHtmlOgp(html, meta, getAppUrl(c.env, c.req.url));
-    const headers = new Headers(assetRes.headers);
-    headers.set("Content-Type", "text/html; charset=UTF-8");
-    if (path === "/live" || path.startsWith("/live/") || tournamentPage(path)) {
-      headers.set("Cache-Control", "no-store");
-      headers.set("Referrer-Policy", "no-referrer");
-      headers.set("X-Robots-Tag", "noindex");
-    }
-    headers.delete("ETag");
-    headers.delete("Content-Length");
-    headers.delete("Content-Encoding");
-    return new Response(rewritten, { status: assetRes.status, headers });
-  }
+  if (path !== "/" && !meta) return c.notFound();
 
-  return c.env.ASSETS.fetch(c.req.raw);
+  const asset = await c.env.ASSETS?.fetch(new Request(new URL("/", c.req.url), {
+    headers: { Accept: "text/html" },
+  }));
+  if (asset?.status !== 200) throw new Error("Page unavailable");
+
+  const origin = getAppUrl(c.env, c.req.url);
+  let html = await asset.text();
+  if (isTrainingPath(path)) {
+    html = html.replace(/<template id="training-preload">([\s\S]*?)<\/template>/, "$1");
+  }
+  html = meta ? rewriteHtmlOgp(html, meta, origin) : rewriteHomeOgp(html, origin);
+  const headers = new Headers(asset.headers);
+  headers.set("Content-Type", "text/html; charset=UTF-8");
+  if (!canonical) headers.set("X-Robots-Tag", "noindex");
+  if (meta?.path === "/live" || tournamentPage(path) || meta?.path === "/login") {
+    headers.set("Cache-Control", "no-store");
+    headers.set("Referrer-Policy", "no-referrer");
+  }
+  headers.delete("ETag");
+  headers.delete("Content-Length");
+  headers.delete("Content-Encoding");
+  return new Response(rewriteSeo(html, origin, canonical), { headers });
 }
 
+app.get("/robots.txt", c => robotsTxt(getAppUrl(c.env, c.req.url)));
+app.get("/sitemap.xml", c => sitemapXml(getAppUrl(c.env, c.req.url)));
+
 for (const route of [
+  "/",
   ...fixedPages.flatMap(path => [path, path + "/"]),
   "/practice/long-text/*",
   "/dashboard/rooms/*",

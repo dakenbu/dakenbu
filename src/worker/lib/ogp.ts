@@ -140,6 +140,20 @@ function replaceMetaContent(
   );
 }
 
+export function rewriteHomeOgp(html: string, origin: string) {
+  const out = replaceMetaContent(html, "property", "og:url", origin + "/");
+  return out.replace(/(<meta (?:property="og:image"|name="twitter:image") content=")[^"]*(\/og-image\.png[^"]*)"/g,
+    (_, before, image) => before + escapeHtml(origin) + image + '"');
+}
+
+export function rewriteSeo(html: string, origin: string, path: string | null) {
+  const tag = path ? `<link rel="canonical" href="${escapeHtml(origin + path)}" />`
+    : '<meta name="robots" content="noindex" />';
+  // Keep the configured origin available even when the first page has no canonical.
+  return html.replace("<head>", () => `<head data-origin="${escapeHtml(origin)}">`)
+    .replace("</head>", () => `  ${tag}\n  </head>`);
+}
+
 /**
  * Rewrites <title>, description, Open Graph, and Twitter/X Card tags in the SPA HTML shell
  * so social crawlers (X, Slack, Discord, etc.) render route-specific preview cards.

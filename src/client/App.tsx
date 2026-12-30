@@ -8,6 +8,7 @@ import { AdminLoadError } from "./components/AdminLoadError";
 import { api } from "./lib/api";
 import { asyncPage } from "./lib/async-page";
 import { challengeForPath, legacyChallengeRedirect } from "./lib/challenges";
+import { updateSeo } from "./lib/seo";
 import { navigate, useLocationPath } from "./lib/router";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HomePage } from "./pages/HomePage";
@@ -36,6 +37,7 @@ const ChallengePage = asyncPage("お題", () => import("./pages/ChallengePage"))
 
 export function App() {
   const path = useLocationPath();
+  useLayoutEffect(() => updateSeo(path), [path]);
   const redirectTarget = legacyChallengeRedirect(path);
   const route = matchPage(path);
   // A trip to the home page must not cancel an accepted save or erase.

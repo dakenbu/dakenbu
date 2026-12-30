@@ -1,9 +1,13 @@
 // The SPA and the Worker must recognize the same pages. Public courses have
 // their own shared catalog in challenges.ts. Only "/" uses the home card.
-export const fixedPages = [
-  "/demo", "/training", "/practice", "/practice/long-text", "/practice/endurance", "/practice/overtime",
+export const publicFixedPages = [
+  "/training", "/practice", "/practice/long-text", "/practice/endurance", "/practice/overtime",
   "/guide/romaji", "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
-  "/about", "/terms", "/privacy", "/login", "/verify-email", "/dashboard", "/live",
+  "/about", "/terms", "/privacy",
+] as const;
+
+export const fixedPages = [
+  ...publicFixedPages, "/demo", "/login", "/verify-email", "/dashboard", "/live",
   "/dashboard/tournaments", "/tournaments/join",
 ] as const;
 
