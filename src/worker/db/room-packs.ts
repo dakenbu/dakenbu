@@ -2,6 +2,7 @@ import { and, desc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 import type { WordItem, WordPackDetail, WordPackSummary } from "../../shared/types";
 import { SCORE_RECOVERY_MS } from "../../shared/scoring";
+import { type AccountLogin, loginBatch } from "../lib/auth";
 import * as schema from "./schema";
 
 type Database = DrizzleD1Database<typeof schema>;
@@ -38,30 +39,32 @@ interface PackMetadata {
 
 export async function createRoomPack(
   db: D1Database, roomId: string, packId: string, pack: PackMetadata & { words: PackWord[] }, limit: number | null,
+  login: AccountLogin,
 ) {
   const version = crypto.randomUUID();
-  const [created] = await db.batch([
+  const [created] = await loginBatch(db, [
     db.prepare(`INSERT INTO word_packs (id,room_id,title,description,visibility,is_active,created_at,edit_version)
       SELECT ?1,?2,?3,?4,'private',?5,?6,?7
       WHERE ?8 IS NULL OR (SELECT count(*) FROM word_packs WHERE room_id = ?2) < ?8`)
       .bind(packId, roomId, pack.title, pack.description, Number(pack.isActive), Date.now(), version, limit),
     insertWords(db, packId, version, pack.words),
-  ]);
+  ], login);
   return created.meta.changes === 1;
 }
 
 export async function updateRoomPack(
-  db: D1Database, roomId: string, packId: string, previousVersion: string, pack: PackMetadata, items?: PackWord[],
+  db: D1Database, roomId: string, packId: string, previousVersion: string, pack: PackMetadata,
+  items: PackWord[] | undefined, login: AccountLogin,
 ) {
   const version = crypto.randomUUID();
   const update = db.prepare(`UPDATE word_packs SET title = ?1, description = ?2, is_active = ?3, edit_version = ?4
     WHERE id = ?5 AND room_id = ?6 AND edit_version = ?7`)
     .bind(pack.title, pack.description, Number(pack.isActive), version, packId, roomId, previousVersion);
-  if (!items) return (await update.run()).meta.changes === 1;
+  if (!items) return (await loginBatch(db, [update], login))[0].meta.changes === 1;
 
   // Capture the pre-edit words and replace them in the same transaction.
   // Repeated edits must never overwrite the version a session started with.
-  const [updated] = await db.batch([
+  const [updated] = await loginBatch(db, [
     update,
     db.prepare(`INSERT INTO play_session_words (session_id, words_json)
       SELECT id, (SELECT json_group_array(json_object('id', id, 'display', display, 'reading', reading))
@@ -71,7 +74,7 @@ export async function updateRoomPack(
       ON CONFLICT(session_id) DO NOTHING`).bind(packId, version, roomId, Date.now()),
     db.prepare(`DELETE FROM words WHERE pack_id = ?1 AND ${saved}`).bind(packId, version),
     insertWords(db, packId, version, items),
-  ]);
+  ], login);
   return updated.meta.changes === 1;
 }
 
@@ -92,20 +95,21 @@ export async function sessionWords(db: D1Database, sessionId: string, packId: st
 // confirmed loss and both score-submission windows in the DELETE itself.
 export async function deleteRoomPack(
   db: D1Database, owner: string, room: string, pack: string, version: string, count: number,
+  login: AccountLogin,
 ) {
   const now = Date.now();
   const owned = `id = ?1 AND room_id = ?2 AND EXISTS (
     SELECT 1 FROM rooms WHERE id = ?2 AND owner_id = ?3
   )`;
   const scores = "(SELECT COUNT(*) FROM scores WHERE room_id = ?2 AND pack_id = ?1)";
-  const [deleted, current] = await db.batch([
+  const [deleted, current] = await loginBatch(db, [
     db.prepare(`DELETE FROM word_packs WHERE ${owned} AND edit_version = ?4 AND ${scores} = ?5
       AND NOT EXISTS (SELECT 1 FROM play_sessions WHERE pack_id = ?1
         AND ((consumed = 0 AND expires_at >= ?6) OR (consumed = 1 AND expires_at >= ?7)))
       RETURNING id`).bind(pack, room, owner, version, count, now, now - SCORE_RECOVERY_MS),
     db.prepare(`SELECT edit_version, ${scores} AS score_count FROM word_packs WHERE ${owned}`)
       .bind(pack, room, owner),
-  ]);
+  ], login);
   if (deleted.results.length) return "deleted";
   const row = current.results[0] as { edit_version: string; score_count: number } | undefined;
   if (!row) return "missing";

@@ -5,7 +5,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { WebhookProvider } from "../../shared/types";
 import * as schema from "../db/schema";
 import { saveRoomNotifications } from "../db/room-notifications";
-import { getAuthenticatedUser } from "../lib/auth";
+import { type AccountLogin, getAuthenticatedUser, loginActive } from "../lib/auth";
 import {
   decryptSecret,
   encryptSecret,
@@ -49,6 +49,7 @@ interface IntegrationState extends Record<string, unknown> {
   nonce: string;
   roomId: string;
   userId: string;
+  generation?: number;
   provider: WebhookProvider;
   exp: number;
 }
@@ -64,6 +65,7 @@ function integrationRedirect(state: IntegrationState | null, key: "integration_e
 
 async function saveOAuthWebhook(params: {
   env: AppBindings;
+  login: AccountLogin;
   state: IntegrationState;
   webhookUrl: string;
   channelLabel: string | null;
@@ -79,7 +81,7 @@ async function saveOAuthWebhook(params: {
   const saved = await saveRoomNotifications(env.DB, state.roomId, state.userId, state.notificationVersion, null, {
     kind: "replace", enabled: true, provider: state.provider, encryptedUrl, urlHint: check.urlHint,
     channelLabel, workspaceName,
-  });
+  }, params.login);
   return saved ? { ok: true } : { ok: false, error: "notification_conflict" };
 }
 
@@ -115,12 +117,14 @@ integrationRoutes.get("/slack/connect", async (c) => {
       notificationVersion: room.notificationVersion,
       roomId: room.id,
       userId: user.id,
+      generation: user.login.generation,
       provider: "slack",
       exp: Date.now() + STATE_TTL_MS,
     },
     getSessionSecret(c.env),
   );
 
+  if (!await loginActive(c.env.DB, user.login)) return c.redirect("/login");
   const isHttps = new URL(c.req.url).protocol === "https:";
   setCookie(c, NONCE_COOKIE_NAME, nonce, {
     httpOnly: true,
@@ -171,7 +175,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
   }
 
   const user = await getAuthenticatedUser(c);
-  if (!user || user.id !== state.userId) {
+  if (!user || user.id !== state.userId || user.login.generation !== (state.generation ?? 0)) {
     return c.redirect("/login");
   }
 
@@ -185,6 +189,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
   }
 
   const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/integrations/slack/callback`;
+  if (!await loginActive(c.env.DB, user.login)) return c.redirect("/login");
   const tokenRes = await fetch("https://slack.com/api/oauth.v2.access", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -216,6 +221,7 @@ integrationRoutes.get("/slack/callback", async (c) => {
 
   const saved = await saveOAuthWebhook({
     env: c.env,
+    login: user.login,
     state,
     webhookUrl: tokenJson.incoming_webhook.url,
     channelLabel: tokenJson.incoming_webhook.channel ?? null,
@@ -263,12 +269,14 @@ integrationRoutes.get("/discord/connect", async (c) => {
       notificationVersion: room.notificationVersion,
       roomId: room.id,
       userId: user.id,
+      generation: user.login.generation,
       provider: "discord",
       exp: Date.now() + STATE_TTL_MS,
     },
     getSessionSecret(c.env),
   );
 
+  if (!await loginActive(c.env.DB, user.login)) return c.redirect("/login");
   const isHttps = new URL(c.req.url).protocol === "https:";
   setCookie(c, NONCE_COOKIE_NAME, nonce, {
     httpOnly: true,
@@ -320,7 +328,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
   }
 
   const user = await getAuthenticatedUser(c);
-  if (!user || user.id !== state.userId) {
+  if (!user || user.id !== state.userId || user.login.generation !== (state.generation ?? 0)) {
     return c.redirect("/login");
   }
 
@@ -334,6 +342,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
   }
 
   const redirectUri = `${getAppUrl(c.env, c.req.url)}/api/integrations/discord/callback`;
+  if (!await loginActive(c.env.DB, user.login)) return c.redirect("/login");
   const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -370,6 +379,7 @@ integrationRoutes.get("/discord/callback", async (c) => {
 
   const saved = await saveOAuthWebhook({
     env: c.env,
+    login: user.login,
     state,
     webhookUrl,
     channelLabel: wh?.name || "Discord チャンネル",

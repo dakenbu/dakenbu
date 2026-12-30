@@ -32,4 +32,13 @@ export const approved = (id: ":userId" | "t.owner_id") =>
 export const organizer = `${authenticated} AND ${approved(":userId")}`;
 
 export const registerLogin = `INSERT OR IGNORE INTO room_live_logins(login_key,user_id,expires_at)
-  SELECT :key,id,:expires FROM users WHERE id=:userId AND :expires>${NOW}`;
+  SELECT :key,CASE WHEN login_generation=0 THEN id END,:expires
+  FROM users WHERE id=:userId AND :expires>${NOW}`;
+
+// Only generation zero can have a valid signature without a recorded login.
+// Later logins are registered at issue and retired atomically with the reset.
+export const currentLogin = `EXISTS (
+  SELECT 1 FROM users u LEFT JOIN room_live_logins l ON l.login_key=:key
+  WHERE u.id=:userId AND u.login_generation=:generation AND :expires>${NOW}
+    AND ((u.login_generation=0 AND l.login_key IS NULL) OR (l.user_id=u.id AND l.expires_at=:expires))
+)`;

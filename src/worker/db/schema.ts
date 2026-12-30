@@ -24,7 +24,24 @@ export const users = sqliteTable("users", {
   name: text("name").notNull(),
   passwordHash: text("password_hash"),
   googleSub: text("google_sub").unique(),
+  emailVerifiedAt: integer("email_verified_at"),
+  loginGeneration: integer("login_generation").notNull().default(0),
   plan: text("plan").notNull().default("free"),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const passwordResetLinks = sqliteTable("password_reset_links", {
+  tokenHash: text("token_hash").primaryKey(),
+  userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+  generation: integer("generation").notNull(),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  operationId: text("operation_id"),
+});
+
+export const passwordResetRequests = sqliteTable("password_reset_requests", {
+  requestId: text("request_id").primaryKey(),
+  addressHash: text("address_hash").notNull(),
   createdAt: integer("created_at").notNull(),
 });
 

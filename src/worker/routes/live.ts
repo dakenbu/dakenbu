@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { LIVE_BUSY } from "../../shared/room-live";
-import { getAuthenticatedSession, retireLogoutCookie } from "../lib/auth";
+import { type AccountLogin, getSignedLogin, LoginEnded, loginActive, retireLogoutCookie } from "../lib/auth";
 import { type AppBindings, getAppUrl } from "../lib/env";
 import { checkRateLimit, getClientIp, peekRateLimit } from "../lib/rate-limit";
 import { checkLiveLogin, type RevokedLogin } from "../live/logins";
@@ -32,12 +32,13 @@ function findRoom(db: D1Database, slug: string) {
 
 // Account ownership and room membership are independent. In particular, a
 // remembered member token on a shared computer never confers owner rights.
-async function authenticate(c: Context<Bindings>, room: Room, body: z.infer<typeof identity>): Promise<Viewer | "signed-out" | "missing" | null> {
-  const auth = await getAuthenticatedSession(c);
-  const user = auth?.user;
-  const owner = user?.id === room.ownerId;
-  const byUser = user && (owner || !body.anonymousToken);
-  const key = byUser ? user.id : body.anonymousToken;
+async function authenticate(c: Context<Bindings>, room: Room, body: z.infer<typeof identity>,
+  login: AccountLogin | null,
+): Promise<Viewer | "signed-out" | "missing" | null> {
+  const ownerLogin = login?.userId === room.ownerId;
+  const owner = ownerLogin && (!body.anonymousToken || await loginActive(c.env.DB, login));
+  const byUser = login && (owner || !body.anonymousToken);
+  const key = byUser ? login.userId : body.anonymousToken;
   // Deleting a room also deletes its members. A missing room must not
   // look like an invitation to join, even for a first-time visitor.
   type Member = { id: string; nickname: string; userId: string | null };
@@ -47,15 +48,14 @@ async function authenticate(c: Context<Bindings>, room: Room, body: z.infer<type
     .bind(room.id, key ?? null).first<Member | { id: null }>();
   if (!row) return "missing";
   const member = row.id === null ? null : row;
+  if (ownerLogin && !owner && (!member || member.userId === room.ownerId)) return "signed-out";
   // A browser also sends the saved room token immediately after a signed-in
   // join. Check revocation before showing a new member the entry form, but
   // register a connection only when the caller can actually get a ticket.
   let session: Viewer["session"];
-  if (auth && (owner || !member || member.userId === auth.user.id)) {
-    session = await auth.liveSession();
-    const issue = (owner || !!member) && c.req.param("operation") === "ticket";
-    const status = await checkLiveLogin(c.env.DB, auth.user.id, room.id, session, issue);
-    if (status !== "ok") return status;
+  if (login && (owner || !member || member.userId === login.userId)) {
+    if (!owner && !member && !await loginActive(c.env.DB, login)) return "signed-out";
+    session = { key: login.key, expires: login.expires };
   }
   if (!member && !owner) return null;
   return { owner, tab: body.tab, member: member ? { id: member.id, nickname: member.nickname } : undefined, session };
@@ -124,7 +124,8 @@ export async function deleteWithLiveRooms<T>(ctx: Context<Bindings>["executionCt
     let value: T;
     try {
       value = await remove();
-    } catch {
+    } catch (error) {
+      if (error instanceof LoginEnded) throw error;
       // D1 can fail before commit or lose the acknowledgement afterwards.
       // Reconcile against the actual room, without guessing which occurred.
       return { ok: false, status: 503,
@@ -207,11 +208,20 @@ liveRoutes.post("/r/:slug/live/:operation", async c => {
   if (!who.success) return invalid();
   const room = await findRoom(c.env.DB, c.req.param("slug"));
   if (!room) return c.json({ error: "ルームが見つかりません。" }, 404);
-  const viewer = await authenticate(c, room, who.data);
+  const login = await getSignedLogin(c);
+  const viewer = await authenticate(c, room, who.data, login);
   if (viewer === "missing") return c.json({ error: "ルームが見つかりません。" }, 404);
   if (viewer === "signed-out") return c.json({ error: "ログインが終了しました。", code: "signed-out" }, 401);
   if (!viewer) return c.json({ error: "ルームに入室してください。" }, 401);
-  const send = (command: LiveCommand) => liveRequest(c.executionCtx, room.id, command);
+  const send = async (command: LiveCommand) => {
+    if (viewer.session && login) {
+      const status = op === "ticket" ? await checkLiveLogin(c.env.DB, room.id, login)
+        : await loginActive(c.env.DB, login) ? "ok" : "signed-out";
+      if (status === "missing") return c.json({ error: "ルームが見つかりません。" }, 404);
+      if (status === "signed-out") throw new LoginEnded();
+    }
+    return liveRequest(c.executionCtx, room.id, command);
+  };
   if (op === "ticket" || op === "status") return send({ op, viewer });
   if (op === "history") {
     const history = historyBody.safeParse(body);
@@ -227,6 +237,7 @@ liveRoutes.post("/r/:slug/live/:operation", async c => {
     return leave.success ? send({ op, viewer, id: leave.data.id, seatVersion: leave.data.seatVersion }) : invalid();
   }
   if (!viewer.owner) return c.json({ error: "管理者だけが操作できます。" }, 403);
+  if (!login || !await loginActive(c.env.DB, login)) throw new LoginEnded();
   if (!checkRateLimit({ key: `live-owner:${room.id}`, limit: 30, windowMs: 60_000 }).allowed) {
     if (op === "create" && c.env.observeLive) observeHttp(c.executionCtx, c.env.observeLive, "regular", "creation");
     return c.json({ error: "しばらく待ってから操作してください。" }, 429);

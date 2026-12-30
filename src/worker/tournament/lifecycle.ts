@@ -28,7 +28,7 @@ function removeTournaments(db: D1Database, kind: "delete" | "withdraw", conditio
   ];
 }
 
-function revokeStatements(db: D1Database, keys: string, fields: object) {
+export function revokeStatements(db: D1Database, keys: string, fields: object) {
   return [
     statement(db, `INSERT OR IGNORE INTO tournament_revocations(tournament_id,generation,login_key,expires_at)
       SELECT c.tournament_id,c.generation,c.login_key,c.expires_at

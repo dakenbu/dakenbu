@@ -4,13 +4,13 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { RESERVED_ADMIN_NAME_ERROR, isReservedAdminName } from "../../shared/admin-name";
-import type { AuthUser } from "../../shared/types";
 import * as schema from "../db/schema";
 import {
   clearAdminSessionCookie,
   createAdminSessionCookie,
-  getSignedSession,
   getAuthenticatedSession,
+  loginActive,
+  LoginEnded,
 } from "../lib/auth";
 import {
   generateOpaqueToken,
@@ -20,11 +20,10 @@ import {
   sha256Base64Url,
   verifyPassword,
 } from "../lib/crypto";
-import { sendVerificationEmail } from "../lib/email";
+import { passwordResetMail, sendVerificationEmail } from "../lib/email";
 import { type AppBindings, getAppUrl, getWebhookEncryptionKey } from "../lib/env";
-import { NOW } from "../tournament/sql";
 import { queueTournamentNotices } from "../lib/tournament-maintenance";
-import { deleteAccountAndRooms, isLiveLoginRevoked } from "../live/logins";
+import { deleteAccountAndRooms } from "../live/logins";
 import { deleteWithLiveRooms, notifyRevoked, revokeLiveSession } from "./live";
 import {
   checkSharedRateLimit,
@@ -64,29 +63,21 @@ const loginSchema = z.object({
 // session and fetch the display fields together without registering a guest.
 async function displayLogin(c: Context<{ Bindings: AppBindings }>) {
   c.header("Cache-Control", "no-store");
-  const identity = await getSignedSession(c);
-  if (!identity) return null;
-  const { userId, session } = identity;
-  const user = await c.env.DB.prepare(`SELECT id,email,name,
-      CASE WHEN plan='pro' THEN 'pro' ELSE 'free' END AS plan
-    FROM users WHERE id=?1 AND ?2>${NOW} AND NOT EXISTS (
-      SELECT 1 FROM room_live_logins WHERE login_key=?3 AND (user_id IS NOT ?1 OR expires_at<>?2))`)
-    .bind(userId, session.expires, session.key).first<AuthUser>();
-  return user && { user, session };
+  return getAuthenticatedSession(c);
 }
 
 // A tab waiting for authentication only needs to detect a change of identity.
 authRoutes.get("/tournament-session", async c => {
-  const login = await displayLogin(c);
-  if (!login) return c.json({ userId: null, sessionId: null });
-  const sessionId = await sha256Base64Url("tournament-session/" + login.session.key);
-  return c.json({ userId: login.user.id, sessionId });
+  const auth = await displayLogin(c);
+  if (!auth) return c.json({ userId: null, sessionId: null });
+  const sessionId = await sha256Base64Url("tournament-session/" + auth.login.key);
+  return c.json({ userId: auth.user.id, sessionId });
 });
 
 authRoutes.get("/me", async (c) => {
   const user = (await displayLogin(c))?.user ?? null;
   const googleEnabled = Boolean(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_CLIENT_SECRET);
-  return c.json({ user, googleEnabled });
+  return c.json({ user, googleEnabled, passwordResetEnabled: Boolean(passwordResetMail(c.env)) });
 });
 
 authRoutes.post("/register", async (c) => {
@@ -168,7 +159,7 @@ authRoutes.post("/register", async (c) => {
       verifyUrl,
       expiresMinutes: VERIFICATION_TTL_MINUTES,
     });
-  } catch (err) {
+  } catch {
     await db
       .delete(schema.pendingRegistrations)
       .where(eq(schema.pendingRegistrations.tokenHash, tokenHash));
@@ -176,7 +167,6 @@ authRoutes.post("/register", async (c) => {
       JSON.stringify({
         level: "error",
         msg: "verification_email_send_failed",
-        error: err instanceof Error ? err.message : String(err),
       }),
     );
     return c.json(
@@ -286,11 +276,12 @@ authRoutes.post("/verify-email", async (c) => {
     email: pending.email,
     name: pending.name,
     passwordHash: pending.passwordHash,
+    emailVerifiedAt: now,
     plan: "free",
     createdAt: now,
   });
 
-  await createAdminSessionCookie(c, userId);
+  if (!await createAdminSessionCookie(c, userId)) return c.json({ error: "ログインし直してください。" }, 401);
 
   return c.json(
     {
@@ -352,10 +343,13 @@ authRoutes.post("/login", async (c) => {
   if (needsPasswordRehash(user.passwordHash)) {
     await db.update(schema.users)
       .set({ passwordHash: await hashPassword(parsed.data.password, getWebhookEncryptionKey(c.env)) })
-      .where(and(eq(schema.users.id, user.id), eq(schema.users.passwordHash, user.passwordHash)));
+      .where(and(eq(schema.users.id, user.id), eq(schema.users.passwordHash, user.passwordHash),
+        eq(schema.users.loginGeneration, user.loginGeneration)));
   }
 
-  await createAdminSessionCookie(c, user.id);
+  if (!await createAdminSessionCookie(c, user.id, user.loginGeneration)) {
+    return c.json({ error: "メールアドレスまたはパスワードが正しくありません" }, 401);
+  }
 
   return c.json({
     user: {
@@ -382,8 +376,7 @@ authRoutes.post("/logout", async (c) => {
 
 authRoutes.delete("/account", async (c) => {
   const auth = await getAuthenticatedSession(c);
-  const login = auth && await auth.liveSession();
-  if (!auth || !login || await isLiveLoginRevoked(c.env.DB, login)) {
+  if (!auth) {
     return c.json({ error: "ログインが必要です" }, 401);
   }
 
@@ -411,8 +404,9 @@ authRoutes.delete("/account", async (c) => {
   // Delete owned rooms explicitly first (safe regardless of SQLite foreign_keys pragma)
   const owned = await db.select({ id: schema.rooms.id }).from(schema.rooms).where(eq(schema.rooms.ownerId, authUser.id));
   const roomIds = owned.map(room => room.id);
+  if (roomIds.length && !await loginActive(c.env.DB, auth.login)) throw new LoginEnded();
   const deletion = await deleteWithLiveRooms(c.executionCtx, roomIds,
-    () => deleteAccountAndRooms(c.env.DB, authUser.id, roomIds, login)
+    () => deleteAccountAndRooms(c.env.DB, authUser.id, roomIds, auth.login)
       .finally(() => queueTournamentNotices(c)));
   if (!deletion.ok) return c.json({ error: deletion.error }, deletion.status);
   await notifyRevoked(c, deletion.value);
@@ -549,7 +543,7 @@ authRoutes.get("/google/callback", async (c) => {
     });
   }
 
-  await createAdminSessionCookie(c, userId);
+  if (!await createAdminSessionCookie(c, userId, existing?.loginGeneration)) return c.redirect("/login");
   return c.redirect("/dashboard");
 });
 
