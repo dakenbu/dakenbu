@@ -57,47 +57,138 @@ async function loseResponse(page, path, status) {
   return () => count;
 }
 
-test("別タブで更新後の削除を拒否し、成績と進行中の練習を残す", async t => {
+for (const initialVersion of ["", "67296ead-8841-4215-a54a-cbed89b14f26"]) {
+  const suffix = initialVersion ? "（旧版は編集済みのUUID）" : "";
+  test("別タブで更新後の削除を拒否し、成績と進行中の練習を残す" + suffix,
+    t => checkPackDeletion(t, { initialVersion, playing: true }));
+  test("練習中でなくても別タブで更新後の削除を拒否し、再確認した最新版だけ削除できる" + suffix,
+    t => checkPackDeletion(t, { initialVersion, playing: false }));
+  test("題名と出題語を別タブで更新後、旧版と最新版の削除を拒否し、練習開始時の3語を残す" + suffix,
+    t => checkPackDeletion(t, { initialVersion, playing: true, editWords: true }));
+  test("出題語だけを別タブで更新後、旧版と最新版の削除を拒否し、練習開始時の3語を残す" + suffix,
+    t => checkPackDeletion(t, { initialVersion, playing: true, editWords: true, editTitle: false }));
+}
+
+async function checkPackDeletion(t, { initialVersion, playing, editWords = false, editTitle = true }) {
   const { page, db, origin } = await fixture(t);
   const now = Date.now();
   await db.batch([
-    db.prepare("INSERT INTO word_packs(id,room_id,title,created_at) VALUES ('words','room','旧演習',0)"),
+    db.prepare("INSERT INTO word_packs(id,room_id,title,created_at,edit_version) VALUES ('words','room','旧演習',0,?)")
+      .bind(initialVersion),
     db.prepare(`INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES
       ('w1','words','論文','ろんぶん',0),('w2','words','理論','りろん',1),('w3','words','実験','じっけん',2)`),
     db.prepare(`INSERT INTO room_members(id,room_id,anonymous_token,nickname,created_at)
       VALUES ('m','room','local-fixture','確認用',0)`),
-    db.prepare(`INSERT INTO play_sessions(id,room_id,member_id,pack_id,started_at,expires_at,consumed)
-      VALUES ('s','room','m','words',?,?,0)`).bind(now, now + 150000),
     db.prepare(`INSERT INTO scores(id,room_id,member_id,pack_id,score,keys_per_sec,accuracy,
       correct_keys,miss_keys,completed_words,week_key,created_at)
       VALUES('sc','room','m','words',1000,1.67,100,100,0,3,'2026-W52',?)`).bind(now - 250000),
   ]);
+  const session = {
+    id: "s", room_id: "room", member_id: "m", pack_id: "words",
+    started_at: now, expires_at: now + 150_000, consumed: 0,
+  };
+  if (playing) await db.prepare(`INSERT INTO play_sessions(id,room_id,member_id,pack_id,started_at,expires_at,consumed)
+    VALUES (?,?,?,?,?,?,?)`).bind(session.id, session.room_id, session.member_id, session.pack_id, session.started_at,
+      session.expires_at, session.consumed).run();
   const tab = await page.context().newPage();
   for (const p of [page, tab]) {
     await p.goto(origin + adminPage);
     await p.getByText("旧演習", { exact: true }).waitFor();
   }
   await button(tab, "編集").click();
-  await tab.getByPlaceholder(/例：機械学習研究室/).fill("今学期の演習");
+  const title = editTitle ? "今学期の演習" : "旧演習";
+  if (editTitle) await tab.getByPlaceholder(/例：機械学習研究室/).fill(title);
+  if (editWords) {
+    await tab.getByPlaceholder(/^表示（/).first().fill("課題");
+    await tab.getByPlaceholder(/^読み（/).first().fill("かだい");
+  }
+  // 題名が変わらない場合も、版番号の検査前に書き込みの完了を待つ。
+  const saved = tab.waitForResponse(r => r.request().method() === "PUT" && r.url() === origin + detail + "/packs/words");
   await button(tab, "問題集を保存").click();
-  await tab.getByText("今学期の演習", { exact: true }).waitFor();
-  for (const name of ["旧演習", "今学期の演習"]) {
+  assert.equal((await saved).status(), 200);
+  await tab.getByText(title, { exact: true }).waitFor();
+  async function state() {
+    const [scores, words, packs, sessions, sessionWords] = await db.batch([
+      db.prepare("SELECT * FROM scores ORDER BY id"),
+      db.prepare("SELECT * FROM words ORDER BY sort_order, id"),
+      db.prepare("SELECT * FROM word_packs ORDER BY id"),
+      db.prepare("SELECT * FROM play_sessions ORDER BY id"),
+      db.prepare("SELECT * FROM play_session_words ORDER BY session_id"),
+    ]);
+    return {
+      scores: scores.results, words: words.results, packs: packs.results,
+      sessions: sessions.results, sessionWords: sessionWords.results,
+    };
+  }
+  function assertSession({ sessions }) {
+    assert.deepEqual(sessions, playing ? [session] : []);
+    if (playing) assert.ok(sessions[0].expires_at >= Date.now(), "進行中の練習が期限内であること");
+  }
+  const preserved = await state();
+  assert.deepEqual(preserved.packs.map(p => [p.id, p.room_id, p.title]), [["words", "room", title]]);
+  const version = preserved.packs[0].edit_version;
+  assert.notEqual(version, initialVersion, "別タブでの更新で版番号が変わること");
+  assert.ok(typeof version === "string" && version.length > 0, "更新後の版番号は空でないこと");
+  assert.deepEqual(preserved.scores.map(s => [s.id, s.member_id, s.pack_id, s.score]), [["sc", "m", "words", 1000]]);
+  assertSession(preserved);
+  const original = [
+    { id: "w1", display: "論文", reading: "ろんぶん" },
+    { id: "w2", display: "理論", reading: "りろん" },
+    { id: "w3", display: "実験", reading: "じっけん" },
+  ];
+  const expected = editWords ? [{ display: "課題", reading: "かだい" }, ...original.slice(1)] : original;
+  assert.deepEqual(preserved.words.map(w => [w.pack_id, w.display, w.reading, w.sort_order]),
+    expected.map((w, i) => ["words", w.display, w.reading, i]));
+  const ids = preserved.words.map(w => w.id);
+  if (editWords) {
+    assert.ok(ids.every(id => id && !original.some(w => w.id === id)), "更新後は全語に新しいIDを付ける");
+    assert.deepEqual(preserved.sessionWords.map(row => row.session_id), [session.id]);
+    const archived = JSON.parse(preserved.sessionWords[0].words_json);
+    assert.ok(Array.isArray(archived), "退避した出題語が配列であること");
+    assert.equal(archived.length, original.length);
+    for (const { id } of original) {
+      assert.ok(archived.some(word => word?.id === id), `退避した出題語に ${id} があること`);
+    }
+    assert.deepEqual(archived.sort((a, b) => a.id.localeCompare(b.id)), original);
+  } else {
+    assert.deepEqual(ids, original.map(w => w.id));
+    assert.deepEqual(preserved.sessionWords, [], "題名だけの変更では出題語を退避しない");
+  }
+  async function remove(name, editVersion) {
     let question;
     page.once("dialog", async dialog => { question = dialog.message(); await dialog.accept(); });
-    const response = page.waitForResponse(r => r.request().method() === "DELETE" && r.url() === origin + detail + "/packs/words");
-    await button(page, "削除").click();
-    assert.equal((await response).status(), 409);
+    const [result, refreshed] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "DELETE" && r.url() === origin + detail + "/packs/words"),
+      page.waitForResponse(r => r.request().method() === "GET" && r.url() === origin + detail),
+      button(page, "削除").click(),
+    ]);
+    assert.equal(refreshed.status(), 200);
     assert.ok(question.includes(name) && question.includes("履歴1件"));
-    await page.getByText("今学期の演習", { exact: true }).waitFor();
-    await page.getByRole("alert").first().waitFor();
-    const state = await db.prepare(`SELECT (SELECT COUNT(*) FROM scores) AS scores,
-      (SELECT COUNT(*) FROM play_sessions WHERE consumed=0) AS active,
-      (SELECT COUNT(*) FROM words) AS words, (SELECT title FROM word_packs WHERE id='words') AS title`).first();
-    assert.deepEqual(state, { scores: 1, active: 1, words: 3, title: "今学期の演習" });
+    assert.deepEqual(result.request().postDataJSON(), { editVersion, scoreCount: 1 });
+    return result;
   }
-});
+  async function refused(result, reason) {
+    assert.equal(result.status(), 409);
+    const { error } = await result.json();
+    assert.match(error, reason);
+    await page.getByText(title, { exact: true }).waitFor();
+    await button(page, "削除").click({ trial: true });
+    assert.deepEqual(await page.getByRole("alert").allInnerTexts(), [error]);
+    const current = await state();
+    assert.deepEqual(current, preserved);
+    assertSession(current);
+  }
+  await refused(await remove("旧演習", initialVersion), /^問題集かスコアが更新されたため削除しませんでした/);
+  const latest = await remove(title, version);
+  if (playing) await refused(latest, /^練習中またはスコアを再送できる間は削除できません/);
+  else {
+    assert.equal(latest.status(), 200);
+    await page.getByText(title, { exact: true }).waitFor({ state: "detached" });
+    assert.deepEqual(await state(), { scores: [], words: [], packs: [], sessions: [], sessionWords: [] });
+  }
+}
 
-for (const mode of ["確定後に応答を失う", "保存が失敗する", "別のタブで更新する"]) {
+for (const [mode, status] of [["確定後に応答を失う", 200], ["保存が失敗する", 500], ["別のタブで更新する", 409]]) {
   test("通知設定を1回で保存して実際の状態を再取得する　" + mode, async t => {
     const { page, origin, db } = await fixture(t);
     await db.prepare("UPDATE rooms SET notify_config_json=? WHERE id='room'").bind(JSON.stringify({ onEveryPlay: true })).run();
