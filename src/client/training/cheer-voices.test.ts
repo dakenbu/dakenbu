@@ -539,8 +539,14 @@ describe("応援の話者と音声", () => {
     expect(failed).not.toHaveBeenCalled();
     expect(clips[1].pause).not.toHaveBeenCalled();
     player.play(undefined);
+    expect(clips).toHaveLength(2);
+    expect(clips[1].pause).toHaveBeenCalledOnce();
+    expect(clips[1].removeAttribute).toHaveBeenCalledExactlyOnceWith("src");
+    expect(clips[1].load).toHaveBeenCalledOnce();
     player.stop();
     expect(clips[1].pause).toHaveBeenCalledOnce();
+    expect(clips[1].removeAttribute).toHaveBeenCalledOnce();
+    expect(clips[1].load).toHaveBeenCalledOnce();
   });
 
   it("文字が消えた後でもミスなら称賛を止め、正解やミスへの励ましでは止めない", async () => {
