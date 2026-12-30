@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import catalog from "virtual:practice-index";
 import { published } from "./catalog";
+import { saveEndurance } from "./endurance-storage";
 import EndurancePractice from "./EndurancePractice";
 import { PassageRun } from "./LongTextPage";
 import PracticePage, { practicePages } from "./PracticePage";
@@ -47,12 +48,19 @@ function select(label: string) {
 }
 
 it("does not count or save a cancelled countdown as an endurance attempt", async () => {
+  const previous = [{ correct: 30, misses: 1 }, { correct: 42, misses: 0 }, { correct: 36, misses: 2 }];
+  saveEndurance({ minutes: 3, pack: "all" }, previous);
+  const records = () => JSON.parse(localStorage.getItem("dakenbu_endurance_v1") ?? "null")?.records;
+  expect(records()).toEqual({ "3:all": previous });
   await act(async () => root.render(createElement(EndurancePractice)));
   select("3分");
   await click(".exercise-start");
   await act(async () => { vi.advanceTimersByTime(2999); });
+  expect(host.querySelector(".start-countdown")).not.toBeNull();
   await click(".exercise-buttons > button");
+  expect(records()).toEqual({ "3:all": previous });
   await act(async () => { vi.advanceTimersByTime(185_000); });
+  expect(records()).toEqual({ "3:all": previous });
   expect(host.querySelector(".exercise-start")).toBeTruthy();
   expect(host.querySelector(".endurance-result")).toBeNull();
   expect(events).toEqual([{ event: "view", page: "endurance" }]);
