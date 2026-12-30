@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import type { WordPackDetail } from "../../../shared/types";
 import { App } from "../../App";
 import { api } from "../../lib/api";
@@ -134,6 +134,27 @@ it("uses the daily pack, arms the same first word and records only actual starts
   expect(beginVisit).toHaveBeenCalledTimes(1);
 });
 
+function getResultCard() {
+  const result = host.querySelector('[aria-label="腕試しの記録票"]');
+  assert(result, "腕試しの記録票を表示する");
+  return result;
+}
+
+function expectResultLinkIcons(result: Element, signedIn = false) {
+  const dashboard = new URL("/dashboard", location.href).href;
+  const dashboardLabels = [];
+  const page = location.href.split("#")[0];
+  for (const link of result.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const isDashboard = link.origin === location.origin &&
+      (link.pathname === "/dashboard" || link.pathname === "/dashboard/");
+    if (!isDashboard && !link.href.startsWith(page + "#")) continue;
+    if (link.href === dashboard) dashboardLabels.push(link.textContent);
+    expect(link.matches(".page-link-icon"), link.href).toBe(false);
+    expect(link.querySelectorAll(".page-link-icon"), link.href).toHaveLength(isDashboard ? 1 : 0);
+  }
+  if (signedIn) expect(dashboardLabels).toContainEqual(expect.stringContaining("管理画面を開く"));
+}
+
 it("links a signed-in player directly to the dashboard after the demo", async () => {
   vi.mocked(api.getMe).mockResolvedValue({
     user: { id: "host", email: "host@example.org", name: "先生", plan: "free" }, googleEnabled: false,
@@ -143,7 +164,7 @@ it("links a signed-in player directly to the dashboard after the demo", async ()
   key("a");
   act(() => { vi.advanceTimersByTime(60_000); });
   expect(host.textContent).toContain("もう一度打つ");
-  expect(host.querySelector("main section a[href='/dashboard']")?.textContent).toContain("管理画面を開く");
+  expectResultLinkIcons(getResultCard(), true);
   expect(host.querySelector('a[href*="mode=register"]')).toBeNull();
   click(brand);
   expect(host.textContent).not.toContain("もう一度打つ");
@@ -160,8 +181,10 @@ it("leaves off-screen shortcuts alone and offers a new pack immediately after a 
   key("a");
   act(() => { vi.advanceTimersByTime(60_000); });
   for (const char of [" ", "Enter"]) expect(key(char).defaultPrevented).toBe(false);
-  const result = host.querySelector('[aria-label="腕試しの記録票"]')!;
-  expect(result.querySelector('a[href="#room-guide"]')).toBeTruthy();
+  const result = getResultCard();
+  const guide = result.querySelector('a[href="#room-guide"]');
+  expect(guide).not.toBeNull();
+  expectResultLinkIcons(result);
   const choose = Array.from(result.querySelectorAll("button")).find(button => button.textContent === "お題を選び直す");
   act(() => choose!.click());
   expect(host.querySelector(toggle)?.getAttribute("aria-expanded")).toBe("true");

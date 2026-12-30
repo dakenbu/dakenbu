@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { LIVE_CAPACITY } from "../../shared/room-live";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import type { AuthUser } from "../../shared/types";
+import { Navbar } from "../components/Navbar";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { HomePage } from "./HomePage";
 
@@ -17,12 +18,31 @@ function home(user: AuthUser | null) {
 }
 
 describe("home practice navigation", () => {
-  it("別ページへのリンクに共通のアイコンを使い、ページ内移動と区別する", () => {
-    const page = home(null);
+  it.each([null, member])("別ページへのリンクに共通のアイコンを使い、ページ内移動と区別する (case %#)", user => {
+    const page = home(user);
+    const header = document.createElement("div");
+    header.innerHTML = renderToStaticMarkup(createElement(Navbar, {
+      user, onLogout() {}, home: { focused: false, reset() {} },
+    }));
+    const homeUrl = new URL("/", document.baseURI);
+    const targets = new Set(Array.from(page.querySelectorAll("[id]"), el => el.id));
+    const shortcuts: string[] = [];
     expect(page.textContent).not.toContain("新しいタブで開く");
-    for (const a of page.querySelectorAll("a")) {
-      expect(a.querySelectorAll(".page-link-icon"), a.href).toHaveLength(a.getAttribute("href")?.startsWith("#") ? 0 : 1);
+    expect(page.querySelector('a[href="/training"]')).not.toBeNull();
+    for (const a of [...page.querySelectorAll("a"), ...header.querySelectorAll("a")]) {
+      const url = new URL(a.getAttribute("href") ?? "", homeUrl);
+      // The home logo and an empty fragment both return to the top.
+      const withinPage = url.href === homeUrl.href || url.href.startsWith(homeUrl.href + "#");
+      if (withinPage) {
+        const id = decodeURIComponent(url.hash.slice(1));
+        if (id) expect(targets, a.href).toContain(id);
+        expect(a.classList.contains("page-link-icon"), a.href).toBe(false);
+        if (header.contains(a)) shortcuts.push(id);
+      } else if (header.contains(a)) continue;
+      expect(a.querySelectorAll(".page-link-icon"), a.href).toHaveLength(withinPage ? 0 : 1);
     }
+    const required = user ? ["how-to"] : ["how-to", "room-guide"];
+    expect(shortcuts).toEqual(expect.arrayContaining(required));
   });
 
   it("腕試しの読み込み前から、紹介・公開タイピング・ルーム・練習の順に案内する", () => {
