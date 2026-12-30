@@ -1,3 +1,4 @@
+import { TemporaryFixed, temporaryDraw, type FixedConnection } from "./temporary-fixed";
 import { PRESET_PACKS } from "../../shared/presets";
 import type { CupConfig } from "../../shared/cup";
 import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
@@ -18,11 +19,15 @@ import {
   startRound, viewFor, type FinishedRound, type Game, type RoomState, type Viewer,
 } from "./round";
 
-export function preset(id: string, now: number) {
+function originalPreset(id: string) {
   const pack = PRESET_PACKS.find(p => p.id === id)!;
-  return freezePack({
+  return {
     id, title: pack.title, words: pack.words.map((word, i) => ({ ...word, id: id + "-w-" + (i + 1) })),
-  }, now);
+  };
+}
+
+export function preset(id: string, now: number) {
+  return freezePack(originalPreset(id), now);
 }
 
 // The whole book lives with the open invite, never with an account or D1.
@@ -34,6 +39,8 @@ export class TemporaryPractice {
   private cup?: CupMatch;
   private series?: SeriesMatch;
   relay?: RelayMatch;
+  readonly fixedDraw?: ReturnType<typeof temporaryDraw>;
+  fixed?: TemporaryFixed;
   pack: ReturnType<typeof preset>;
   progress = new Progress();
   private history: FinishedRound[] = [];
@@ -57,12 +64,17 @@ export class TemporaryPractice {
     if (exchange) this.exchange = new ExchangeMatch(exchange);
     if (cup) this.cup = new CupMatch(cup, this.state);
     this.openedAt = now;
-    this.pack = preset(packId, now);
+    if (exchange?.wordsPerLeg !== undefined) {
+      this.pack = originalPreset(packId);
+      this.fixedDraw = temporaryDraw(exchange, this.pack, expiresAt - TEMP_LIFETIME);
+      if (!this.fixedDraw) throw new Error("固定題数リレーのお題が不足しています。");
+    } else this.pack = preset(packId, now);
     openLobby(this.state, this.pack, now, { expiresAt });
     this.meter?.open(this.state, now);
   }
 
   get lastStart() {
+    if (this.fixedDraw) return this.fixedDraw.startBy;
     if (this.cup && !this.cup.started) return this.expiresAt - TEMP_LIFETIME + this.cup.config.signupMinutes * 60_000;
     if (!this.exchange) return this.expiresAt - TEMP_FINISH_WINDOW;
     const { mode, teamSize, signupMinutes } = this.exchange.config;
@@ -138,6 +150,7 @@ export class TemporaryPractice {
 
   get deadline() {
     const { state } = this;
+    if (this.fixed) return Math.min(this.closeDeadline, this.fixed.match.deadline);
     if (this.relay) return Math.min(this.closeDeadline, this.relay.deadline);
     const match = this.cup ?? this.series;
     if (match?.pending) return Math.min(this.closeDeadline, this.lastStart + 1, match.deadline);
@@ -180,6 +193,10 @@ export class TemporaryPractice {
   advance(now: number, connected?: RelayConnected, scoreArrivedAt = now) {
     const { state } = this;
     if (now >= this.closeDeadline) return false;
+    if (this.fixed) {
+      if (this.fixed.match.advance(now)) state.version++;
+      return true;
+    }
     if (this.relay) {
       const finished = this.relay.advance(now, connected);
       if (finished) this.meter?.reveal(finished, RELAY_LEAD);
@@ -289,6 +306,7 @@ export class TemporaryPractice {
   connect(viewer: Viewer, now: number, activeUntil = Infinity) {
     this.setPlayerOffline(viewer, false);
     this.relay?.unready(viewer);
+    this.fixed?.prepare(viewer, "away");
     if (viewer.owner && viewer.member) {
       if (!this.director?.online || this.director.tab !== viewer.tab) this.state.version++;
       this.director = { id: viewer.member.id, tab: viewer.tab, online: true, lastSeen: now, activeUntil };
@@ -332,6 +350,7 @@ export class TemporaryPractice {
   disconnect(viewer: Viewer, now: number) {
     this.setPlayerOffline(viewer, true);
     this.relay?.unready(viewer);
+    this.fixed?.prepare(viewer, "away");
     if (viewer.owner && this.director?.online && this.director.tab === viewer.tab) {
       this.director.online = false;
       this.director.activeUntil = Math.min(this.director.activeUntil, now);
@@ -350,7 +369,7 @@ export class TemporaryPractice {
     return viewer.owner && !!this.director?.online && this.director.tab === viewer.tab && this.director.id === viewer.member?.id;
   }
 
-  private hostingElsewhere(viewer: Viewer) {
+  hostingElsewhere(viewer: Viewer) {
     return !!this.director && this.director.id === viewer.member?.id && this.director.tab !== viewer.tab;
   }
 
@@ -372,6 +391,9 @@ export class TemporaryPractice {
     if (round?.kind === "lobby" && this.hostingElsewhere(viewer)) return "別のタブで進行中です。";
     const seat = round?.kind === "lobby" && round.seats.find(s => s.memberId === viewer.member?.id);
     const prior = seat && seat.seatVersion;
+    if (this.fixedDraw && (op === "ready" || op === "away") && (!prior || seatVersion !== prior)) {
+      return "自分の席が変わりました。最新の待機状況を確認してください。";
+    }
     if (op === "leave" && seat && round?.id === id && prior === seatVersion &&
         this.cup?.pending && !this.cup.acceptsReply(now)) return "この回の参加受付は終了しました。";
     // Leaving and rejoining the same recruitment creates a different seat.
@@ -449,6 +471,7 @@ export class TemporaryPractice {
   // This cancels recruitment, not a match in progress. Everyone opts into
   // the fresh practice separately. Previously issued actions keep the old ID.
   practice(id: string, revision: number) {
+    if (this.fixedDraw) return "固定題数リレーの方式は変更できません。";
     const lobby = this.state.round;
     const match = this.exchange ?? this.cup;
     if (!match || match.revision !== revision || this.cupStarted || this.seriesStarted || lobby?.kind !== "lobby" || lobby.id !== id) {
@@ -463,9 +486,9 @@ export class TemporaryPractice {
     this.state.version++;
   }
 
-  start(id: string, now: number, revision?: number) {
+  start(id: string, now: number, revision?: number, connection: FixedConnection = () => 0) {
     if (now > this.lastStart) return "スタートの受付を終了しました。";
-    if ((this.cup || this.isSeries) && !this.director?.online) return "主催者の接続を確認してください。";
+    if ((this.fixedDraw || this.cup || this.isSeries) && !this.director?.online) return "主催者の接続を確認してください。";
     if (this.directorSeatElsewhere()) {
       return this.cupStarted ? "自分の席をこのタブに移してからスタートしてください。" : LOBBY_BLOCKERS.elsewhere;
     }
@@ -474,6 +497,18 @@ export class TemporaryPractice {
       if (this.series && !this.series.canResume(now)) return "5分間の休憩が終わるまでお待ちください。";
       const rejected = (this.exchange ?? this.cup)?.startError(lobby, revision);
       if (rejected) return rejected;
+      if (this.fixedDraw && this.exchange) {
+        const fixed = TemporaryFixed.start(this.fixedDraw, this.exchange, lobby, this.state, now, connection);
+        if (!fixed) return "スタートの受付を終了しました。";
+        this.fixed = fixed;
+        this.closesAt = fixed.match.race.closesAt;
+        this.readOnly = true;
+        this.away.clear();
+        this.notices.clear();
+        delete this.state.round;
+        this.state.version++;
+        return;
+      }
       if (this.cup?.pending) {
         this.cup.select(lobby);
         if (!lobby.seats.length) {
@@ -548,7 +583,7 @@ export class TemporaryPractice {
     this.state.version++;
   }
 
-  view(viewer: Viewer): LiveView {
+  view(viewer: Viewer, now = Date.now()): LiveView {
     const view = viewFor(this.state, viewer, this.progress.total);
     const lobby = this.state.round;
     if (view.round?.kind === "lobby") {
@@ -594,6 +629,10 @@ export class TemporaryPractice {
       hasHistory: this.relay ? this.relay.hasHistory(viewer) : viewer.owner ? this.history.length > 0 : !!me && this.best.has(me),
       best: me ? this.best.get(me) : undefined,
     };
+    if (this.fixed) {
+      view.fixedRelay = this.fixed.project(viewer, this.isDirector(viewer), now);
+      view.temporary.hasHistory = !!this.fixed.history(viewer, this.isDirector(viewer));
+    }
     this.relay?.project(viewer, view);
     this.cup?.project(viewer, view, this.isDirector(viewer));
     this.series?.project(viewer, view);
@@ -603,6 +642,7 @@ export class TemporaryPractice {
   }
 
   read(viewer: Viewer): LiveHistory {
+    if (this.fixed) return { results: [], fixedRelay: this.fixed.history(viewer, this.isDirector(viewer)) };
     if (this.relay) return this.relay.read(viewer);
     const results = this.history.flatMap(result => {
       const visible = standings(result, viewer);

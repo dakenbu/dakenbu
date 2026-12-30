@@ -18,6 +18,7 @@ import { CupBoard } from "./CupBoard";
 import { SeriesBoard } from "./SeriesBoard";
 import { WaitingNotice } from "./RelayNotice";
 import { listenForDismissals, roomRunner } from "./relay-notice";
+import { FixedRelayBoard } from "./FixedRelayBoard";
 import { RelayBoard } from "./RelayBoard";
 import { LiveSession } from "./session";
 import "./live.css";
@@ -34,10 +35,12 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const { status, view, run, result, issue, joinIssue, cancellingSeat, attempt, previous, hidden, checkDelayed,
-    missedStart, missedExchange, missedCup, exchangeNotice, relayBoard, moved, joining: pending, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
+    missedStart, missedExchange, missedCup, fixedCancelled, exchangeNotice, relayBoard, moved, joining: pending, busy } = useSyncExternalStore(session.subscribe, session.snapshot);
   const record = attempt?.score !== undefined ? attempt : previous;
   const round = run?.relayGame ?? view?.round;
   const relay = view?.relay;
+  const fixed = view?.fixedRelay;
+  const fixedActive = fixed?.me?.phase === "active";
   const cup = view?.cup;
   const series = view?.series;
   const seriesMode = round?.exchange?.mode === "series";
@@ -235,9 +238,9 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     busy ? "操作を確認中" : "このタブに移せます";
   const signedOut = status === "signed-out";
   const fallback = temporary ? temporaryFallback : "通常のルームでも練習できます。";
-  const confirmed = !!view && !hidden && status === "online" && !run;
+  const confirmed = !!view && !hidden && status === "online" && !run && !fixedActive;
   const nextRunner = relay && confirmed && session.canShowWaitingNotice && roomRunner(relay);
-  const showResults = confirmed && round?.kind !== "game";
+  const showResults = confirmed && round?.kind !== "game" && (!fixed || (!!fixed.result && session.fixedClockReady));
   // At capacity the name form gives its own notice, and a disconnected
   // participant cannot act on instructions for the last known lobby.
   const showIssue = nameStep
@@ -275,7 +278,9 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
             {series && "期限を過ぎた場合は中止です。"}
           </>}
           一時ルームの終了予定は{roomTime.format(view.temporary.closesAt ?? view.temporary.expiresAt)}です。
-          {round?.kind === "lobby" && (round.exchange?.mode === "relay"
+          {round?.kind === "lobby" && (round.exchange?.wordsPerLeg
+            ? "競技締切から2分後までは、必要に応じて終了予定を延長します。"
+            : round.exchange?.mode === "relay"
             ? "アンカーの開始時に残り2分を切っていれば、その開始から2分後まで延長します。"
             : "残り2分を切って開始すると、その開始から2分後まで延長します。")}
           {(cup || series || result?.exchange || relay) && "結果発表後に主催者との通信が2分間途絶えると、予定より早く終了することがあります。"}
@@ -298,7 +303,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       <div className="mb-5"><Outcome attempt={record} previous /></div>}
   </>;
   return <div ref={page} className={`live-page mx-auto px-4 py-6 text-ink sm:px-6 sm:py-8 ${temporary && (nameStep || !view) && !result ? "max-w-xl" : "max-w-4xl"}`}>
-    <header className={staged ? "live-stage-banner" : "mb-6"} inert={!!run}
+    <header className={staged || fixedActive ? "live-stage-banner" : "mb-6"} inert={!!run || fixedActive}
       data-multi-relay={(relay?.teamCount ?? 2) > 2 || undefined}>
       <div className={`flex flex-wrap justify-between gap-2 ${temporary && view?.owner ? "min-h-11 items-center" : "items-baseline"}`}>
         {temporary && view && !gone ? <div>
@@ -307,14 +312,14 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         </div> :
           <Link className={link} to={gone || temporary ? "/" : `/r/${slug}`}>{gone || temporary ? "← トップへ" : "← 通常のルームに戻る"}</Link>}
         {view?.owner && room && <Link className={link} to={`/dashboard/rooms/${room.id}`}>ルームの管理へ</Link>}
-        {view?.temporary && view.owner && showResults && <FinishRoom key={round?.id} session={session} />}
+        {view?.temporary && view.owner && (showResults || (fixed && confirmed)) && <FinishRoom key={round?.id} session={session} />}
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
         <div>
           {room && !gone && <p className="mb-1 break-all text-sm font-bold text-pine">{room.name}</p>}
           {temporary && <p className="mb-1 text-sm font-bold text-pine">一時ルーム{view?.owner && " · 主催者"}</p>}
           <h1 className="flex items-center gap-2.5 text-3xl font-bold"><Keyboard size={32} strokeWidth={1.7} aria-hidden />
-            {cup || round?.cup ? "打鍵杯" : series || seriesMode ? "3戦マッチ" : relay || round?.exchange?.mode === "relay" ? "打鍵リレー" : round?.exchange || result?.exchange ? "交流戦" : "全体練習"}</h1>
+            {fixed || round?.exchange?.wordsPerLeg ? "固定題数リレー" : cup || round?.cup ? "打鍵杯" : series || seriesMode ? "3戦マッチ" : relay || round?.exchange?.mode === "relay" ? "打鍵リレー" : round?.exchange || result?.exchange ? "交流戦" : "全体練習"}</h1>
         </div>
         {view?.owner && !temporary && <div className={round?.kind === "game" ? "invisible" : ""}>
           <Invite path={`/r/${slug}/live`} />
@@ -344,7 +349,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
             hostRematch && fullRematch === round.id && !pending && !busy && <p>空きが出ました。「次も参加する」を押せます。</p>}
         </>}
       </div>}
-      {!staged && !nameStep && !matchBoard && details}
+      {!staged && !nameStep && !matchBoard && !fixedActive && details}
     </header>
     {temporary && unfinished > 0 && !round && (checkedEntry || gone || away || !!view) && <div className="mb-5">
       <StepBar done={unfinished - 1} total={unfinished} label="参加の確認"
@@ -353,6 +358,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
     {temporary && (gone || signedOut) ? <>
       <section className="live-sheet px-6 py-10 text-center">
         <h2 ref={endNotice} tabIndex={-1} className="text-xl font-bold" role="status">この一時ルームは終了しました</h2>
+        {fixedCancelled && <p className="mt-2 text-sm">固定題数リレーは結果の確定前に中止されました。</p>}
         {missedStart && <p className="mt-2 text-sm">{missedCup ? "初戦の開始期限を過ぎたため、打鍵杯は不成立です。" : missedExchange
           ? "開始期限に間に合わなかったため、交流戦は不成立です。" : "開始されないまま受付を終了しました。"}</p>}
         <p className="mt-2 text-sm text-ink-muted">この招待リンクは使えません。</p>
@@ -392,6 +398,7 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {resultsFirst && previousResults}
       {(nameStep || hostEntry) && view &&
         <TemporaryName view={view} session={session} editing={editingName} stopPlaying={() => setPlayAlong(false)} applicationError={applicationError} />}
+      {fixed && <FixedRelayBoard match={fixed} session={session} />}
       {nextRunner && relay && nextRunner.leg === relay.leg + 1 &&
         <WaitingNotice owner={session} runner={nextRunner} now={session.now}/>}
       {matchBoard ? confirmed && (series ? <SeriesBoard series={series} session={session} beforeStart={rememberBoard} /> :
@@ -406,14 +413,14 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {matchBoard && confirmed && details}
       {!resultsFirst && !series && previousResults}
       {(nameStep || staged) && round?.kind === "lobby" && details}
-      {temporary && !view?.owner && !run && (nameStep || status === "entry" || (view && !round)) && <details className="mt-5 text-sm text-ink-muted">
+      {temporary && !view?.owner && !run && !fixed && (nameStep || status === "entry" || (view && !round)) && <details className="mt-5 text-sm text-ink-muted">
         <summary className="cursor-pointer font-bold">主催者の方へ</summary>
         <p className="mt-2 leading-6">進行中のタブに戻ってください。元のタブでも進行できない場合は、新しい部屋を作ってください。</p>
       </details>}
-      {view?.temporary && !round && !away && hidden && <p role="status" className="text-center text-sm text-ink-muted">
+      {view?.temporary && !round && !fixed && !away && hidden && <p role="status" className="text-center text-sm text-ink-muted">
         ルームの状態を確認しています…
       </p>}
-      {view?.temporary && !round && !away && !hidden && <section className="live-sheet p-5">
+      {view?.temporary && !round && !fixed && !away && !hidden && <section className="live-sheet p-5">
         <h2 ref={endNotice} tabIndex={-1} role="status" className="font-bold">
           {series ? (series.cancelled ? "3戦マッチは中止になりました。" : "3戦マッチは終了しました。") :
             cup ? (cup.cancelled ? "打鍵杯は中止になりました。" : "打鍵杯は終了しました。") : relay ? "打鍵リレーは終了しました。" : result?.exchange ? "交流戦は終了しました。" : missedStart ? "開始されないまま受付を終了しました。" : "今回の募集は終了しました。"}
@@ -427,6 +434,6 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
       {view && <History key={String(view.owner)} session={session} temporary={temporary} visible={showHistory} />}
       {showResults && temporary && ((!series && view.temporary?.hasHistory) || !round) && <Registration signedIn={signedIn} onRegister={() => clicked("result")} />}
     </div>}
-    {!run && <UsageNotice page={temporary ? "invitation" : "room"} />}
+    {!run && !fixedActive && <UsageNotice page={temporary ? "invitation" : "room"} />}
   </div>;
 }

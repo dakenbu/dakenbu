@@ -77,6 +77,7 @@ export interface ScheduledStart {
   onMissed: () => void;
   now?: (raw?: number) => number; // Tournament elapsed time includes observed sleep.
   relayCountdown?: boolean;
+  fixedWords?: boolean; // Submit completed prompts only, never a partial tail at the shared cutoff.
   cueOnly?: boolean; // Keep the relay digit mounted while the start check is suspended.
   roomEnded?: () => boolean; // Tournament time-up at the last now() sample.
   confirmStart?: (raw?: number) => boolean;
@@ -426,10 +427,9 @@ export function TypingGame({
 
     // A background tab may not run the final timer callback until much later.
     // Timed scores and the last unfinished log end at the same deadline.
-    const durationMs = mode === "timed"
-      ? totalMs()
-      : Math.max(0, Math.round(performance.now() - startTimeRef.current));
-    if (mode === "timed" && currentWordRef.current && (wordCorrectRef.current || wordMissRef.current)) {
+    const timedScore = mode === "timed" && !scheduled?.fixedWords;
+    const durationMs = timedScore ? totalMs() : Math.max(0, Math.round(performance.now() - startTimeRef.current));
+    if (timedScore && currentWordRef.current && (wordCorrectRef.current || wordMissRef.current)) {
       wordLogsRef.current.push({
         wordId: currentWordRef.current.id,
         completedAtMs: durationMs,
@@ -457,7 +457,7 @@ export function TypingGame({
     };
     if (scheduledNow) onComplete(summary, at);
     else onComplete(summary);
-  }, [leaveGame, mode, onComplete, scheduledNow, timeBonus, totalMs]);
+  }, [leaveGame, mode, onComplete, scheduled?.fixedWords, scheduledNow, timeBonus, totalMs]);
 
   const startGame = useCallback(async () => {
     if (unavailable || words.length === 0 || phaseRef.current !== "ready" || (timeBonus && document.hidden)) return;
@@ -582,7 +582,8 @@ export function TypingGame({
       if (scheduled.confirmStart) {
         if (scheduled.confirmStart(raw)) {
           void startGame();
-          if (scheduled.now) setElapsedMs(-remaining);
+          // A late fixed relay cue must open with only the time still left.
+          if (scheduled.now || scheduled.fixedWords) setElapsedMs(-remaining);
         }
       } else if (hidden || document.hidden || -remaining >= durationSec * 1000) scheduled.onMissed();
       else void startGame();
@@ -922,12 +923,12 @@ export function TypingGame({
   // Keep both tools at the right edge when the exit button appears.
   const toolbar = (
     <div {...(personal && activation)} className="mb-3 flex min-h-11 flex-wrap items-center justify-between gap-x-1 text-xs text-ink-muted">
-      <span className="font-mono">{durationSec}s</span>
+      <span className="font-mono">{scheduled?.fixedWords ? `${completedWordsRef.current} / ${words.length}題 完了` : `${durationSec}s`}</span>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-x-3 sm:gap-x-5">
         {active && <button type="button" onClick={abortGame}
           className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 whitespace-nowrap hover:text-ink sm:px-1">
           <kbd className="keycap-badge">Esc</kbd>
-          <span>終了</span>
+          <span>{scheduled?.fixedWords ? "棄権" : "終了"}</span>
         </button>}
         <PracticeSettings {...sound} timing={phase === "playing"} resumeInput={kanaBoard?.ref} />
       </div>

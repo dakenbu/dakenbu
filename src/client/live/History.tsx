@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { ChevronDown, History as HistoryIcon } from "lucide-react";
 import type { LiveHistory } from "../../shared/room-live";
 import type { LiveSession } from "./session";
+import { FixedRecords } from "./FixedRelayBoard";
 import { Results } from "./RoundView";
 import { Verdict } from "./TeamLabel";
 
@@ -98,7 +99,9 @@ function HistoryPage({ session, temporary, selected, select, oldest, place, expa
     <p className="mb-3 text-ink-muted">{temporary
       ? "一時ルームが終了すると、すべての成績が消えます。"
       : "管理者が保存を選んだ回の番付です。管理者は全回、参加者は自分が参加した回を見られます。"}</p>
-    {status === "done" && !data?.results.length && <p role="status" className="py-3">まだ見られる履歴はありません。</p>}
+    {status === "done" && data?.fixedRelay && view?.fixedRelay?.result && data.fixedRelay.id === view.fixedRelay.id &&
+      <FixedRecords rows={data.fixedRelay.rows} />}
+    {status === "done" && !data?.fixedRelay && !data?.results.length && <p role="status" className="py-3">まだ見られる履歴はありません。</p>}
     {data?.results.map(round => {
       const cup = view?.cup?.rounds.find(item => item.number === round.number);
       if (view?.cup && (!cup || (!view.owner && !round.participant))) return null;
@@ -161,7 +164,7 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
   }, [visible]);
   if (!visible) return null;
   const { result, historyRevision, view } = session.snapshot();
-  return <section className="live-sheet mt-6" aria-label={view?.series ? "3戦マッチの履歴" : view?.cup ? "打鍵杯の履歴" : view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
+  return <section className="live-sheet mt-6" aria-label={view?.fixedRelay ? "固定題数リレーの履歴" : view?.series ? "3戦マッチの履歴" : view?.cup ? "打鍵杯の履歴" : view?.relay ? "打鍵リレーの履歴" : result?.exchange ? "交流戦の履歴" : "全体練習の履歴"}>
     <button type="button" className="flex w-full cursor-pointer items-center gap-2 px-5 py-4 text-sm font-bold hover:text-pine"
       aria-expanded={open} onClick={() => {
         setOpen(!open);
@@ -169,7 +172,7 @@ export function History({ session, temporary, visible }: HistoryProps & { visibl
         oldest.current = undefined;
       }}>
       <HistoryIcon size={18} aria-hidden />
-      {view?.series ? "各戦の個人得点表" : view?.cup ? "各回の個人得点表" : view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
+      {view?.fixedRelay ? "区間別の個人記録" : view?.series ? "各戦の個人得点表" : view?.cup ? "各回の個人得点表" : view?.relay ? "区間別の個人得点表" : temporary ? "このルームの履歴" : "全体練習の履歴"}
       <ChevronDown size={18} className={open ? "ml-auto rotate-180" : "ml-auto"} aria-hidden />
     </button>
     {open && <HistoryPage key={historyRevision} session={session} temporary={temporary}

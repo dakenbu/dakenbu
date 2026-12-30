@@ -171,6 +171,56 @@ async function select(name: string, value: number) {
   });
 }
 
+it("keeps fixed words when resizing and sends only the selected relay format", async () => {
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  await act(async () => find('[aria-label="交流戦を開く"]').click());
+  await act(async () => find("[name=mode][value=relay]").click());
+  expect(find("[name=wordsPerLeg]")).toBeNull();
+  await act(async () => find("[name=relayFormat][value=fixed]").click());
+  expect(find("[name=wordsPerLeg]").value).toBe("10");
+  expect(host.textContent).toContain("1人10題・チーム計30題・最長7分36秒");
+  await select("wordsPerLeg", 2);
+  await select("teamCount", 4);
+  await select("teamSize", 2);
+  expect(find("[name=wordsPerLeg]").value).toBe("2");
+  expect(host.textContent).toContain("チーム計4題・最長2分3秒");
+  await act(async () => find("[name=relayFormat][value=timed]").click());
+  expect(history.state.liveExchange).not.toHaveProperty("wordsPerLeg");
+  await click("招待方法へ");
+  await act(async () => find("[name=method][value=link]").click());
+  await click("交流戦を作る");
+  expect(api.temporary).toHaveBeenCalledWith("create", expect.objectContaining({
+    exchange: { mode: "relay", teamCount: 4, teamSize: 2, signupMinutes: 15 },
+  }), expect.any(AbortSignal));
+});
+
+it("restores the fixed format on reload and shows the shortened start deadline before opening", async () => {
+  const exchange = { mode: "relay", teamSize: 10, wordsPerLeg: 20, signupMinutes: 60 };
+  history.replaceState({ liveStep: "exchange", liveParent: "choice", liveExchange: exchange }, "");
+  await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
+  expect(find("[name=relayFormat]:checked").value).toBe("fixed");
+  expect(host.textContent).toContain("チーム計200題・最長50分27秒");
+  expect(host.textContent).toContain("9分29秒後まで");
+  await click("招待方法へ");
+  expect(host.textContent).toContain("固定題数リレー・各10人・1人20題");
+  expect(host.textContent).toContain("9分29秒後まで");
+  await act(async () => find("[name=method][value=link]").click());
+  await click("交流戦を作る");
+  expect(api.temporary).toHaveBeenCalledWith("create", expect.objectContaining({ exchange }), expect.any(AbortSignal));
+});
+
+it("discloses the fixed relay rules before a guest applies", async () => {
+  const initial = lobby();
+  await visit(snapshot({ ...initial, roster: undefined, seat: null, count: 2,
+    exchange: { ...initial.exchange!, mode: "relay", wordsPerLeg: 2, counts: { blue: 1, white: 1 } } }));
+  for (const detail of ["1人2題・チーム計6題・最長3分6秒", "合図の4秒後", "3秒後に交代",
+    "往復通信時間の中央値", "直近5回まで", "最大100ミリ秒", "計測が3回未満", "開始通知が届かない場合は補正しません",
+    "合計が短いチームの勝ち", "確認待ちは含みません", "未完走", "個人の速さ"]) {
+    expect(host.textContent).toContain(detail);
+  }
+  expect(host.textContent).not.toMatch(/1人60秒|合図の10秒後|合計得点/);
+});
+
 it("offers exactly the 18 multi-team fields and returns to two teams for a simultaneous match", async () => {
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
   await act(async () => find('[aria-label="交流戦を開く"]').click());

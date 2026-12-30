@@ -99,7 +99,8 @@ function Participate({ lobby, session, ownerName }: { lobby: LiveLobby; session:
           autoCapitalize="off" spellCheck={false} autoComplete="off" placeholder="abc" />
       </label>
       {/[^\x20-\x7e]/.test(test) && <p className="mt-1 text-xs text-shu" role="status">半角英数に切り替えてください。</p>}
-    </> : <p className="mt-1 text-sm">お題を読み込み、時計を合わせています。{issue &&
+    </> : <p className="mt-1 text-sm">{lobby.exchange?.wordsPerLeg
+      ? "入力欄を準備し、時計を合わせています。" : "お題を読み込み、時計を合わせています。"}{issue &&
       <button className="ml-1 cursor-pointer underline" onClick={session.reconnect}>やり直す</button>}</p>}
     <button type="button" className="mt-4 cursor-pointer text-xs font-bold text-ink-muted underline underline-offset-4"
       disabled={cancellingSeat} onClick={session.leave}>待機をやめる</button>
@@ -186,7 +187,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
     <p className="text-sm font-bold text-pine" role="status">準備OK {lobby.readyCount}人／{lobby.count}人</p>;
   const details = <span className="text-sm font-bold">
     {!view?.temporary && <span className="mr-3 text-xs text-pine">{lobby.saveHistory ? "履歴に保存" : "履歴なし"}</span>}
-    {exchange?.mode === "relay" && "1人"}60秒{exchange?.mode === "series" && "×3戦"}・待機 {lobby.count}{(cup || exchange) && ` / ${lobbyCapacity(lobby)}`}人
+    {exchange?.wordsPerLeg ? `1人${exchange.wordsPerLeg}題` : exchange?.mode === "relay" ? "1人60秒" : "60秒"}{exchange?.mode === "series" && "×3戦"}・待機 {lobby.count}{(cup || exchange) && ` / ${lobbyCapacity(lobby)}`}人
   </span>;
   const again = rematch &&
     <button type="button" className="btn-keycap mb-1 px-5 py-2.5 text-sm font-bold" disabled={disable || lobby.count >= LIVE_CAPACITY}
@@ -197,7 +198,7 @@ export function Lobby({ lobby, session, ownerName, beforeStart, issue }: {
     {staged && <section className="live-sheet typing-stage live-stage" data-long={lobby.title.length > 14}
       aria-label={cup ? "打鍵杯の開始待ち" : exchange ? "交流戦の開始待ち" : "全体練習の開始待ち"}>
       <div className="live-round-heading">
-        <span>{cup ? "打鍵杯　初戦" : exchange ? modes[exchange.mode] : `${result ? "次の募集" : "募集中"}　第${lobby.number}回`}</span>
+        <span>{cup ? "打鍵杯　初戦" : exchange?.wordsPerLeg ? "固定題数リレー" : exchange ? modes[exchange.mode] : `${result ? "次の募集" : "募集中"}　第${lobby.number}回`}</span>
         {details}
       </div>
       <div className="stage-head live-readiness">

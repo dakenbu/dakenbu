@@ -1,5 +1,6 @@
 import type { CupConfig, CupLobby, CupView } from "./cup";
 import type { ExchangeGame, ExchangeLobby, ExchangeResult, ExchangeTeam } from "./exchange";
+import type { FixedRelayInput, FixedRelayView, FixedPersonal, FixedReply } from "./fixed-relay-live";
 import type { RelayView } from "./relay";
 import type { SeriesView } from "./series";
 import { GAME_DURATION_SEC, MAX_PLAUSIBLE_KEYS_PER_SEC } from "./scoring";
@@ -31,7 +32,7 @@ export type SeatNotice = "expired" | "disconnected" | "removed" | "released" | "
 export interface LivePack {
   id: string;
   title: string;
-  words: WordItem[]; // Index 0 is the greeting, fixed when the lobby opens.
+  words: WordItem[]; // Timed games reserve index 0 for the opening greeting.
 }
 
 interface RoundInfo {
@@ -91,6 +92,7 @@ export interface LiveView {
   round: LiveLobby | LiveGame | null;
   result?: LiveResult;
   relay?: RelayView;
+  fixedRelay?: FixedRelayView;
   cup?: CupView;
   series?: SeriesView;
   // closesAt is the scheduled close if no more games start. expiresAt is
@@ -105,11 +107,14 @@ export interface LiveView {
 
 export interface LiveHistory {
   results: LiveResult[];
+  fixedRelay?: { id: string; rows: FixedPersonal[] };
   before?: number;
 }
 
 export type LiveAction = "join" | "transfer" | "leave" | "away" | "ready";
 export type LiveClientMessage =
+  | FixedRelayInput
+  | { type: "fixed-echo"; probe: string }
   | { type: "auth"; ticket: string }
   | { type: "ping"; sent: number; check?: string }
   | { type: Exclude<LiveAction, "leave">; id: string; nickname?: string; seatVersion?: number; team?: ExchangeTeam; leg?: number }
@@ -119,11 +124,12 @@ export type LiveClientMessage =
   | { type: "progress"; id: string; seq: number; correctKeys: number };
 
 export type LiveServerMessage =
+  | FixedReply
   | { type: "state"; view: LiveView; now: number; check?: string; supportsPhraseReveal?: true }
-  | { type: "pong"; sent: number; now: number }
+  | { type: "pong"; sent: number; now: number; fixedProbe?: string }
   | { type: "pack"; id: string; version: number; words: WordItem[] }
   | { type: "order"; id: string; version: number; order: number[] }
   | { type: "total"; id: string; total: number; at: number }
   | { type: "error"; id: string; requestedId?: string; phase: "lobby" | "game"; version: number; op: LiveAction; message: string }
   | { type: "signed-out" }
-  | { type: "deleted"; missedStart?: boolean };
+  | { type: "deleted"; missedStart?: boolean; cancelled?: true };

@@ -1,6 +1,9 @@
 import {
   LIVE_GRACE, LIVE_RETENTION, type LiveGame, type LiveHistory, type LiveReceipt, type LiveResult, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
+import { FIXED_WATCH_WINDOW, type FixedRelayView } from "../../shared/fixed-relay-live";
+import type { RoomClock } from "./clock";
+import { FixedRelayAttempt, type FixedCheck } from "./fixed-relay-session";
 import type { CupCommand } from "../../shared/cup";
 import { exchangeTeams, type ExchangeCommand, type ExchangeNotice, type ExchangeTeam } from "../../shared/exchange";
 import { relayTiming, type RelayNotice, type RelayScoreboard, type RelayView } from "../../shared/relay";
@@ -38,9 +41,12 @@ export interface Attempt {
 
 // A start accepted in the last millisecond can reach this page after the
 // scheduled close. Hide the old standings until we learn what happened.
-function needsDeadlineCheck(view: LiveView, now: number) {
+function needsDeadlineCheck(view: LiveView, now: number, clock: RoomClock) {
   if (view.temporary?.closesAt === undefined) return false;
   if (view.round?.kind !== "lobby") return now >= view.temporary.closesAt;
+  // The fixed relay accepts starts through the last millisecond. A fast
+  // midpoint estimate can hide the start button even after a fresh reply.
+  if (view.round.exchange?.wordsPerLeg) return clock.lowerBound() >= view.round.expiresAt + 1;
   // The host's return deadline can end a match before the (inclusive)
   // start deadline. Wait for a fresh view to show any results again.
   return now > view.round.expiresAt || ((!!view.round.cup || !!view.series) && view.temporary.closesAt < view.round.expiresAt &&
@@ -49,7 +55,12 @@ function needsDeadlineCheck(view: LiveView, now: number) {
 
 function withoutStandings(view: LiveView): LiveView {
   return { ...view, result: undefined, cup: undefined, series: undefined, temporary: { ...view.temporary!, best: undefined, hasHistory: false },
+    ...(view.fixedRelay && { fixedRelay: { ...view.fixedRelay, watch: undefined, result: undefined } }),
     ...(view.relay && { relay: { ...view.relay, watch: undefined } }) };
+}
+
+function fixedWaiting(relay?: FixedRelayView) {
+  return relay?.me?.phase === "waiting" ? relay.me : undefined;
 }
 
 // The waiting seat belongs to the relay. Once the countdown starts only
@@ -115,6 +126,10 @@ interface Screen {
   missedExchange?: boolean;
   missedCup?: boolean;
   exchangeNotice?: ExchangeNotice;
+  fixedPlay?: FixedRelayAttempt;
+  fixedCheck?: FixedCheck;
+  fixedWatch?: FixedRelayView["watch"];
+  fixedCancelled?: boolean;
   relayBoard?: RelayScoreboard;
   relayNotice?: RelayNotice;
   relaySwitch?: { id: string; team: ExchangeTeam; version: number; deadline: number };
@@ -145,6 +160,7 @@ export class LiveSession {
   private loadingPrompt = false;
   private exchangePrompt?: Run["prompt"];
   private lastSnapshotAt = 0;
+  private lastFixedSample = 0;
   private retentionTime = 0;
   private stopped = false;
   private seq = 0;
@@ -162,13 +178,14 @@ export class LiveSession {
   private observation = new RelayObservation();
   private watchTimer?: number;
   private watchTime = 0;
+  private nextFixedCheck = 0;
 
   constructor(slug: string, temporary = false) {
-    this.link = new LiveConnection(slug, (status, missedStart) => {
+    this.link = new LiveConnection(slug, (status, missedStart, fixedCancelled) => {
       if (status !== "online") {
         this.readySent = this.leaveSent = false;
         if (this.screen.joining) this.checkJoin = true;
-      }
+      } else this.screen.fixedPlay?.reconnected();
       if (status === "deleted" || status === "missing" || status === "entry" || status === "signed-out") {
         this.phrase?.disconnect(true);
         this.cancelRefresh();
@@ -176,9 +193,10 @@ export class LiveSession {
         this.pack = this.order = undefined;
         this.entry = undefined;
         this.requestedSeat = this.leaving = undefined;
-        this.lastSnapshotAt = 0;
+        this.lastSnapshotAt = this.lastFixedSample = 0;
         return this.patch({ status, view: undefined, result: undefined, run: undefined, attempt: undefined, previous: undefined,
           historyRevision: undefined, issue: undefined, paused: false, joining: undefined, moved: false, missedStart,
+          fixedPlay: undefined, fixedCheck: undefined, fixedCancelled,
           missedCup: !!missedStart && !!this.screen.view?.round?.cup,
           missedExchange: !!missedStart && !!this.screen.view?.round?.exchange });
       }
@@ -267,7 +285,7 @@ export class LiveSession {
   snapshot = () => this.screen;
   now = () => {
     const clock = this.link.clock;
-    return this.screen.view?.relay ? Math.max(clock.now(), clock.lowerBound()) : clock.now();
+    return this.screen.view?.relay || this.screen.view?.fixedRelay ? Math.max(clock.now(), clock.lowerBound()) : clock.now();
   };
 
   private patch(changes: Partial<Screen>) {
@@ -306,9 +324,41 @@ export class LiveSession {
     return this.observation.update(view, this.watchTime, !!this.screen.run?.relayGame, !!this.screen.relaySwitch);
   }
 
+  get fixedClockReady() { return this.link.clock.ready; }
+
+  private observeFixed(relay: FixedRelayView) {
+    const { status, hidden, paused, view } = this.screen;
+    const { watch, me } = relay;
+    const clock = this.link.clock;
+    if (!view?.temporary || (!view.owner && !me) || me?.phase === "active" ||
+        status !== "online" || hidden || document.hidden || !clock.ready) return;
+    this.watchTime = Math.max(this.watchTime, this.retentionTime, clock.upperBound());
+    // The final results have no next broadcast. Expire them and the open
+    // personal records at the earliest possible close, even before "deleted".
+    let deadline = Math.min(view.temporary.closesAt ?? Infinity, view.temporary.expiresAt);
+    if (this.watchTime >= deadline) {
+      this.screen.hidden = true;
+      this.screen.view = withoutStandings(view);
+      return;
+    }
+    if (watch && !relay.result && !paused) {
+      const until = Math.min(watch.issuedAt + FIXED_WATCH_WINDOW, watch.expiresAt, relay.deadline);
+      if (this.watchTime < until) {
+        this.screen.fixedWatch = watch;
+        deadline = Math.min(deadline, until);
+      }
+    }
+    this.watchTimer = window.setTimeout(() => {
+      this.watchTime = Math.max(this.watchTime, deadline);
+      this.patch({});
+    }, Math.max(0, Math.floor(clock.earliestLocal(deadline) - performance.now())));
+  }
+
   private observeRelay() {
     window.clearTimeout(this.watchTimer);
     const { view, relaySwitch } = this.screen;
+    this.screen.fixedWatch = undefined;
+    if (view?.fixedRelay) return this.observeFixed(view.fixedRelay);
     if (relaySwitch) {
       // Only an acknowledged selection on a newer snapshot can expose the
       // new comparisons. A fresh connection uses the room's current choice.
@@ -409,8 +459,9 @@ export class LiveSession {
       if (document.hidden) this.hideTemporaryResults(true);
       else if (this.screen.hidden && this.screen.view) void this.refresh();
     }
-    const { round, relay } = this.screen.view ?? {};
-    const seat = waitingSeat(relay);
+    const { round, relay, fixedRelay } = this.screen.view ?? {};
+    const seat = waitingSeat(relay) ?? fixedWaiting(fixedRelay);
+    const match = relay ?? fixedRelay;
     if (!document.hidden || this.screen.paused) return;
     if (round?.kind === "lobby" && round.seat === "here") {
       this.readySent = false;
@@ -418,10 +469,10 @@ export class LiveSession {
       // A relay can start while this packet is in flight. The same
       // selected waiting seat must still become unavailable then.
       this.link.send({ type: "away", id: round.id, ...(round.exchange?.mode === "relay" && { seatVersion: round.seatVersion }) });
-    } else if (relay && seat?.seat === "here") {
+    } else if (match && seat?.seat === "here") {
       this.readySent = false;
       this.patch({ paused: true });
-      this.link.send({ type: "away", id: relay.id, seatVersion: seat.seatVersion });
+      this.link.send({ type: "away", id: match.id, seatVersion: seat.seatVersion });
     }
   };
 
@@ -434,13 +485,20 @@ export class LiveSession {
   private prepare() {
     const { view, status, paused } = this.screen;
     const lobby = view?.round;
-    const seat = waitingSeat(view?.relay);
-    const id = seat ? view?.relay?.id : lobby?.kind === "lobby" && !view?.temporary?.hostingElsewhere ? lobby.id : undefined;
+    const fixed = view?.fixedRelay;
+    if (fixed?.me?.phase === "active") {
+      this.armFixed(fixed);
+      return;
+    }
+    const seat = waitingSeat(view?.relay) ?? fixedWaiting(fixed);
+    const id = seat ? (fixed ?? view?.relay)?.id : lobby?.kind === "lobby" && !view?.temporary?.hostingElsewhere ? lobby.id : undefined;
+    // A fixed relay never sends the pack or the next runner's order to a waiting page.
+    const fixedOrder = !!fixed || !!lobby?.exchange?.wordsPerLeg;
     const target = seat ?? (lobby?.kind === "lobby" ? lobby : undefined);
     if (!id || status !== "online" || paused || target?.seat !== "here" || this.leaving?.id === id ||
-        this.readySent || this.pack?.id !== id || !this.link.clock.ready) return;
+        this.readySent || (!fixedOrder && this.pack?.id !== id) || !this.link.clock.ready) return;
     if (document.hidden) return this.visibility();
-    if (seat && (!this.screen.relayBoard || this.screen.hidden)) return;
+    if (seat && ((!fixed && !this.screen.relayBoard) || this.screen.hidden)) return;
     if ((seat || lobby?.exchange || lobby?.cup) && !this.exchangePrompt) {
       if (!this.loadingPrompt) void this.prepareExchange(id);
       return;
@@ -456,8 +514,9 @@ export class LiveSession {
     try {
       this.exchangePrompt = await loadExchangePrompt(!!this.screen.view?.round?.cup);
     } catch {
-      const { round: lobby, relay } = this.screen.view ?? {};
+      const { round: lobby, relay, fixedRelay } = this.screen.view ?? {};
       if (!this.stopped && ((lobby?.kind === "lobby" && lobby.id === id && lobby.seat === "here" && (lobby.exchange || lobby.cup)) ||
+          (fixedRelay?.id === id && fixedRelay.me?.seat === "here") ||
           (relay?.id === id && waitingSeat(relay)?.seat === "here"))) {
         this.patch({ paused: true, issue: "入力欄を読み込めませんでした。「待機に戻る」で再試行し、直らない場合は開始前にページを再読み込みしてください。" });
       }
@@ -469,6 +528,33 @@ export class LiveSession {
       this.prepare();
       if (this.waitingReady) this.patch({});
     }
+  }
+
+  private checkFixedReceipt() {
+    const { fixedCheck, status, hidden } = this.screen;
+    if (fixedCheck?.status !== "checking" || status !== "online" || hidden || document.hidden) return;
+    const now = performance.now();
+    if (now >= this.nextFixedCheck && this.link.send(fixedCheck.request)) this.nextFixedCheck = now + 2000;
+  }
+
+  private armFixed(match: FixedRelayView) {
+    const { me } = match;
+    const { fixedPlay, hidden, status } = this.screen;
+    if (!me?.turn || me.seat !== "here" || status !== "online" || hidden) return;
+    if (fixedPlay) return fixedPlay.tick();
+    // This seat was already admitted. On a missed cue the authenticated
+    // state itself supplies a safe lower bound, even before the first pong.
+    if (!Number.isFinite(this.link.clock.lowerBound())) return;
+    if (!this.exchangePrompt) {
+      if (!this.loadingPrompt) void this.prepareExchange(match.id);
+      return;
+    }
+    const play: FixedRelayAttempt = new FixedRelayAttempt(match, me, this.exchangePrompt, this.link.clock, message => {
+      const { view, status, fixedPlay } = this.screen;
+      if (status !== "online" || fixedPlay !== play || !view?.fixedRelay || !play.matches(view.fixedRelay)) return false;
+      return this.link.send(message);
+    }, () => this.patch({}));
+    this.patch({ fixedPlay: play, paused: false, issue: undefined });
   }
 
   // HTTP can deliver a newer snapshot before the WebSocket delivers the pack
@@ -492,10 +578,23 @@ export class LiveSession {
         if (preparation && this.waitingReady) this.patch({});
         break;
       }
+      case "fixed-receipt":
+      case "fixed-missing": {
+        if (this.screen.view?.fixedRelay?.id !== msg.id) break;
+        if (msg.type === "fixed-receipt") this.screen.fixedPlay?.receipt(msg.receipt);
+        const check = this.screen.fixedCheck;
+        const leg = msg.type === "fixed-receipt" ? msg.receipt.leg : msg.leg;
+        const key = msg.type === "fixed-receipt" ? msg.receipt.id : msg.submission;
+        if (check?.status === "checking" && check.request.leg === leg && check.request.submission === key) {
+          this.patch({ fixedCheck: { ...check, status: msg.type === "fixed-missing" ? "missing" :
+            msg.receipt.accepted ? "accepted" : "rejected" } });
+        }
+        break;
+      }
       case "state": this.receive(msg, "socket"); break;
       case "pong":
         // Reschedule the local audience cutoff when the room clock moves.
-        if (this.screen.view?.relay?.watch) this.patch({});
+        if (this.screen.view?.relay?.watch || this.screen.view?.fixedRelay) this.patch({});
         this.synchronize();
         break;
       case "error": {
@@ -556,8 +655,12 @@ export class LiveSession {
       this.phrase?.observe(snapshot, source === "socket", "unknown");
       return "stale";
     }
-    const stale = old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt));
+    // A progress update between a broadcast and a status reply can share
+    // both their room version and timestamp. Keep its order even while hidden.
+    const sample = view.fixedRelay?.watch?.sampleVersion;
     const equal = old && old.version === view.version && now === this.lastSnapshotAt;
+    const stale = old && (old.version > view.version || (old.version === view.version && now < this.lastSnapshotAt) ||
+      (equal && sample !== undefined && sample < this.lastFixedSample));
     // The session's resumeCheck cannot authorize a reveal. HostPhrase checks
     // its own nonce before reporting a fresh confirmation to the session.
     const checked = this.phrase?.observe(snapshot, source === "socket", stale ? "stale" : equal ? "equal" : "new");
@@ -572,13 +675,23 @@ export class LiveSession {
       return;
     }
     this.lastSnapshotAt = now;
+    this.lastFixedSample = sample ?? 0;
     const local = performance.now();
     this.link.clock.estimate(now, local);
     // Never revive expired standings when a delayed state arrives with a
     // newer version, even if a clock recalibration moved slightly backwards.
     this.retentionTime = Math.max(this.retentionTime, now, this.now());
     if (view.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view.series || view.round?.exchange?.mode === "series" || view.result?.exchange?.mode === "series") {
+    if (view.fixedRelay) {
+      const { me, watch, id, result } = view.fixedRelay;
+      if (!view.temporary || (!view.owner && !me)) view = { ...view, fixedRelay: undefined };
+      else {
+        if (old?.fixedRelay && old.fixedRelay.id !== id) return "stale";
+        if (me?.phase === "active" || result || (watch && watch.issuedAt > now)) view.fixedRelay.watch = undefined;
+        if (me && (me.seat !== "here" || me.phase !== "active")) me.turn = undefined;
+        if (!result || result.status === "void" || (me && me.seat !== "here")) view.temporary.hasHistory = false;
+      }
+    } else if (view.series || view.round?.exchange?.mode === "series" || view.result?.exchange?.mode === "series") {
       // Once the first game starts there is no public lobby. Even while
       // rejoining, only the original lineup and director can see scores.
       const initial = view.round?.kind === "lobby" && view.round.number === 1;
@@ -627,7 +740,7 @@ export class LiveSession {
       // check, like the HTTP snapshot, was requested after it.
       if (document.hidden) this.needsValidation = true;
       else if (source === "status" || checked || (check && check === this.resumeCheck)) this.needsValidation = false;
-      changes.hidden = this.needsValidation || this.screen.status !== "online" || needsDeadlineCheck(view, this.retentionTime);
+      changes.hidden = this.needsValidation || this.screen.status !== "online" || needsDeadlineCheck(view, this.retentionTime, this.link.clock);
       if (!changes.hidden) {
         this.resumeCheck = undefined;
         changes.checkDelayed = false;
@@ -635,17 +748,27 @@ export class LiveSession {
       changes.result = undefined;
       if (changes.hidden) view = withoutStandings(view);
     }
-    const { round, result, relay } = view;
-    const waiting = waitingSeat(relay);
-    const oldSeat = waitingSeat(old?.relay);
+    const { round, result, relay, fixedRelay } = view;
+    const { fixedPlay: play, fixedCheck } = this.screen;
+    const finished = fixedRelay?.me?.phase === "done" && fixedRelay.me.seat === "here" ? fixedRelay.me : undefined;
+    if (fixedRelay?.me?.phase === "done") changes.paused = false;
+    if (fixedCheck && (!finished || fixedCheck.request.id !== fixedRelay?.id ||
+        finished.seatVersion !== fixedCheck.seatVersion || finished.team !== fixedCheck.team ||
+        finished.leg !== fixedCheck.request.leg)) changes.fixedCheck = undefined;
+    if (play && (!fixedRelay?.me?.turn || !play.matches(fixedRelay))) {
+      if (finished && fixedRelay && play.matches(fixedRelay)) changes.fixedCheck = play.pendingCheck();
+      changes.fixedPlay = undefined;
+    }
+    const waiting = waitingSeat(relay) ?? fixedWaiting(fixedRelay);
+    const oldSeat = waitingSeat(old?.relay) ?? fixedWaiting(old?.fixedRelay);
     // A duplicate may have missed the initial broadcast. Ask again as
     // soon as its seat is known, before the transfer button is rendered.
     if (relay && waiting?.seat === "elsewhere" && !view.temporary?.hostingElsewhere &&
         (oldSeat?.seat !== "elsewhere" || old?.relay?.id !== relay.id || oldSeat.seatVersion !== waiting.seatVersion)) {
-      this.checkDismissal(relay, waiting);
+      this.checkDismissal(relay, relay.me!);
     }
     const waitingHere = waiting?.seat === "here";
-    const moving = !!waiting && this.transferring && this.screen.joining === relay?.id;
+    const moving = !!waiting && this.transferring && this.screen.joining === (relay ?? fixedRelay)?.id;
     if (view.temporary) {
       changes.missedStart = view.temporary.missedStart;
       changes.moved = round?.kind === "lobby" && round.seat === "elsewhere" &&
@@ -681,8 +804,10 @@ export class LiveSession {
     // Closing recruitment or expiring the public reveal does not change
     // the saved rounds, nor should it reset the reader's current page.
     if (result && (result.saveHistory || view.temporary)) changes.historyRevision = result.id;
-    const cancellingBeforeStart = relay && waitingHere && this.leaving?.id === relay.id &&
-      old?.round?.kind === "lobby" && this.leaving.seatVersion === waiting.seatVersion;
+    const fixedCancel = fixedRelay && fixedRelay.me?.seat === "here" && this.leaving?.id === fixedRelay.id &&
+      this.leaving.seatVersion === fixedRelay.me.seatVersion;
+    const cancellingBeforeStart = (relay || fixedRelay) && waitingHere && this.leaving?.id === (relay ?? fixedRelay)?.id &&
+      old?.round?.kind === "lobby" && this.leaving?.seatVersion === waiting.seatVersion;
     if (!round || round.id !== this.leaving?.id || round.seatVersion !== this.leaving.seatVersion ||
         (round.kind === "lobby" ? round.seat !== "here" : !round.canPlay)) {
       if (this.leaving) changes.issue = undefined;
@@ -771,6 +896,13 @@ export class LiveSession {
         this.requestedSeat = undefined;
       }
       this.prepare();
+    } else if (fixedRelay) {
+      this.checkFixedReceipt();
+      if (fixedCancel && fixedRelay.me?.phase === "active") {
+        this.link.send({ type: "fixed-withdraw", id: fixedRelay.id, leg: fixedRelay.me.leg, reason: "withdrawn" });
+      } else if (cancellingBeforeStart) {
+        this.link.send({ type: "away", id: fixedRelay.id, seatVersion: waiting.seatVersion });
+      } else this.prepare();
     } else if (relay && waitingHere) {
       if (cancellingBeforeStart) this.link.send({ type: "away", id: relay.id, seatVersion: waiting.seatVersion });
       else this.prepare();
@@ -838,7 +970,7 @@ export class LiveSession {
     }
     this.retentionTime = Math.max(this.retentionTime, now);
     if (view?.temporary && this.retentionTime >= view.temporary.expiresAt) return this.link.end("deleted");
-    if (view?.temporary && !this.screen.hidden && needsDeadlineCheck(view, this.retentionTime)) {
+    if (view?.temporary && !this.screen.hidden && needsDeadlineCheck(view, this.retentionTime, this.link.clock)) {
       this.hideTemporaryResults(false);
     }
     if (view?.temporary && status === "online" && this.screen.hidden && !document.hidden && now >= this.nextStatus) {
@@ -856,6 +988,18 @@ export class LiveSession {
         previous: removePrevious ? undefined : previous,
         ...(expired ? { result: undefined, view: view && { ...view, result: undefined } } : {}),
       });
+    }
+    if (view?.fixedRelay) {
+      this.screen.fixedPlay?.tick();
+      this.checkFixedReceipt();
+      // Active matches publish every second, but the final state has no
+      // successor. A pong or receipt alone cannot restore a lost result.
+      if (!view.fixedRelay.result && !this.screen.hidden && status === "online" && !document.hidden &&
+          now >= this.lastSnapshotAt + FIXED_WATCH_WINDOW && now >= this.nextStatus && !this.refreshing) {
+        this.nextStatus = now + FIXED_WATCH_WINDOW;
+        void this.refresh();
+      }
+      return;
     }
     const game = view?.round;
     if (game?.kind !== "game") return;
@@ -1048,7 +1192,7 @@ export class LiveSession {
     const identity = this.identity;
     const epoch = this.visibilityEpoch;
     const snapshot = await this.link.post<Snapshot | { closed: true }>(op, {
-      version: view.version, id: round?.id, ...(typeof command === "string" ? options : { revision: command.revision,
+      version: view.version, id: view.fixedRelay?.id ?? round?.id, ...(typeof command === "string" ? options : { revision: command.revision,
         ...(command.op === "decline" && { seatVersion: command.seatVersion }) }),
     }, signal).catch(err => {
       if ((op === "start" || op === "decline") && view.temporary && !this.stopped && this.screen.view?.round?.kind === "lobby" &&
@@ -1067,12 +1211,15 @@ export class LiveSession {
 
   transfer = ({ id, version }: { id: string; version?: number }) => {
     const { view, status, hidden, joining, busy, relayBoard } = this.screen;
-    const seat = waitingSeat(view?.relay);
-    if (view?.relay) {
-      if (!seat || seat.seat !== "elsewhere" || seat.seatVersion !== version || id !== view.relay.id ||
-          status !== "online" || hidden || busy || joining || !relayBoard || document.hidden ||
-          view.temporary?.hostingElsewhere || this.now() >= relayTiming(view.relay.firstStartsAt, seat.leg).countdownAt) return;
-      this.checkDismissal(view.relay, seat);
+    const seat = waitingSeat(view?.relay) ?? fixedWaiting(view?.fixedRelay);
+    const match = view?.relay ?? view?.fixedRelay;
+    if (match) {
+      if (!seat || seat.seat !== "elsewhere" || seat.seatVersion !== version || id !== match.id ||
+          status !== "online" || hidden || busy || joining || document.hidden || view?.temporary?.hostingElsewhere) return;
+      if (view?.relay) {
+        if (!relayBoard || this.now() >= relayTiming(view.relay.firstStartsAt, seat.leg).countdownAt) return;
+        this.checkDismissal(view.relay, view.relay.me!);
+      }
       void soundEngine.prepare();
       this.checkJoin = false;
       this.transferring = true;

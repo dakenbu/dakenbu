@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { CUP_SIZES } from "../../shared/cup";
 import { validCupConfig } from "../../shared/cup-rules";
-import { exchangeRules } from "../../shared/exchange-rules";
+import { validTemporaryExchange } from "../../shared/exchange-rules";
 import { roomCode, roomPhrase, validPhrase, validRoomCode, WRONG_ENTRY, type EntryCheck } from "../../shared/temporary-entry";
 import { sha256Base64Url, temporaryKey, temporaryNetworkKey } from "../lib/crypto";
 import { getSessionSecret, getWebhookEncryptionKey, type AppBindings } from "../lib/env";
@@ -47,10 +47,11 @@ function send(exports: Cloudflare.Exports, id: string,
 }
 
 const phrase = z.string().transform(roomPhrase).refine(validPhrase);
-const intent = z.object({ key: temporarySecret });
+const intent = z.object({ key: temporarySecret, wordsPerLeg: z.never().optional() });
 const exchange = z.strictObject({
+  wordsPerLeg: z.number().optional(),
   mode: z.enum(["total", "wins", "relay", "series"]), teamSize: z.number(), teamCount: z.number().optional(), signupMinutes: z.number(),
-}).refine(exchangeRules.validConfig).optional();
+}).refine(validTemporaryExchange).optional();
 const cup = z.strictObject({
   size: z.literal(CUP_SIZES), signupMinutes: z.number(), replySeconds: z.number(),
 }).refine(validCupConfig).optional();
@@ -123,7 +124,7 @@ temporaryRoutes.post("/create", async c => {
       c.executionCtx.waitUntil(abandon(exports, lease, undefined, assignment).catch(() => undefined));
       return created;
     }
-    const { host } = z.object({ host: z.uuid() }).parse(await created.json());
+    const { host, startBy } = z.object({ host: z.uuid(), startBy: z.int().optional() }).parse(await created.json());
     const now = Date.now();
     if (c.env.observeLive) {
       observeHttp(c.executionCtx, c.env.observeLive, "temporary", "open", now);
@@ -132,7 +133,7 @@ temporaryRoutes.post("/create", async c => {
           send(exports, id, { op: "confirmed", lease, openedAt: now }).then(statusOnly)).catch(() => {}));
       } catch { /* An unconfirmed room may still be used by its host. */ }
     }
-    return c.json({ id, host, guest, code: entry?.code, expiresAt, now }, 201);
+    return c.json({ id, host, guest, code: entry?.code, expiresAt, startBy, now }, 201);
   } catch {
     // A failed reservation may have been a duplicate. Never release an
     // unacknowledged lease: an unconfirmed slot expires in 30 seconds.
@@ -158,8 +159,8 @@ temporaryRoutes.post("/recover", async c => {
   const receipt = await send(exports, id, { op: "recover", lease });
   if (receipt.status === 410) return c.json({ ended: true });
   if (!receipt.ok) return receipt;
-  const { guest, host, code } = await receipt.json<{ guest: string; host: string; code?: string }>();
-  return c.json({ id, guest, host, code, expiresAt, now: Date.now() });
+  const { guest, host, code, startBy } = await receipt.json<{ guest: string; host: string; code?: string; startBy?: number }>();
+  return c.json({ id, guest, host, code, expiresAt, startBy, now: Date.now() });
 });
 
 temporaryRoutes.post("/enter", async c => {

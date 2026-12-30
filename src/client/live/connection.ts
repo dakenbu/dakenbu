@@ -20,7 +20,7 @@ export class LiveConnection {
   readonly phrase?: HostPhrase;
   private readonly tab = randomLiveId();
   private readonly onMessage: (message: LiveServerMessage) => void;
-  private readonly onStatus: (status: LinkState, missedStart?: boolean) => void;
+  private readonly onStatus: (status: LinkState, missedStart?: boolean, cancelled?: boolean) => void;
   private token?: string;
   private socket?: WebSocket;
   private generation = 0;
@@ -78,10 +78,10 @@ export class LiveConnection {
     this.socket = undefined;
   }
 
-  end(status: "signed-out" | "missing" | "deleted" | "entry", missedStart?: boolean) {
+  end(status: "signed-out" | "missing" | "deleted" | "entry", missedStart?: boolean, cancelled?: boolean) {
     this.close();
     if (status === "deleted" || status === "missing") this.access?.forget();
-    this.onStatus(status, missedStart);
+    this.onStatus(status, missedStart, cancelled);
   }
 
   private retry(reason: "connect" | "crowded" | "tabs" | "refused") {
@@ -153,7 +153,7 @@ export class LiveConnection {
           return;
         }
         if (msg.type === "deleted" || msg.type === "signed-out") {
-          return this.end(msg.type, msg.type === "deleted" ? msg.missedStart : undefined);
+          return msg.type === "deleted" ? this.end("deleted", msg.missedStart, msg.cancelled) : this.end("signed-out");
         }
         const now = performance.now();
         if (!authenticated && msg.type === "state") {
@@ -169,6 +169,7 @@ export class LiveConnection {
         if (msg.type === "pong") {
           this.lastPong = now;
           this.clock.measure(msg.sent, msg.now, now);
+          if (this.access && msg.fixedProbe) this.send({ type: "fixed-echo", probe: msg.fixedProbe });
           if (!this.clock.ready) ping();
         }
         this.onMessage(msg);

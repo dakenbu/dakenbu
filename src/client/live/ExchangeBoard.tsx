@@ -106,7 +106,7 @@ export function ExchangeRoster(props: BoardProps) {
       <p className="text-sm font-bold text-pine">{exchangeTitle(exchange)}</p>
     </div>
     {exchange.mode === "relay" && <p className="mt-2 text-sm">
-      1人60秒、交代は3秒です。打順を確認し、自分の出番が来るまでこの画面を開いておいてください。
+      {exchange.wordsPerLeg ? `1人${exchange.wordsPerLeg}題、全題の提出と出場の確認から3秒後に交代します。` : "1人60秒、交代は3秒です。"}打順を確認し、自分の出番が来るまでこの画面を開いておいてください。
     </p>}
     <div className="mt-4 grid gap-4 sm:grid-cols-2 sm:gap-6">
       {exchangeTeams(exchange.teamCount).map(team => <div key={team} className="min-w-0">
@@ -141,6 +141,6 @@ export function ExchangeRoster(props: BoardProps) {
       {lobby.seat === "here" && <p className="mt-2 text-xs leading-5 text-ink-muted">所属{exchange.mode === "relay" && "や打順"}を直すには「待機をやめる」を押し、申し込み直してください。名簿が変わると全員の再確認が必要です。</p>}
     </div>
     {exchange.pairs && <Matchups pairs={exchange.pairs} mine={mine?.name} />}
-    {view?.owner && !full && <CancelExchange key={exchange.revision} {...props} />}
+    {view?.owner && !full && !exchange.wordsPerLeg && <CancelExchange key={exchange.revision} {...props} />}
   </section>;
 }

@@ -1,3 +1,4 @@
+import { FIXED_RELAY_DEFAULTS, fixedRelayPlan } from "../../shared/fixed-relay";
 import { durationLabel } from "./clock";
 import { exchangeTeamNames, type ExchangeConfig, type ExchangeNotice } from "../../shared/exchange";
 import { RELAY_LEAD, relayTiming } from "../../shared/relay";
@@ -14,7 +15,22 @@ export function relayDuration(teamSize: number) {
   return durationLabel(relayTiming(0, teamSize).endsAt);
 }
 
-export function startLimit({ mode, teamSize, signupMinutes }: ExchangeConfig) {
+// Durations are independent of the selected book. Use a relative opening
+// time in the form, then show the actual room deadline from the lobby.
+export function fixedPlan({ mode, teamSize, teamCount = 2, signupMinutes, wordsPerLeg }: ExchangeConfig) {
+  if (mode !== "relay" || wordsPerLeg === undefined) return;
+  return fixedRelayPlan({ ...FIXED_RELAY_DEFAULTS, teamCount, teamSize, signupMinutes, wordsPerLeg }, 0);
+}
+
+export function fixedFormat(config: ExchangeConfig) {
+  const plan = fixedPlan(config);
+  if (plan) return `1人${config.wordsPerLeg}題・チーム計${plan.wordCount}題・最長${durationLabel(plan.durationMs)}`;
+}
+
+export function startLimit(config: ExchangeConfig) {
+  const { mode, teamSize, signupMinutes } = config;
+  const fixed = fixedPlan(config);
+  if (fixed) return durationLabel(fixed.startBy);
   if (mode === "series") return durationLabel(Math.min(signupMinutes * 60_000, seriesDeadline(0, 1)));
   if (mode !== "relay") return signupMinutes + "分";
   const anchor = relayTiming(RELAY_LEAD, teamSize).startsAt;
@@ -35,8 +51,8 @@ export function maxTeamSize(teamCount: number) {
   return Math.floor(LIVE_CAPACITY / teamCount);
 }
 
-export function exchangeTitle({ mode, teamSize, teamCount = 2 }: ExchangeConfig) {
-  return `${modes[mode]}・${teamCount > 2 ? teamCount + "チーム・" : ""}各${teamSize}人`;
+export function exchangeTitle({ mode, teamSize, teamCount = 2, wordsPerLeg }: ExchangeConfig) {
+  return `${wordsPerLeg ? "固定題数リレー" : modes[mode]}・${teamCount > 2 ? teamCount + "チーム・" : ""}各${teamSize}人`;
 }
 
 // A notice describes the current phase only. Do not enqueue it or play it

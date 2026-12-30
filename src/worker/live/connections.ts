@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fixedRelayInputs } from "./fixed-relay-protocol";
 import { EXCHANGE_TEAMS } from "../../shared/exchange";
 import { validLiveName } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, type LivePack, type LiveServerMessage, type LiveView } from "../../shared/room-live";
@@ -19,6 +20,7 @@ export const socketInput = z.discriminatedUnion("type", [
 ]);
 export const temporarySocketInput = z.discriminatedUnion("type", [
   ...signals,
+  ...fixedRelayInputs,
   seating.extend({ team: z.enum(EXCHANGE_TEAMS).optional(), leg: z.number().int().optional() }),
   leave.extend({ missed: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("relay-focus"), id: z.uuid(), team: z.enum(EXCHANGE_TEAMS) }),
