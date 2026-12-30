@@ -7,6 +7,9 @@ import { Link } from "../lib/router";
 let token = "";
 let revision = 0;
 let latestLink = 0;
+// A cancelled wait can follow a successful request. Remember only the need
+// to check the inbox within this document, never the submitted address.
+let checkInbox = false;
 const listeners = new Set<() => void>();
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -19,7 +22,10 @@ export function capturePasswordReset() {
     revision++;
     // Any new fragment supersedes the previous link, even a truncated one.
     // A history visit to the cleaned URL has no fragment and keeps its result.
-    if (fragment !== undefined) latestLink = revision;
+    if (fragment !== undefined) {
+      latestLink = revision;
+      checkInbox = false;
+    }
     for (const notify of listeners) notify();
   }
   function read() {
@@ -160,7 +166,8 @@ function ResetEntry({
   entry, enabled, googleEnabled, session, refresh, startConfirmation, restarting, onRequestStart,
 }: Props & { entry: number }) {
   const [step, setStep] = useState<Step>(() => token ? "confirm"
-    : latestLink && entry === latestLink ? "incomplete" : "request");
+    : latestLink && entry === latestLink ? "incomplete"
+    : checkInbox ? "request-unknown" : "request");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -186,6 +193,7 @@ function ResetEntry({
   useLayoutEffect(() => { heading.current?.focus(); }, [step, enabled]);
 
   function change(next: Step) {
+    if (next === "request") checkInbox = false;
     form.current?.reset();
     token = "";
     setError("");
@@ -223,6 +231,7 @@ function ResetEntry({
       if (confirm) await api.confirmPasswordReset({ email, password, token }, request.signal);
       else {
         onRequestStart();
+        checkInbox = true;
         await api.requestPasswordReset(email, request.signal);
       }
       outcome = "done";
@@ -233,11 +242,13 @@ function ResetEntry({
       if (!active()) return;
       if (outcome === "disabled") return change("disabled");
       if (outcome === "invalid") return invalid("email", confirm ? refusal.invalid : "メールアドレスの形式を確認してください。");
+      if (!confirm && outcome === "retry") return setError("再設定メールを申し込めませんでした。少し待ってから、もう一度お申し込みください。");
       if (outcome !== "unknown") return setError(refusal[outcome]);
       change(confirm ? "unknown" : "request-unknown");
     } finally {
       const here = active();
       if (here) {
+        if (!confirm) checkInbox = outcome === "unknown";
         pending.current = null;
         setBusy(false);
       }

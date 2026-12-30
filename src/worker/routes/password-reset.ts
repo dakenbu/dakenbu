@@ -59,8 +59,8 @@ async function handle(c: Context<Bindings>, confirm: boolean) {
 passwordResetRoutes.post("/request", c => handle(c, false));
 passwordResetRoutes.post("/confirm", c => handle(c, true));
 
-async function resetBatch<T = Record<string, unknown>>(db: D1Database, statements: D1PreparedStatement[]) {
-  const results = await db.batch<T>(statements);
+async function resetBatch(db: D1Database, statements: D1PreparedStatement[]) {
+  const results = await db.batch(statements);
   if (results.length !== statements.length || results.some(r => !r.success || !Array.isArray(r.results))) {
     throw new Error("unconfirmed");
   }
@@ -77,19 +77,38 @@ async function requestReset(c: Context<Bindings>, mail: Mail) {
     address: await sha256Base64Url("password-reset/address/" + email),
   };
   const db = c.env.DB;
-  const [, issued] = await resetBatch<{ email: string; expires: number }>(db, [
+  // Every admitted request does the same write. A row with no user cannot
+  // match validLink, even if the address is registered or verified later.
+  const writes = [
     statement(db, `INSERT INTO password_reset_requests(request_id,address_hash,created_at)
       SELECT :requestId,:address,${NOW}
       FROM (SELECT count(*) AS n,max(created_at) AS latest FROM password_reset_requests
         WHERE address_hash=:address AND created_at>${NOW}-${lifetime})
-      WHERE n<3 AND (latest IS NULL OR latest<=${NOW}-60000)`, fields),
+      WHERE n<3 AND (latest IS NULL OR latest<=${NOW}-60000)
+      RETURNING request_id`, fields),
     statement(db, `INSERT INTO password_reset_links(token_hash,user_id,generation,created_at,expires_at)
-      SELECT :tokenHash,id,login_generation,${NOW},${NOW}+${lifetime} FROM users
-      WHERE ${eligible} AND EXISTS (SELECT 1 FROM password_reset_requests WHERE request_id=:requestId)
+      SELECT :tokenHash,users.id,coalesce(login_generation,0),r.created_at,r.created_at+${lifetime}
+      FROM password_reset_requests r LEFT JOIN users ON ${eligible}
+      WHERE r.request_id=:requestId
       RETURNING expires_at AS expires,(SELECT email FROM users WHERE id=user_id) AS email`, fields),
-  ]);
-  const recipient = issued.results[0];
-  if (recipient) schedule(c, sendPasswordResetMail(mail, recipient.email, recipient.expires, token));
+    // Roll back the receipt as well if a mandatory link write was ignored.
+    statement(db, `INSERT INTO password_reset_requests(request_id) SELECT NULL
+      WHERE EXISTS (SELECT 1 FROM password_reset_requests WHERE request_id=:requestId)
+      AND NOT EXISTS (SELECT 1 FROM password_reset_links WHERE token_hash=:tokenHash)`, fields),
+  ];
+  let recipient: { email: string | null; expires: number } | undefined;
+  try {
+    const [receipt, issued] = await resetBatch(db, writes);
+    if (receipt.results.length !== issued.results.length) throw new Error("unconfirmed");
+    recipient = issued.results[0] as typeof recipient;
+  } catch (error) {
+    // A SQLite failure rolls back the batch. Lost acknowledgements can follow
+    // a commit, so keep those on the unknown-result path.
+    if (error instanceof Error && (("code" in error && error.code === "ERR_SQLITE_ERROR")
+      || /\bSQLITE_[A-Z_]+\b/.test(error.message))) return retry(c);
+    throw error;
+  }
+  if (recipient?.email) schedule(c, sendPasswordResetMail(mail, recipient.email, recipient.expires, token));
   return c.json({ accepted: true }, 202);
 }
 

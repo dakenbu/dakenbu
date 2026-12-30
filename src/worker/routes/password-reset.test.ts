@@ -151,8 +151,7 @@ it("counts simultaneous requests once, preserves earlier mail and permits just o
   }
 });
 
-it("returns the same receipt for every account type and uses separate IP limits", async () => {
-  await register();
+function addOtherAccounts() {
   store.sqlite.exec(`
     INSERT INTO users(id,email,name,created_at,password_hash,google_sub,email_verified_at) VALUES
       ('g','g@example.test','Google',0,NULL,'g',1),
@@ -160,6 +159,11 @@ it("returns the same receipt for every account type and uses separate IP limits"
       ('old','old@example.test','不明',0,'hash',NULL,NULL);
     INSERT INTO pending_registrations VALUES('pending','waiting@example.test','未確認','hash',1,1);
   `);
+}
+
+it("returns the same receipt for every account type and uses separate IP limits", async () => {
+  await register();
+  addOtherAccounts();
   const receipt = async (email: string) => {
     const r = await request(email);
     expect(r.status).toBe(202);
@@ -584,4 +588,61 @@ it.each(["teams", "room", "join"])("rejects a %s write overtaken by confirmation
   expect(store.sqlite.prepare("SELECT count(*) AS n FROM teams_link_codes").get()?.n).toBe(0);
   expect(store.sqlite.prepare("SELECT name FROM rooms WHERE id='room'").get()?.name).toBe("研究室");
   expect(store.sqlite.prepare("SELECT nickname FROM room_members").get()?.nickname).toBe("部員");
+});
+
+it.each(["ABORT, 'save failed'", "IGNORE"])("allows an immediate manual retry after a failed link write (%s)", async failure => {
+  await register();
+  addOtherAccounts();
+  await request();
+  const first = link();
+  now += 60_000;
+  store.sqlite.exec(`CREATE TRIGGER stop_save BEFORE INSERT ON password_reset_links
+    BEGIN SELECT RAISE(${failure}); END`);
+  const attempt = async (email: string) => {
+    const reply = await request(email);
+    expect(reply.status).toBe(503);
+    expect(reply.headers.get("Cache-Control")).toBe("no-store");
+    expect(reply.headers.has("Set-Cookie")).toBe(false);
+    const body = await reply.json();
+    expect(body).toMatchObject({ code: "reset_retry" });
+    return [body, Object.fromEntries(reply.headers)];
+  };
+  const failed = await attempt(address);
+  for (const name of ["g", "both", "old", "waiting", "unknown"]) {
+    expect(await attempt(name + "@example.test")).toEqual(failed);
+  }
+  expect(messages.length).toBe(1);
+  for (const table of ["password_reset_requests", "password_reset_links"]) {
+    expect(store.sqlite.prepare("SELECT count(*) AS n FROM " + table).get()?.n).toBe(1);
+  }
+  store.sqlite.exec("DROP TRIGGER stop_save");
+  expect((await request()).status).toBe(202);
+  expect(messages.length).toBe(2);
+  expect((await confirm(first)).status).toBe(200);
+  expect(generation()).toBe(1);
+});
+
+it("never turns a request made before registration into a usable link", async () => {
+  expect((await request()).status).toBe(202);
+  expect(messages.length).toBe(0);
+  expect(store.sqlite.prepare("SELECT user_id FROM password_reset_links").get()?.user_id).toBeNull();
+  await register();
+  expect(store.sqlite.prepare("SELECT count(user_id) AS n FROM password_reset_links").get()?.n).toBe(0);
+  now += lifetime;
+  await prunePasswordResets(store.d1);
+  expect(store.sqlite.prepare("SELECT count(*) AS n FROM password_reset_links").get()?.n).toBe(0);
+});
+
+it("distinguishes a lost response after saving a request from a failed write", async () => {
+  await register();
+  const batch = store.d1.batch.bind(store.d1);
+  vi.spyOn(store.d1, "batch").mockImplementationOnce(async statements => {
+    await batch(statements);
+    throw new Error("connection lost");
+  });
+  const response = await request();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toMatchObject({ code: "reset_unknown" });
+  expect(messages.length).toBe(0);
+  expect(store.sqlite.prepare("SELECT count(*) AS n FROM password_reset_requests").get()?.n).toBe(1);
 });
