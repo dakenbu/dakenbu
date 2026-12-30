@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { generateAiWordListPrompt, parseWordListText } from "./csv-import";
 
 describe("csv-import", () => {
-  it("parses CSV, TSV, and Markdown table formats and skips headers/fences", () => {
+  it("parses CSV and skips the header and code fences", () => {
     const csv = `
 \`\`\`csv
 表示テキスト,読み,解説
@@ -26,6 +26,17 @@ API連携,APIレンケイ,外部システムと通信
       display: "API連携",
       reading: "apiれんけい",
       error: null,
+    });
+  });
+
+  it.each([true, false])("parses TSV with three distinct fields (header %s)", header => {
+    const row = "電流\tでんりゅう\t電荷の流れ";
+    const text = header ? "表示\t読み\t解説\n" + row : row;
+    expect(parseWordListText(text)).toEqual({
+      validCount: 1, errorCount: 0,
+      items: [{
+        lineNumber: header ? 2 : 1, display: "電流", reading: "でんりゅう", hint: "電荷の流れ", error: null,
+      }],
     });
   });
 
