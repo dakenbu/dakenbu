@@ -7,7 +7,7 @@ import { Back, entryField, entrySubmit, guardComposition, roomCheckState, StepBa
 import { guestNotice } from "./TemporaryRoom";
 import { CupPolicy, cupTitle } from "./CupSetup";
 import { ExchangePolicy, LegChoice, TeamChoice } from "./ExchangeSetup";
-import { lobbyCapacity, modes, seriesFormat } from "./exchange";
+import { fixedFormat, lobbyCapacity, modes, seriesFormat } from "./exchange";
 import type { LiveSession } from "./session";
 import { useTarget } from "./use-target";
 
@@ -180,7 +180,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
       {round && <div className="my-4 flex flex-wrap items-center justify-between gap-2 border-y border-rule py-3 text-sm">
         <div>
           {temporary?.code && <p>部屋番号 <b className="font-mono text-base">{temporary.code}</b></p>}
-          <p className="font-bold">{cup ? cupTitle(cup) : exchange ? modes[exchange.mode] : `第${round.number}回`}　<span>{round.title}</span></p>
+          <p className="font-bold">{cup ? cupTitle(cup) : exchange?.wordsPerLeg ? "固定題数リレー" : exchange ? modes[exchange.mode] : `第${round.number}回`}　<span>{round.title}</span></p>
         </div>
         {online && lobby && <p>待機 {lobby.count} / {lobbyCapacity(lobby)}人</p>}
       </div>}
@@ -188,7 +188,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         1対1・各回60秒　{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに初戦を開始
       </p>}
       {exchange && lobby && <p className="mb-3 text-sm font-bold text-pine">
-        {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{relay ? "1人60秒・交代3秒" : series ? seriesFormat : "60秒・1回限り"}{"　"}
+        {relay && `${exchange.teamCount ?? 2}チーム・`}各{exchange.teamSize}人・{exchange.wordsPerLeg ? fixedFormat(exchange) : relay ? "1人60秒・交代3秒" : series ? seriesFormat : "60秒・1回限り"}{"　"}
         <span className="inline-block">{new Date(lobby.expiresAt).toLocaleTimeString("ja-JP")}までに{series && "第1戦を"}開始</span>
       </p>}
       <div aria-live="polite" className="space-y-1 text-sm leading-6">
@@ -215,7 +215,7 @@ export function TemporaryName({ view, session, editing, stopPlaying, application
         {relay && <LegChoice exchange={exchange} team={team} leg={leg} disabled={!open || !!joining || busy}
           choose={next => { target.cancel(); setLeg(next); }} />}
         <p id="live-notice" className="mt-3 text-xs leading-5 text-ink-muted">
-          {!nickname && "受付後は名前を変更できません。"}{cup ? <CupPolicy config={cup} /> : exchange ? <ExchangePolicy mode={exchange.mode} teamCount={exchange.teamCount} /> : guestNotice}
+          {!nickname && "受付後は名前を変更できません。"}{cup ? <CupPolicy config={cup} /> : exchange ? <ExchangePolicy {...exchange} /> : guestNotice}
         </p>
         {(error || applicationError) && <p role="alert" className="mt-2 text-sm text-shu">{error || applicationError}</p>}
         <button className={entrySubmit} disabled={!open || busy || !!joining || !!exchange &&

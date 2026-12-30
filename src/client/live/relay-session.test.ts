@@ -3,11 +3,14 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LiveClientMessage, LiveGame, LiveServerMessage, LiveView } from "../../shared/room-live";
+import { FIXED_RELAY_DEFAULTS } from "../../shared/fixed-relay";
+import type { FixedRelayView, FixedResult } from "../../shared/fixed-relay-live";
 import { relayTiming, type RelayScoreboard, type RelayView } from "../../shared/relay";
 import { api, ApiError } from "../lib/api";
 import * as exchange from "./exchange";
 import { RoomClock } from "./clock";
 import { ExchangePrompt } from "./ExchangePrompt";
+import { FixedRelayBoard } from "./FixedRelayBoard";
 import { RelayObservation } from "./relay-commentary";
 import RoomLivePage from "./RoomLivePage";
 import { LiveSession } from "./session";
@@ -1356,4 +1359,486 @@ it("shows a transferred anchor confirmed after the 400 ms RTT spectator cutoff",
   expect(document.querySelector("[data-relay-seconds]")?.textContent).toBe("4");
   await advance(105);
   expect(document.querySelector("[data-relay-notice]")).toBeNull();
+});
+
+function fixedFrame(phase: "waiting" | "active" | "done" = "waiting", version = 1) {
+  const now = Date.now();
+  const config = { ...FIXED_RELAY_DEFAULTS, teamSize: 2, wordsPerLeg: 1 };
+  const turn = { startsAt: now - 500, words: [{ id: "preset-ja-daily-w-1", display: "時計台", reading: "とけいだい" }] };
+  const fixedRelay: FixedRelayView = {
+    id: "fixed", startsAt: now - 12_000, deadline: now + 111_000, config,
+    me: { ...waiting, phase, turn: phase === "active" ? turn : undefined },
+    watch: phase === "active" ? undefined : { issuedAt: now, expiresAt: now + 3000, sampleVersion: 0,
+      rows: (["blue", "white"] as const).map(team => ({ team, leg: 1, current: lineup[team][0],
+        next: lineup[team][1], phase: "typing", completed: 0, total: 0, at: now - 1000, passages: [] })) },
+  };
+  const temporary: NonNullable<LiveView["temporary"]> = { closed: true, expiresAt: now + 3600000, hasHistory: false };
+  return { owner: false, version, round: null, nickname: "次の青", fixedRelay, temporary };
+}
+
+function finishFixed(session: LiveSession) {
+  const play = session.snapshot().fixedPlay!;
+  const record = { wordId: play.words[0].id, completedAtMs: 500, correctKeys: 8, missKeys: 0, completed: true };
+  play.finish({ durationMs: 500, correctKeys: 8, missKeys: 0, completedWords: 1,
+    maxCombo: 8, missKeyCounts: {}, wordLogs: [record], completedHints: [] });
+  return play;
+}
+
+it("displays only a current spectator frame, expires it from issue and removes it on the runner's own cue", async () => {
+  const before = fixedFrame();
+  await visit(before);
+  expect(page.textContent).not.toContain("チーム速報");
+  await advance(600);
+  await act(async () => { for (let i = 0; i < 3; i++) socket.ping(); });
+  expect(page.textContent).toContain("次はあなたの番");
+  expect(page.textContent).toContain("先頭の白");
+  expect(page.textContent).toContain("通過差　—");
+  await advance(1500);
+  expect(page.textContent).toContain("更新待ち");
+  await frameOnPage({ ...before, version: 2 });
+  await advance(900);
+  expect(page.textContent).not.toMatch(/次はあなたの番|先頭の白/);
+  await frameOnPage({ ...before, version: 3 });
+  expect(page.textContent).not.toContain("チーム速報");
+  const waitingFrame = fixedFrame("waiting", 4);
+  await frameOnPage(waitingFrame);
+  expect(page.textContent).toContain("チーム速報");
+  const active = fixedFrame("active", 5);
+  active.fixedRelay.watch = waitingFrame.fixedRelay.watch;
+  active.fixedRelay.me!.turn!.startsAt = Date.now() + 3000;
+  await frameOnPage(active);
+  expect(page.textContent).not.toMatch(/チーム速報|先頭の白|次はあなたの番|時計台/);
+  await frameOnPage(waitingFrame);
+  expect(page.textContent).not.toMatch(/チーム速報|先頭の白/);
+  await advance(3001);
+  expect(page.textContent).toContain("時計台");
+});
+
+it("hides fixed observations through a reconnect until the new clock and role are confirmed", async () => {
+  const session = await setup(fixedFrame());
+  expect(session.snapshot().fixedWatch).toBeDefined();
+  const previous = socket;
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "again" });
+  session.reconnect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.snapshot().fixedWatch).toBeUndefined();
+  socket.state(fixedFrame("waiting", 2));
+  socket.ping();
+  socket.ping();
+  expect(session.snapshot().fixedWatch).toBeUndefined();
+  socket.ping();
+  expect(session.snapshot().fixedWatch).toBeDefined();
+  previous.state(fixedFrame("active", 3));
+  expect(session.snapshot().fixedPlay).toBeUndefined();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(session.snapshot().fixedWatch).toBeUndefined();
+  expect(socket.packets.at(-1)).toMatchObject({ type: "away", id: "fixed", seatVersion: 4 });
+  socket.state(fixedFrame("waiting", 4));
+  expect(session.snapshot().fixedWatch).toBeUndefined();
+});
+
+it("never arms another tab or exposes an active fixed runner's spectator data there", async () => {
+  const view = fixedFrame("active");
+  view.fixedRelay.me!.seat = "elsewhere";
+  view.fixedRelay.watch = fixedFrame().fixedRelay.watch;
+  const session = await setup(view);
+  expect(session.snapshot().fixedPlay).toBeUndefined();
+  expect(session.snapshot().view?.fixedRelay?.me?.turn).toBeUndefined();
+  expect(session.snapshot().fixedWatch).toBeUndefined();
+  session.transfer({ id: "fixed", version: 4 });
+  expect(socket.packets.some(m => m.type === "transfer")).toBe(false);
+});
+
+it("queries and retransmits a silent fixed submission with its original number until explicit rejection", async () => {
+  const session = await setup(fixedFrame("active"));
+  const play = finishFixed(session);
+  const first = socket.packets.find(m => m.type === "fixed-submit")!;
+  expect(first.logs).toEqual([[1, true, 8]]);
+  play.retry();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(socket.packets.at(-1)).toEqual({ type: "fixed-receipt", id: "fixed", leg: 2, submission: first.submission });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toEqual([first, first]);
+  const receipt = { id: first.submission, leg: 2, arrivedAt: Date.now(), accepted: false };
+  socket.deliver({ type: "fixed-receipt", id: "other", receipt });
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: { ...receipt, leg: 1 } });
+  expect(play.phase).toBe("checking");
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt });
+  expect(play.phase).toBe("rejected");
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(2);
+  play.retry();
+  const second = socket.packets.filter(m => m.type === "fixed-submit").at(-1)!;
+  expect(second).toEqual({ ...first, submission: expect.any(String) });
+  expect(second.submission).not.toBe(first.submission);
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt });
+  expect(play.phase).toBe("checking");
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: { ...receipt, id: second.submission, accepted: true } });
+  expect(play.phase).toBe("accepted");
+  play.retry();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(3);
+});
+
+it("allows the original runner to withdraw after a confirmed rejection without resubmitting", async () => {
+  const view = fixedFrame("active");
+  const session = await setup(view);
+  const play = finishFixed(session);
+  const sent = socket.packets.find(m => m.type === "fixed-submit")!;
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: {
+    leg: 2, id: sent.submission, arrivedAt: Date.now(), accepted: false,
+  } });
+  act(() => root.render(createElement(FixedRelayBoard, { match: view.fixedRelay, session })));
+  expect(button("同じ記録を再提出する")).toBeDefined();
+  act(() => button("棄権する").click());
+  expect(play.phase).toBe("withdrawing");
+  expect(socket.packets.at(-1)).toEqual({ type: "fixed-withdraw", id: "fixed", leg: 2, reason: "withdrawn" });
+  play.retry();
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(1);
+});
+
+it("keeps a fixed leg in the original document while disconnected and delivers its frozen logs on return", async () => {
+  const active = fixedFrame("active");
+  const session = await setup(active);
+  const old = socket;
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "again" });
+  old.onclose!({ code: 1006 });
+  const play = finishFixed(session);
+  expect(play.phase).toBe("checking");
+  expect(old.packets.some(m => m.type === "fixed-submit")).toBe(false);
+  await vi.advanceTimersByTimeAsync(800);
+  socket.state(active);
+  for (let i = 0; i < 3; i++) socket.ping();
+  expect(session.snapshot().fixedPlay).toBe(play);
+  const sent = socket.packets.find(m => m.type === "fixed-submit")!;
+  expect(sent.logs).toEqual([[1, true, 8]]);
+  socket.state(fixedFrame("done", 2));
+  expect(socket.packets.at(-1)).toEqual({ type: "fixed-receipt", id: "fixed", leg: 2, submission: sent.submission });
+  expect(session.snapshot().fixedPlay).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1800);
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(1);
+});
+
+it("limits a fixed leg to inquiries if the common deadline passed with no acknowledgement", async () => {
+  const view = fixedFrame("active");
+  view.fixedRelay.deadline = Date.now() + 1000;
+  window.setTimeout(() => socket.ping(), 1000); // Authoritative D, before the next retry.
+  const session = await setup(view);
+  const play = finishFixed(session);
+  await vi.advanceTimersByTimeAsync(3500);
+  const sent = socket.packets.filter(m => m.type === "fixed-submit");
+  expect(sent).toHaveLength(1);
+  expect(socket.packets.filter(m => m.type === "fixed-receipt")).toHaveLength(2);
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: {
+    leg: 2, id: sent[0].submission, arrivedAt: view.fixedRelay.deadline - 1, accepted: false,
+  } });
+  play.retry();
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(1);
+});
+
+it.each<[FixedResult, string]>([
+  [{ status: "decided", winners: ["blue"], standings: [
+    { team: "blue", status: "finished", timeMs: 96001, rank: 1 },
+    { team: "white", status: "dnf", leg: 2, reason: "absent" },
+  ] }, "青の勝ち"],
+  [{ status: "draw", winners: [], standings: [
+    { team: "blue", status: "finished", timeMs: 96000, rank: 1 },
+    { team: "white", status: "finished", timeMs: 96000, rank: 1 },
+  ] }, "引き分け"],
+  [{ status: "void", winners: [], standings: [
+    { team: "blue", status: "dnf", leg: 1, reason: "withdrawn" },
+    { team: "white", status: "dnf", leg: 2, reason: "timeout" },
+  ] }, "試合不成立"],
+])("shows official fixed results and assigns no ranks to unfinished teams (%s)", async (result, title) => {
+  const view = fixedFrame("done");
+  view.fixedRelay.result = result;
+  view.temporary.hasHistory = true;
+  await visit(view);
+  expect(page.querySelector('[aria-label="固定題数リレーの結果"]')).toBeNull();
+  expect(button("区間別の個人記録")).toBeUndefined();
+  await act(async () => { for (let i = 0; i < 3; i++) socket.ping(); });
+  const sheet = page.querySelector('[aria-label="固定題数リレーの結果"]')!;
+  expect(sheet.textContent).toContain(title);
+  expect(page.textContent).not.toContain("チーム速報");
+  const rows = [...sheet.querySelectorAll("li")].map(n => n.textContent);
+  if (result.status === "decided") {
+    expect(rows[0]).toContain("1:36.001");
+    expect(rows[1]).toContain("未完走・第2区・欠場");
+    expect(rows[1]).not.toContain("位");
+  } else if (result.status === "draw") {
+    expect(rows.every(r => r?.includes("1位") && r.includes("1:36.000"))).toBe(true);
+  } else {
+    expect(sheet.textContent).not.toContain("位");
+    expect(sheet.textContent).toMatch(/第1区・棄権.*第2区・時間切れ/);
+    expect(button("区間別の個人記録")).toBeUndefined();
+  }
+});
+
+it("retrieves the official fixed result if only the final state was lost while heartbeats continue", async () => {
+  const session = await setup(fixedFrame("active"));
+  const play = finishFixed(session);
+  const sent = socket.packets.find(m => m.type === "fixed-submit")!;
+  const arrivedAt = Date.now();
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: {
+    leg: 2, id: sent.submission, arrivedAt, accepted: true,
+  } });
+  expect(play.phase).toBe("accepted");
+  const final = fixedFrame("done", 2);
+  final.fixedRelay.result = { status: "decided", winners: ["blue"], standings: [
+    { team: "blue", status: "finished", rank: 1, timeMs: 12000 },
+    { team: "white", status: "dnf", leg: 1, reason: "withdrawn" },
+  ] };
+  vi.mocked(api.temporary).mockResolvedValueOnce({ view: final, now: arrivedAt + 3000 });
+  await vi.advanceTimersByTimeAsync(2000);
+  socket.ping();
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(session.snapshot().view?.fixedRelay?.result).toEqual(final.fixedRelay.result);
+  expect(session.snapshot().fixedPlay).toBeUndefined();
+  expect(socket.packets.filter(m => m.type === "fixed-submit")).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(api.temporary).toHaveBeenCalledTimes(2);
+});
+
+it.each([false, true])("restores spectating after absence is decided while away (playing host=%s)", async owner => {
+  const initial = { ...fixedFrame(), owner };
+  await visit(initial);
+  await act(async () => { for (let i = 0; i < 3; i++) socket.ping(); });
+  expect(page.textContent).toContain("次はあなたの番");
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(socket.packets.at(-1)).toEqual({ type: "away", id: "fixed", seatVersion: 4 });
+  await advance(100);
+  const done = { ...fixedFrame("done", 2), owner };
+  done.fixedRelay.me!.ready = false;
+  done.fixedRelay.watch!.rows[0] = { team: "blue", leg: 2, total: 1, completed: 0, phase: "dnf",
+    passages: [12_000], outcome: { status: "dnf", leg: 2, reason: "absent" } };
+  await frameOnPage(done);
+  expect(page.textContent).not.toContain("チーム速報");
+  vi.mocked(api.temporary).mockResolvedValueOnce({ view: done, now: Date.now() });
+  hidden.mockReturnValue(false);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(vi.mocked(api.temporary).mock.calls.at(-1)?.[0]).toMatch(/\/status$/);
+  await advance(100);
+  expect(page.textContent).toContain("チーム速報");
+  expect(page.textContent).toContain("未完走・第2区・欠場");
+  expect(page.textContent).not.toContain("離席中");
+  expect(button("待機に戻る")).toBeUndefined();
+  await advance(3000);
+  expect(page.textContent).not.toContain("チーム速報");
+});
+
+it.each(["accepted", "rejected", "missing"] as const)("keeps checking the same submission after its leg ends (%s)", async status => {
+  const session = await setup(fixedFrame("active"));
+  finishFixed(session);
+  const sent = socket.packets.find(m => m.type === "fixed-submit")!;
+  const done = fixedFrame("done", 2);
+  socket.state(done);
+  const request = { type: "fixed-receipt", id: "fixed", leg: 2, submission: sent.submission };
+  expect(socket.packets.at(-1)).toEqual(request);
+  expect(session.snapshot().fixedPlay).toBeUndefined();
+  const receipt = { leg: 2, id: sent.submission, accepted: status === "accepted", arrivedAt: Date.now() };
+  socket.deliver({ type: "fixed-receipt", id: "other", receipt });
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: { ...receipt, leg: 1 } });
+  socket.deliver({ type: "fixed-receipt", id: "fixed", receipt: { ...receipt, id: "other" } });
+  expect(session.snapshot().fixedCheck?.status).toBe("checking");
+  await vi.advanceTimersByTimeAsync(2050);
+  expect(socket.packets.filter(p => p.type === "fixed-receipt")).toEqual([request, request]);
+  if (status === "missing") socket.deliver({ ...request, type: "fixed-missing" });
+  else socket.deliver({ type: "fixed-receipt", id: "fixed", receipt });
+  expect(session.snapshot().fixedCheck?.status).toBe(status);
+  act(() => root.render(createElement(FixedRelayBoard, { match: done.fixedRelay, session })));
+  expect(page.textContent).toContain({ accepted: "受理されました", rejected: "不採用", missing: "未提出" }[status]);
+  expect(button("同じ記録を再提出する")).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(2200);
+  expect(socket.packets.filter(p => p.type === "fixed-submit")).toEqual([sent]);
+  expect(socket.packets.filter(p => p.type === "fixed-receipt")).toHaveLength(2);
+  socket.deliver({ type: "deleted" });
+  expect(session.snapshot().fixedCheck).toBeUndefined();
+});
+
+it.each([1, 2])("tightens the countdown on a recovered downlink without allowing an early key (leg %i)", async leg => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  const base = Date.now();
+  const view = fixedFrame("active");
+  const relay = view.fixedRelay;
+  const lead = (leg === 1 ? 4000 : 3000) - 410;
+  relay.me!.leg = leg;
+  relay.me!.turn!.startsAt = base + lead;
+  if (leg === 1) relay.startsAt = base + lead;
+  relay.deadline = relay.startsAt + 123000;
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await act(async () => {
+    socket.deliver({ type: "state", view, now: base - 410 });
+    for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", sent: performance.now() - 420, now: base - 410 });
+  });
+  const start = () => socket.packets.filter(p => p.type === "fixed-start");
+  await advance(1000);
+  await act(async () => socket.deliver({ type: "state", view: { ...view, version: 2 }, now: Date.now() - 10 }));
+  const type = (text: string) => {
+    for (const key of text) {
+      const event = new KeyboardEvent("keydown", { key, code: "Key" + key.toUpperCase(), bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: performance.now() });
+      act(() => { document.body.dispatchEvent(event); });
+    }
+  };
+  await advance(lead - 1001);
+  type("tokeidai");
+  expect(socket.packets.some(p => p.type === "fixed-submit")).toBe(false);
+  expect(page.textContent).not.toContain("時計台");
+  expect(start()).toHaveLength(0);
+  await advance(101);
+  expect(Date.now() - relay.me!.turn!.startsAt).toBe(100);
+  expect(page.textContent).toContain("時計台");
+  expect(start()).toHaveLength(1);
+  type("t");
+  await act(async () => socket.ping());
+  await advance(500);
+  type("okeidai");
+  expect(socket.packets.filter(p => p.type === "fixed-submit")).toHaveLength(1);
+  expect(start()).toHaveLength(1);
+});
+
+it.each([true, false])("keeps progress on equal-time status and socket frames (status first=%s)", async statusFirst => {
+  const initial = fixedFrame("done", 1);
+  initial.fixedRelay.config.wordsPerLeg = 2;
+  initial.fixedRelay.watch!.rows[0] = { team: "blue", leg: 2, total: 2, completed: 0, phase: "dnf",
+    passages: [12_000], outcome: { status: "dnf", leg: 2, reason: "absent" } };
+  const session = await setup(initial);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(20);
+  const older = structuredClone(initial);
+  older.fixedRelay.watch!.issuedAt = Date.now();
+  const fresh = structuredClone(older);
+  fresh.fixedRelay.watch!.sampleVersion++;
+  Object.assign(fresh.fixedRelay.watch!.rows[1], { total: 1, completed: 1, at: Date.now() });
+  const status = { view: statusFirst ? fresh : older, now: Date.now() };
+  vi.mocked(api.temporary).mockResolvedValueOnce(status).mockResolvedValueOnce({ view: fresh, now: Date.now() });
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  if (!statusFirst) {
+    socket.state(fresh);
+    expect(session.snapshot().fixedWatch).toBeUndefined();
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.snapshot().fixedWatch?.rows[1].total).toBe(1);
+  socket.state(fresh);
+  socket.state(older);
+  expect(session.snapshot().fixedWatch?.rows[1].total).toBe(1);
+});
+
+it.each([100, 0, -1])("uses the inclusive fixed signup deadline despite a fast midpoint (%i ms left)", async left => {
+  const startBy = Date.now() + 1000;
+  const view: LiveView = {
+    owner: true, version: 1,
+    temporary: { expiresAt: Date.now() + 3600000, closesAt: startBy, closed: false, hasHistory: false },
+    round: { ...title, count: 4, id: "fixed", number: 1, kind: "lobby", expiresAt: startBy, readyCount: 4,
+      seat: null, ready: false, canStart: true,
+      exchange: { mode: "relay", teamSize: 2, signupMinutes: 10, wordsPerLeg: 2,
+        counts: { blue: 2, white: 2 }, revision: 1, hostConfirmed: true } },
+  };
+  const session = new LiveSession(slug, true);
+  unmount = session.mount();
+  await vi.advanceTimersByTimeAsync(0);
+  socket.deliver({ type: "state", view, now: Date.now() - 10 });
+  for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", sent: performance.now() - 420, now: Date.now() - 10 });
+  await vi.advanceTimersByTimeAsync(1000 - left);
+  expect(session.now() - Date.now()).toBe(200);
+  expect(session.snapshot().hidden).toBeFalsy();
+  socket.state(view);
+  expect(session.snapshot().hidden).toBe(left < 0);
+  vi.mocked(api.temporary).mockResolvedValueOnce({ view: { ...fixedFrame("active", 2), owner: true }, now: Date.now() });
+  await session.manage({ op: "start", id: "fixed", revision: 1 });
+  expect(vi.mocked(api.temporary).mock.calls.some(call => call[0].endsWith("/start"))).toBe(left >= 0);
+});
+
+it.each(["active", "passed", "deadline"])("rechecks the leg before resending a lost fixed submission (%s)", async outcome => {
+  const active = fixedFrame("active");
+  active.fixedRelay.deadline = Date.now() + (outcome === "deadline" ? 800 : 1200);
+  const session = await setup(active);
+  const old = socket;
+  // The first write reached the old socket, then disconnected without reaching the room.
+  const play = finishFixed(session);
+  const original = old.packets.find(m => m.type === "fixed-submit")!;
+  expect(original).toBeDefined();
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "again" });
+  old.onclose!({ code: 1006 });
+  await vi.advanceTimersByTimeAsync(800);
+  expect(socket).not.toBe(old);
+  const sent = () => socket.packets.filter(m => m.type === "fixed-submit");
+  expect(sent()).toEqual([]);
+  socket.state(outcome === "passed" ? fixedFrame("done", 2) : active);
+  if (outcome === "active") {
+    expect(session.snapshot().fixedPlay).toBe(play);
+    expect(active.fixedRelay.deadline - Date.now()).toBe(400);
+    expect(sent()).toEqual([original]);
+  }
+  for (let i = 0; i < 3; i++) socket.ping();
+  await vi.advanceTimersByTimeAsync(399);
+  expect(sent()).toEqual(outcome === "active" ? [original] : []);
+  if (outcome !== "active") {
+    expect(socket.packets).toContainEqual({ type: "fixed-receipt", id: "fixed", leg: 2, submission: original.submission });
+  }
+});
+
+it.each([[10, 410], [410, 10], [210, 210]])("expires fixed results and an open history by closing time (%i/%i ms)", async (up, down) => {
+  await act(async () => root.render(createElement(RoomLivePage, { slug, temporary: true })));
+  await advance(up + down);
+  const view = fixedFrame("done");
+  view.fixedRelay.watch = undefined;
+  view.fixedRelay.result = { status: "decided", winners: ["blue"], standings: [
+    { team: "blue", status: "finished", timeMs: 96001, rank: 1 },
+    { team: "white", status: "dnf", leg: 2, reason: "absent" },
+  ] };
+  view.fixedRelay.startsAt = Date.now() - 250000;
+  view.fixedRelay.deadline = view.fixedRelay.startsAt + 123000;
+  const closesAt = Date.now() + 1047;
+  Object.assign(view.temporary, { closesAt, expiresAt: closesAt, hasHistory: true });
+  await act(async () => {
+    socket.deliver({ type: "state", view, now: Date.now() - down });
+    for (let i = 0; i < 3; i++) socket.deliver({ type: "pong", sent: performance.now() - up - down, now: Date.now() - down });
+  });
+  vi.mocked(api.temporary).mockResolvedValueOnce({ results: [], fixedRelay: { id: "fixed", rows: [
+    { name: "個人表の選手", team: "blue", leg: 2, status: "accepted", elapsedMs: 32000, cumulativeMs: 96001, correctionMs: 5 },
+  ] } });
+  await act(async () => button("区間別の個人記録").click());
+  await advance(547);
+  expect(page.textContent).toContain("青の勝ち");
+  expect(page.textContent).toContain("個人表の選手");
+  const removed = () => expect(page.textContent).not.toMatch(/青の勝ち|個人表の選手|区間別の個人記録/);
+  await advance(500);
+  expect(Date.now()).toBe(closesAt);
+  removed();
+  await advance(100);
+  removed();
+  await act(async () => socket.deliver({ type: "state", view: { ...view, version: 2 }, now: closesAt - 1 }));
+  removed();
+  await act(async () => socket.deliver({ type: "deleted" }));
+  removed();
+});
+
+it("unlocks a missed cue from the first authenticated state after a reconnect without three more pongs", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  await visit(fixedFrame());
+  await act(async () => { for (let i = 0; i < 3; i++) socket.ping(); });
+  const old = socket;
+  vi.mocked(api.temporary).mockResolvedValueOnce({ ticket: "again" });
+  await act(async () => old.onclose!({ code: 1006 }));
+  await advance(800);
+  expect(socket).not.toBe(old);
+  const view = fixedFrame("active", 2);
+  view.fixedRelay.me!.turn!.startsAt = Date.now() + 200;
+  await act(async () => socket.deliver({ type: "state", view, now: Date.now() - 10 }));
+  const started = () => socket.packets.filter(m => m.type === "fixed-start");
+  await advance(199);
+  expect(page.textContent).not.toContain("時計台");
+  expect(started()).toHaveLength(0);
+  await advance(21);
+  expect(started()).toHaveLength(1);
+  expect(page.textContent).toContain("時計台");
+  expect(page.textContent).not.toContain("チーム速報");
+  await advance(200);
+  await act(async () => socket.deliver({ type: "pong", sent: performance.now() - 420, now: Date.now() - 10 }));
+  expect(started()).toHaveLength(1);
 });

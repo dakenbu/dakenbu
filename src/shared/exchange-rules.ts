@@ -13,9 +13,16 @@ function validSize(size: number, count = 2) {
     count >= 2 && count <= EXCHANGE_TEAMS.length && size * count <= LIVE_CAPACITY;
 }
 
+// The tournament opening guard still calls validConfig, including on stored settings.
 function validConfig(config: ExchangeConfig) {
+  return config?.wordsPerLeg === undefined && validTemporaryExchange(config);
+}
+
+export function validTemporaryExchange(config: ExchangeConfig) {
   return (config?.mode === "total" || config?.mode === "wins" || config?.mode === "relay" || config?.mode === "series") &&
     (config.mode === "relay" || config.teamCount === undefined || config.teamCount === 2) &&
+    (config.wordsPerLeg === undefined || (config.mode === "relay" && Number.isInteger(config.wordsPerLeg) &&
+      config.wordsPerLeg >= 1 && config.wordsPerLeg <= 20)) &&
     validSize(config.teamSize, config.teamCount) &&
     Number.isInteger(config.signupMinutes) && config.signupMinutes >= 1 && config.signupMinutes <= 60;
 }

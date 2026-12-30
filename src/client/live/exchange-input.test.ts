@@ -3,6 +3,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { LiveGame } from "../../shared/room-live";
+import { FIXED_RELAY_DEFAULTS } from "../../shared/fixed-relay";
+import type { FixedRelayInput, FixedRelayView } from "../../shared/fixed-relay-live";
+import { FixedRelayAttempt } from "./fixed-relay-session";
+import { FixedTyping } from "./FixedRelayBoard";
 import { ExchangePrompt } from "./ExchangePrompt";
 import { RoundView } from "./RoundView";
 import { LiveSession } from "./session";
@@ -209,4 +213,159 @@ it("leaves the usual group practice board on its original keyboard path", () => 
   send(new KeyboardEvent("keydown", { key: "t", bubbles: true, cancelable: true }), performance.now(), document.body);
   send(new KeyboardEvent("keydown", { key: "t", repeat: true, bubbles: true, cancelable: true }), performance.now(), document.body);
   expect(judge).toHaveBeenCalledTimes(1);
+});
+
+const started = { type: "fixed-start", id: "fixed", leg: 1 };
+
+function fixedTyping(lead = 4000, up = 0, down = 0) {
+  const clock = new RoomClock();
+  const base = Date.now();
+  for (let i = 0; i < 3; i++) clock.measure(-up - down, base - down, 0);
+  const startsAt = base + lead;
+  const config = { ...FIXED_RELAY_DEFAULTS, teamSize: 2, wordsPerLeg: 2 };
+  const order = words.map((word, i) => ({ ...word, id: config.packId + "-w-" + (i + 1) }));
+  const match: FixedRelayView = {
+    id: "fixed", config, startsAt, deadline: startsAt + 123_000,
+    me: { team: "blue", leg: 1, phase: "active", seat: "here", seatVersion: 3, ready: true,
+      turn: { startsAt, words: order } },
+  };
+  const messages: FixedRelayInput[] = [];
+  const play = new FixedRelayAttempt(match, match.me!, ExchangePrompt, clock, m => {
+    messages.push(m);
+    return true;
+  }, () => {});
+  const finish = vi.spyOn(play, "finish");
+  const show = (online: boolean) => act(() => root.render(createElement(FixedTyping, { play, match, online })));
+  show(true);
+  return { messages, finish, play, show, clock, match };
+}
+
+it("locks a fixed leg through the cue, then submits exactly two complete words on the last correct key", () => {
+  const { messages, finish, show } = fixedTyping();
+  tap();
+  const input = field();
+  type("t");
+  advance(3999);
+  expect(host.innerHTML).not.toMatch(/時計台|とけいだい|tokeidai|青空|あおぞら/);
+  expect(messages).toEqual([]);
+  advance(2);
+  expect(messages).toEqual([started]);
+  expect(host.textContent).toContain("青空");
+  expect(host.querySelector(".room-word")?.textContent).toBe("時計台");
+  type("t", startMs - 1);
+  send(new KeyboardEvent("keydown", { bubbles: true, key: "t", code: "KeyT", repeat: true }));
+  send(new KeyboardEvent("keyup", { bubbles: true, key: "t", code: "KeyT" }));
+  advance(1);
+  expect(host.querySelector(".tracking-wider span")?.textContent).toBe("");
+  for (const key of "tokeidai") type(key);
+  expect(host.textContent).toContain("1 / 2題 完了");
+  expect(host.querySelector(".room-word")?.textContent).toBe("青空");
+  expect(host.textContent).not.toMatch(/次|時計台/);
+  show(false);
+  expect(host.textContent).toContain("通信が切れています");
+  expect(field()).toBe(input);
+  for (const key of "aozorx") type(key);
+  expect(finish).not.toHaveBeenCalled();
+  expect(messages).toEqual([started]);
+  show(true);
+  expect(document.activeElement).toBe(input);
+  type("a");
+  expect(finish).toHaveBeenCalledOnce();
+  expect(finish.mock.calls[0][0]).toMatchObject({
+    completedWords: 2, correctKeys: 14, missKeys: 1,
+    wordLogs: [{ completed: true, correctKeys: 8 }, { completed: true, correctKeys: 6, missKeys: 1 }],
+  });
+  expect(messages).toEqual([started, expect.objectContaining({ type: "fixed-submit", leg: 1, logs: [[1, true, 8], [2, true, 6]] })]);
+  advance(124_000);
+  expect(finish).toHaveBeenCalledOnce();
+});
+
+it("allows a late fixed cue with only the time left and never submits a partial leg at the deadline", () => {
+  const { messages, play, clock } = fixedTyping(-122_000);
+  expect(host.querySelector(".room-stats strong")?.textContent).toBe("1.0");
+  tap();
+  expect(host.textContent).toContain("時計台");
+  for (const key of "tokeidaiaozor") type(key);
+  advance(999);
+  play.tick();
+  expect(play.phase).toBe("playing");
+  advance(1);
+  clock.estimate(Date.now(), performance.now()); // The room has reached the cutoff.
+  play.tick();
+  expect(play.phase).toBe("expired");
+  expect(messages.some(m => m.type === "fixed-submit")).toBe(false);
+});
+
+it("distinguishes inability to start a fixed leg from withdrawal after the signal", () => {
+  const { messages } = fixedTyping();
+  const unable = [...host.querySelectorAll("button")].find(b => b.textContent?.includes("開始できない"));
+  act(() => unable!.click());
+  expect(messages).toEqual([{ type: "fixed-withdraw", id: "fixed", leg: 1, reason: "unable" }]);
+});
+
+it("sends a withdrawal instead of an incomplete fixed submission on Escape", () => {
+  const { messages } = fixedTyping();
+  advance(4001);
+  send(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  expect(messages).toEqual([started, { type: "fixed-withdraw", id: "fixed", leg: 1, reason: "withdrawn" }]);
+});
+
+it.each([true, false])("keeps the last 100 ms playable after a 410/10 ms handshake (resynced=%s)", resynced => {
+  const { messages, match, clock, play } = fixedTyping(-121_000, 410, 10);
+  expect(clock.local(match.deadline)).toBe(1800);
+  tap();
+  for (const key of "tokeidaiaozor") type(key);
+  advance(500);
+  if (resynced) clock.measure(500, Date.now(), 500);
+  advance(1400);
+  expect(match.deadline - Date.now()).toBe(100);
+  expect(play.phase).toBe("playing");
+  type("a");
+  expect(messages.map(m => m.type)).toEqual(["fixed-start", "fixed-submit"]);
+  expect(play.phase).toBe("checking");
+});
+
+it("expires on improved clock bounds even if the opening clock lagged", () => {
+  const { messages, clock, play } = fixedTyping(-122_000, 10, 410);
+  tap();
+  for (const key of "tokeidaiaozor") type(key);
+  advance(1000);
+  clock.estimate(Date.now(), performance.now());
+  type("a");
+  expect(play.phase).toBe("expired");
+  expect(messages).toEqual([started]);
+});
+
+it("never delays a proved start on a slower link or shifts it after the first key", () => {
+  const { clock, play, messages } = fixedTyping(4000, 10, 10);
+  const cue = play.schedule;
+  tap();
+  advance(1000);
+  for (let i = 0; i < 6; i++) clock.measure(580, Date.now() - 410, 1000);
+  play.tick();
+  expect(play.schedule).toBe(cue);
+  advance(3011);
+  type("t");
+  expect(messages).toEqual([started]);
+  clock.estimate(Date.now(), performance.now());
+  play.tick();
+  expect(play.schedule).toBe(cue);
+  for (const key of "okeidaiaozora") type(key);
+  expect(messages.map(m => m.type)).toEqual(["fixed-start", "fixed-progress", "fixed-submit"]);
+});
+
+it.each([1000, 3690, 4200])("keeps the displayed time aligned when a faster reply arrives at %i ms", at => {
+  const { clock, play, show, match } = fixedTyping(3590, 10, 410);
+  advance(at);
+  clock.measure(at - 20, Date.now() - 10, at);
+  play.tick();
+  show(true);
+  advance(at === 1000 ? 2700 : 100);
+  const remaining = Number(host.querySelector(".room-stats strong")?.textContent);
+  expect(remaining).toBeGreaterThan(122);
+  expect(remaining).toBeLessThanOrEqual(123);
+  const end = play.schedule.startMs + play.durationSec * 1000;
+  expect(end).toBeCloseTo(clock.latestLocal(match.deadline), 4);
+  clock.reset();
+  expect(play.deadlineMs).toBeCloseTo(end, 4);
 });

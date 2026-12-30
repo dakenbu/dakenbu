@@ -83,7 +83,7 @@ export async function checkCupScores(sheet, round, rows) {
 
 export async function checkCleared(page, names) {
   await page.getByText("この一時ルームは終了しました").waitFor();
-  assert.equal(await page.locator("#live-results, .live-ranking, .relay-board, .cup-board, .series-board").count(), 0);
+  assert.equal(await page.locator("#live-results, .live-ranking, .relay-board, [data-fixed-relay], .cup-board, .series-board").count(), 0);
   // Return only a boolean. Even a failed test must not print credentials.
   assert.ok(await page.evaluate(players => {
     const stored = JSON.stringify([localStorage, sessionStorage]);

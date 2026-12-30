@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { validCupConfig } from "../../shared/cup-rules";
-import { exchangeRules } from "../../shared/exchange-rules";
+import { validTemporaryExchange } from "../../shared/exchange-rules";
 import { PHRASE_INTERVAL, roomPhrase, validPhrase, type PhraseReply, type RevealPhrase } from "../../shared/temporary-entry";
 import { LIVE_BUSY, LIVE_CAPACITY, LIVE_HEARTBEAT } from "../../shared/room-live";
 import type { AppBindings } from "../lib/env";
@@ -15,6 +15,7 @@ import {
 import { LiveMeter } from "./metrics";
 import { FULL, submit, type Viewer } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
+import { FixedRelayLatency } from "./fixed-relay-latency";
 
 interface HostTicket extends Ticket {
   host?: string;
@@ -70,6 +71,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   private confirmed = false;
   private tickets: HostTicket[] = [];
   private peers = new Map<WebSocket, Connection>();
+  private latencies = new WeakMap<Connection, FixedRelayLatency>();
   private timer?: ReturnType<typeof setTimeout>;
   private scheduled?: number;
   private published = -1;
@@ -129,7 +131,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
         if (command.lease !== this.lease) return ended();
         if (this.claimed) return problem("すでに別の画面で進行しています。", 409, "claimed");
         this.recovered = true;
-        return Response.json({ host: this.host, guest: this.creator, code: this.entry?.code });
+        return Response.json({ host: this.host, guest: this.creator, code: this.entry?.code, startBy: this.room?.fixedDraw?.startBy });
       }, false);
       if (command.op === "admit") return this.event(now, room => this.admit(room, command, now), false);
       return this.event(now, room => this.command(room, command, now, arrivedAt), true,
@@ -160,8 +162,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
   }
 
   private async create({ packId, lease, expiresAt, entry, guest, displayPhrase, exchange, cup }: TempCreate) {
-    if (cup !== undefined && (exchange !== undefined || !validCupConfig(cup))) return creationFailed();
-    if (exchange !== undefined && !exchangeRules.validConfig(exchange)) return creationFailed();
+    if (cup !== undefined && (exchange !== undefined || !validCupConfig(cup) || "wordsPerLeg" in cup)) return creationFailed();
+    if (exchange !== undefined && !validTemporaryExchange(exchange)) return creationFailed();
     if (displayPhrase !== undefined &&
         (!entry || typeof displayPhrase !== "string" || !validPhrase(displayPhrase) || roomPhrase(displayPhrase) !== displayPhrase)) {
       return creationFailed();
@@ -178,7 +180,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     } catch { return creationFailed(); }
     const now = Date.now();
     if (validUntil === undefined || now >= Math.min(expiresAt, validUntil, sentAt + TEMP_LEASE_TTL)) return creationFailed();
-    this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code, exchange, cup);
+    try {
+      this.room = new TemporaryPractice(packId, now, expiresAt, this.meter, entry?.code, exchange, cup);
+    } catch { return creationFailed(); }
     this.missedUntil = 0;
     this.entry = entry;
     this.supportsPhraseReveal = displayPhrase !== undefined;
@@ -192,7 +196,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.extendLease(sentAt, validUntil);
     this.host = crypto.randomUUID();
     this.schedule();
-    return Response.json({ host: this.host });
+    return Response.json({ host: this.host, startBy: this.room.fixedDraw?.startBy });
   }
 
   private admit(room: TemporaryPractice, cmd: TempAdmit, now: number) {
@@ -220,10 +224,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       return problem("別のタブで進行中です。", 429, "tabs");
     }
     const viewer = room.viewer(cmd.guest, cmd.tab, cmd.op === "ticket" ? proof : ownPage);
-    const snapshot = () => Response.json({ view: room.view(viewer), now });
+    const snapshot = () => Response.json({ view: room.view(viewer, now), now });
     if (cmd.op === "ticket") {
       const others = this.tickets.filter(t => !samePage(t.viewer, viewer));
-      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
+      const limit = connectionLimit(room.state, viewer, others.map(t => t.viewer), 100, room.fixed?.hasSeat(viewer) || room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
       if (limit) this.meter?.count(limit === "tabs" ? "tabs" : "ticket", now);
       if (limit === "tabs") return problem("タブの上限に達しました。", 429, "tabs");
       if (limit) return busy();
@@ -234,6 +238,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       // presented its single-use ticket over the new socket.
       return Response.json({ ticket, nextHost, usedPending: proof && cmd.pending === this.host, expiresAt: room.inviteDeadline, now });
     }
+    if (room.fixed && (cmd.op === "status" || cmd.op === "history") &&
+        !this.connected(cmd.guest, cmd.tab, now)) return problem("参加中の画面で確認してください。", 403);
     if (cmd.op === "status") return snapshot();
     if (cmd.op === "history") {
       // A host can request history before learning that the socket
@@ -242,6 +248,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       return Response.json(room.read(viewer));
     }
     if (cmd.op === "scores") {
+      if (room.fixedDraw) return problem("提出方法を確認してください。", 400);
       const result = room.relay ? room.relay.submit(viewer, cmd.id, cmd.wordLogs, now)
         : room.cupReceipt(viewer, cmd.id) ?? room.seriesReceipt(viewer, cmd.id) ??
           submit(room.state, cmd.id, viewer, room.pack, cmd.wordLogs, received);
@@ -280,14 +287,14 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     if (!viewer.owner) return problem("主催者だけが操作できます。", 403);
     if (cmd.op === "close") {
       const { round } = room.state;
-      if (round?.kind === "game" || round?.id !== cmd.id) return problem("練習の状況が変わりました。");
+      if (room.fixed ? cmd.id !== room.fixed.match.id : round?.kind === "game" || round?.id !== cmd.id) return problem("練習の状況が変わりました。");
       this.finish();
       return Response.json({ closed: true });
     }
     const error = cmd.op === "pack" ? room.changePack(cmd.id, cmd.packId) :
       cmd.op === "remove" ? room.remove(cmd.id, cmd.seatVersion) :
       cmd.op === "practice" ? room.practice(cmd.id, cmd.revision) :
-      cmd.op === "start" ? room.start(cmd.id, now, cmd.revision) : "操作が見つかりません。";
+      cmd.op === "start" ? room.start(cmd.id, now, cmd.revision, this.fixedConnection) : "操作が見つかりません。";
     return error ? problem(error) : snapshot();
   }
 
@@ -298,8 +305,10 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     const now = Date.now();
     ws.accept();
     this.peers.set(ws, { since: now, expires: now + 8000, messages: 0, pings: 0 });
-    ws.addEventListener("message", e => this.event(Date.now(), room => this.message(room, ws, e.data),
-      () => !!this.peers.get(ws)?.viewer));
+    ws.addEventListener("message", e => {
+      const arrivedAt = Date.now();
+      this.event(arrivedAt, room => this.message(room, ws, e.data, arrivedAt), () => !!this.peers.get(ws)?.viewer);
+    });
     const close = (lost: boolean) => {
       const now = Date.now();
       // A replaced socket can deliver the first event after the cutoff.
@@ -335,7 +344,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     // Replacing the transport of this exact page does not take another spot.
     // Keep the old socket until all checks on the replacement have succeeded.
-    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80, room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
+    const limit = !replaced.length && connectionLimit(room.state, viewer, others, 80, room.fixed?.hasSeat(viewer) || room.relay?.hasSeat(viewer) || room.hasCupSeat(viewer) || room.hasSeriesSeat(viewer));
     if (limit) return this.drop(ws, LIVE_BUSY, limit);
     for (const peer of replaced) this.drop(peer, 4002, "reconnected", true);
     if (viewer.owner) {
@@ -352,10 +361,9 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     this.push(room, ws, data, now);
   }
 
-  private message(room: TemporaryPractice, ws: WebSocket, raw: unknown) {
+  private message(room: TemporaryPractice, ws: WebSocket, raw: unknown, now = Date.now()) {
     const data = this.peers.get(ws);
     if (!data || ws.readyState !== WebSocket.OPEN) return;
-    const now = Date.now();
     const invalid = () => this.drop(ws, 1008, "invalid");
     if (now - data.since >= 1000) {
       data.since = now;
@@ -379,7 +387,13 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       data.pings++;
       data.expires = now + LIVE_HEARTBEAT * 2;
       room.ping(viewer, now, data.expires);
-      send(ws, { type: "pong", now, sent: msg.sent });
+      let fixedProbe: string | undefined;
+      if (room.fixedDraw && (!room.fixed || room.fixed.waiting(viewer))) {
+        const latency = this.latencies.get(data) ?? new FixedRelayLatency();
+        this.latencies.set(data, latency);
+        fixedProbe = latency.probe(Date.now());
+      }
+      send(ws, { type: "pong", now, sent: msg.sent, fixedProbe });
       // A slow HTTP check after a tab switch can use this authenticated
       // socket instead. Echo the marker only to the requesting viewer.
       if (msg.check) this.push(room, ws, data, now, msg.check);
@@ -387,6 +401,19 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }
     const { state } = room;
     const { round, version } = state;
+    if (msg.type === "fixed-echo") {
+      if (!room.fixedDraw) return invalid();
+      this.latencies.get(data)?.echo(msg.probe, now);
+      return;
+    }
+    if (msg.type === "fixed-start" || msg.type === "fixed-submit" || msg.type === "fixed-receipt" ||
+        msg.type === "fixed-progress" || msg.type === "fixed-withdraw") {
+      if (!room.fixedDraw) return invalid();
+      const reply = room.fixed?.receive(viewer, msg, now, this.fixedConnection);
+      if (reply) send(ws, reply);
+      else if (msg.type !== "fixed-progress" && msg.type !== "fixed-start") this.push(room, ws, data, now);
+      return;
+    }
     if (msg.type === "relay-progress") {
       room.relay?.sample(viewer, msg, now);
       return;
@@ -408,6 +435,15 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       }
       return;
     }
+    if (room.fixed) {
+      if (msg.id === room.fixed.match.id && msg.seatVersion !== undefined && (msg.type === "transfer" || msg.type === "ready" || msg.type === "away") &&
+          (msg.type !== "transfer" || !room.hostingElsewhere(viewer)) &&
+          (msg.type !== "ready" || data.pings >= 3)) {
+        room.fixed.prepare(viewer, msg.type, msg.seatVersion);
+      }
+      if (state.version === version) this.push(room, ws, data, now);
+      return;
+    }
     const preparing = room.relay && msg.id === room.relay.id &&
       (msg.type === "transfer" || msg.type === "ready" || msg.type === "away");
     if (!round || (!preparing && (round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave")))) {
@@ -420,7 +456,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
       }
       return;
     }
-    const error = msg.type === "ready" && (data.pack !== msg.id || data.pings < 3)
+    const error = msg.type === "ready" && ((!room.fixedDraw && data.pack !== msg.id) || data.pings < 3)
       ? "お題を読み込んで時計を合わせてください。"
       : msg.type === "join" ? room.join(viewer, msg.id, msg.nickname, now, msg.team, msg.leg)
       : room.act(viewer, msg.id, msg.type, now, msg.seatVersion, msg.type === "leave" ? msg.missed : undefined);
@@ -469,8 +505,8 @@ export class TemporaryLive extends DurableObject<AppBindings> {
 
   private push(room: TemporaryPractice, ws: WebSocket, data: Connection, now: number, check?: string) {
     if (!data.viewer) return;
-    const view = room.view(data.viewer);
-    sendPack(ws, data, view, room.state, room.pack);
+    const view = room.view(data.viewer, now);
+    if (!room.fixedDraw) sendPack(ws, data, view, room.state, room.pack);
     const supportsPhraseReveal = this.supportsPhraseReveal && room.isDirector(data.viewer) ? true : undefined;
     send(ws, { type: "state", view, now, check, supportsPhraseReveal });
   }
@@ -493,6 +529,7 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     // the timer closed the room first. Keep just the reason briefly.
     this.missedUntil = missedStart ? now + 3 * LIVE_HEARTBEAT : 0;
     if (this.room && this.confirmed && !cancelled) this.meter?.close(this.room.state, now);
+    const aborted = !this.room?.fixed?.match.result ? this.room?.fixed : undefined;
     const id = this.lease;
     const assignment = this.entry?.assignment;
     this.room = this.host = this.lease = this.creator = this.entry = undefined;
@@ -501,7 +538,11 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     clearTimeout(this.timer);
     this.scheduled = undefined;
     for (const [ws, data] of this.peers) {
-      if (data.viewer) send(ws, missedStart ? { type: "deleted", missedStart: true } : { type: "deleted" });
+      if (data.viewer) {
+        const notify = aborted && (data.viewer.owner || aborted.isPlayer(data.viewer));
+        send(ws, notify ? { type: "deleted", cancelled: true } :
+          missedStart ? { type: "deleted", missedStart: true } : { type: "deleted" });
+      }
       this.drop(ws, 4004, "closed");
     }
     if (!cancelled) this.meter?.flush(now, true);
@@ -536,11 +577,18 @@ export class TemporaryLive extends DurableObject<AppBindings> {
     }).catch(() => { this.expirePhrase(Date.now()); }));
   }
 
-  private readonly connected = (member: string, tab: string, at: number) => {
-    for (const [ws, { expires, viewer }] of this.peers) {
-      if (expires > at && ws.readyState === WebSocket.OPEN && viewer?.member?.id === member && viewer.tab === tab) return true;
+  private connection(member: string, tab: string, at: number) {
+    for (const [ws, data] of this.peers) {
+      const { expires, viewer } = data;
+      if (expires > at && ws.readyState === WebSocket.OPEN && viewer?.member?.id === member && viewer.tab === tab) return data;
     }
-    return false;
+  }
+
+  private readonly connected = (member: string, tab: string, at: number) => !!this.connection(member, tab, at);
+
+  private readonly fixedConnection = (member: string, tab: string, at: number) => {
+    const data = this.connection(member, tab, at);
+    return data && (this.latencies.get(data)?.limitMs ?? 0);
   };
 
   private event<T>(now: number, apply: (room: TemporaryPractice) => T, sample: boolean | (() => boolean) = true,

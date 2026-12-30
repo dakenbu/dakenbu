@@ -4,6 +4,7 @@ import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useRegistrationClicks, useUsage } from "../lib/usage";
 import { CUP_SIZES, type CupConfig } from "../../shared/cup";
+import { FIXED_RELAY_DEFAULTS } from "../../shared/fixed-relay";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { EXCHANGE_TEAMS, type ExchangeConfig } from "../../shared/exchange";
 import { INVALID_PHRASE, roomPhrase, validPhrase, validRoomCode, type Creation, type Invitation } from "../../shared/temporary-entry";
@@ -12,7 +13,7 @@ import { Back, CheckRoom, entrySubmit, guardComposition, isAdmission, PhraseFiel
 import { initialInvite, InviteChoices } from "./Invitation";
 import { CupPolicy, CupSettings, cupTitle } from "./CupSetup";
 import { ExchangePolicy, ExchangeSettings } from "./ExchangeSetup";
-import { exchangeTitle, maxTeamSize, relayDuration, seriesFormat, startLimit } from "./exchange";
+import { exchangeTitle, fixedFormat, maxTeamSize, relayDuration, seriesFormat, startLimit } from "./exchange";
 import { Link, navigate } from "../lib/router";
 import {
   canRememberEntry, currentHostRoom, pendingCreation, randomLiveId, rememberCreation, TemporaryAccess,
@@ -52,12 +53,14 @@ export function PresetSelect({ selected, disabled, choose }: {
 }
 
 export function FinishRoom({ session }: { session: LiveSession }) {
-  const { status, busy, joining } = session.snapshot();
+  const { status, busy, joining, view } = session.snapshot();
   const [confirm, setConfirm] = useState(false);
   const disabled = busy || !!joining || status !== "online";
   const action = "min-h-11 cursor-pointer rounded-md px-4 py-2 text-sm font-bold disabled:opacity-50";
   return confirm ? <div role="group" aria-labelledby="finish-room" className="max-w-full shrink-0 border-l-2 border-shu bg-shu-tint p-3 text-sm sm:max-w-xs">
     <p id="finish-room" className="font-bold">一時ルームを終了しますか？</p>
+    {view?.fixedRelay && !view.fixedRelay.result &&
+      <p className="mt-1 font-bold text-shu">進行中のリレーは中止になります。</p>}
     <p className="mt-1">全員の成績と履歴が消えます。この招待URLも使えなくなります。</p>
     <div className="mt-3 flex flex-wrap gap-2">
       <button type="button" autoFocus className={action + " border border-rule-strong bg-paper-white"}
@@ -83,12 +86,14 @@ function entryPack() {
   return TEMP_PACKS.find(pack => pack.id === history.state?.livePack)?.id ?? TEMP_PACKS[0].id;
 }
 
-const defaultExchange: ExchangeConfig = { mode: "total", teamSize: 3, signupMinutes: 15 };
+const defaultExchange: ExchangeConfig = {
+  mode: "total", teamSize: FIXED_RELAY_DEFAULTS.teamSize, signupMinutes: FIXED_RELAY_DEFAULTS.signupMinutes,
+};
 
 function entryExchange(): ExchangeConfig | undefined {
   const { liveStep, liveParent, liveExchange } = history.state ?? {};
   if (liveStep !== "exchange" && !(liveStep === "invite" && liveParent === "exchange")) return;
-  const { mode, teamSize, teamCount, signupMinutes } = liveExchange ?? {};
+  const { mode, teamSize, teamCount, signupMinutes, wordsPerLeg } = liveExchange ?? {};
   const count = mode === "relay" && Number.isInteger(teamCount) && teamCount > 2 &&
     teamCount <= EXCHANGE_TEAMS.length ? teamCount : 2;
   // An unfinished deadline (including 0 for a cleared field) belongs only
@@ -98,6 +103,7 @@ function entryExchange(): ExchangeConfig | undefined {
   return {
     mode: mode === "total" || mode === "wins" || mode === "relay" || mode === "series" ? mode : defaultExchange.mode,
     ...(count > 2 && { teamCount: count }),
+    ...(mode === "relay" && Number.isInteger(wordsPerLeg) && wordsPerLeg >= 1 && wordsPerLeg <= 20 && { wordsPerLeg }),
     teamSize: Math.min(Number.isInteger(teamSize) && teamSize >= 2 ? teamSize : defaultExchange.teamSize, maxTeamSize(count)),
     signupMinutes: draft || valid ? signupMinutes : defaultExchange.signupMinutes,
   };
@@ -213,7 +219,7 @@ function InvitationForm({ selected, exchange, cup, onCreated, back, chooseAgain 
     </section> : <form className="live-sheet mt-5 p-5 sm:p-7" onSubmit={create} onKeyDown={guardComposition} autoComplete="off">
       <StepTitle>参加者に何を伝えますか？</StepTitle>
       <p className="mt-2 text-sm font-bold text-pine">{TEMP_PACKS.find(p => p.id === selected)?.title}　
-        {cup ? cupTitle(cup) : exchange ? `${exchangeTitle(exchange)}・${exchange.mode === "relay" ? relayDuration(exchange.teamSize) : exchange.mode === "series" ? seriesFormat : "60秒"}` : "2〜20人・1回60秒"}</p>
+        {cup ? cupTitle(cup) : exchange ? `${exchangeTitle(exchange)}・${exchange.wordsPerLeg ? fixedFormat(exchange) : exchange.mode === "relay" ? relayDuration(exchange.teamSize) : exchange.mode === "series" ? seriesFormat : "60秒"}` : "2〜20人・1回60秒"}</p>
       {cup && <p className="mt-1 text-sm">作成から{cup.signupMinutes}分後までに初戦を開始してください。各回の打鍵は60秒です。</p>}
       {exchange && <p className="mt-1 text-sm">ルーム作成から{startLimit(exchange)}後までに{exchange.mode === "series" && "第1戦を"}開始してください。</p>}
       <InviteChoices selected={choice} disabled={busy} choose={next => {
@@ -223,7 +229,7 @@ function InvitationForm({ selected, exchange, cup, onCreated, back, chooseAgain 
       }} />
       {method === "number" && <PhraseField creating disabled={busy} />}
       <p className="mt-4 text-xs leading-5 text-ink-muted" id="temporary-policy">
-        {cup ? <CupPolicy config={cup} /> : exchange ? <ExchangePolicy mode={exchange.mode} teamCount={exchange.teamCount} /> : guestNotice}
+        {cup ? <CupPolicy config={cup} /> : exchange ? <ExchangePolicy {...exchange} /> : guestNotice}
       </p>
       {!canReload && <p className="mt-3 text-sm text-shu" role="alert">このブラウザでは、再読み込みすると参加情報や主催者の権限が失われます。</p>}
       {error && <p className="mt-3 text-sm text-shu" role="alert">{error}</p>}
@@ -325,7 +331,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
       <StepBar done={0} total={3} label="選ぶ" />
       <section className="live-sheet mt-5 p-5 sm:p-7">
         <StepTitle key="choice">一時ルームで全体練習</StepTitle>
-        <p className="mt-1 text-sm font-bold text-pine">2〜20人・1回60秒・全員登録不要</p>
+        <p className="mt-1 text-sm font-bold text-pine">2〜20人・全員登録不要</p>
         {unsupported && <p className="mt-3 text-sm text-shu" role="status">リアルタイム通信（WebSocket）を利用できません。{temporaryFallback}</p>}
         {room && <button className="mt-4 min-h-11 font-bold text-pine underline" onClick={() => navigate("/live/" + room)}>進行中のルームに戻る</button>}
         {pending && <button className="mt-4 block min-h-11 font-bold text-pine underline" onClick={() => go("recover")}>作成結果を確認する</button>}
@@ -382,6 +388,7 @@ export default function TemporaryStart({ signedIn }: { signedIn: boolean | null 
     {step !== "check" && <p className="mt-4 text-xs leading-5 text-ink-muted">{cup
       ? "初戦が期限に間に合わないと不成立です。全試合をルーム作成から60分以内に開始してください。募集や次の回の参加確認中に主催者との通信が2分間途絶えると、ルームは終了します。"
       : exchange?.mode === "series" ? "第1戦の開始期限を過ぎると部屋が閉じます。募集や休憩、結果の表示中に主催者との通信が2分間途絶えた場合も終了します。"
+      : exchange?.wordsPerLeg ? "開始期限までに始まらなければ不成立です。募集中は、主催者との通信が2分間途絶えると部屋が閉じます。試合中は主催者の通信が切れても続行します。"
       : exchange ? "開始期限までに始まらなければ交流戦は不成立となり、部屋は閉じます。募集中や結果発表後に主催者との通信が2分間途絶えた場合も終了します。"
       : lifetime}</p>}
     {(step === "invite" || step === "recover" || step === "choice") && <Registration signedIn={signedIn} onRegister={() => clicked("before")} />}

@@ -23,6 +23,8 @@ export interface ExchangeConfig {
   teamSize: number;
   /** Omitted for a two-team match. Only a relay can have more than two. */
   teamCount?: number;
+  /** Relay only. Omit for the 60-second scoring format. */
+  wordsPerLeg?: number;
   /** Minutes from room creation until the host must start, 1–60. */
   signupMinutes: number;
 }
