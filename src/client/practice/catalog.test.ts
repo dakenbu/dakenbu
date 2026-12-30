@@ -1,8 +1,12 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { JapaneseTypingEngine, normalizeReading } from "../../shared/typing-engine";
 import { createWordEngine } from "../../shared/word-typing";
+import * as game from "../components/TypingGame";
+import { visibleText } from "../lib/visible-text.test-helper";
 import { levels, passageWords, published, type Passage } from "./catalog";
 import { PassageBoard } from "./PassageBoard";
 import { preview, readingPreview } from "./preview";
@@ -22,6 +26,12 @@ const sample: Passage = {
 };
 
 describe("自主練", () => {
+  // Static rendering uses the server default before the browser restores its input method.
+  beforeEach(() => {
+    vi.stubGlobal("document", undefined);
+    return () => { vi.unstubAllGlobals(); };
+  });
+
   it("本番の自主練メニューから耐久練習と延長戦を開ける", async () => {
     vi.stubEnv("DEV", false);
     vi.resetModules();
@@ -65,11 +75,56 @@ describe("自主練", () => {
     const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
     expect(list).toContain("時間制限なし");
     expect(list).not.toContain("参考文献");
-    if (!published.length) expect(list).toContain("原稿を準備");
+    expect(list.includes("ただいま原稿を準備しています。")).toBe(published.length === 0);
     for (const item of published) {
       const path = "/practice/long-text/" + item.id;
       expect(list).toContain('href="' + path + '"');
       expect(practiceRoute(path)?.page).toBe("passage");
+    }
+  });
+
+  it("shows a preparation notice without manuscript links when the published list is empty", async ({ onTestFinished }) => {
+    vi.stubEnv("DEV", false);
+    vi.resetModules();
+    vi.doMock("virtual:passage-summaries", () => ({ default: [] }));
+    try {
+      const { default: Page } = await import("./PracticePage");
+      const { practiceRoute, passageList } = await import("./routes");
+      expect(passageList).toEqual([]);
+      const page = new URL("/practice/long-text", location.href);
+      const element = createElement(Page, { route: practiceRoute(page.pathname)! });
+      const checkList = (container: HTMLElement) => {
+        expect(visibleText(container)).toContain("ただいま原稿を準備しています。");
+        for (const link of container.querySelectorAll("a[href], area[href]")) {
+          for (const base of [page.href, page.href + "/"]) {
+            const url = new URL(link.getAttribute("href")!, base);
+            expect(url.pathname, url.href).not.toMatch(/^\/practice\/long-text\/[^/]+\/?$/);
+          }
+        }
+      };
+      checkList(new DOMParser().parseFromString(renderToStaticMarkup(element), "text/html").body);
+      vi.unstubAllGlobals();
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      const key = "dakenbu_training_method_v1";
+      const previous = sessionStorage.getItem(key);
+      const host = document.createElement("div");
+      onTestFinished(() => {
+        host.remove();
+        if (previous === null) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, previous);
+      });
+      const root = createRoot(host);
+      try {
+        document.body.appendChild(host);
+        await act(async () => root.render(element));
+        checkList(host);
+      } finally {
+        act(() => root.unmount());
+      }
+    } finally {
+      vi.doUnmock("virtual:passage-summaries");
+      vi.resetModules();
+      vi.unstubAllEnvs();
     }
   });
 
@@ -125,7 +180,7 @@ describe("自主練", () => {
     }
   });
 
-  it("uses the shared exercise controls, shows the next segment and never wraps at the end", () => {
+  it("uses the shared exercise controls and shows the next segment only when supplied", () => {
     const words = passageWords(sample);
     function render(completed: number) {
       return renderToStaticMarkup(createElement(PassageBoard, {
@@ -219,4 +274,71 @@ describe("自主練", () => {
       }
     }
   });
+});
+
+it("finishes a two-segment passage once without wrapping to the first prompt", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const title = document.title;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  // React can batch multiple completions into one result screen.
+  const { TypingGame } = game;
+  const completed = vi.fn<(summary: game.TypingRunSummary) => void>();
+  const board = vi.spyOn(game, "TypingGame").mockImplementation(props => createElement(TypingGame, {
+    ...props, onComplete: summary => {
+      completed(summary);
+      props.onComplete(summary);
+    },
+  }));
+  const results = () => host.querySelectorAll('section[role="status"] h2');
+  function type(keys: string) {
+    for (const key of keys) act(() => {
+      const input = host.querySelector<HTMLInputElement>('input[type="text"]')!;
+      input.value = key;
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, data: key, inputType: "insertText" }));
+    });
+  }
+  try {
+    vi.useFakeTimers();
+    act(() => root.render(createElement(PassageRun, { passage: sample })));
+    act(() => host.querySelector<HTMLButtonElement>(".exercise-start")!.click());
+    expect(host.querySelector(".prompt-japanese")?.textContent).toBe("一つ、");
+    expect(host.querySelector(".next-prompt")?.textContent).toBe("次二つ。");
+    type("hitotsu,");
+    expect(host.querySelector(".prompt-japanese")?.textContent).toBe("二つ。");
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("1");
+    expect(host.querySelector(".next-prompt")).toBeNull();
+    type("futatsu");
+    expect(completed).not.toHaveBeenCalled();
+    expect(results()).toHaveLength(0);
+    type(".");
+    expect(results()).toHaveLength(1);
+    const heading = results()[0];
+    await act(() => vi.runAllTimersAsync());
+    expect(heading.textContent).toBe("最後まで打ちました");
+    expect(host.textContent).toContain("正打 ／ ミス16/0");
+    expect(host.querySelector(".prompt-japanese")).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "h" }));
+      await vi.runAllTimersAsync();
+    });
+    expect(completed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      completedWords: 2, correctKeys: 16, missKeys: 0,
+    }));
+    expect(results()).toHaveLength(1);
+    expect(results()[0]).toBe(heading);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    board.mockRestore();
+    host.remove();
+    document.title = title;
+    sessionStorage.clear();
+    if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    vi.unstubAllGlobals();
+  }
 });
