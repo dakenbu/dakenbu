@@ -31,13 +31,16 @@ function figure(topic: ChallengeId, world: WorldRecord = record) {
 const fills: {
   text: string; x: number; y: number; right: number; size: number; color: string; weight: number; rotation: number;
 }[] = [];
+const strokes: { color: string; width: number; hole: number }[] = [];
 const images: { src: string; box: number[] }[] = [];
 const transforms: [number, number, number, number][] = [];
 let x = 0, y = 0, scale = 1, rotation = 0;
 const ctx = {
-  font: "", fillStyle: "", letterSpacing: "0px", strokeStyle: "", lineWidth: 0,
+  font: "", fillStyle: "", letterSpacing: "0px", strokeStyle: "", lineWidth: 0, hole: 0,
   clip() {}, strokeRect() {}, roundRect() {}, fillRect() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {},
-  beginPath() {}, stroke() {},
+  beginPath() { this.hole = 0; },
+  arc(_x: number, _y: number, radius: number) { this.hole = radius; },
+  stroke() { strokes.push({ color: this.strokeStyle, width: this.lineWidth, hole: this.hole }); },
   save() { transforms.push([x, y, scale, rotation]); },
   restore() { [x, y, scale, rotation] = transforms.pop()!; },
   rotate(angle: number) { rotation += angle; },
@@ -64,7 +67,7 @@ const encode = vi.fn(function(this: HTMLCanvasElement, callback: BlobCallback, t
   callback(new Blob(["png"], { type }));
 });
 beforeEach(() => {
-  fills.length = images.length = 0;
+  fills.length = images.length = strokes.length = 0;
   vi.stubEnv("APP_URL", "https://typing.example.org");
   vi.stubGlobal("Image", class {
     onload!: () => void;
@@ -134,6 +137,47 @@ it("uses the displayed precision even when a single miss would otherwise round t
   expect(fills.find(f => f.text === "1")?.color).toBe("#b83b2a");
 });
 
+for (const method of ["roman", "kana"] as const) {
+  it.each([
+    { count: 217, pending: null, achieved: false },
+    { count: 218, pending: "session", achieved: false },
+    { count: 218, pending: "memory", achieved: false },
+    { count: 218, pending: null, achieved: true },
+  ] as const)(`world ${method} keeps the total separate from the tag at $count with pending=$pending`, async ({
+    count, pending, achieved,
+  }) => {
+    const completed = new Set(Object.keys(places).slice(0, count));
+    const record = { completed, pending: pending ? new Map([["日本", pending]]) : new Map() };
+    const data = { ...input("world", 1080), method, record };
+    const { alt, note } = await createResultImage(data, figure("world", record));
+    const total = fills.filter(f => f.y === 577);
+    expect(total.map(f => f.text)).toEqual(["累計", String(count), "/", "218", "問"]);
+    expect(total.every(f => f.color === "#176448" && !f.rotation)).toBe(true);
+    expect((total[0].x + total.at(-1)!.right) / 2).toBeCloseTo(640);
+    expect(alt).toContain(`世界地図　累計 ${count} / 218問`);
+    expect(alt).toContain("127問完走");
+    expect(alt).not.toMatch(/保存/);
+    expect(fills.map(f => f.text).join("")).not.toMatch(/保存/);
+    expect(!!note).toBe(!!pending);
+    const tags = fills.filter(f => f.text.includes("達成"));
+    expect(tags).toHaveLength(achieved ? 1 : 0);
+    expect(alt.match(/世界一周達成！/g) ?? []).toHaveLength(achieved ? 1 : 0);
+    const outlines = strokes.filter(s => s.color === "#b83b2a");
+    expect(outlines).toHaveLength(achieved ? 2 : 0);
+    if (achieved) {
+      expect(outlines[0].width).toBeGreaterThanOrEqual(5);
+      expect(outlines[1].hole).toBeGreaterThan(0);
+      const tag = tags[0];
+      expect(tag).toMatchObject({ text: "世界一周達成！", color: "#b83b2a", weight: 900 });
+      expect(tag.size).toBeGreaterThanOrEqual(50);
+      expect(tag.rotation).toBeCloseTo(-4 * Math.PI / 180);
+      expect(tag.x).toBeGreaterThan(0);
+      expect(tag.right).toBeLessThan(total[0].x);
+      expect(fills.find(f => f.text.startsWith("今回の記録"))?.rotation).toBe(0);
+    }
+  });
+}
+
 it("captures the map before another tab changes it and keeps unsaved counts outside the image", async () => {
   const completed = new Set(Object.keys(places));
   const pending = new Map([["日本", "session"], ["グアム", "memory"]] as const);
@@ -146,11 +190,13 @@ it("captures the map before another tab changes it and keeps unsaved counts outs
   expect(first.note).toContain("1問はこのタブだけに仮保存");
   expect(first.note).toContain("1問は未保存");
   expect(first.alt).toContain("累計 218 / 218問");
-  expect(fills.map(f => f.text).join("")).not.toMatch(/保存/);
+  expect(first.alt).not.toContain("達成");
+  expect(fills.map(f => f.text).join("")).not.toMatch(/達成|保存/);
   expect(decodeURIComponent(images[1].src)).toContain('<circle');
   const next = await createResultImage(data, figure("world", data.record));
-  expect(next.alt).toContain("累計 218 / 218問");
+  expect(next.alt).toContain("累計 218 / 218問。世界一周達成！");
   expect(next.note).toBe("");
+  expect(fills.map(f => f.text)).toContain("世界一周達成！");
 });
 
 it("allows a score layout without an illustration, but never produces a missing world map", async () => {

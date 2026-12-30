@@ -15,6 +15,7 @@ export interface ResultImageInput {
 
 const paper = "#f7f6f0", white = "#fcfbf7", ink = "#202622", pine = "#176448";
 const muted = "#58605a", rule = "#d6d3c7", vermilion = "#b83b2a";
+const worldAchievement = "世界一周達成！";
 type Context = CanvasRenderingContext2D;
 type Run = {
   text: string;
@@ -104,6 +105,36 @@ function stamp(ctx: Context, grade: string, large: boolean) {
     [{ text: "評価", size: large ? 35 : 29, spacing: 5, color: pine }], "center");
   line(ctx, -half + 16, side * .12, side - 32, side * .45,
     [{ text: grade, size: large ? 87 : 72, face: "mono", color: pine }], "center");
+  ctx.restore();
+}
+
+function achievementTag(ctx: Context) {
+  // Leave room for the small island at (312, 529) and the rule at y = 623.
+  ctx.save();
+  ctx.translate(246, 572);
+  ctx.rotate(-4 * Math.PI / 180);
+  ctx.fillStyle = white;
+  ctx.strokeStyle = vermilion;
+  ctx.lineWidth = 5;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(-211.5, -7);
+  ctx.lineTo(-185, -31.5);
+  ctx.lineTo(211.5, -31.5);
+  ctx.lineTo(211.5, 31.5);
+  ctx.lineTo(-185, 31.5);
+  ctx.lineTo(-211.5, 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = paper;
+  ctx.beginPath();
+  ctx.arc(-181, 0, 9, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.stroke();
+  line(ctx, -159, 0, 357, 52, [
+    { text: worldAchievement, size: 51, face: "black", color: vermilion },
+  ], "center");
   ctx.restore();
 }
 
@@ -209,6 +240,7 @@ export async function createResultImage(input: ResultImageInput, svg: SVGSVGElem
   const count = record?.completed.size ?? 0;
   const pending = record?.pending.size ?? 0;
   const temporary = record ? [...record.pending.values()].filter(value => value === "session").length : 0;
+  const achieved = world && count === course.wordCount && !pending;
   const heading = `今回の記録　${GAME_DURATION_SEC}秒・${methodName[method]}`;
   const note = [
     temporary && `${temporary}問はこのタブだけに仮保存`,
@@ -235,9 +267,11 @@ export async function createResultImage(input: ResultImageInput, svg: SVGSVGElem
     { text: String(course.wordCount), size: 40, face: "mono", color: pine, gap: 8 },
     { text: "問", size: 35, color: pine, gap: 8 },
   ], "center");
+  if (achieved) achievementTag(ctx);
   attempt(ctx, result, large, heading);
   details(ctx, input, large, !!figure);
   const alt = `${course.title}　${heading}　${result.score.toLocaleString()} pt、${result.completedWords}問完走、評価 ${result.rankGrade}`
-    + (world ? `。世界地図　累計 ${count} / ${course.wordCount}問` : "");
+    + (world ? `。世界地図　累計 ${count} / ${course.wordCount}問` : "")
+    + (achieved ? `。${worldAchievement}` : "");
   return { ...await encode(canvas), alt, note };
 }
