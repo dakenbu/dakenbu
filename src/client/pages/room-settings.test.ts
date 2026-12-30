@@ -135,12 +135,20 @@ it.each(["room", "account"])("explains an unconfirmed %s deletion after a non-JS
 });
 
 it.each(["room", "account", "logout"])("requires an explicit confirmation for %s even with HTTP 200", async target => {
-  const send = vi.fn().mockResolvedValueOnce(new Response("{")).mockResolvedValueOnce(Response.json({ ok: true }));
+  const send = vi.fn();
   vi.stubGlobal("fetch", send);
   const action = () => target === "room" ? api.deleteRoom("lab") : target === "account" ? api.deleteAccount() : api.logout();
-  await expect(action()).rejects.toThrow();
+  const unconfirmed = [
+    "{", "{}", '{"ok":false}', '{"ok":null}', '{"ok":"true"}', '{"ok":"false"}',
+    '{"ok":1}', '{"ok":"1"}', '{"ok":0}', '{"ok":"0"}',
+  ];
+  for (const body of unconfirmed) {
+    send.mockResolvedValueOnce(new Response(body, { status: 200, headers: { "Content-Type": "application/json" } }));
+    await expect(action(), body).rejects.toThrow("unconfirmed");
+  }
+  send.mockResolvedValueOnce(Response.json({ ok: true }));
   await expect(action()).resolves.toEqual({ ok: true });
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(unconfirmed.length + 1);
 });
 
 it("does not discard a one-time key or repeat a confirmed save when the following read fails", async () => {
