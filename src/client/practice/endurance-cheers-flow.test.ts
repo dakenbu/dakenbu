@@ -2,9 +2,11 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { visibleText } from "../lib/visible-text.test-helper";
 import * as audio from "../training/cheer-voices";
 import { lines } from "../training/cheers";
 import { useEnduranceCheers } from "./EnduranceCheers";
+import EndurancePractice from "./EndurancePractice";
 import { readEnduranceCheers, saveEnduranceCheers } from "./endurance-storage";
 
 let root: Root;
@@ -43,8 +45,11 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   localStorage.clear();
+  sessionStorage.clear();
   played.length = 0;
   pause.mockClear();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -61,6 +66,86 @@ function click(title: string) {
   act(() => button!.click());
   act(() => cheers.tick(run, 179));
 }
+
+const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
+const clock = () => host.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow");
+
+async function startThreeMinutePractice() {
+  vi.useFakeTimers();
+  vi.stubEnv("ANONYMOUS_USAGE", "");
+  act(() => root.render(createElement(EndurancePractice)));
+  const threeMinutes = Array.from(host.querySelectorAll<HTMLButtonElement>(".endurance-times button"))
+    .find(b => b.textContent === "3分")!;
+  act(() => threeMinutes.click());
+  act(() => host.querySelector<HTMLButtonElement>(".exercise-start")!.click());
+  await advance(3000);
+  expect(clock()).toBe("180");
+  expect(visibleText(host)).not.toContain("あと2分です！");
+}
+
+it("耐久練習で打鍵しなくても残り2分の案内を一度だけ表示して読み上げる", async () => {
+  await startThreeMinutePractice();
+  const notice = () => host.querySelector(".exercise-status [role=status]");
+  await advance(59_999);
+  expect(clock()).toBe("121");
+  expect(notice()?.textContent).toBe("");
+  expect(played).toHaveLength(0);
+  await advance(1);
+  expect(clock()).toBe("120");
+  const status = notice();
+  expect(status?.textContent).toBe("あと2分です！");
+  expect(status && visibleText(status)).toBe("あと2分です！");
+  expect(played.map(p => p.src)).toEqual(["A/time-120.mp3"]);
+  await advance(3000);
+  expect(notice()?.textContent).toBe("");
+  const { clip } = played[0];
+  expect(clip.getAttribute("src")).toBe("A/time-120.mp3");
+  expect(pause).not.toHaveBeenCalled();
+  act(() => root.render(null));
+  expect(pause.mock.contexts).toEqual([clip]);
+  expect(clip.hasAttribute("src")).toBe(false);
+  vi.advanceTimersToNextFrame();
+  expect(vi.getTimerCount()).toBe(0);
+  await advance(60_000);
+  expect(played).toHaveLength(1);
+});
+
+it("耐久練習で打鍵せず時間切れになると、残り30秒の案内を止めて結果の声は流さない", async ({ onTestFinished }) => {
+  if (!HTMLElement.prototype.scrollIntoView) {
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
+  }
+  await startThreeMinutePractice();
+  const shownAt: number[] = [];
+  const advanceSecond = async () => {
+    await advance(1000);
+    const count = visibleText(host).match(/あと2分です！/g)?.length ?? 0;
+    for (let i = 0; i < count; i++) shownAt.push(Number(clock()));
+  };
+  for (let left = 179; left >= 30; left--) await advanceSecond();
+  expect(clock()).toBe("30");
+  expect(played.at(-1)?.src).toBe("A/time-30.mp3");
+  const { clip } = played.at(-1)!;
+  const announcementCount = played.length;
+  for (let left = 29; left >= 1; left--) await advanceSecond();
+  await advance(999);
+  expect(clock()).toBe("1");
+  expect(visibleText(host)).not.toContain("あと2分です！");
+  expect(clip.getAttribute("src")).toBe("A/time-30.mp3");
+  expect(pause.mock.contexts).not.toContain(clip);
+
+  await advance(1);
+  expect(host.querySelector(".endurance-result h2")?.textContent).toBe("3分完走");
+  expect(visibleText(host)).not.toContain("あと2分です！");
+  expect(host.textContent).toContain("打鍵がなかったため、完走記録は更新していません。");
+  expect(pause.mock.contexts).toContain(clip);
+  expect(clip.hasAttribute("src")).toBe(false);
+  await advance(3000);
+  expect(shownAt).toEqual([120, 119, 118]);
+  expect(played.filter(p => p.src === "A/time-120.mp3")).toHaveLength(1);
+  expect(played).toHaveLength(announcementCount);
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 it("ペースを変えると文字と声に反映し、応援をオフにしても選んだペースを覚える", () => {
   const selected = () => host.querySelector(".cheer-pace [aria-pressed=true]")?.textContent;
