@@ -453,19 +453,24 @@ Fish Audio での生成、試聴、未収録分の追加については、[話�
 
 ## 公開コースを追加する
 
-例として、統計力学を `/open/statmech` で公開する場合は、科目の設定、お題の CSV、共有画像を用意します。
+科目の設定、お題の CSV、リンク用の OGP 画像を用意します。ここでは統計力学（`/open/statmech`）を例にします。
 
-1. [科目一覧](src/shared/challenges.ts)の `catalog` に次の項目を追加します。記載順がトップページと切り替えメニューの表示順です。
+1. [科目一覧](src/shared/challenges.ts)の `catalog` にコースを追加します。コース番号と切り替えメニューの順序は `catalog` の記載順です。トップページだけは `physics` を先頭に表示します。
+
+   `sample` には CSV のお題を1問そのまま書き、`intro` にはどのお題も含めません。
+
+   各コースの `resultImageLayout` で[結果画像の配置](docs/ui-design.md#公開コースの結果画像)を指定します。図を大きく見せる場合は `"figure"`、得点を大きく見せる場合や図がない場合は `"score"` を選びます。
 
    ```ts
    statmech: {
      title: "統計力学タイピング",
      label: "統計力学",
      homeDescription: "分配関数から相転移まで",
-     intro: "分配関数から相転移まで。60秒で何語打てる？",
+     intro: "統計力学の用語を60秒で何語打てる？",
      path: "/open/statmech",
-     sample: "分配関数 ／ 相転移",
+     sample: "分配関数",
      wordCount: 3,
+     resultImageLayout: "score",
      og: {
        description: "分配関数、相転移、自由エネルギーを60秒間打って、公開番付に挑戦できます。",
        imagePath: "/og-statmech.png",
@@ -485,7 +490,7 @@ Fish Audio での生成、試聴、未収録分の追加については、[話�
 
    半角カンマや `"` が入る欄は全体を `"` で囲み、欄内の `"` は `""` と書きます。
 
-3. 科目用の画像を `public/og-statmech.png`（1280×640）に置きます。既存の公開コースと同じレイアウトで生成する場合は、[生成スクリプト](scripts/generate-open-og.mjs)の `CARDS` に科目を追加して、`node scripts/generate-open-og.mjs` を実行してください。
+3. リンクのプレビューに使う OGP 画像（1280×640 の PNG）を `og.imagePath` に合わせて `public/og-statmech.png` に置きます。既存の公開コースと同じレイアウトで生成する場合は、[生成スクリプト](scripts/generate-open-og.mjs)の `CARDS` に科目を追加して、`node scripts/generate-open-og.mjs` を実行してください。
 
 ルームの問題集でも3〜200問の CSV を使えます。「世界の国と地域」の全218問を取り込む場合は複数の問題集に分けます。一括取込でファイルを選び、内容を確認して保存します（1つの問題集につき3〜200問）。ルームには独立したコピーが D1 に保存されます。公開コースはビルド時に CSV を読み込むため、ルームでの編集は公開コースには反映されません。
 

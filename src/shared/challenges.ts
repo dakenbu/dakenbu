@@ -9,11 +9,14 @@ interface Challenge {
   nickname?: string;
   notesTitle?: string;
   figure?: "packet" | "pendulum";
+  resultImageLayout: "figure" | "score";
   titleBreakAfter?: string;
   og: { description: string; imagePath: string; imageAlt: string; countPrefix?: string };
 }
 
-// Keys are persistent API, score and analytics IDs. Insertion order is display order.
+export const RESULT_IMAGE = { width: 1280, height: 1024, type: "image/png" } as const;
+
+// Keys are persistent API, score and analytics IDs. Insertion order sets course numbers and menu order.
 // Keep the prompts in separate CSV files so the home page never loads the question banks.
 const catalog = {
   quantum: {
@@ -26,6 +29,7 @@ const catalog = {
     wordCount: 200,
     nickname: "量子猫",
     figure: "packet",
+    resultImageLayout: "score",
     og: {
       description:
         "シュレーディンガー方程式から量子もつれまで60秒チャレンジ。ログイン不要・解説メモ付きで公開ランキングに参加できます。",
@@ -44,6 +48,7 @@ const catalog = {
     nickname: "摩擦ゼロ",
     notesTitle: "今回打った物理あるある",
     figure: "pendulum",
+    resultImageLayout: "score",
     titleBreakAfter: "物理学者なら",
     og: {
       countPrefix: "あるある",
@@ -63,6 +68,7 @@ const catalog = {
     wordCount: 218,
     nickname: "旅する猫",
     notesTitle: "今回打った国と地域",
+    resultImageLayout: "figure",
     og: {
       description: "地図に示された国や地域の名前を60秒で打とう。全218問で世界一周。ログイン不要で公開番付にも参加できます。",
       imagePath: "/og-world.png",
