@@ -89,21 +89,52 @@ describe("public links", () => {
     expect(siteOrigin()).toBe("");
   });
 
-  it.each([
+  const siteCases = [
     ["https://dakenbu.com", "https://dakenbu.com", true],
+    [undefined, "https://dakenbu.com", true],
     ["", "https://dakenbu.com", true],
+    ["https://typing.example.org", "https://typing.example.org", false],
+    [undefined, "https://typing.example.org", false],
     ["", "https://typing.example.org", false],
     ["https://dakenbu.com", "https://typing.example.org", false],
     ["https://typing.example.org", "https://dakenbu.com", false],
     ["https://dakenbu.com", "https://dakenbu.com.example.org", false],
     ["", "http://dakenbu.com", false],
-  ] as const)("checks the build URL (%s) and the displayed site (%s) before offering official contact", (appUrl, origin, official) => {
+  ] as const;
+
+  it.each(siteCases)("checks the build URL (%s) and the displayed site (%s) before offering official contact", (appUrl, origin, official) => {
     vi.stubEnv("APP_URL", appUrl);
     vi.stubGlobal("location", new URL(origin + "/about"));
     expect(isOfficialSite()).toBe(official);
     const privacy = renderToStaticMarkup(createElement(PrivacyPage));
     expect(privacy.includes("お問い合わせへの返信")).toBe(official);
     expect(privacy.includes("公開窓口に届いたメールは運営者に転送")).toBe(official);
+  });
+
+  describe.each([undefined, "Lab_42"])("footer with VITE_X_ACCOUNT=%s", account => {
+    it.each(siteCases)("shows YouTube Shorts only on the official site (APP_URL=%s, origin=%s)", (appUrl, origin, official) => {
+      vi.stubEnv("APP_URL", appUrl);
+      vi.stubGlobal("location", new URL(origin + "/about"));
+      vi.stubEnv("VITE_X_ACCOUNT", account);
+      const html = renderToStaticMarkup(createElement(Footer));
+      const playlist = "https://www.youtube.com/playlist?list=PLf1wOf_udKSk";
+      const hrefs = Array.from(html.matchAll(/<a\b[^>]*href="([^"]+)"/g), match => match[1]);
+      expect(hrefs.slice(hrefs.indexOf("/privacy") + 1)).toEqual([
+        ...(account ? ["https://x.com/Lab_42"] : []),
+        ...(official ? [playlist] : []),
+        "https://github.com/dakenbu/dakenbu",
+      ]);
+      if (!official) {
+        expect(html).not.toMatch(/youtube/i);
+        return;
+      }
+      const link = html.match(/<a\b[^>]*>YouTube ショート<\/a>/)?.[0];
+      expect(link).toContain(`href="${playlist}"`);
+      expect(link).toContain('target="_blank"');
+      expect(link).toContain('rel="noopener noreferrer"');
+      expect(link).toContain('aria-label="YouTube ショート（新しいタブで開く）"');
+      expect(html.replace(`href="${playlist}"`, "")).not.toMatch(/youtube\.com|youtube-nocookie\.com|ytimg\.com|googlevideo\.com/i);
+    });
   });
 
   it.each([undefined, "", "invalid", "/contact", "javascript:void(0)", "http://example.org", "https://name@example.org/"])(
