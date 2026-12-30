@@ -21,7 +21,7 @@ import { confirming, recordingLayout, type BoardRecording, type Recording } from
 import { PracticeSettings, toggleSound, useSoundSettings } from "./PracticeSettings";
 import "./typing-stage.css";
 
-const COUNTDOWN_SEC = 3;
+export const COUNTDOWN_SEC = 3;
 
 export interface TypingRunSummary {
   durationMs: number;

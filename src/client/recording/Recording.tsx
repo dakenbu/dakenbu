@@ -1,5 +1,6 @@
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { keepTypingFocus } from "../components/TypingGame";
+import { GAME_DURATION_SEC } from "../../shared/scoring";
+import { COUNTDOWN_SEC, keepTypingFocus } from "../components/TypingGame";
 import { hasOpenDialog } from "../lib/kana-input";
 import { useButtonActivation } from "../training/button-activation";
 import { recordingMimeType } from "./availability";
@@ -36,9 +37,14 @@ const reasons: Record<Extract<RecordingState, { phase: "stopped" }>["reason"], s
   format: "動画の形式を確認できませんでした。",
 };
 
-function Consent({ actions, soundOn }: Pick<Recording, "actions"> & { soundOn: boolean }) {
+type ConsentOptions = { soundOn: boolean; overtime: boolean };
+
+function Consent({ actions, soundOn, overtime }: Pick<Recording, "actions"> & ConsentOptions) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const duration = useId();
+  const audioNote = useId();
+  const soundReason = useId();
   const [sound, setSound] = useState(false);
   const unavailable = !soundOn ? "打鍵音がオフです。音を入れるには、先に打鍵音をオンにしてください。"
     : !recordingMimeType(true) ? "このブラウザでは音を入れられません。" : null;
@@ -48,19 +54,50 @@ function Consent({ actions, soundOn }: Pick<Recording, "actions"> & { soundOn: b
     return () => node.close();
   }, []);
   return (
-    <dialog ref={dialog} className="practice-settings recording-consent" aria-labelledby={title}
+    <dialog ref={dialog} className="practice-settings recording-consent" aria-labelledby={title} aria-describedby={duration}
       onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); actions.cancel(); }}>
-      <header><h2 id={title}>練習画面を録画しますか？</h2></header>
-      <div className="settings-body">
-        <p>次の画面で、打鍵部を開いている<strong>タブかウィンドウ</strong>を選んでください。画面全体は選ばないでください。</p>
-        <p>共有した範囲全体の映像をこのページで処理し、練習枠の内側を切り抜きます。枠に重なった通知や変換候補も映ることがあります。</p>
-        <p>カウントダウンから最長3分間録画します。カメラ、マイク、共有元の音は使いません。容量の上限（96 MiB）を超えた場合や録画に失敗した場合は、動画は残りません。</p>
-        <p>「録画だけ停止」を押したり、設定を開いたり、共有が切れたりすると、録画はそこまでです。練習は続けられます。練習自体を中断すると記録票が出ないことがあります。</p>
-        <p>「この範囲で録画してスタート」を押してから練習が終わるまでに、<strong>ブラウザの「戻る」「進む」</strong>を使うと、練習も中止されます。同じコースに戻っても成績は残らず、未保存の動画は消えます。</p>
-        <p>打鍵部は動画を送信しません。動画を残すには、記録票で「動画をダウンロード」を押してください。記録票を閉じると動画は消えます。</p>
-        <label><input type="checkbox" checked={sound && !unavailable} disabled={!!unavailable}
-          onChange={e => setSound(e.target.checked)} />練習の音を入れる（打鍵音、ミス音、開始・延長の合図）</label>
-        {unavailable && <p className="settings-note">{unavailable}</p>}
+      <header>
+        <h2 id={title}>練習画面を録画しますか？</h2>
+        <p id={duration}>{overtime
+          ? <>カウントダウンを含めて<strong>最長3分</strong>です。その後も練習は続けられます。</>
+          : <><strong>{COUNTDOWN_SEC}秒</strong>のカウントダウンと<strong>{GAME_DURATION_SEC}秒</strong>の練習を録画します。</>}</p>
+      </header>
+      <div className="settings-body" tabIndex={0} role="region" aria-label="録画前の確認事項">
+        <section>
+          <h3>画面の共有と音声</h3>
+          <ul>
+            <li>次の画面で<strong>打鍵部のタブかウィンドウ</strong>を選びます。画面全体は選ばないでください。</li>
+            <li>共有した映像はすべてこの端末で処理し、送信しません。</li>
+            <li>録画は練習枠の内側だけです。枠に重なる通知や変換候補も映ることがあります。</li>
+            <li id={audioNote}>カメラ、マイク、共有元の音は使いません。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>録画と練習の停止</h3>
+          <ul>
+            <li>「録画だけ停止」や設定の表示、共有の終了で録画が止まっても、練習は続けられます。</li>
+            <li>{overtime
+              ? "計測中に「終了」を押すと結果の画面が出ます。計測前に取り消すと出ません。"
+              : "練習を中断すると結果の画面は出ず、動画も残りません。"}</li>
+            <li>「この範囲で録画してスタート」から練習終了までに<strong>ブラウザの「戻る」「進む」</strong>を使うと、練習は中止されます。同じコースに戻っても成績と未保存の動画は残りません。</li>
+          </ul>
+        </section>
+        <section>
+          <h3>動画の保存</h3>
+          <ul>
+            <li>結果の画面で<strong>「動画をダウンロード」</strong>を押します。閉じると未保存の動画は消えます。</li>
+            <li>録画に失敗したり、96 MiBを超えたりすると、動画は残りません。</li>
+          </ul>
+        </section>
+        <div className="recording-sound">
+          <label>
+            <input type="checkbox" checked={sound && !unavailable} disabled={!!unavailable}
+              aria-describedby={unavailable ? `${audioNote} ${soundReason}` : audioNote}
+              onChange={e => setSound(e.target.checked)} />
+            練習の音を入れる（打鍵音、ミス音、{overtime ? "開始・延長" : "開始"}の合図）
+          </label>
+          {unavailable && <p id={soundReason}>{unavailable}</p>}
+        </div>
       </div>
       <footer>
         <button type="button" className="btn-keycap-light" onClick={actions.cancel}>キャンセル</button>
@@ -70,13 +107,13 @@ function Consent({ actions, soundOn }: Pick<Recording, "actions"> & { soundOn: b
   );
 }
 
-export function RecordingStart({ recording: { actions, state }, disabled, soundOn }: {
-  recording: Recording; disabled: boolean; soundOn: boolean;
+export function RecordingStart({ recording: { actions, state }, disabled, soundOn, overtime }: ConsentOptions & {
+  recording: Recording; disabled: boolean;
 }) {
   return <>
     <button type="button" className="btn-keycap-light recording-start" disabled={disabled}
       aria-haspopup="dialog" onClick={actions.open}>録画して練習</button>
-    {state.phase === "consent" && <Consent actions={actions} soundOn={soundOn} />}
+    {state.phase === "consent" && <Consent actions={actions} soundOn={soundOn} overtime={overtime} />}
     {state.phase === "stopped" && !state.confirmed &&
       <p role="status" className="w-full text-sm text-shu">{reasons[state.reason]}</p>}
   </>;
@@ -261,7 +298,7 @@ export function RecordingResult({ recording }: { recording?: Recording }) {
     <p role="status"><strong>{ready ? "練習の動画" : "動画を確定しています…"}</strong>
       {state.reason !== "timeout" && <>（途中まで）　{reasons[state.reason]}</>}
       {ready && state.soundInterrupted && "　録画用の練習音が途切れました。"}</p>
-    <p>記録票を閉じるか次の練習に進むと、このページの動画は消えます。ページ内リンクで移動しても、ブラウザの「戻る」「進む」を使っても消えます。</p>
+    <p>結果の画面を閉じるか次の練習に進むと、このページの動画は消えます。ページ内リンクで移動しても、ブラウザの「戻る」「進む」を使っても消えます。</p>
     <div className="recording-actions">
       {ready && <button type="button" className="btn-scissor"
         onClick={() => setRequest(actions.download() ? "保存先を確認してください。" : "ダウンロードを要求できませんでした。もう一度お試しください。")}>

@@ -139,32 +139,56 @@ it.each([
 ] as const)("共有解除の理由と選び直し方を示す（%s）", (reason, message) => {
   const state = { phase: "stopped", reason, confirmed: false, soundInterrupted: false } as const;
   expect(renderToStaticMarkup(createElement(RecordingStart, {
-    recording: { state, actions }, soundOn: true, disabled: false,
+    recording: { state, actions }, soundOn: true, disabled: false, overtime: false,
   }))).toContain(message);
 });
 
-it.each(["stopped", "finishing", "ready"] as const)("四隅を見失った理由と次回の対処を記録票に示す（%s）", phase => {
+it.each(["stopped", "finishing", "ready"] as const)("四隅を見失った理由と次回の対処を結果の画面に示す（%s）", phase => {
   const state = { phase, reason: "lost", confirmed: true, complete: false, soundInterrupted: false } as const;
   expect(renderToStaticMarkup(createElement(RecordingResult, { recording: { state, actions } })))
     .toContain(`練習枠の四隅を1秒間確認できなかったため、録画を終了しました。次に録画するときは、${cornerHelp}`);
 });
 
-it("同意前に録画だけの停止と、ブラウザで戻ったときの練習中止を区別して伝える", () => {
-  const html = renderToStaticMarkup(createElement(RecordingStart, {
-    recording: { state: { phase: "consent" }, actions }, soundOn: true, disabled: false,
+it.each([false, true])("同意の前に、共有範囲・停止・保存を見出しと箇条書きで示す（延長戦 %s）", overtime => {
+  document.body.innerHTML = renderToStaticMarkup(createElement(RecordingStart, {
+    recording: { state: { phase: "consent" }, actions }, soundOn: true, disabled: false, overtime,
   }));
-  document.body.innerHTML = html;
-  const dialog = document.querySelector("dialog")!.textContent!;
-  expect(dialog).toMatch(/「録画だけ停止」.*練習は続けられます/);
-  expect(dialog).toMatch(/ブラウザの「戻る」「進む」.*練習も中止.*成績は残らず.*未保存の動画は消えます/);
-  expect(dialog.indexOf("未保存の動画")).toBeLessThan(dialog.indexOf("同意して共有範囲を選ぶ"));
+  const dialog = document.querySelector("dialog")!;
+  const sections = [...dialog.querySelectorAll("section")];
+  expect(sections.map(section => section.querySelector("h3")?.textContent))
+    .toEqual(["画面の共有と音声", "録画と練習の停止", "動画の保存"]);
+  const [sharing, stop, save] = sections.map(section => {
+    const items = section.querySelectorAll("ul > li");
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    return [...items].map(item => item.textContent).join(" ");
+  });
+  expect(sharing).toMatch(/打鍵部のタブかウィンドウ.*画面全体は選ばない/);
+  expect(sharing).toMatch(/共有.*すべて.*端末.*送信しません/);
+  expect(sharing).toMatch(/練習枠の内側だけ.*通知.*変換候補/);
+  expect(stop).toMatch(/「録画だけ停止」.*設定.*共有.*録画が止まっても.*練習は続けられます/);
+  expect(stop).toMatch(/この範囲で録画してスタート.*練習終了まで.*ブラウザの「戻る」「進む」.*中止.*同じコース.*成績.*未保存の動画.*残りません/);
+  expect(dialog.textContent).not.toMatch(/記録[票表]/);
+  if (overtime) {
+    expect(stop).toMatch(/計測中に「終了」.*結果の画面が出ます.*計測前.*出ません/);
+  } else {
+    expect(stop).toMatch(/練習を中断すると結果の画面は出ず.*動画も残りません/);
+  }
+  expect(save).toMatch(/結果の画面で「動画をダウンロード」.*閉じると未保存の動画は消えます/);
+  expect(save).toMatch(/録画.*失敗.*96 MiB.*動画は残りません/);
+  expect(sharing).toContain("カメラ、マイク、共有元の音は使いません。");
+  const audioNote = sections[0].querySelector("li[id]")!;
+  expect(audioNote.textContent).toContain("共有元の音は使いません");
+  expect(dialog.querySelector("input")?.getAttribute("aria-describedby")).toContain(audioNote.id);
+  expect(dialog.querySelector("input")?.checked).toBe(false);
+  expect(dialog.querySelector("footer")?.textContent).toContain("同意して共有範囲を選ぶ");
+  expect(dialog.querySelector(".settings-body + footer")).toBeTruthy();
 });
 
-it.each(["finishing", "ready"] as const)("記録票（%s）と利用案内で、ページ内リンクや履歴移動でも動画が消えると伝える", phase => {
+it.each(["finishing", "ready"] as const)("結果の画面（%s）と利用案内で、ページ内リンクや履歴移動でも動画が消えると伝える", phase => {
   const state = { phase, reason: "timeout", complete: true, soundInterrupted: false } as const;
   const result = renderToStaticMarkup(createElement(RecordingResult, { recording: { state, actions } }));
   for (const text of [result, readFileSync("README.md", "utf8")]) {
-    expect(text).toContain("記録票を閉じるか次の練習に進むと、このページの動画は消えます。");
+    expect(text).toContain("結果の画面を閉じるか次の練習に進むと、このページの動画は消えます。");
     expect(text).toContain("ページ内リンクで移動しても、ブラウザの「戻る」「進む」を使っても消えます。");
   }
 });
@@ -175,6 +199,6 @@ it("録画を試せるときだけ共有範囲と入力の映り込みをプラ�
   expect(policy()).not.toContain("練習画面の録画");
   check.mockReturnValue("video/webm");
   expect(policy()).toContain("選んだ範囲全体の映像");
-  expect(policy()).toContain("「動画をダウンロード」を押したときだけ");
+  expect(policy()).toContain("結果の画面で「動画をダウンロード」を押したときだけ");
   expect(policy()).toContain("ダウンロードした動画には入力の経過が残り");
 });

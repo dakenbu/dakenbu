@@ -210,7 +210,29 @@ it.each(["query", "production", "standalone"] as const)("%s の条件で対象�
 });
 
 for (const page of ["quantum", "physics", "overtime"] as const) {
-  it.each(["roman", "kana"])(`${page} の %s で同じ入力先を保ち、確定直後に記録票から保存を要求できる`, async method => {
+  it(`${page} で録画時間と音の種類を練習に合わせ、取消後も同意までは共有しない`, async () => {
+    await mount(page);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await click("録画して練習");
+      const dialog = get("dialog.recording-consent[open]");
+      const time = dialog.querySelector("header")!.textContent!;
+      if (page === "overtime") {
+        expect(time).toMatch(/カウントダウンを含めて最長3分.*練習は続けられます/);
+        expect(dialog.textContent).not.toContain("60秒");
+        expect(dialog.querySelector("label")!.textContent).toContain("延長");
+      } else {
+        expect(time).toMatch(/3秒のカウントダウン.*60秒の練習/);
+        expect(dialog.textContent).not.toMatch(/3分|延長/);
+      }
+      expect((dialog.querySelector("input") as HTMLInputElement).checked).toBe(false);
+      await click("キャンセル");
+      expect(get("dialog[open]")).toBeNull();
+      expect(display).not.toHaveBeenCalled();
+      expect(recorders).toHaveLength(0);
+    }
+  });
+
+  it.each(["roman", "kana"])(`${page} の %s で同じ入力先を保ち、確定直後に結果の画面から保存を要求できる`, async method => {
     await mount(page);
     const save = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const kana = method === "kana";
@@ -432,7 +454,7 @@ it.each(["cancel", "abort"] as const)("公開コースの終了後に遅いデ�
 it.each([
   ["track", "stopped"], ["callback", "stopped"], ["none", "stopped"],
   ["track", "ready"], ["callback", "ready"], ["none", "ready"],
-] as const)("受付中の練習音の途絶を動画の有無に合わせて記録票に示す（%s・%s）", async (detection, phase) => {
+] as const)("受付中の練習音の途絶を動画の有無に合わせて結果の画面に示す（%s・%s）", async (detection, phase) => {
   const respond = deferStart();
   await mount("quantum");
   await preview(true);

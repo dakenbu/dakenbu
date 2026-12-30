@@ -127,7 +127,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
             <kbd ref={board.shortcutRef} className="keycap-badge-on-pine">Space</kbd>
             {phase === "starting" ? "準備中…" : "スタート"}
           </button>
-          {recording?.available && <RecordingStart recording={recording} disabled={disabled} soundOn={soundOn} />}
+          {recording?.available && <RecordingStart recording={recording} disabled={disabled} soundOn={soundOn} overtime={overtime} />}
           <p className="keyboard-tip">
             <Keyboard size={16} aria-hidden />
             {kana ? <span>{kanaRequirements}　練習盤で Esc を押すと{abortLabel}できます。</span> : <>
