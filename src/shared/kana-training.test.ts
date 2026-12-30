@@ -58,14 +58,30 @@ describe("5級から2級の左右の名簿と出題順", () => {
     expect(sorted(review)).toBe(sorted("まのりれくんらるなみにもめねせ".repeat(9)));
   });
 
-  it.each(exams.slice(0, 4))("$id の32回失敗後は交互、直前と同じなら1打移動", exam => {
+  function repeatedShuffle(exam: Exam, previous: string, choices: number[]) {
     let calls = 0;
-    const noShuffle = () => { calls++; return .999; };
+    const line = signature(exam, 0, previous, () => {
+      if (calls >= 32 * 39) throw new Error("More than 32 shuffles");
+      return choices[calls++ % choices.length];
+    });
+    return { line, calls };
+  }
+
+  it.each(exams.slice(0, 4))("$id の32回失敗後は交互、直前と同じなら1打移動", exam => {
     const [left, right] = gradeHands(exam, 0);
     const fallback = [...left].map((c, i) => c + right[i]).join("");
-    expect(signature(exam, 0, left + right, noShuffle)).toBe(fallback);
-    expect(calls).toBe(32 * 39);
-    expect(signature(exam, 0, fallback, noShuffle)).toBe(left + right);
+    expect(repeatedShuffle(exam, left + right, [.999])).toEqual({ line: fallback, calls: 32 * 39 });
+    expect(repeatedShuffle(exam, fallback, [.999])).toEqual({ line: left + right, calls: 39 });
+
+    // Pick the requested character for each slot from the end of the shuffle.
+    const pool = [...left, ...right], choices: number[] = [];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = pool.indexOf(fallback[i]);
+      choices.push((j + .5) / (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    expect(repeatedShuffle(exam, "", choices)).toEqual({ line: fallback, calls: 39 });
+    expect(repeatedShuffle(exam, fallback, choices)).toEqual({ line: fallback.slice(1) + fallback[0], calls: 32 * 39 });
   });
 
   it("5打目の前後で同じ位置が3回続く並べ替えを棄却し、交互の列を1打回す", () => {
@@ -75,9 +91,7 @@ describe("5級から2級の左右の名簿と出題順", () => {
     const choices: number[] = [];
     // Move the three は at indices 4, 8, 12 to 4, 5, 6.
     for (let i = 39; i > 0; i--) choices.push(((i === 12 ? 6 : i === 8 ? 5 : i) + .1) / (i + 1));
-    let i = 0;
-    expect(signature(exam, 0, fallback, () => choices[i++ % 39])).toBe(fallback.slice(1) + fallback[0]);
-    expect(i).toBe(32 * 39);
+    expect(repeatedShuffle(exam, fallback, choices)).toEqual({ line: fallback.slice(1) + fallback[0], calls: 32 * 39 });
   });
 });
 

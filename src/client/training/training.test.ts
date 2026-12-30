@@ -265,20 +265,42 @@ describe("optional exams", () => {
       previous = draw;
     }
   });
-  it("finishes even if repeated shuffles fail", () => {
-    vi.spyOn(Math, "random").mockReturnValue(0.99999);
-    const one = begin("test4", true).target;
-    const two = begin("test4", true).target;
-    expect(one).not.toBe(two);
-    expect(two).not.toMatch(/(.)\1\1/);
-    expect(two).toHaveLength(40);
+  it("rotates the alternating draw after 32 identical shuffles", () => {
+    const draw = makeExamDraw();
+    const exam = { ...lessons.test4.exam!, keys: "fjdk" };
+    const firstDraw = "dkfj".repeat(10);
+    expect(exam.length).toBe(firstDraw.length);
+    const swapsPerShuffle = firstDraw.length - 1;
+    const random = vi.spyOn(Math, "random");
+    random.mockImplementation(() => {
+      if (random.mock.calls.length > 32 * swapsPerShuffle) throw new Error("More than 32 shuffles");
+      return 0.99999;
+    });
+    // Swap the two pairs in each fjdk block to match the next round's alternating draw.
+    for (let i = swapsPerShuffle; i > 0; i--) {
+      const j = i % 4 >= 2 ? i - 2 : i;
+      random.mockReturnValueOnce((j + 0.5) / (i + 1));
+    }
+    expect(draw(exam).groups.join("")).toBe(firstDraw);
+    expect(random).toHaveBeenCalledTimes(swapsPerShuffle);
+    random.mockClear();
+    expect(draw(exam).groups.join("")).toBe("kfjd".repeat(10));
+    expect(random).toHaveBeenCalledTimes(32 * swapsPerShuffle);
   });
   it.each([["test5", 4], ["test4", 3], ["test3", 3], ["test2", 2], ["test1", 2]] as const)(
-    "uses unrounded accuracy for %s, even after a pause", (id, limit) => {
+    "%s allows at most %i misses, even after a pause", (id, limit) => {
       expect(attempt(id, limit, true)).toMatchObject({ passed: true, speed: null });
       expect(attempt(id, limit + 1).passed).toBe(false);
     },
   );
+  it("does not round a dan2 accuracy below 96% up to a pass", () => {
+    expect(attempt("dan2", 4)).toMatchObject({ accuracy: 100 * 110 / 114, passed: true });
+    const below = attempt("dan2", 5);
+    expect(below.accuracy).toBe(100 * 110 / 115);
+    expect(below.accuracy).toBeLessThan(lessons.dan2.exam!.threshold);
+    expect(Math.round(below.accuracy)).toBe(lessons.dan2.exam!.threshold);
+    expect(below.passed).toBe(false);
+  });
   it("counts correct keys strictly after the first attempt", () => {
     expect(attempt("test5", 0).speed).toBe(1.95);
     expect(attempt("test5", 1).speed).toBe(2);
