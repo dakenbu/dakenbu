@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import mechanicalKeys from "../audio/mechanical-keys.wav?inline";
 
 async function setup(enabled = true, keyboard?: string, storageBlocked = false, miss?: string) {
   vi.resetModules();
@@ -543,19 +544,40 @@ describe("延長戦の開始操作", () => {
 
 describe("keyboard playback", () => {
   it("prepares the first press before start, without opening the audio device", async () => {
-    const { sound, taps } = await setup();
+    const { sound, taps, contexts } = await setup();
     const decode = vi.fn(async () => ({}));
     window.OfflineAudioContext = class {
       decodeAudioData = decode;
     } as unknown as typeof OfflineAudioContext;
     sound.preload();
     sound.preload();
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.runAllTimersAsync();
     expect(decode).toHaveBeenCalledTimes(1);
+    expect(contexts).toHaveLength(0);
     const starting = sound.prepare();
+    expect(contexts).toHaveLength(1);
     sound.press("KeyH", "h", "hit");
     expect(taps).toHaveLength(1);
     await starting;
+    expect(contexts).toHaveLength(1);
+  });
+
+  it("preloads the keyboard recording without an offline decoder and opens the device only on prepare", async () => {
+    const recording = new URL("../audio/mechanical-keys.wav", import.meta.url);
+    expect(mechanicalKeys.startsWith("data:")).toBe(true);
+    const sample = await (await fetch(mechanicalKeys)).arrayBuffer();
+    const { sound, fetchFile, contexts, taps } = await setup();
+    fetchFile.mockImplementation(async url => new Response(url.href === recording.href ? sample : url.pathname));
+    expect(window.OfflineAudioContext).toBeUndefined();
+    sound.preload();
+    await vi.runAllTimersAsync();
+    expect(fetchFile.mock.calls.map(([url]) => url.href)).toContain(recording.href);
+    expect(contexts).toHaveLength(0);
+    await sound.prepare();
+    expect(contexts).toHaveLength(1);
+    sound.press("KeyH", "h", "hit");
+    expect(taps).toHaveLength(1);
+    sound.release("KeyH");
   });
 
   it("loads each asset once and pairs overlapping keys with their own releases", async () => {

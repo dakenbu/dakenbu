@@ -89,16 +89,35 @@ function openSettings(label = "練習設定") {
   return dialog;
 }
 
-it.each(["keyboards", "misses"])("shows storage errors even on a repeat sound selection (%s)", group => {
-  const saved = vi.spyOn(soundEngine, "hasStorageError").mockReturnValue(false);
+it.each([
+  ["keyboards", "dakenbu_sound_keyboard", "mechanical"],
+  ["misses", "dakenbu_sound_miss", "buzz"],
+])("shows storage errors even on a repeat sound selection (%s)", async (group, key, value) => {
+  // A failed save stays with the sound engine for the rest of the page.
+  vi.resetModules();
+  const { TypingGame } = await import("./TypingGame");
+  const { ChallengeBoard } = await import("./ChallengeBoard");
   act(() => root.render(createElement(TypingGame, {
     board: ChallengeBoard, packTitle: "腕試し", words, onComplete: vi.fn(),
   })));
   const dialog = openSettings("音の設定");
-  expect(dialog.textContent).toContain("このブラウザに自動保存");
-  saved.mockReturnValue(true);
-  click(`.${group} [aria-pressed="true"]`);
-  expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+  const selected = `.${group} [aria-pressed="true"]`;
+  try {
+    expect(dialog.textContent).toContain("このブラウザに自動保存");
+    click(selected);
+    expect(localStorage.getItem(key)).toBe(value);
+    expect(dialog.querySelector("footer [role=status]")).toBeNull();
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    click(selected);
+    expect(write).toHaveBeenCalledExactlyOnceWith(key, value);
+    expect(write.mock.contexts[0]).toBe(localStorage);
+    expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+  } finally {
+    localStorage.removeItem(key);
+    vi.resetModules();
+  }
 });
 
 it("finishes an ordered run just once after 60 seconds with digits, alternate readings and no extra log", () => {
