@@ -947,19 +947,45 @@ test("同じブラウザの別タブで選んだ問題集を保ち、両タブ�
   await other.goto(origin + "/practice/overtime/");
   await other.locator(".exercise-start").waitFor();
   assert.equal(await other.title(), "延長戦 | 打鍵部");
-  await page.keyboard.type(await page.locator(".prompt-guide").innerText());
+  const daily = other.getByRole("button", { name: "日常", exact: true });
+  const academic = other.getByRole("button", { name: "論文・レポート", exact: true });
+  const checkSelection = async best => {
+    await daily.getByText(`このブラウザの最長 ${best}秒`).waitFor();
+    assert.equal(await academic.getAttribute("aria-pressed"), "true");
+    assert.equal(await daily.getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await other.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_overtime_v1"))), {
+      pack: "preset-ja-academic", best: { "preset-ja-daily": best },
+    });
+  };
+  await typeCorrect(page, 15);
   await page.evaluate(() => { window.gameMs += 32_000; });
-  await other.getByText("このブラウザの最長 32秒").waitFor();
-  await other.getByRole("button", { name: "論文・レポート" }).click();
+  await daily.getByText("このブラウザの最長 32秒").waitFor();
+  await academic.click();
   await other.waitForFunction(() => JSON.parse(localStorage.getItem("dakenbu_overtime_v1")).pack === "preset-ja-academic");
-  await activate(button("もう一度"));
-  await finishCountdown(page);
-  await page.keyboard.type("x" + await page.locator(".prompt-guide").innerText());
-  await page.evaluate(() => { window.gameMs += 31_000; });
-  await page.getByText("このブラウザの最長 32秒").waitFor();
-  await other.reload();
-  await other.getByRole("button", { name: "日常" }).click();
-  await other.getByText("このブラウザの最長 32秒").waitFor();
+  await checkSelection(32);
+  for (const { keys, miss, seconds, best, gain } of [
+    { keys: 15, miss: true, seconds: 31, best: 32, gain: 0 },
+    { keys: 30, miss: false, seconds: 34, best: 34, gain: 2 },
+  ]) {
+    await activate(button("もう一度"));
+    await finishCountdown(page);
+    if (miss) await page.keyboard.type("x");
+    await typeCorrect(page, keys);
+    await page.evaluate(seconds => { window.gameMs += seconds * 1000; }, seconds);
+    const result = page.locator(".overtime-result");
+    const saved = result.locator(".overtime-best").filter({ hasText: /\S/ });
+    await saved.waitFor();
+    const update = gain ? ` 最長更新 ＋${gain}秒` : "";
+    assert.equal((await saved.innerText()).replace(/\s+/g, " "), `このブラウザの最長 ${best}秒${update}`);
+    assert.equal(await result.locator("h2").innerText(), `${seconds}秒`);
+    assert.equal(await result.getByText("日常", { exact: true }).count(), 1);
+    await checkSelection(best);
+    await other.reload();
+    await checkSelection(best);
+  }
+  await daily.click();
+  assert.equal(await daily.getAttribute("aria-pressed"), "true");
+  await daily.getByText("このブラウザの最長 34秒").waitFor();
 });
 
 test("実際の標準問題を450打続け、15回目から20回目まで30打を保つ", async t => {

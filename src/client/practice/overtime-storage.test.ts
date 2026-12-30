@@ -79,6 +79,13 @@ it("読めない記録を上書きせず、読み書き・消去・ロックの�
   expect(await selectOvertimePack(daily)).toBeNull();
 });
 
+it("かな入力の保存先から負の秒数と未知の問題集を除き、有効な記録を引き継ぐ", async () => {
+  localStorage.setItem(kanaOvertimeKey, JSON.stringify({ best: { [daily]: -2, unknown: 90, [paper]: 42 } }));
+  expect(readOvertime()).toEqual({ pack: daily, best: { ["kana:" + paper]: 42 } });
+  expect(await saveOvertimeBest(daily, 32, "kana")).toEqual({ best: 32, gain: 0 });
+  expect(JSON.parse(localStorage.getItem(kanaOvertimeKey)!)).toEqual({ best: { [paper]: 42, [daily]: 32 } });
+});
+
 it("かな入力の最長記録を英字・ローマ字から分け、問題集の変更や消去が両方に反映される", async () => {
   localStorage.setItem(overtimeKey, JSON.stringify({
     pack: daily, best: { [daily]: 49, "kana:unknown": 90, ["kana:" + paper]: -2 },
