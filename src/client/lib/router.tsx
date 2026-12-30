@@ -1,6 +1,18 @@
 import { type AnchorHTMLAttributes, type MouseEvent, useEffect, useState } from "react";
 import { scrollWithinPage } from "./page-scroll";
 
+// Only the initial HTML identifies a mutable policy. Back can change the
+// pathname before this module runs, without changing the HTTP response.
+const policy = typeof document !== "undefined" && document.head.querySelector<HTMLMetaElement>('meta[name="referrer"]');
+if (policy) {
+  const syncReferrer = () => {
+    policy.content = /^\/live(\/|$)/.test(window.location.pathname) ? "no-referrer" : "strict-origin-when-cross-origin";
+  };
+  // Run before route subscribers can start a lazy import.
+  window.addEventListener("popstate", syncReferrer, true);
+  syncReferrer();
+}
+
 // document.referrer describes only the first navigation, even after a
 // client-side transition or history traversal within this document.
 let internal = false;

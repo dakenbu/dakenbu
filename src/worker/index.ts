@@ -196,7 +196,8 @@ async function handlePublicPage(c: Context<{ Bindings: AppBindings }>) {
   headers.delete("ETag");
   headers.delete("Content-Length");
   headers.delete("Content-Encoding");
-  return new Response(rewriteSeo(html, origin, canonical), { headers });
+  const manageReferrer = headers.get("Referrer-Policy") !== "no-referrer";
+  return new Response(rewriteSeo(html, origin, canonical, manageReferrer), { headers });
 }
 
 app.get("/robots.txt", c => robotsTxt(getAppUrl(c.env, c.req.url)));

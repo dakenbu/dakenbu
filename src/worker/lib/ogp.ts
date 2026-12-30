@@ -124,7 +124,11 @@ export function rewriteHomeOgp(html: string, origin: string) {
     (_, before, image) => before + escapeHtml(origin) + image + '"');
 }
 
-export function rewriteSeo(html: string, origin: string, path: string | null) {
+export function rewriteSeo(html: string, origin: string, path: string | null, manageReferrer: boolean) {
+  // History can return to an invitation before the entry script runs.
+  if (manageReferrer) {
+    html = html.replace(/<meta charset="UTF-8"[^>]*>/i, '$&\n    <meta name="referrer" content="no-referrer" />');
+  }
   const tag = path ? `<link rel="canonical" href="${escapeHtml(origin + path)}" />`
     : '<meta name="robots" content="noindex" />';
   // Keep the configured origin available even when the first page has no canonical.

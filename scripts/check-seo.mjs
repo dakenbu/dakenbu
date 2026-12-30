@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { chromium } from "playwright-core";
-import { assets, localWorker } from "./local-worker.mjs";
+import { assets, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const base = "http://127.0.0.1";
 const read = file => readFileSync(file, "utf8");
@@ -15,6 +15,100 @@ for (const file of files) {
   const { segments } = JSON.parse(read("data/practice/" + file));
   const sample = segments.map(s => s.display).sort((a, b) => b.length - a.length)[0];
   assert.ok(!initial.includes(sample), "Unexpected manuscript in entry or Worker: " + file);
+}
+
+async function checkLiveHistory(browser, origin, path, early) {
+  const tab = await browser.newPage();
+  tab.setDefaultTimeout(6000);
+  let hold = false;
+  const gate = Promise.withResolvers();
+  await tab.route("**/*", async route => {
+    if (new URL(route.request().url()).origin !== origin) return route.abort();
+    if (hold && route.request().resourceType() === "script") await gate.promise;
+    await route.continue();
+  });
+  const home = tab.locator('#root a[href="/"]').first();
+  const documentStart = () => tab.evaluate(() => performance.timeOrigin);
+  const probe = async suppressed => {
+    const request = tab.waitForRequest(r => r.url() === origin + "/api/health");
+    await tab.evaluate(async () => { await fetch("/api/health"); });
+    const ref = await (await request).headerValue("referer");
+    assert.ok(suppressed ? ref === null : ref === origin + "/", "Unexpected referrer on probe");
+  };
+  await tab.goto(origin + path);
+  await home.waitFor();
+  const initial = await documentStart();
+  await home.click();
+  await tab.waitForSelector(".home-question");
+  assert.equal(await documentStart(), initial);
+  await probe(true); // The initial HTTP no-referrer still applies on home.
+  hold = early;
+  if (early) {
+    await Promise.all([
+      tab.waitForRequest(origin + entry),
+      tab.reload({ waitUntil: "commit" }),
+    ]);
+    await tab.waitForSelector("#root .page-intro");
+  } else {
+    await tab.reload({ waitUntil: "networkidle" });
+    await tab.waitForSelector(".home-question");
+    await probe(false);
+  }
+  const reloaded = await documentStart();
+  assert.notEqual(reloaded, initial);
+
+  const requests = [];
+  tab.on("request", r => requests.push(r));
+  const releaseAfterBack = async () => {
+    try {
+      await tab.waitForFunction(p => location.pathname === p, path);
+      assert.equal(await documentStart(), reloaded);
+      await probe(true); // Still showing the initial HTML, before router evaluation.
+    } finally {
+      hold = false;
+      gate.resolve();
+    }
+  };
+  for (let visit = 0; visit < 2; visit++) {
+    requests.length = 0;
+    if (hold) {
+      await Promise.all([tab.goBack({ waitUntil: "commit" }), releaseAfterBack()]);
+    } else {
+      await tab.goBack();
+    }
+    await tab.waitForFunction(p => location.pathname === p && document.querySelector('meta[name="robots"][content="noindex"]')
+      && !document.querySelector('link[rel="canonical"]'), path);
+    await home.waitFor();
+    assert.equal(await documentStart(), reloaded);
+    await probe(true);
+    await tab.waitForLoadState("networkidle");
+    assert.ok(!requests.some(r => r.resourceType() === "document"), "Unexpected document on Back");
+    if (!visit && path !== "/live/broken") {
+      // The malformed invitation renders inline. The two room views load lazily.
+      assert.ok(requests.some(r => r.resourceType() === "script" && r.url() !== origin + entry), "Expected room import on first Back");
+    }
+    await Promise.all(requests.map(async r => {
+      const ref = await r.headerValue("referer");
+      // Chrome can report the home favicon request after the next Back.
+      if (ref === origin + "/" && r.method() === "GET" &&
+          (r.url() === origin + "/favicon.svg" || r.url() === origin + "/favicon.png")) return;
+      assert.ok(ref === null, "Referer sent during room startup");
+    }));
+    // In early runs, home first preloads its two sounds here, after networkidle.
+    const sounds = new Set();
+    await Promise.all([
+      early && !visit && tab.waitForEvent("requestfinished", r => {
+        if (r.url().startsWith(origin + "/assets/") && r.url().endsWith(".wav")) sounds.add(r.url());
+        return sounds.size === 2;
+      }),
+      tab.goForward(),
+    ]);
+    await tab.waitForSelector(".home-question");
+    assert.equal(await documentStart(), reloaded);
+    await probe(false);
+    await tab.waitForLoadState("networkidle");
+  }
+  await tab.close();
 }
 
 const worker = localWorker();
@@ -85,6 +179,26 @@ try {
   console.log("HTTP checks passed for", urls.length, "canonical URLs");
 
   browser = await chromium.launch({ channel: "chrome" });
+  await migrateTestDatabase(await worker.getD1Database("DB"));
+  for (const path of ["/live", "/live/broken", "/live/" + "A".repeat(22)]) {
+    for (const early of [false, true]) {
+      // Playwright navigation errors can include the invitation URL.
+      await checkLiveHistory(browser, origin, path, early).catch(error => {
+        if (error instanceof assert.AssertionError) throw error;
+        throw Error("Chrome room history check failed (early=" + early + ", " + error.name + ")");
+      });
+    }
+  }
+  console.log("Chrome room history checks passed");
+  // Check the actual built shell as well as the source fixture used by Vitest.
+  {
+    const doc = new JSDOM(await (await get("/")).text()).window.document;
+    const policy = doc.head.querySelectorAll('meta[name="referrer"]');
+    assert.equal(policy.length, 1);
+    assert.equal(policy[0].content, "no-referrer");
+    assert.equal(doc.head.querySelector("meta[charset]").nextElementSibling, policy[0]);
+    assert.equal(doc.head.querySelector('script, link, meta[name="referrer"]'), policy[0]);
+  }
   const noJS = await browser.newPage({ javaScriptEnabled: false });
   await noJS.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   for (const [path, { heading }] of pages) {

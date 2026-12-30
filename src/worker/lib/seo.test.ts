@@ -20,6 +20,31 @@ function request(path: string, method = "GET", APP_URL = "", fetch = async () =>
     { APP_URL, ASSETS: { fetch } } as unknown as AppBindings);
 }
 
+function expectStartupPolicy(html: string) {
+  expect(html.match(/name="referrer"/g)).toHaveLength(1);
+  expect(html.split(/<(?:script|link)\b/i)[0]).toMatch(
+    /<meta charset="UTF-8"[^>]*>\s*<meta name="referrer" content="no-referrer"/,
+  );
+}
+
+it("keeps an asset's HTTP no-referrer even on a public path", async () => {
+  const res = await request("/", "GET", "", async () => new Response(shell, {
+    headers: { "Referrer-Policy": "no-referrer" },
+  }));
+  expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(await res.text()).not.toContain('name="referrer"');
+});
+
+it("preserves the default HTTP policy and drops stale asset metadata", async () => {
+  const res = await request("/", "GET", "", async () => new Response(shell, { headers: {
+    "Referrer-Policy": "strict-origin-when-cross-origin", ETag: '"old"', "Content-Length": String(Buffer.byteLength(shell)),
+  } }));
+  expect(res.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+  expect(res.headers.has("etag")).toBe(false);
+  expect(res.headers.has("content-length")).toBe(false);
+  expectStartupPolicy(await res.text());
+});
+
 it.each([
   ["/training", /F と J.*初心者向けのタイピング練習.*ホームポジション.*ローマ字入力.*JISかな入力/],
   ["/practice", /タイピングの正確さと持久力.*長文打ち、耐久練習、延長戦/],
@@ -69,6 +94,8 @@ it.each(["", "https://typing.example/"])("publishes only canonical URLs with APP
       const html = await res.text();
       if (method === "HEAD") expect(html).toBe("");
       else {
+        expect(res.headers.has("referrer-policy")).toBe(false);
+        expectStartupPolicy(html);
         expect(html).toContain(`rel="canonical" href="${base}${path === "/demo" ? "/" : path}"`);
         expect(html).toContain(`property="og:url" content="${base}${path}"`);
         expect(html).not.toMatch(/noindex|private-value/);
@@ -86,7 +113,7 @@ it.each(["", "https://typing.example/"])("publishes only canonical URLs with APP
   }
 });
 
-it.each([...privateFixed, "/live/broken", "/r/lab", "/r/lab/training", "/r/lab/live", "/r/lab/ranking",
+it.each([...privateFixed, "/live/", "/live/" + "A".repeat(22), "/live/broken", "/r/lab", "/r/lab/training", "/r/lab/live", "/r/lab/ranking",
   "/dashboard/rooms/abc", "/dashboard/tournaments/broken", "/tournaments/join/broken"])("excludes %s", async path => {
   for (const method of ["GET", "HEAD"]) {
     const res = await request(path, method);
@@ -94,6 +121,15 @@ it.each([...privateFixed, "/live/broken", "/r/lab", "/r/lab/training", "/r/lab/l
     expect(res.headers.get("x-robots-tag")).toBe("noindex");
     const html = await res.text();
     if (method === "GET") expect(html).toContain('name="robots" content="noindex"');
+    else expect(html).toBe("");
+    if (/^\/(live|login|dashboard\/tournaments|tournaments\/join)(\/|$)/.test(path)) {
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(html).not.toContain('name="referrer"');
+    } else {
+      expect(res.headers.has("referrer-policy")).toBe(false);
+      if (method === "GET") expectStartupPolicy(html);
+    }
     expect(html).not.toMatch(/canonical|private-value|broken|<h1>/);
   }
 });
@@ -103,7 +139,7 @@ it.each(["/unknown", "/practice/long-text/missing", "/open/missing", "/missing.p
     const res = await request(path);
     expect(res.status).toBe(404);
     const html = await res.text();
-    expect(html).not.toMatch(/private-value|og:|twitter:|canonical/);
+    expect(html).not.toMatch(/private-value|og:|twitter:|canonical|name="referrer"/);
     if (path !== "/missing.png") {
       expect(res.headers.get("x-robots-tag")).toBe("noindex");
       expect(html).toContain("ページが見つかりません");
