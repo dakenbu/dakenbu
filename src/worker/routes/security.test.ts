@@ -16,6 +16,7 @@ import { getJstWeekKey } from "../../shared/scoring";
 import type { AppBindings } from "../lib/env";
 import { clearRateLimits, recordRateLimitHit } from "../lib/rate-limit";
 import { pruneLiveLogins } from "../live/logins";
+import { DAY, observeHttp } from "../live/metrics";
 import { pruneRoomSessions } from "./play";
 import { networkBucket } from "./temporary";
 
@@ -57,6 +58,10 @@ beforeEach(() => {
     passThroughOnException: () => {},
     exports: { RoomLive: { getByName: () => ({ fetch: async () => Response.json({ ok: true }) }) } },
   } as unknown as ExecutionContext;
+  // Expire both days of isolate-local HTTP counters before reusing the same clock.
+  for (const kind of ["temporary", "regular"] as const) {
+    observeHttp(execCtx, async () => {}, kind, undefined, BASE_TIME + 2 * DAY);
+  }
   vi.spyOn(Date, "now").mockReturnValue(BASE_TIME);
 });
 
@@ -2152,14 +2157,15 @@ describe("live room boundary", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("counts refused creation once without dispatching the regular-room request", async () => {
+  it.each([1, 2])("counts refused creation once without dispatching the regular-room request (run %i)", async () => {
     const { roomId, packId, post, dispatch } = await setup();
     env.observeLive = vi.fn(async () => {});
     for (let i = 0; i < 30; i++) recordRateLimitHit({ key: `live-owner:${roomId}`, windowMs: 60_000 });
     expect((await post("create", { packId, version: 0 }, true)).status).toBe(429);
     expect(dispatch).not.toHaveBeenCalled();
+    expect(env.observeLive).toHaveBeenCalledOnce();
     expect(env.observeLive).toHaveBeenCalledWith("regular", [
-      expect.objectContaining({ type: "quality", reason: "creation", count: 1 }),
+      { type: "quality", day: Math.floor((BASE_TIME + 32_400_000) / DAY), reason: "creation", count: 1 },
     ]);
   });
 
