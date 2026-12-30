@@ -8,6 +8,7 @@ import { completeWorldPlace, readWorld, refreshWorld, syncWorldPlace, worldFirst
 import { ChallengeBoard, WorldMap, WorldProgress } from "../components/ChallengeBoard";
 import { OpenRanking } from "../components/OpenRanking";
 import { PhysicsFigure } from "../components/PhysicsFigure";
+import { ResultImageShare } from "../components/ResultImageShare";
 import { ScoreResult } from "../components/ScoreResult";
 import { TypingGame, type TypingRunSummary } from "../components/TypingGame";
 import { Wordmark } from "../components/Wordmark";
@@ -152,6 +153,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
 
   const [record, setRecord] = useState(() => topic === "world" ? readWorld(CHALLENGE_WORDS.world) : null);
   const currentRecord = useRef(record);
+  const resultFigure = useRef<SVGSVGElement>(null);
   const places = record?.completed;
   const [first, setFirst] = useState(() => places ? worldFirst(CHALLENGE_WORDS.world, places) : 0);
   const completePlace = useCallback(({ display }: { display: string }) => {
@@ -458,19 +460,23 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
             {(result || playing) && <h1 className={playing ? "sr-only" : "topic-title"}>{title}</h1>}
             <p className="topic-intro">{challenge.intro}</p>
           </div>
-          <PhysicsFigure topic={topic} />
+          <PhysicsFigure topic={topic} svgRef={resultFigure} />
         </div>
         <Suspense fallback={<p role="status">地図を読み込み中…</p>}>
           <WorldProgress value={record}>
             {result && displayResult ? (
               <div className="challenge-result">
-                {record && <WorldMap {...record} />}
+                {record && <WorldMap {...record} svgRef={resultFigure} />}
                 <ScoreResult
                   result={displayResult}
                   maxCombo={result.maxCombo}
                   missKeyCounts={result.missKeyCounts}
                   completedHints={result.completedHints}
                   packTitle={challenge.title}
+                  headingAction={online && attempt && (
+                    <ResultImageShare topic={topic} method={attempt.method} result={displayResult}
+                      maxCombo={result.maxCombo} record={record} figure={resultFigure} />
+                  )}
                   scoreLabel={attempt ? `今回の記録（${methodName[attempt.method]}）` : undefined}
                   isDemo
                   rankingPanel={rankingPanel}

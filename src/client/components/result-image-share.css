@@ -1,0 +1,49 @@
+.result-share {
+  margin: auto;
+  width: min(42rem, 100% - 1rem);
+  max-width: none;
+  max-height: calc(100dvh - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--color-paper-white);
+  color: var(--color-ink);
+  border-top: 4px solid var(--color-pine);
+  border-radius: 0 0 9px 9px;
+  font-size: .875rem;
+  line-height: 1.6;
+}
+.result-share::backdrop { background: rgb(32 38 34 / 54%) }
+.result-share-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .5rem 1rem;
+  background: var(--color-paper-white);
+}
+.result-share-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 1rem;
+  padding: 0 .75rem 1.25rem;
+  text-align: center;
+}
+.result-share-preview {
+  width: min(100%, max(20rem, 61dvh));
+  height: auto;
+  border: 1px solid var(--color-rule);
+}
+.result-share-actions { display: flex; max-width: 100%; justify-content: center; gap: 1rem; flex-wrap: wrap }
+.result-share-actions:empty { display: none }
+.result-share-actions > div { max-width: 19rem }
+.result-share :is(button, a) > span { padding: .45rem .875rem }
+.result-share-body p { color: var(--color-ink-muted); font-size: .8125rem }
+.result-share-body :is(button, a) + p { margin-top: .4rem }
+.result-share-body [role="alert"] { color: var(--color-shu); font-weight: 700 }
+@media (pointer: coarse) {
+  .result-share-native { order: -1 }
+}

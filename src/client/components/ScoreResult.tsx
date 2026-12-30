@@ -8,6 +8,7 @@ import { PageLinkIcon } from "./PageLinkIcon";
 interface ScoreResultProps {
   packTitle: string;
   heading?: ReactNode;
+  headingAction?: ReactNode;
   result: ScoreResultData;
   scoreLabel?: string;
   maxCombo?: number;
@@ -35,6 +36,7 @@ export function RetryButton({ onRetry, shortcutRef, ref }: {
 export function ScoreResult({
   packTitle,
   heading,
+  headingAction,
   result,
   scoreLabel = "スコア",
   maxCombo,
@@ -84,6 +86,7 @@ export function ScoreResult({
             {weekLabel} {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
           </span>
         )}
+        {headingAction}
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
