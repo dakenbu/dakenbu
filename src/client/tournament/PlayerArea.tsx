@@ -5,6 +5,9 @@ import { type Disconnect, type Link, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, LoginInNewTab, panel } from "./parts";
 import { CupLive, CupReply } from "./Cup";
 import { SeriesLive } from "./Series";
+import { relayTiming } from "../../shared/relay";
+import { listenForDismissals } from "../live/relay-notice";
+import { WaitingNotice } from "../live/RelayNotice";
 import { RunningRelay } from "./Relay";
 import { displayKey, Publication, TournamentClock } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -20,12 +23,16 @@ type PlayerProps = {
 };
 
 export function PlayerArea({ access, onEnd, organizer, combined, onClosed, parentId, signOutRevision }: PlayerProps) {
+  useLayoutEffect(() => listenForDismissals(access.turn, true), [access.turn]);
   const isOwner = !!organizer;
   const invited = !isOwner && access.requiresLogin;
   const own = useTournamentSession(invited, parentId, signOutRevision, "player");
   const {session, continuing, check, failed, verify, logout, isCurrent} = organizer ?? own;
   const [seat, setSeat] = useState(access.seat);
   const retrying = !!(continuing && seat && seat === access.seat && access.validSession(continuing));
+  useLayoutEffect(() => {
+    access.turn.setCheckingLogin(retrying);
+  }, [access, retrying]);
   const login = access.requiresLogin ? session ?? (retrying ? continuing : undefined) : anonymous;
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
@@ -217,6 +224,13 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
         {!self.confirmed && <Key primary disabled={request.busy || !link.clock.ready} onClick={prepare}>この画面で準備する</Key>}
       </>}
       {view.race.absent && <p role="status">第{self.leg}区は欠場です。</p>}
+      {current && !run && !suspended && !link.expired?.() && link.clock.ready && seat.inputProof &&
+        view.phase === "playing" && view.role === "player" && view.match.config.mode === "relay" &&
+        !view.race.absent && self.self && self.confirmed && self.team &&
+        self.leg === view.race.leg + 1 && <WaitingNotice owner={access.turn}
+          now={() => Math.max(link.clock.now(), link.clock.lowerBound())}
+          runner={{ id:view.matchId, team:self.team, leg:self.leg, teamSize:view.match.config.teamSize,
+            name:self.name, startsAt:relayTiming(view.race.firstStartsAt, self.leg).startsAt }}/>}
       <RunningRelay link={link} directorVisible={combined?.relayShown}/>
     </>}
     {view.phase === "playing" && notice && <p role="status">{notice}</p>}

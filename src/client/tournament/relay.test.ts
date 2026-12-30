@@ -2,6 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { TypingGame } from "../components/TypingGame";
+import { dismissals, noticeKey } from "../live/relay-notice";
+import { PlayerArea } from "./PlayerArea";
+import { SeatAccess } from "./seat-access";
 import { GameStage } from "./GameStage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchExample, scopeExample, tournamentExample } from "../../shared/tournament/examples";
@@ -9,6 +12,7 @@ import type { Seat, TournamentView } from "../../shared/tournament/live";
 import { RoomClock } from "../live/clock";
 import { displayKey } from "./Results";
 import { Turn } from "./turn";
+import * as connection from "./connection";
 import * as transport from "./transport";
 
 const origin = 1_900_000_000_000;
@@ -833,3 +837,320 @@ it("closes the original input on the next leg even with an uncertain clock",()=>
     act(()=>root.unmount());
   }
 });
+
+it("keeps the first runner's bar through reconnect and replaces it with the input countdown", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const startsAt = origin + 18_900;
+  const link = { clock, reconnecting:false, view:{ ...view,
+    match:{ ...matchExample, config:{ mode:"relay", teamCount:3, teamSize:2, signupMinutes:5 } as const },
+    roster:[{ ...runner, team:"red" as const, leg:1 }], race:{ firstStartsAt:startsAt, leg:1 },
+    game:{ ...game, startsAt, endsAt:startsAt+60_000 } } };
+  turn.sync(seat, link, vi.fn());
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const notice = () => document.querySelector("[data-relay-notice]");
+  try {
+    act(() => root.render(createElement(GameStage, {turn})));
+    expect(notice()?.textContent).toContain("あなたがトップバッターです");
+    expect(notice()?.textContent).toContain("葵");
+    expect(notice()?.querySelector("[data-exchange-team=red]")).toBeTruthy();
+    expect(host.textContent).toContain("3人で始めます");
+    act(() => notice()!.querySelector("button")!.click());
+    expect(notice()?.getAttribute("data-relay-notice")).toBe("bar");
+    act(() => turn.setCheckingLogin(true));
+    expect(notice()).toBeNull();
+    expect(host.querySelector("input")).toBeTruthy();
+    act(() => turn.setCheckingLogin(false));
+    expect(notice()?.getAttribute("data-relay-notice")).toBe("bar");
+    act(() => turn.sync(seat, {clock, reconnecting:true}, vi.fn()));
+    expect(notice()).toBeNull();
+    act(() => turn.sync(seat, link, vi.fn()));
+    expect(notice()?.getAttribute("data-relay-notice")).toBe("bar");
+    act(() => vi.advanceTimersByTime(6960));
+    expect(notice()).toBeNull();
+    expect(host.querySelector(".start-countdown")?.textContent).toContain("3");
+    expect(host.textContent).not.toContain("青空");
+    act(() => vi.advanceTimersByTime(3000));
+    expect(host.textContent).toContain("青空");
+    const abort = vi.spyOn(turn, "abort");
+    const judge = vi.spyOn(turn, "judge");
+    for (const key of ["Escape", "Enter", "a"]) {
+      act(() => window.dispatchEvent(new KeyboardEvent("keydown", {key, repeat:true})));
+    }
+    expect(abort).not.toHaveBeenCalled();
+    expect(judge).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("collects the opener's dismissed relay slot while a duplicate is waiting for login", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", () => new Promise(() => {}));
+  const key = noticeKey({ id: view.matchId, startsAt: game.startsAt, team: runner.team, leg: runner.leg });
+  const until = Date.now() + 10000;
+  vi.stubGlobal("BroadcastChannel", class {
+    onmessage?: (event: MessageEvent) => void;
+    postMessage(data: unknown) {
+      if (data === null) window.setTimeout(() => this.onmessage?.(new MessageEvent("message", { data: { key, dismissed: true } })), 1);
+    }
+    close() {}
+  });
+  const access = SeatAccess.issue(scopeExample, true, until, crypto.randomUUID());
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(PlayerArea, { access, onEnd: vi.fn() })));
+    expect(host.textContent).toContain("選手席への復帰待ち");
+    const receivedAt = performance.now() + 1;
+    act(() => vi.advanceTimersByTime(280));
+    expect(dismissals.get(access.turn)?.slots.get(key)).toBe(receivedAt + 10000);
+  } finally {
+    act(() => root.unmount());
+    access.forget();
+  }
+});
+
+it("removes the preview on the first frame after clock correction without moving the reservation", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  clock.reset();
+  for (const t of [3000, 6000, 9000]) clock.measure(t - 1000, origin + t - 900, t);
+  const startsAt = origin + 17000;
+  const link = { clock, reconnecting: false, view: { ...view,
+    roster: [{ ...runner, leg: 1 }], race: { firstStartsAt: startsAt, leg: 1 },
+    game: { ...game, startsAt, endsAt: startsAt + 60000 } } };
+  turn.sync(seat, link, vi.fn());
+  const locked = turn.snapshot().run!.startMs;
+  const root = createRoot(document.createElement("div"));
+  try {
+    act(() => root.render(createElement(GameStage, { turn })));
+    act(() => vi.advanceTimersByTime(5100));
+    expect(document.querySelector("[data-relay-seconds]")?.textContent).toBe("4");
+    const n = performance.now();
+    clock.measure(n - 20, origin + n - 10, n);
+    act(() => turn.sync(seat, link, vi.fn()));
+    act(() => vi.advanceTimersToNextFrame());
+    expect(document.querySelector("[data-relay-notice]")).toBeNull();
+    expect(turn.snapshot().run!.startMs).toBe(locked);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each([30, 1100])("moves the reserved opening 3 with %i ms of one-way delay", async delay => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  clock.reset();
+  for (const t of [3000, 6000, 9000]) clock.measure(t - 2 * delay, origin + t - delay, t);
+  const startsAt = origin + 18000;
+  const link = { clock, reconnecting: false, view: { ...view,
+    roster: [{ ...runner, leg: 1 }], race: { firstStartsAt: startsAt, leg: 1 },
+    game: { ...game, startsAt, endsAt: startsAt + 60000 } } };
+  turn.sync(seat, link, vi.fn());
+  const locked = clock.latestLocal(startsAt);
+  expect(turn.snapshot().run?.startMs).toBe(locked);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const animate = vi.fn(function (this: HTMLElement) { return { cancel: vi.fn() }; });
+  const previous = HTMLElement.prototype.animate;
+  HTMLElement.prototype.animate = animate as unknown as HTMLElement["animate"];
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 96, 96));
+  try {
+    act(() => root.render(createElement(GameStage, { turn })));
+    expect(document.querySelector("[data-relay-notice]")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(Math.ceil(locked - performance.now()) - 2950); });
+    const digit = host.querySelector(".start-countdown");
+    expect(digit?.textContent).toContain("3");
+    expect(animate.mock.contexts[0]).toBe(digit);
+    expect(animate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ duration: 520 }));
+    const reserved = turn.snapshot().run;
+    act(() => vi.advanceTimersByTime(100));
+    act(() => turn.sync(seat, { clock, reconnecting: true }, vi.fn()));
+    expect(host.querySelector(".start-countdown")).toBe(digit);
+    expect(animate.mock.results[0].value.cancel).not.toHaveBeenCalled();
+    act(() => turn.sync(seat, link, vi.fn()));
+    act(() => turn.setCheckingLogin(true));
+    expect(host.querySelector(".start-countdown")).toBe(digit);
+    expect(animate.mock.results[0].value.cancel).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-relay-notice]")).toBeNull();
+    act(() => vi.advanceTimersByTime(500));
+    act(() => turn.setCheckingLogin(false));
+    expect(turn.snapshot().run).toBe(reserved);
+    expect(host.querySelector(".start-countdown")).toBe(digit);
+    act(() => vi.advanceTimersByTime(400));
+    expect(digit?.textContent).toContain("2");
+    expect(animate.mock.results[0].value.cancel).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("青空");
+    act(() => turn.setCheckingLogin(true));
+    act(() => turn.sync({ ...seat, inputProof: undefined }, { clock, reconnecting: false, view }, vi.fn()));
+    expect(host.querySelector(".start-countdown")).toBeNull();
+    expect(turn.snapshot().run).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    if (previous) HTMLElement.prototype.animate = previous;
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
+});
+
+it.each([3200, 6950])("keeps only the waiting anchor's notice after watch closes at %i ms", remaining => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  if (remaining === 3200) {
+    clock.reset();
+    for (const t of [3000, 6000, 9000]) clock.measure(t - 400, origin + t - 200, t);
+  }
+  const access = SeatAccess.issue(scopeExample, false, view.viewUntil, seat.screenProof);
+  const root = createRoot(document.createElement("div"));
+  const channel = vi.spyOn(connection, "useRoom");
+  const waiting = { ...view, game: undefined, race: { leg: 1, firstStartsAt: origin + performance.now() + remaining - 63000 } };
+  const show = (link: connection.Link) => {
+    channel.mockReturnValue(link);
+    act(() => root.render(createElement(PlayerArea, { access, onEnd: vi.fn() })));
+  };
+  const link = { clock, view: waiting, reconnecting: false };
+  const notice = () => document.querySelector("[data-relay-notice]");
+  try {
+    expect(access.seated({ ...scopeExample, status:"seated", seatNumber:4, seatVersion:2,
+      loginRequired:false, expiresAt:view.viewUntil }, {userId:null, sessionId:null})).toBe(true);
+    access.prepareInput();
+    if (remaining === 6950) vi.setSystemTime(Date.now() + 8000);
+    show(link);
+    expect(notice()?.textContent).toContain("次はあなたの番です");
+    for (const invalid of [{ reconnecting:true }, { expired:() => true },
+      { view:{ ...waiting, roster:[{ ...runner, self:false }] } },
+      { view:{ ...waiting, roster:[{ ...runner, confirmed:false }] } },
+      { view:{ ...waiting, race:{ ...waiting.race, absent:true } } }]) {
+      show({ ...link, ...invalid });
+      expect(notice()).toBeNull();
+    }
+    show(link);
+    expect(notice()).toBeTruthy();
+    act(() => vi.advanceTimersByTime(remaining - 3000));
+    expect(notice()).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    access.forget();
+  }
+});
+
+it.each([[7500, 5000, 1], [2350, 2000, 1], [7500, -5000, 1], [2350, 2000, 2]])(
+  "shows the reserved digits once with %i ms left and a wall jump of %i ms on leg %i", async (left, jump, leg) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const startsAt = origin + (leg === 1 ? 18000 : 12000);
+    turn.sync(seat, { clock, reconnecting:false, view:{ ...view,
+      roster:[{ ...runner, leg }], race:{ firstStartsAt:startsAt - (leg - 1) * 63000, leg },
+      game:{ ...game, startsAt, endsAt:startsAt+60000 } } }, vi.fn());
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const digits = [""];
+    const animate = vi.fn(() => ({ cancel:vi.fn() }));
+    const previous = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = animate as unknown as HTMLElement["animate"];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 96, 96));
+    try {
+      act(() => root.render(createElement(GameStage, { turn })));
+      for (let ms = startsAt - origin - performance.now(); ms > 0; ms -= 50) {
+        if (ms === left) vi.setSystemTime(Date.now() + jump);
+        advance(50);
+        const digit = host.querySelector(".start-countdown")?.textContent ?? "";
+        if (digit !== digits.at(-1)) {
+          digits.push(digit);
+          await Promise.resolve();
+        }
+        expect(host.textContent).not.toContain("青空");
+      }
+      expect(digits).toEqual(["", "開始まで3秒", "開始まで2秒", "開始まで1秒"]);
+      // Only the opener mounted its preview in this stage.
+      const moves = animate.mock.contexts.filter(node => node instanceof HTMLElement && node.matches(".start-countdown"));
+      expect(moves).toHaveLength(leg === 1 ? 1 : 0);
+      advance(5);
+      expect(host.textContent).toContain("青空");
+    } finally {
+      act(() => root.unmount());
+      if (previous) HTMLElement.prototype.animate = previous;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });
+
+it.each(["sample", "immediate", "revoked", "cancelled", "pending"])(
+  "keeps the moving three during a pre-start clock recheck (%s)", async scenario => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const startsAt = origin + 18000;
+    let awaitingSample = false;
+    const link = { clock, reconnecting:false, view:{ ...view,
+      roster:[{ ...runner, leg:1 }], race:{ firstStartsAt:startsAt, leg:1 },
+      game:{ ...game, startsAt, endsAt:startsAt+60000 } },
+      gameTiming:(end:number, now:number) => ({ awaitingSample, clockOffset:Date.now()-now,
+        lower:clock.lowerBound(now), upper:clock.upperBound(now),
+        earliestEnd:clock.earliestLocal(end), midpointEnd:clock.local(end) }) };
+    const start = vi.spyOn(clock, "latestLocal").mockReturnValue(18000);
+    const judge = vi.spyOn(turn, "judge");
+    const advance = (ms:number) => act(() => vi.advanceTimersByTime(ms));
+    const key = () => act(() => {
+      const event = new KeyboardEvent("keydown", {key:"a"});
+      Object.defineProperty(event, "timeStamp", {value:performance.now()});
+      window.dispatchEvent(event);
+    });
+    const previous = HTMLElement.prototype.animate;
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({cancel}));
+    HTMLElement.prototype.animate = animate as unknown as HTMLElement["animate"];
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 96, 96));
+    const digit = () => host.querySelector(".start-countdown");
+    try {
+      turn.sync(seat, link, vi.fn());
+      act(() => root.render(createElement(GameStage, {turn})));
+      advance(6000);
+      await Promise.resolve();
+      const three = digit();
+      expect(three?.textContent).toContain("3");
+      expect(animate.mock.contexts[0]).toBe(three);
+      advance(150);
+      vi.setSystemTime(Date.now()+5000);
+      awaitingSample = scenario !== "immediate";
+      start.mockReturnValue(18010);
+      advance(60);
+      key();
+      expect(digit()).toBe(three);
+      if (awaitingSample) {
+        expect(turn.snapshot().run).toBeUndefined();
+        advance(60);
+        key();
+        expect(judge).not.toHaveBeenCalled();
+        expect(host.textContent).not.toContain("青空");
+        if (scenario === "pending") {
+          advance(800);
+          expect(digit()).toBeNull();
+          expect(turn.snapshot().run).toBeUndefined();
+          return;
+        }
+        if (scenario === "revoked" || scenario === "cancelled") {
+          act(() => scenario === "revoked" ? turn.sync({...seat, inputProof:undefined}, link, vi.fn()) : turn.clear());
+          expect(digit()).toBeNull();
+          expect(cancel).toHaveBeenCalled();
+          return;
+        }
+        awaitingSample = false;
+        act(() => turn.sync(seat, link, vi.fn()));
+      }
+      expect(turn.snapshot().run?.startMs).toBe(18010);
+      advance(300);
+      expect(digit()).toBe(three);
+      expect(cancel).not.toHaveBeenCalled();
+      for (const seconds of [2, 1]) {
+        advance(18010 - performance.now() - seconds*1000 + 50);
+        expect(digit()?.textContent).toContain(String(seconds));
+      }
+      advance(18009 - performance.now());
+      key();
+      expect(judge).not.toHaveBeenCalled();
+      advance(1);
+      key();
+      expect(judge).toHaveBeenCalledOnce();
+    } finally {
+      act(() => root.unmount());
+      if (previous) HTMLElement.prototype.animate = previous;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  });

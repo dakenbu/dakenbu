@@ -1,8 +1,9 @@
 import type { ExchangeTeam } from "../../shared/exchange";
-import { relayTiming } from "../../shared/relay";
+import { RELAY_HANDOFF, relayTiming } from "../../shared/relay";
 import { LIVE_DURATION, LIVE_GRACE, type LiveReceipt } from "../../shared/room-live";
 import type { LiveCommand, LiveScope, Seat } from "../../shared/tournament/live";
 import type { WordItem } from "../../shared/types";
+import type { RunnerNotice } from "../live/relay-notice";
 import type { TypingRunSummary } from "../components/TypingGame";
 import type { Disconnect, Link } from "./connection";
 import { disconnectReason, live, pause } from "./transport";
@@ -58,12 +59,14 @@ function updateFinish(finish: Finish, link: Link) {
 }
 
 type Run = {
+  runner?: RunnerNotice;
   roomEnded: () => boolean;
   now: ReturnType<typeof turnClock>;
   startMs: number; count: number; words: WordItem[]; packId: string; wins: boolean; team?: ExchangeTeam; cup?: number; series?:number; leg?:number;
 };
 type Screen = {
   run?: Run;
+  relayCue?: Omit<Run, "words" | "now" | "roomEnded">;
   activeStage?: symbol;
   suspended?: boolean;
   reconnecting?: boolean;
@@ -79,6 +82,18 @@ const unavailable = "この画面では打鍵を再開できません。結果�
 // (including the director's connection) do not own the typing engine.
 export class Turn {
   private state: Screen = {};
+  // A login recheck may keep the keyboard alive while showing recovery controls.
+  private checkingLogin = false;
+  setCheckingLogin(checking: boolean) {
+    if (checking === this.checkingLogin) return;
+    this.checkingLogin = checking;
+    if (this.state.run?.runner) this.show({ ...this.state });
+  }
+  get showRelayNotice() { return !this.checkingLogin; }
+  relayNow = () => {
+    const clock = this.reservation?.link.clock;
+    return clock ? Math.max(clock.now(), clock.lowerBound()) : Infinity;
+  };
   private readonly subscribers = new Set<() => void>();
   private round?: { finish: Finish; id:string; inputProof:string; screenProof:string; submitBy:number; withdrawBy:number; now:Run["now"] };
   // Only an unstarted reservation can be checked again. Once consumed,
@@ -139,7 +154,8 @@ export class Turn {
     this.sending = undefined;
     this.seat = undefined;
     this.reported = undefined;
-    if (this.round && !this.state.suspended) this.show({...this.state, suspended:true});
+    if (this.state.relayCue) this.show({suspended:true});
+    else if (this.round && !this.state.suspended) this.show({...this.state, suspended:true});
   }
 
   clear() {
@@ -171,7 +187,8 @@ export class Turn {
     }
     if (this.finished) return;
     if (!view) {
-      if (this.state.run) this.show({...this.state, reconnecting:true});
+      if (this.state.relayCue) this.show({});
+      else if (this.state.run) this.show({...this.state, reconnecting:true});
       return;
     }
     // A delayed game frame can still start this document's prepared
@@ -280,6 +297,10 @@ export class Turn {
     if (timing?.awaitingSample || !((timing?.upper ?? clock.upperBound(now)) < game.endsAt)) return;
     const run = {startMs, count:view.race && view.match.config.mode === "relay" ? view.match.config.teamCount ?? 2 : view.roster.length,
       words, packId:view.match.packId, wins:view.match.config.mode === "wins", team:self.team, leg:self.leg, ...(view.cup && {cup:view.cup.current?.number}),
+      ...(view.match.config.mode === "relay" && self.team && self.leg && {
+        runner: { id:view.matchId, team:self.team, leg:self.leg, teamSize:view.match.config.teamSize,
+          name:self.name, startsAt:game.startsAt },
+      }),
       ...(view.series && {series:view.series.rounds.length+1})};
     this.reserve(run, seat, link, !!prepared, now, lower, timing);
   }
@@ -346,9 +367,21 @@ export class Turn {
     if (!reservation || this.state.run !== run || this.state.suspended) return false;
     const {link, end} = reservation;
     const {clock} = link;
-    const wait = () => {
+    const wait = (awaitingSample = false) => {
       reservation.waiting = true;
-      this.show({});
+      // Preserve only the pre-start display. No active run or prompts while
+      // the clock sample is pending, and no carryover on disconnect or expiry.
+      const left = run.startMs - now;
+      const untilTwo = left - (RELAY_HANDOFF - 1000);
+      if (awaitingSample && run.runner && untilTwo > 0 && left <= RELAY_HANDOFF) {
+        const {runner, startMs, count, packId, wins, team, leg} = run;
+        const screen = {relayCue:{runner, startMs, count, packId, wins, team, leg}};
+        this.show(screen);
+        // A delayed sample must not advance an unconfirmed countdown.
+        window.setTimeout(() => {
+          if (this.state === screen) this.show({});
+        }, Math.ceil(untilTwo));
+      } else this.show({});
       return false;
     };
     if (this.state.reconnecting || link.expired?.()) return wait();
@@ -365,7 +398,7 @@ export class Turn {
       this.missed(run);
       return false;
     }
-    if (timing?.awaitingSample || !((timing?.upper ?? clock.upperBound(now)) < end)) return wait();
+    if (timing?.awaitingSample || !((timing?.upper ?? clock.upperBound(now)) < end)) return wait(timing?.awaitingSample);
     // A heartbeat may already have measured the time spent asleep.
     // Reproject the unconsumed reservation before giving it to the engine.
     // An observed gap can trigger a check early, never a start on its own.

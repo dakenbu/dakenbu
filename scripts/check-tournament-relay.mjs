@@ -39,6 +39,16 @@ await competition(
     let start;
     for (let leg = 1; leg <= size; leg++) {
       const active = field.slice((leg - 1) * count, leg * count);
+      await Promise.all(active.map(async ({ page }, i) => {
+        const notice = page.locator('[data-relay-notice="full"]');
+        await notice.waitFor({ timeout: 75000 });
+        assert.match(await notice.innerText(), leg === 1 ? /あなたがトップバッターです/ : /次はあなたの番です/);
+        assert.ok((await notice.innerText()).includes("第" + leg + "区"));
+        if (i === 0) {
+          await page.keyboard.press("Escape");
+          await page.locator('[data-relay-notice="bar"]').waitFor();
+        }
+      }));
       await until(() => active.every((c) => c.player?.game?.words), "running leg " + leg, 75000);
       const signal = active[0].player.game.startsAt;
       if (leg === 1) start = signal;
