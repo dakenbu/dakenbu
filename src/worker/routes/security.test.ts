@@ -2521,27 +2521,74 @@ describe("live room boundary", () => {
     expect((await post("status", {}, true)).status).toBe(200);
   });
 
-  it("bounds an unresponsive room pause and reconciliation, without deleting anything", async () => {
+  it.each([
+    { phase: "pause", timeout: 5000 },
+    { phase: "reconciliation", timeout: 1500 },
+  ])("bounds an unresponsive room $phase at $timeout ms without deleting anything", async ({ phase, timeout }) => {
     const { roomId, headers, dispatch } = await setup();
+    const tasks: Promise<unknown>[] = [];
+    const taskStates: unknown[] = [];
+    execCtx.waitUntil = task => {
+      const index = tasks.length;
+      taskStates.push("pending");
+      tasks.push(task.then(result => { taskStates[index] = result; }));
+    };
+    const gate = () => {
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      return { pending, release };
+    };
+    const sent = gate();
+    const pauseReply = gate();
+    const reconcileReply = gate();
     vi.useFakeTimers({ now: BASE_TIME });
     try {
-      let sent!: () => void;
-      const pending = new Promise<void>(resolve => { sent = resolve; });
-      dispatch.mockImplementation(() => {
-        sent();
-        return new Promise(() => {});
+      // A prompt refusal leaves time to wait for reconciliation. A timed-out pause does not.
+      dispatch.mockImplementationOnce(async () => {
+        if (phase === "reconciliation") return new Response(null, { status: 503 });
+        sent.release();
+        await pauseReply.pending;
+        return new Response(null, { status: 200 });
+      }).mockImplementationOnce(async () => {
+        sent.release();
+        await reconcileReply.pending;
+        return new Response(null, { status: 204 });
       });
-      const request = apiFetch(`/api/rooms/${roomId}`, { method: "DELETE", headers });
-      await pending;
-      await vi.advanceTimersByTimeAsync(5000);
-      const response = await request;
+      const received = vi.fn((response: Response) => ({ response, atResponse: [...taskStates] }));
+      const request = Promise.resolve(apiFetch(`/api/rooms/${roomId}`, { method: "DELETE", headers })).then(received);
+      await Promise.race([sent.pending, request]);
+      await vi.advanceTimersByTimeAsync(timeout - 1);
+      expect(dispatch).toHaveBeenCalledTimes(phase === "pause" ? 1 : 2);
+      expect(received).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(received).toHaveBeenCalledOnce();
+      const { response, atResponse } = await request;
       expect(response.status).toBe(503);
       expect(await response.json()).toEqual({ error: expect.stringContaining("やり直してください") });
       expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id=?").get(roomId)).toBeDefined();
+      expect(dispatch).toHaveBeenCalledTimes(2);
       const [pause, resume] = dispatch.mock.calls.map(([, args]) => JSON.parse(String(args.body)));
-      expect(pause.deadline).toBe(BASE_TIME + 5000);
+      expect(pause).toMatchObject({ op: "pause", roomId, deadline: BASE_TIME + 5000, operation: expect.any(String) });
       expect(resume).toEqual({ op: "reconcile", operation: pause.operation });
-    } finally { vi.useRealTimers(); }
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Distinct replies identify which room command each waitUntil promise actually covers.
+      const finished = (status: number) => [{ status: "fulfilled", value: { ok: status < 300, status } }];
+      const pauseResult = finished(phase === "pause" ? 200 : 503);
+      expect(atResponse).toEqual([phase === "pause" ? "pending" : pauseResult, "pending"]);
+      pauseReply.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(taskStates).toEqual([pauseResult, "pending"]);
+      reconcileReply.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(taskStates).toEqual([pauseResult, finished(204)]);
+    } finally {
+      pauseReply.release();
+      reconcileReply.release();
+      vi.useRealTimers();
+      await Promise.all(tasks);
+    }
+    expect(db.sqlite.prepare("SELECT id FROM rooms WHERE id=?").get(roomId)).toBeDefined();
   });
 });
 
