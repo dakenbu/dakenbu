@@ -8,7 +8,6 @@ import { PageLinkIcon } from "./PageLinkIcon";
 interface ScoreResultProps {
   packTitle: string;
   heading?: ReactNode;
-  headingAction?: ReactNode;
   result: ScoreResultData;
   scoreLabel?: string;
   maxCombo?: number;
@@ -36,7 +35,6 @@ export function RetryButton({ onRetry, shortcutRef, ref }: {
 export function ScoreResult({
   packTitle,
   heading,
-  headingAction,
   result,
   scoreLabel = "スコア",
   maxCombo,
@@ -86,7 +84,6 @@ export function ScoreResult({
             {weekLabel} {result.weeklyRank}位 ／ 歴代 {result.allTimeRank}位
           </span>
         )}
-        {headingAction}
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-6">
@@ -171,22 +168,18 @@ export function ScoreResult({
         </div>
       )}
 
-      <div className="mt-7 flex flex-wrap items-center gap-3">
+      <div className="score-actions mt-7 flex flex-wrap items-center gap-3">
         {onRetry && <RetryButton onRetry={onRetry} />}
 
         {rankingHref ? (
-          <Link to={rankingHref} className="btn-keycap-light px-5 py-2.5 text-sm font-bold">
-            今週の番付を見る
+          <Link to={rankingHref} className="action-link">
+            <span>今週の番付を見る</span>
           </Link>
         ) : (
           practiceAction ??
           (isDemo && (
-            <Link
-              to="/login?mode=register"
-              className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
-            >
-              ルームを作る
-              <PageLinkIcon />
+            <Link to="/login?mode=register" className="action-link">
+              <span>ルームを作る<PageLinkIcon /></span>
             </Link>
           ))
         )}

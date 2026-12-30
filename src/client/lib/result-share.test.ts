@@ -2,10 +2,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, type MockInstance, vi } from "vitest";
+import { CopyResult } from "../components/CopyResult";
 import { ResultImageShare } from "../components/ResultImageShare";
+import { ScoreResult } from "../components/ScoreResult";
 import ChallengePage from "../pages/ChallengePage";
 import { api } from "./api";
 import { CHALLENGES, type ChallengeId } from "./challenges";
+import * as clipboard from "./clipboard";
 import { practiceResult, resultText } from "./practice";
 import * as images from "./result-image";
 import { prepareResultShare } from "./result-share";
@@ -187,14 +190,39 @@ it("keeps a preview across progress changes, regenerates on reopen and retries f
   expect(generate.mock.calls[2][0].record!.completed.size).toBe(2);
 });
 
-it("uses the actual online scorecard, preserving the form, both existing actions and the current attempt", async () => {
+it.each([
+  { rankingHref: "/r/test/ranking", label: "今週の番付を見る", href: "/r/test/ranking" },
+  { rankingHref: undefined, label: "ルームを作る", href: "/login?mode=register" },
+])("keeps $label as an underlined link after retry", ({ rankingHref, label, href }) => {
+  act(() => root.render(createElement(ScoreResult, {
+    packTitle: "練習", result, missKeyCounts: {}, isDemo: !rankingHref, rankingHref, onRetry: vi.fn(),
+  })));
+  const retry = button("もう一度打つ");
+  expect(retry.matches(".btn-keycap")).toBe(true);
+  const link = retry.nextElementSibling!;
+  expect(link.matches("a.action-link")).toBe(true);
+  expect(link.getAttribute("href")).toBe(href);
+  expect(link.querySelector(":scope > span")?.textContent).toBe(label);
+});
+
+it.each([true, false])("keeps partial sharing underlined (online=%s)", online => {
+  act(() => root.render(createElement(CopyResult, {
+    text: "記録", online, imageShare: online ? null : createElement(ResultImageShare, { ...input, figure: { current: null } }),
+  })));
+  const actions = [...host.querySelectorAll("a, button")];
+  expect(actions.map(el => el.textContent)).toEqual(online ? ["Xで共有", "結果をコピー"] : ["結果をコピー"]);
+  expect(actions.every(el => el.matches(".action-link"))).toBe(true);
+  expect(actions.every(el => el.parentElement === host)).toBe(true);
+  expect(button("結果をコピー").querySelector('[aria-live="polite"]')?.textContent).toBe("結果をコピー");
+});
+
+async function finishAttempt(standaloneIcon?: string) {
   vi.useFakeTimers();
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   vi.spyOn(api, "startOpenSession").mockImplementation(async (_, start) => ({
     ...start, sessionId: "test", startedAt: Date.now(), seed: 123,
   }));
-  const register = vi.spyOn(api, "submitOpenScore");
-  await act(async () => root.render(createElement(ChallengePage, { topic: "physics" })));
+  await act(async () => root.render(createElement(ChallengePage, { topic: "physics", standaloneIcon })));
   await act(async () => host.querySelector<HTMLButtonElement>(".exercise-start")!.click());
   act(() => { vi.advanceTimersByTime(3000); });
   await act(async () => {
@@ -202,10 +230,67 @@ it("uses the actual online scorecard, preserving the form, both existing actions
     window.dispatchEvent(new KeyboardEvent("keydown", { key }));
     vi.advanceTimersByTime(60000);
   });
-  const title = host.querySelector(".challenge-result h2")!;
-  expect(button("画像で共有").parentElement).toBe(title.parentElement);
-  expect(button("結果をコピー")).toBeTruthy();
-  expect(host.querySelector(".challenge-result a[target]")?.textContent).toBe("Xで共有");
+}
+
+it.each([false, true])("groups partial scorecard shares before and after copying (online=%s)", async online => {
+  if (online) {
+    act(() => root.render(createElement(ScoreResult, {
+      packTitle: "練習", result, missKeyCounts: {}, isDemo: true, onRetry: vi.fn(),
+      practiceAction: createElement(CopyResult, { text: "記録", online, inScorecard: true, imageShare: null }),
+    })));
+  } else {
+    await finishAttempt("/icon.png");
+  }
+  const row = button("もう一度打つ").parentElement!;
+  const group = row.querySelector(':scope > .result-share-links[role="group"][aria-label="結果の共有"]');
+  expect(group).not.toBeNull();
+  const checkShares = (label: string) => {
+    const links = [...row.querySelectorAll(".action-link")];
+    expect(links.map(el => el.textContent)).toEqual(online ? ["Xで共有", label] : [label]);
+    expect(links.every(el => el.parentElement === group)).toBe(true);
+    expect(button(label).querySelector(':scope > span > svg[aria-hidden="true"]')).not.toBeNull();
+    expect(button(label).querySelector('[aria-live="polite"]')?.textContent).toBe(label);
+  };
+  checkShares("結果をコピー");
+  vi.spyOn(clipboard, "copyToClipboard").mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await click("結果をコピー");
+  expect(row.querySelector(":scope > .result-share-links + label.w-full > textarea")).not.toBeNull();
+  await click("結果をコピー");
+  expect(row.querySelector("textarea")).toBeNull();
+  checkShares("コピーしました");
+});
+
+it("keeps the three shares underlined while submitting and awaiting confirmation", async () => {
+  localStorage.setItem("dakenbu_open_nickname", "記録用");
+  let disconnect!: () => void;
+  vi.spyOn(api, "submitOpenScore").mockImplementationOnce(() => new Promise((_, reject) => {
+    disconnect = () => reject(new TypeError("offline"));
+  }));
+  await finishAttempt();
+  const checkShares = () => {
+    expect(button("もう一度打つ")).toBeUndefined();
+    const links = host.querySelectorAll('[aria-label="結果の共有"] > .action-link');
+    expect([...links].map(el => el.textContent)).toEqual(["Xで共有", "画像で共有", "結果をコピー"]);
+  };
+  await click("番付に登録");
+  expect(button("登録中…").disabled).toBe(true);
+  checkShares();
+  await act(async () => disconnect());
+  expect(button("同じ内容で再送").disabled).toBe(false);
+  checkShares();
+});
+
+it("uses the actual online scorecard, preserving the form, both existing actions and the current attempt", async () => {
+  const register = vi.spyOn(api, "submitOpenScore");
+  await finishAttempt();
+  const card = host.querySelector(".challenge-result")!;
+  const group = button("もう一度打つ").parentElement!.querySelector('[role="group"][aria-label="結果の共有"]')!;
+  const labels = ["Xで共有", "画像で共有", "結果をコピー"];
+  const shares = [...card.querySelectorAll("a, button")]
+    .filter(el => !el.closest("dialog") && labels.includes(el.textContent!));
+  expect(shares.map(el => el.textContent)).toEqual(labels);
+  expect(shares.every(el => el.parentElement === group)).toBe(true);
+  expect(card.querySelector("h2")!.parentElement!.contains(group)).toBe(false);
   const field = host.querySelector<HTMLInputElement>(".open-register-input")!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "記録用");

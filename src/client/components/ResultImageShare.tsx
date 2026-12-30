@@ -61,13 +61,13 @@ export function ResultImageShare(props: ResultImageInput & { figure: RefObject<S
   }
 
   return <>
-    <button type="button" className="btn-scissor-light max-w-full text-sm" aria-haspopup="dialog"
+    <button type="button" className="action-link" aria-haspopup="dialog"
       onClick={event => {
         event.currentTarget.focus({ preventScroll: true });
         dialog.current!.showModal();
         void generate();
       }}>
-      <span className="px-3 py-1.5"><ImageIcon size={16} aria-hidden />画像で共有</span>
+      <span><ImageIcon size={16} aria-hidden />画像で共有</span>
     </button>
     <dialog className="result-share" ref={dialog} aria-labelledby={title}
       onClose={event => {

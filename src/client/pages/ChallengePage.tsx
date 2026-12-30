@@ -473,15 +473,16 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
                   missKeyCounts={result.missKeyCounts}
                   completedHints={result.completedHints}
                   packTitle={challenge.title}
-                  headingAction={online && attempt && (
-                    <ResultImageShare topic={topic} method={attempt.method} result={displayResult}
-                      maxCombo={result.maxCombo} record={record} figure={resultFigure} />
-                  )}
                   scoreLabel={attempt ? `今回の記録（${methodName[attempt.method]}）` : undefined}
                   isDemo
                   rankingPanel={rankingPanel}
                   notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
-                  practiceAction={<CopyResult text={shareText} online={online} />}
+                  practiceAction={
+                    <CopyResult inScorecard text={shareText} online={online} imageShare={attempt && (
+                      <ResultImageShare topic={topic} method={attempt.method} result={displayResult}
+                        maxCombo={result.maxCombo} record={record} figure={resultFigure} />
+                    )} />
+                  }
                   onRetry={submitting || pending ? undefined : retry}
                 />
               </div>

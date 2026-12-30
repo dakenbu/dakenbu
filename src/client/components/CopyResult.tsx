@@ -1,33 +1,50 @@
 import { Check, Copy } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { copyToClipboard } from "../lib/clipboard";
 
-export function CopyResult({ text, online }: { text: string | (() => string); online: boolean }) {
+export function CopyResult({ text, online, imageShare, inScorecard = false }: {
+  text: string | (() => string);
+  online: boolean;
+  imageShare?: ReactNode;
+  inScorecard?: boolean;
+}) {
   const [status, setStatus] = useState<"ready" | "copied" | "manual">("ready");
   const copied = status === "copied";
   const current = () => typeof text === "function" ? text() : text;
   const shareLink = () => `https://x.com/intent/tweet?text=${encodeURIComponent(current())}`;
-  return (
+  const actions = (
     <>
-      {online && (
+      {online && <>
         <a
           href={shareLink()}
           onClick={e => { e.currentTarget.href = shareLink(); }}
           target="_blank"
           rel="noopener noreferrer"
-          className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+          className="action-link"
         >
-          Xで共有
+          <span>Xで共有</span>
         </a>
-      )}
+        {imageShare}
+      </>}
       <button
         type="button"
-        className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
+        className="action-link"
         onClick={async () => setStatus((await copyToClipboard(current())) ? "copied" : "manual")}
       >
-        {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-        <span aria-live="polite">{copied ? "コピーしました" : "結果をコピー"}</span>
+        <span>
+          {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+          <span aria-live="polite">{copied ? "コピーしました" : "結果をコピー"}</span>
+        </span>
       </button>
+    </>
+  );
+  return (
+    <>
+      {inScorecard ? (
+        <div role="group" aria-label="結果の共有" className="result-share-links">
+          {actions}
+        </div>
+      ) : actions}
       {status === "manual" && (
         <label className="w-full text-xs text-ink-muted">
           下の文章を選んでコピーしてください

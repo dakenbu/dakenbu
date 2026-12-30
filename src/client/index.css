@@ -154,6 +154,67 @@
   cursor: not-allowed;
 }
 
+/* Keep the underline on the label and icon inside the larger hit area. */
+.action-link {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: #155a40;
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  & > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding-block: 5px;
+    border-bottom: 1px solid color-mix(in srgb, currentColor 64%, transparent);
+  }
+  & > span > svg { flex: none; width: 16px; height: 16px }
+  &:focus-visible { outline: 2px solid currentColor; outline-offset: 2px }
+  @media (hover: hover) {
+    &:hover > span { border-bottom-color: currentColor }
+  }
+  &:active > span { border-bottom-color: var(--color-pine-dark) }
+  @media (prefers-reduced-motion: no-preference) {
+    &:active > span { transform: translateY(1px) }
+  }
+}
+
+.score-actions:has(> .result-share-links, > .action-link) {
+  container: score-actions / inline-size;
+  column-gap: 24px;
+}
+
+/* Wrap the whole group before wrapping individual actions. */
+.result-share-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  gap: 12px 18px;
+}
+@container score-actions (width < 21rem) {
+  .result-share-links {
+    flex-grow: 1;
+    justify-content: space-between;
+    column-gap: 4px;
+  }
+  .result-share-links > .action-link { font-size: 0.8125rem }
+}
+@container score-actions (width < 18rem) {
+  .result-share-links > .action-link > span > svg { display: none }
+}
+
 /* Compact scissor keys. Only the face moves, keeping the hit area in place. */
 .btn-scissor,
 .btn-scissor-light {

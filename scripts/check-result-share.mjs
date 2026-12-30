@@ -15,10 +15,12 @@ const snapshots = process.env.RESULT_SHARE_SNAPSHOTS;
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const prefix = "dakenbu_world_v1:";
 let origin, browser;
+let tabKey = "Tab";
 before(async () => {
   ({ origin } = await worker.ready);
   await migrateTestDatabase(await worker.getD1Database("DB"));
   browser = process.env.RESULT_SHARE_BROWSER === "webkit" ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
+  if (process.platform === "darwin" && browser.browserType().name() === "webkit") tabKey = await detectTabKey();
   if (snapshots) await mkdir(snapshots, { recursive: true });
 });
 after(async () => {
@@ -26,9 +28,25 @@ after(async () => {
   await worker.dispose();
 });
 
+// macOS の WebKit は設定によって Tab でリンクやボタンを飛ばす。
+async function detectTabKey() {
+  const page = await browser.newPage();
+  try {
+    await page.setContent('<button>開始</button><a href="#">リンク</a><textarea></textarea>');
+    for (const key of ["Tab", "Alt+Tab"]) {
+      await page.locator("button").focus();
+      await page.keyboard.press(key);
+      if (await page.locator("a").evaluate(el => el === document.activeElement)) return key;
+    }
+    assert.fail("Tab と Alt+Tab のどちらでもボタンからリンクへ移動できません");
+  } finally {
+    await page.close();
+  }
+}
+
 async function visit(t, topic, kana) {
   const context = await browser.newContext({ locale: "ja-JP", serviceWorkers: "block", hasTouch: kana,
-    viewport: kana ? { width: 320, height: 440 } : { width: 1120, height: 800 } });
+    viewport: kana ? { width: 320, height: 440 } : { width: topic === "physics" ? 600 : 1120, height: 800 } });
   const errors = [];
   t.after(async () => {
     await context.close();
@@ -61,12 +79,23 @@ async function visit(t, topic, kana) {
       reader.readAsDataURL(blob);
     });
     window.open = (...args) => { state.opened.push(args); return null; };
+    document.execCommand = () => false;
     window.ClipboardItem = class { constructor(data) { this.data = data; } };
+    let denyText = true;
     Object.defineProperties(navigator, {
-      clipboard: { value: { async write([item]) {
-        if (state.denied) throw new DOMException("denied", "NotAllowedError");
-        state.copied = await dataURL(item.data["image/png"]);
-      } } },
+      clipboard: { value: {
+        async writeText(text) {
+          if (denyText) {
+            denyText = false;
+            throw new DOMException("denied", "NotAllowedError");
+          }
+          state.copiedText = text;
+        },
+        async write([item]) {
+          if (state.denied) throw new DOMException("denied", "NotAllowedError");
+          state.copied = await dataURL(item.data["image/png"]);
+        },
+      } },
       canShare: { value: data => data.files?.[0]?.type === "image/png" },
       share: { value: async ({ files, text }) => {
         state.file = await dataURL(files[0]);
@@ -80,6 +109,100 @@ async function visit(t, topic, kana) {
   assert.ok(await page.evaluate(() => window.handoff.stubbed));
   await button(page, kana ? "かな入力（JIS）" : "英字・ローマ字").click();
   return page;
+}
+
+async function checkActions(page, copyLabel) {
+  const card = page.locator(".challenge-result");
+  const retry = button(card, "もう一度打つ");
+  const actions = retry.or(card.getByRole("link", { name: "Xで共有", exact: true }))
+    .or(button(card, "画像で共有")).or(button(card, "結果をコピー")).or(button(card, "コピーしました"));
+  const boxes = await actions.evaluateAll(elements => elements.map(el => {
+    const { top, bottom, left, right, width, height } = el.getBoundingClientRect();
+    const { borderRadius, border, borderWidth, padding, color, fontSize, fontWeight,
+      backgroundColor, backgroundImage, boxShadow } = getComputedStyle(el);
+    const face = el.querySelector(":scope > span");
+    const line = face && getComputedStyle(face);
+    return { name: el.textContent.trim(), top, bottom, left, right, centerY: (top + bottom) / 2,
+      iconWidth: el.querySelector("svg")?.getBoundingClientRect().width ?? 0,
+      underlined: line?.borderBottomStyle === "solid" && line.borderBottomWidth === "1px" &&
+        line.borderBottomColor !== "rgba(0, 0, 0, 0)" && Math.abs(face.getBoundingClientRect().width + 8 - width) < 1,
+      appearance: { height, borderRadius, border, borderWidth, padding, color, fontSize, fontWeight,
+        backgroundColor, backgroundImage, boxShadow } };
+  }));
+  assert.deepEqual(boxes.map(box => box.name), ["もう一度打つ", "Xで共有", "画像で共有", copyLabel]);
+  assert.notEqual(boxes[0].appearance.color, boxes[1].appearance.color, "再挑戦を主操作として区別する");
+  assert.notEqual(boxes[0].appearance.boxShadow, "none", "再挑戦の立体キーを保つ");
+  assert.ok(await retry.evaluate(el => el.closest(".challenge-result").querySelector("dl")
+    .getBoundingClientRect().bottom <= el.getBoundingClientRect().top), "記録の下に操作を置く");
+  const width = page.viewportSize().width;
+  const bounds = await retry.evaluate(el => el.parentElement.getBoundingClientRect().toJSON());
+  const style = boxes[1].appearance;
+  assert.ok(style.height >= 44);
+  assert.equal(style.color, "rgb(21, 90, 64)");
+  assert.equal(style.fontSize, width <= 390 ? "13px" : "14px");
+  assert.equal(style.fontWeight, "700");
+  assert.equal(style.borderWidth, "0px");
+  assert.equal(style.backgroundColor, "rgba(0, 0, 0, 0)");
+  assert.equal(style.backgroundImage, "none");
+  assert.equal(style.boxShadow, "none");
+  const rowBreaks = [];
+  for (const [i, box] of boxes.entries()) {
+    assert.ok(box.left >= Math.max(0, bounds.left) && box.right <= Math.min(width, bounds.right), box.name);
+    if (!i) continue;
+    assert.ok(box.underlined, box.name);
+    if (i > 1) {
+      assert.deepEqual(box.appearance, style, box.name);
+      assert.equal(box.iconWidth, width === 320 ? 0 : 16, box.name);
+    }
+    const previous = boxes[i - 1];
+    const sameRow = Math.abs(box.centerY - previous.centerY) < 1;
+    if (!sameRow) rowBreaks.push(i);
+    assert.ok(sameRow ? box.left >= previous.right : box.top >= previous.bottom, box.name);
+    if (sameRow && width >= 510) assert.equal(box.left - previous.right, i === 1 ? 24 : 18, box.name);
+  }
+  assert.deepEqual(rowBreaks, width >= 600 ? [] : [1], `${width}pxで共有3つを一組にする`);
+  await retry.focus();
+  for (let i = 1; i < boxes.length; ++i) {
+    await page.keyboard.press(tabKey);
+    assert.ok(await actions.nth(i).evaluate(el =>
+      el === document.activeElement && parseFloat(getComputedStyle(el).outlineWidth) > 0), boxes[i].name);
+  }
+  return rowBreaks;
+}
+
+async function checkNarrowWidths(page, copyLabel) {
+  const viewport = page.viewportSize();
+  if (viewport.width !== 600) return;
+  for (const width of [510, 390]) {
+    await page.setViewportSize({ ...viewport, width });
+    await checkActions(page, copyLabel);
+  }
+  await page.setViewportSize(viewport);
+}
+
+async function checkPress(page) {
+  const action = button(page, "画像で共有");
+  const face = action.locator(":scope > span");
+  const line = () => face.evaluate(el => getComputedStyle(el).borderBottomColor);
+  await page.mouse.move(0, 0);
+  const normal = await line();
+  for (const [reducedMotion, travel] of [["no-preference", 1], ["reduce", 0]]) {
+    await page.emulateMedia({ reducedMotion });
+    await action.hover();
+    assert.notEqual(await line(), normal, "ホバーで下線を強調する");
+    const hitArea = await action.boundingBox();
+    const resting = await face.boundingBox();
+    await page.mouse.down();
+    try {
+      assert.notEqual(await line(), normal, "押下で下線を強調する");
+      assert.equal((await face.boundingBox()).y - resting.y, travel);
+      assert.deepEqual(await action.boundingBox(), hitArea);
+    } finally {
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+  }
+  await page.emulateMedia({ reducedMotion: null });
 }
 
 async function play(page, kana, target) {
@@ -110,13 +233,8 @@ async function play(page, kana, target) {
   }
   await advance(60000);
   await page.locator(".challenge-result").waitFor();
-  const title = await page.locator(".challenge-result h2").boundingBox();
-  const action = await button(page, "画像で共有").boundingBox();
-  if (page.viewportSize().width === 320) assert.ok(action.y >= title.y + title.height);
-  else assert.ok(action.x >= title.x + title.width && action.y < title.y + title.height);
-  assert.ok(await button(page, "結果をコピー").isVisible());
-  assert.ok(await page.getByRole("link", { name: "Xで共有", exact: true }).isVisible());
-  return { words, score: keys * 10 };
+  const rowBreaks = await checkActions(page, "結果をコピー");
+  return { words, score: keys * 10, rowBreaks };
 }
 
 async function readPreview(page, name, { score, words }, worldCount) {
@@ -176,6 +294,8 @@ for (const topic of ["world", "physics", "quantum"]) for (const kana of [false, 
   test(name + " の記録票でプレビュー・保存・共有・再挑戦", async t => {
     const page = await visit(t, topic, kana);
     const first = await play(page, kana, 1);
+    await checkNarrowWidths(page, "結果をコピー");
+    if (topic === "physics" && !kana) await checkPress(page);
     const nickname = page.locator(".open-register-input");
     await nickname.fill("入力を保持");
     let worldCount = topic === "world" ? 86 : undefined;
@@ -222,6 +342,29 @@ for (const topic of ["world", "physics", "quantum"]) for (const kana of [false, 
     await page.locator("dialog[open]").waitFor({ state: "hidden" });
     assert.ok(await button(page, "画像で共有").evaluate(el => el === document.activeElement));
     assert.equal(await nickname.inputValue(), "入力を保持");
+    await page.keyboard.press(tabKey);
+    assert.ok(await button(page, "結果をコピー").evaluate(el => el === document.activeElement));
+    await page.keyboard.press("Enter");
+    const field = page.getByLabel("下の文章を選んでコピーしてください");
+    await field.waitFor();
+    assert.equal(await field.inputValue(), state.text);
+    assert.deepEqual(await checkActions(page, "結果をコピー"), first.rowBreaks, "コピー拒否でボタンの行が変わらない");
+    assert.ok(await button(page, "もう一度打つ").evaluate(retry => {
+      const bar = retry.parentElement;
+      const label = bar.querySelector(":scope > label:has(textarea)");
+      if (!label) return false;
+      const row = label.getBoundingClientRect();
+      return row.width === bar.getBoundingClientRect().width &&
+        [...bar.children].every(el => el === label || el.getBoundingClientRect().bottom <= row.top);
+    }), "手動コピー欄は4ボタンの下に全幅で表示する");
+    await page.keyboard.press("Enter");
+    await button(page, "コピーしました").waitFor();
+    assert.equal(await field.count(), 0);
+    assert.equal(await nickname.inputValue(), "入力を保持");
+    assert.equal(await page.evaluate(() => window.handoff.copiedText), state.text);
+    assert.equal(await page.getByRole("link", { name: "Xで共有", exact: true }).getAttribute("href"), href);
+    await checkActions(page, "コピーしました");
+    await checkNarrowWidths(page, "コピーしました");
     if (topic === "world") {
       const latest = await readPreview(page, name + "-complete", first, worldCount);
       assert.ok(latest.src !== shot.src);
@@ -232,6 +375,7 @@ for (const topic of ["world", "physics", "quantum"]) for (const kana of [false, 
       const next = await readPreview(page, name + "-" + target, await play(page, kana, target), worldCount);
       assert.ok(next.src !== shot.src);
       await button(page, "閉じる").click();
+      assert.ok(await button(page, "画像で共有").evaluate(el => el === document.activeElement));
     }
   });
 }
