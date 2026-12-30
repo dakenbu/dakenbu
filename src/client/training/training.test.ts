@@ -159,7 +159,7 @@ describe("literal keys and Japanese words", () => {
     expect(play(start, "asuneko")).toMatchObject({ misses: 0, correct: 7, target: "asuneko" });
   });
 
-  it("requires exact spaces and Shift forms, without counting Shift on its own", () => {
+  it("requires exact spaces and Shift forms", () => {
     const caps = play(begin("capital", false), "AJA");
     expect(caps.target[caps.correct]).toBe(" ");
     expect(play(caps, "b B")).toMatchObject({ correct: 5, misses: 1, reviewKey: " " });
@@ -216,6 +216,10 @@ describe("literal keys and Japanese words", () => {
       { key: "Escape", isComposing: true }, { key: "Escape", ctrlKey: true }]) {
       expect(paused(event)).toBe("ignore");
     }
+  });
+  it.each(["ShiftLeft", "ShiftRight"])("ignores %s alone and classifies Shift+F as typing", code => {
+    expect(classifyKey({ code, key: "Shift", shiftKey: true } as KeyboardEvent)).toBe("ignore");
+    expect(classifyKey({ code: "KeyF", key: "F", shiftKey: true } as KeyboardEvent)).toBe("type");
   });
   it("keeps shortcuts, repeat, IME and dead keys out of scoring", () => {
     const check = (event: Partial<KeyboardEvent>) => classifyKey({ key: "f", ...event } as KeyboardEvent);
