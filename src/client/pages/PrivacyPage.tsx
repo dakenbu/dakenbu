@@ -3,6 +3,7 @@ import { hasUsage } from "../lib/usage";
 import { Link, restoreArticlePosition } from "../lib/router";
 import { isOfficialSite, officialXAccount } from "../lib/site";
 import { CHALLENGES, CHALLENGE_IDS, OPEN_NOTICE_LIMIT, OPEN_WEEKLY_ENABLED } from "../lib/challenges";
+import { recordingMimeType } from "../recording/availability";
 
 export default function PrivacyPage() {
   const xAccount = officialXAccount();
@@ -91,6 +92,13 @@ export default function PrivacyPage() {
                 </p>
               )}
             </li>
+            {recordingMimeType() && <li>
+              <strong className="text-[#202622]">練習画面の録画（ローカル試験のみ）</strong>
+              <p>録画に同意して共有を許可すると、選んだ範囲全体の映像をこのページで処理し、練習枠の内側を切り抜きます。入力の経過に加え、枠に重なった通知や変換候補が映ることがあります。</p>
+              <p>音を選んだ回だけ練習の音を入れます。カメラ、マイク、共有元の音は使いません。映像や音、共有元の情報は送信せず、ブラウザの保存領域にも書き込みません。</p>
+              <p>録画を選んでスタートした回は、練習が終わる前にブラウザの「戻る」「進む」を使うと中止します。成績は残らず、未保存の動画は消えます。練習を終えた回の成績の登録や保存は通常どおりです。</p>
+              <p>記録票で「動画をダウンロード」を押したときだけ、ブラウザに保存を求めます。動画を破棄するか記録票を閉じると、このページの動画は消えます。ダウンロードした動画には入力の経過が残り、打鍵部からは削除できません。</p>
+            </li>}
             <li>
               <strong className="text-[#202622]">Webhook 設定情報：</strong>
               登録された Slack / Discord / Teams / Google Chat の Incoming Webhook URL（サーバー側で AES-256-GCM 方式により暗号化して保存します）
