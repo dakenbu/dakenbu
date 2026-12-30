@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { CHALLENGES, type ChallengeId } from "../lib/challenges";
 
 // A real Gaussian wave packet and its two envelopes, in figure coordinates.
@@ -60,10 +61,12 @@ export function PhysicsFigure({
   topic,
   compact = false,
   className = "physics-figure",
+  svgRef,
 }: {
   topic: ChallengeId;
   compact?: boolean;
   className?: string;
+  svgRef?: Ref<SVGSVGElement>;
 }) {
   const figure = CHALLENGES[topic].figure;
   if (topic === "world") return compact ? (
@@ -97,7 +100,7 @@ export function PhysicsFigure({
     );
   }
   return (
-    <svg className={className} viewBox="0 0 260 130" aria-hidden="true" fill="none" stroke="currentColor">
+    <svg ref={svgRef} className={className} viewBox="0 0 260 130" aria-hidden="true" fill="none" stroke="currentColor">
       {figure === "packet" ? <Packet /> : <Pendulum />}
     </svg>
   );

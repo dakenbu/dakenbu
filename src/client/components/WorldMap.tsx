@@ -1,5 +1,5 @@
 import type { WorldRecord } from "../lib/world";
-import { memo } from "react";
+import { memo, type Ref } from "react";
 import { CHALLENGE_WORDS } from "../../shared/physics-words";
 import atlas from "../../../data/world-map.json";
 import paths01 from "../../../data/world-paths-01.json";
@@ -58,11 +58,12 @@ const Land = memo(function Land({ completed }: { completed: ReadonlySet<string> 
   </>;
 });
 
-export default memo(function WorldMap({ completed, pending, target, showRecords }: {
+export default memo(function WorldMap({ completed, pending, target, showRecords, svgRef }: {
   pending?: WorldRecord["pending"];
   completed: ReadonlySet<string>;
   target?: string;
   showRecords?: boolean;
+  svgRef?: Ref<SVGSVGElement>;
 }) {
   const unsaved = pending?.size ?? 0;
   const temporary = pending ? [...pending.values()].filter(value => value === "session").length : 0;
@@ -70,7 +71,7 @@ export default memo(function WorldMap({ completed, pending, target, showRecords 
   const [x, y, size] = id ? locations[id] : [];
   return (
     <figure className="world-map">
-      <svg viewBox="0 0 1200 523" role="img" aria-label={target ? `世界地図・出題中の地名は${target}` : "世界地図"}>
+      <svg ref={svgRef} viewBox="0 0 1200 523" role="img" aria-label={target ? `世界地図・出題中の地名は${target}` : "世界地図"}>
         <Land completed={completed} />
         {id && <g fill="#b83b2a">
           <path d={paths[id]} />
