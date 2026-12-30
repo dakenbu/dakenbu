@@ -78,8 +78,8 @@ export function OvertimeResult({ personal, report, packTitle, onRetry }: {
       <RetryMethod choice={personal} previous={report.method ?? "roman"} />
       <div className="overtime-actions">
         <button type="button" className="btn-keycap px-6 py-3" onClick={() => onRetry(false)}>もう一度</button>
-        <button type="button" className="cursor-pointer" onClick={() => onRetry(true)}>問題集を変える</button>
-        <Link to="/practice">自主練に戻る</Link>
+        <button type="button" className="action-link" onClick={() => onRetry(true)}><span>問題集を変える</span></button>
+        <Link to="/practice" className="action-link"><span>自主練に戻る</span></Link>
       </div>
       {report.eligible && <div className="mt-6 flex flex-wrap items-center gap-3">
         <CopyResult text={shareText} online />

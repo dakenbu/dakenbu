@@ -56,8 +56,8 @@ export function Summary({ run, progress, start, exit, reload, cheer }: {
       </StartButton>}
       <StartButton start={start} entry={!result ? plan.entry : repeat ? { task, from: "repeatReview" } : { task, from: "retry" }}
         disabled={reload || (!!result && repeat && task.kind === "lesson" && progress.completed[task.id]?.revision !== task.revision)}
-        className="drill-link">{exam ? "もう一度受ける" : "もう一度"}</StartButton>
-      <button type="button" className="drill-link" onClick={exit}>練習一覧へ</button>
+        className="action-link"><span>{exam ? "もう一度受ける" : "もう一度"}</span></StartButton>
+      <button type="button" className="action-link" onClick={exit}><span>練習一覧へ</span></button>
     </div>
   </section>;
 }

@@ -101,7 +101,7 @@ export function PassageResult({ passage, result, onRetry, kana }: {
       </ScoreStats>
       <div className="mt-6 flex flex-wrap items-center gap-5">
         <button type="button" className="btn-keycap px-5 py-3" onClick={onRetry}>もう一度打つ</button>
-        <Link to={longTextPath} className="font-bold text-pine">別の文章を選ぶ</Link>
+        <Link to={longTextPath} className="action-link"><span>別の文章を選ぶ</span></Link>
       </div>
       <div className="mt-5 flex flex-wrap items-center gap-3">
         <CopyResult text={shareText} online={!previewOnly} />

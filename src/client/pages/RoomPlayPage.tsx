@@ -410,15 +410,15 @@ export function RoomEntry({ training, room, links, nickname, joining, error, onS
         </form>
 
         <div className="mt-5 flex flex-wrap justify-center gap-x-5 gap-y-3 border-t border-rule pt-4 text-center">
-          <Link to={`/r/${room.slug}/live`} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
-            全体練習を開く <PageLinkIcon />
+          <Link to={`/r/${room.slug}/live`} className="action-link">
+            <span>全体練習を開く<PageLinkIcon /></span>
           </Link>
-          <Link to={links.ranking} className="inline-flex items-center gap-1 text-xs font-bold text-pine hover:underline">
-            今週の番付を見る <PageLinkIcon />
+          <Link to={links.ranking} className="action-link">
+            <span>今週の番付を見る<PageLinkIcon /></span>
           </Link>
           <Link to="/training" {...trainingPage.intent} navigationState={{ trainingFrom: links.play }}
-            className="inline-flex items-center gap-1 text-xs text-ink-muted hover:underline">
-            個人練習（通知なし）<PageLinkIcon />
+            className="action-link">
+            <span>個人練習（通知なし）<PageLinkIcon /></span>
           </Link>
         </div>
       </div>
@@ -681,8 +681,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
               practiceAction={pending && <>
                 {canRetry && <button type="button" className="btn-keycap px-5 py-2.5 text-sm font-bold"
                   onClick={() => void sendScore(pending)}>記録を再送</button>}
-                <button type="button" className="btn-keycap-light px-5 py-2.5 text-sm font-bold"
-                  onClick={resetResult}>記録票を閉じる</button>
+                <button type="button" className="action-link" onClick={resetResult}><span>記録票を閉じる</span></button>
               </>}
               onRetry={pending ? undefined : resetResult}
             />

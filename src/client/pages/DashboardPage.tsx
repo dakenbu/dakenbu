@@ -281,7 +281,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                 key={room.id}
                 className="flex flex-col justify-between gap-4 py-5 sm:flex-row sm:items-center"
               >
-                <div>
+                <div className="min-w-0 wrap-anywhere">
                   <div className="flex flex-wrap items-baseline gap-3">
                     <h3 className="text-lg font-bold text-[#202622]">{room.name}</h3>
                     <span className="font-mono text-xs text-[#58605A]">
@@ -298,21 +298,21 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <button
                     type="button"
                     onClick={() => void copyInviteUrl(room)}
-                    className="btn-scissor-light"
+                    className="action-link"
                   >
-                    <span className="px-3 py-1.5">{copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}</span>
+                    <span>{copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}</span>
                   </button>
-                  <RoomLinks slug={room.slug} rankingLabel="番付" />
+                  <RoomLinks slug={room.slug} rankingLabel="番付" inBody />
                   <Link
                     {...roomAdminPage.intent}
                     to={`/dashboard/rooms/${room.id}`}
-                    className="btn-scissor"
+                    className="btn-keycap min-h-11 px-4 py-2 text-sm font-bold"
                   >
-                    <span className="px-3.5 py-1.5">設定・お題管理</span>
+                    <span>設定・お題管理</span>
                   </Link>
                 </div>
               </div>

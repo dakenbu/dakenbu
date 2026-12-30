@@ -30,10 +30,15 @@ describe("shared room entry", () => {
     expect(buttons.map(m => m[1].includes('type="submit"'))).toEqual([true, true]);
     expect(buttons[0][1]).toContain('value="play"');
     expect(buttons[1][1]).toContain('value="training"');
+    expect(buttons[0][1]).toContain('class="btn-keycap ');
+    expect(buttons[1][1]).toContain('class="btn-keycap-light ');
     expect(html).not.toContain("/r/lab/training");
-    expect(html).toContain('href="/r/lab/ranking?packId=pack-A"');
-    expect(html).toContain('href="/r/lab/live"');
-    expect(html).toMatch(/<a[^>]*href="\/training"[^>]*>個人練習（通知なし）/);
+    const links = html.matchAll(/<a href="([^"]+)" class="action-link"><span>([^<]+)<svg/g);
+    expect(Array.from(links, m => [m[1], m[2]])).toEqual([
+      ["/r/lab/live", "全体練習を開く"],
+      ["/r/lab/ranking?packId=pack-A", "今週の番付を見る"],
+      ["/training", "個人練習（通知なし）"],
+    ]);
   });
 
   it.each([false, true])("defaults Enter to training on a training link (passcode %s)", protectedRoom => {
@@ -61,6 +66,14 @@ describe("shared room entry", () => {
     expect(html.match(/href="[^"]+"/g)).toEqual(['href="/r/lab"', 'href="/r/lab/ranking"']);
     expect(html).toContain("ルームを開く");
     expect(html).toContain(rankingLabel);
+    expect(html.match(/class="btn-scissor-light"/g)).toHaveLength(2);
+    expect(html).not.toContain("action-link");
+  });
+
+  it("uses underlined links only when the dashboard requests them in the body", () => {
+    const html = renderToStaticMarkup(createElement(RoomLinks, { slug: "lab", rankingLabel: "番付", inBody: true }));
+    expect(html).toContain('href="/r/lab" class="action-link"><span>ルームを開く</span>');
+    expect(html).toContain('href="/r/lab/ranking" class="action-link"><span>番付</span>');
   });
 
   it("keeps the best grade and guide setting when saves finish after switching views", () => {

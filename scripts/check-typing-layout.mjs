@@ -1,6 +1,6 @@
 // Run after npm run build. All pages use a disposable local Worker and D1.
 import assert from "node:assert/strict";
-import { OPEN_WEEKLY_ENABLED } from "../src/shared/challenges.ts";
+import { CHALLENGE_IDS, CHALLENGES, OPEN_WEEKLY_ENABLED } from "../src/shared/challenges.ts";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
@@ -58,6 +58,30 @@ async function resizeHome(page, width, height) {
   // browser deliver matchMedia changes before checking visual and Tab order.
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function checkBodyActions(page, actions, primary) {
+  let previous;
+  for (const action of actions) {
+    const box = await action.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, String(action));
+    if (previous) assert.ok(box.y >= previous.y + previous.height || box.x >= previous.x + previous.width, String(action));
+    previous = box;
+    if (action === primary) {
+      assert.ok(await action.evaluate(el => el.matches(".btn-keycap") && getComputedStyle(el).boxShadow !== "none"));
+    } else {
+      assert.ok(await action.evaluate(el => {
+        const label = el.querySelector(":scope > span:only-child");
+        return el.matches(".action-link") && label && getComputedStyle(label).borderBottomWidth === "1px" &&
+          el.getBoundingClientRect().height >= 44 && getComputedStyle(el).boxShadow === "none";
+      }), String(action));
+    }
+  }
+  await actions[0].focus();
+  for (const action of actions.slice(1)) {
+    await page.keyboard.press("Tab");
+    assert.ok(await action.evaluate(el => el === document.activeElement), String(action));
+  }
 }
 
 async function landed(page, id) {
@@ -681,6 +705,21 @@ test("トップの練習カードにマウスを重ねても別ページのア�
   }
 });
 
+test("トップとルーム紹介は作成だけを強調し、案内リンクと表示順にたどれる", async t => {
+  const { page } = await openHome(t);
+  const create = page.locator('a[aria-describedby="room-invite"]');
+  const details = page.getByRole("link", { name: "もっと詳しく" });
+  for (const width of [1280, 320]) {
+    await resizeHome(page, width, 720);
+    await checkBodyActions(page, [create, details], create);
+  }
+  assert.equal(await page.locator("header .action-link, footer .action-link").count(), 0);
+  await page.keyboard.press("Enter");
+  const guide = page.locator('article a[href="/guide/room"]');
+  const register = page.locator('article a[href="/login?mode=register"]');
+  await checkBodyActions(page, [guide, register], register);
+});
+
 test("トップの自主練からTabで全体練習へ進み、Enterで専用ページを開ける", async t => {
   const { page } = await openHome(t);
   await page.locator("#practice-guide").focus();
@@ -877,10 +916,6 @@ test("トップの記録票は幅320pxでも再挑戦とお題の選び直しが
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   const retry = result.getByRole("button", { name: /もう一度打つ/ });
   const pick = result.getByRole("button", { name: "お題を選び直す" });
-  for (const action of [retry, pick]) {
-    const box = await action.boundingBox();
-    assert.ok(box.x >= 0 && box.x + box.width <= 320);
-  }
   if (homeSnapshots) {
     await page.setViewportSize({ width: 320, height: 880 });
     await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
@@ -889,6 +924,7 @@ test("トップの記録票は幅320pxでも再挑戦とお題の選び直しが
     await page.screenshot({ path: `${homeSnapshots}/result-320.jpg`, clip, animations: "disabled", quality: 90 });
     await page.setViewportSize({ width: 320, height: 568 });
   }
+  await checkBodyActions(page, [retry, pick, result.getByRole("link", { name: "ルームの使い方" })], retry);
   await retry.tap();
   await page.getByText("最初の1打で計測開始").waitFor();
 });
@@ -911,6 +947,66 @@ async function signInHost(page) {
   const session = await signSessionToken({ uid: "host", exp: Date.now() + 600_000 }, sessionSecret);
   await page.context().addCookies([{ name: "dakenbu_session", value: session, url: origin, httpOnly: true }]);
 }
+
+async function narrowRoomPage(t) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 720 } });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  return page;
+}
+
+test("入室前の3リンクと練習後の移動は、元のルームに戻る操作も含めて同列", async t => {
+  const page = await narrowRoomPage(t);
+  await page.goto(origin + "/r/lab?packId=words");
+  const links = ["全体練習を開く", "今週の番付を見る", "個人練習（通知なし）"];
+  await checkBodyActions(page, links.map(name => page.getByRole("link", { name, exact: true })));
+  await page.keyboard.press("Enter");
+  const nav = page.getByRole("navigation", { name: "練習後の移動" });
+  const back = nav.getByRole("link", { name: "元のルームに戻る" });
+  assert.equal(await back.getAttribute("href"), "/r/lab?packId=words");
+  const courses = CHALLENGE_IDS.map(id => nav.getByRole("link", { name: CHALLENGES[id].label, exact: true }));
+  await checkBodyActions(page, [back, ...courses]);
+});
+
+test("管理一覧は末尾の設定だけが主操作で、管理画面の見出しには波及しない", async t => {
+  const page = await narrowRoomPage(t);
+  await signInHost(page);
+  await page.goto(origin + "/dashboard");
+  const settings = page.getByRole("link", { name: "設定・お題管理" });
+  await checkBodyActions(page, [
+    page.getByRole("button", { name: "招待URLをコピー" }),
+    page.getByRole("link", { name: "ルームを開く", exact: true }),
+    page.getByRole("link", { name: "番付", exact: true }),
+    settings,
+  ], settings);
+  await page.keyboard.press("Enter");
+  await page.getByRole("tablist").waitFor();
+  assert.deepEqual(await page.locator('main a.btn-scissor-light[href^="/r/lab"]').allTextContents(), ["ルームを開く", "今週の番付"]);
+});
+
+test("招待文のコピーが失敗したらコピーを主操作に保ち、成功後に次へ進むを強調する", async t => {
+  const page = await narrowRoomPage(t);
+  await page.addInitScript(() => {
+    let first = true;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {
+      if (first) { first = false; throw new Error("copy failed"); }
+    } } });
+    document.execCommand = () => false;
+  });
+  await signInHost(page);
+  await page.goto(origin + "/dashboard/rooms/room?setup=invite");
+  const copy = page.getByRole("button", { name: "招待文をコピー" });
+  const next = page.getByRole("link", { name: "次へ進む" });
+  await checkBodyActions(page, [copy, next], copy);
+  await copy.press("Enter");
+  await page.getByText(/コピーできませんでした/).waitFor();
+  await checkBodyActions(page, [copy, next], copy);
+  await copy.press("Space");
+  await checkBodyActions(page, [page.getByRole("button", { name: "もう一度コピー" }), next], next);
+  await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: "招待文に戻る" }).waitFor();
+});
 
 test("ルーム設定の小さなキーは表面だけが1px沈み、保存キーの厚みはそのまま", async t => {
   const page = await browser.newPage({ reducedMotion: "no-preference" });

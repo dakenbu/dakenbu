@@ -44,7 +44,6 @@ const questions = [
 ] as const;
 
 const heading = "border-l-4 border-pine pl-3 text-xl font-bold";
-const link = "inline-flex items-center gap-1 text-sm font-bold text-pine underline underline-offset-4";
 
 export default function RoomIntroPage({ user }: { user: AuthUser | null }) {
   const [current, setCurrent] = useState(0);
@@ -160,7 +159,9 @@ export default function RoomIntroPage({ user }: { user: AuthUser | null }) {
       <div className="mt-8 flex flex-wrap items-center justify-between gap-5">
         <div>
           <p className="mb-1 text-sm text-ink-muted">通知の設定や専用の問題集の作り方は、こちらで確認できます。</p>
-          <Link to={roomGuidePath} className={link}>{roomGuideTitle} <PageLinkIcon /></Link>
+          <Link to={roomGuidePath} className="action-link">
+            <span>{roomGuideTitle}<PageLinkIcon /></span>
+          </Link>
         </div>
         <Link to={user ? "/dashboard" : "/login?mode=register"} className="btn-keycap px-6 py-3 text-sm font-bold">
           {user ? "管理画面を開く" : "ルームを作る"} <PageLinkIcon />

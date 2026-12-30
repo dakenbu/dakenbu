@@ -261,18 +261,17 @@ export function HomePage(props: DemoProps) {
             <p id="room-invite" className="text-sm leading-relaxed text-ink-muted">
               アカウント登録はルームを作る人だけ。<span className="inline-block">仲間は招待リンクから登録なしで参加できます。</span>
             </p>
-            <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:gap-2 max-[360px]:[&>a]:px-2">
+            <div className="ml-auto flex flex-wrap items-center gap-3 max-[360px]:gap-2">
               <Link
                 to={user ? "/dashboard" : "/login?mode=register"}
                 aria-describedby="room-invite"
-                className="btn-keycap px-3 py-3 text-sm font-bold sm:px-6"
+                className="btn-keycap px-3 py-3 text-sm font-bold max-[360px]:px-2 sm:px-6"
               >
                 {user ? "管理画面を開く" : "ルームを作る"}
                 <PageLinkIcon />
               </Link>
-              <Link to="/guide/start" className="btn-keycap-light px-3 py-3 text-sm font-bold sm:px-5">
-                もっと詳しく
-                <PageLinkIcon />
+              <Link to="/guide/start" className="action-link">
+                <span>もっと詳しく<PageLinkIcon /></span>
               </Link>
             </div>
           </div>

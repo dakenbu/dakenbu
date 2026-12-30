@@ -154,8 +154,8 @@ export function EnduranceResult({ report, packTitle, onRetry, cheer }: {
       {report.storageError && <p id={storageNotice} role="status" className="mt-4 text-sm text-shu">このブラウザに記録をすべて保存できませんでした。</p>}
       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-4 text-sm font-bold">
         <button type="button" onClick={() => onRetry(false)} className="btn-keycap px-5 py-3">もう一度</button>
-        <button type="button" onClick={() => onRetry(true)} className="cursor-pointer text-pine hover:underline">条件を変える</button>
-        <Link to="/practice" className="text-ink-muted hover:underline">自主練に戻る</Link>
+        <button type="button" onClick={() => onRetry(true)} className="action-link"><span>条件を変える</span></button>
+        <Link to="/practice" className="action-link"><span>自主練に戻る</span></Link>
       </div>
       {shareText && (
         <div className="mt-5 flex flex-wrap items-center gap-3">

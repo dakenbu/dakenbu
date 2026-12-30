@@ -9,7 +9,7 @@ export function setupStep(search: string) {
 }
 
 const primary = "btn-keycap inline-block px-5 py-2.5 text-sm font-bold";
-const secondary = "text-sm font-bold text-pine underline underline-offset-4";
+const secondary = "action-link";
 
 export function RoomSetup({ room, step, inviteUrl }: {
   room: Pick<RoomSummary, "id" | "name" | "slug" | "hasPasscode" | "webhookProvider" | "webhookUrlHint">;
@@ -48,9 +48,9 @@ export function RoomSetup({ room, step, inviteUrl }: {
           <div className="mt-5 flex flex-wrap items-center gap-5">
             <button type="button" className={copy === "ok" ? secondary : primary}
               onClick={async () => setCopy(await copyToClipboard(invitation) ? "ok" : "error")}>
-              {copy === "ok" ? "もう一度コピー" : "招待文をコピー"}
+              <span>{copy === "ok" ? "もう一度コピー" : "招待文をコピー"}</span>
             </button>
-            <Link className={copy === "ok" ? primary : secondary} to={`${admin}?setup=notify`}>次へ進む</Link>
+            <Link className={copy === "ok" ? primary : secondary} to={`${admin}?setup=notify`}><span>次へ進む</span></Link>
           </div>
           <p role="status" className="mt-3 text-sm">
             {copy === "ok" && "コピーしました。チャットに貼り付けて送信してください。"}
@@ -68,7 +68,7 @@ export function RoomSetup({ room, step, inviteUrl }: {
             <Link className={primary} to={`${admin}?setup=ready`}>
               {room.webhookUrlHint ? "準備を完了する" : "あとで設定"}
             </Link>
-            <Link className={secondary} to={`${admin}?setup=invite`}>招待文に戻る</Link>
+            <Link className={secondary} to={`${admin}?setup=invite`}><span>招待文に戻る</span></Link>
           </div>
         </>
       )}
@@ -80,7 +80,7 @@ export function RoomSetup({ room, step, inviteUrl }: {
           <p className="mt-3 text-sm">ルームに入って、標準の問題集で最初の記録を残しましょう。</p>
           <div className="mt-6 flex flex-wrap items-center gap-5">
             <Link className={primary} to={`/r/${room.slug}`}>自分で打ってみる</Link>
-            <Link className={secondary} to={admin}>ルーム設定を開く</Link>
+            <Link className={secondary} to={admin}><span>ルーム設定を開く</span></Link>
           </div>
         </>
       )}

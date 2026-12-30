@@ -214,17 +214,17 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
                     } }} />
                   {!preview.unavailable &&
                     <RetryButton ref={retryButton} shortcutRef={preview.shortcutRef} onRetry={preview.onStart} />}
-                  <button type="button" className="btn-keycap-light px-4 py-2.5 text-sm font-bold" onClick={() => {
+                  <button type="button" className="action-link" onClick={() => {
                     setPickAgain(true);
                     setLastResult(null);
-                  }}>お題を選び直す</button>
+                  }}><span>お題を選び直す</span></button>
                   {user ? (
-                    <Link to="/dashboard" className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
-                      管理画面を開く <PageLinkIcon />
+                    <Link to="/dashboard" className="action-link">
+                      <span>管理画面を開く<PageLinkIcon /></span>
                     </Link>
                   ) : (
-                    <Link to="#room-guide" className="inline-flex min-h-11 items-center gap-1 text-sm font-bold text-pine hover:underline">
-                      ルームの使い方 <span aria-hidden="true">↓</span>
+                    <Link to="#room-guide" className="action-link">
+                      <span>ルームの使い方<span aria-hidden="true">↓</span></span>
                     </Link>
                   )}
                 </>}

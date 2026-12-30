@@ -168,7 +168,7 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
         {stage.dan ? "力だめしでは、キーと指のガイドが消えます。" :
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
-      {reload ? <ReloadCourse /> : <div className="my-6 flex flex-wrap justify-center gap-4">
+      {reload ? <ReloadCourse /> : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
         {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
         {(next || optional) && <button key={next} ref={advance} onKeyDown={ignoreHeldKey} aria-describedby="training-result"
           className={primary + (optional && next ? " max-w-full flex-col gap-1 max-sm:px-2" : "")}
@@ -179,15 +179,19 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
           </span>
           {optional && target && <span className="text-balance text-xs font-medium">{label(target.stage)}　{target.title}</span>}
         </button>}
-        {!optional && next && alternative && <button className={secondary} onClick={() => start(alternative)}>
-          {label(lessons[alternative].stage)}　{lessons[alternative].stage.title}
+        {!optional && next && alternative && <button className="action-link" onClick={() => start(alternative)}>
+          <span>{label(lessons[alternative].stage)}　{lessons[alternative].stage.title}</span>
         </button>}
-        {!optional && finalExam && next !== finalExam && <button className={secondary} onClick={() => start(finalExam)}>{lessons[finalExam].title}</button>}
-        {exam && <button className={secondary} onClick={() => start(stage.lessons[0].id)}>{label(stage)}を復習する</button>}
-        {next !== id && <button className={secondary} onClick={() => start(id, repeatGuide)}>もう一度</button>}
+        {!optional && finalExam && next !== finalExam && <button className="action-link" onClick={() => start(finalExam)}>
+          <span>{lessons[finalExam].title}</span>
+        </button>}
+        {exam && <button className="action-link" onClick={() => start(stage.lessons[0].id)}>
+          <span>{label(stage)}を復習する</span>
+        </button>}
+        {next !== id && <button className="action-link" onClick={() => start(id, repeatGuide)}><span>もう一度</span></button>}
       </div>}
       {passed && <><div className="mb-4">{receipt}</div><TrainingShare examId={id} guided={run.guided} /></>}
-      {!reload && (!optional || next) && <button className="drill-link" onClick={exit}>練習一覧へ</button>}
+      {!reload && (!optional || next) && <button className="action-link" onClick={exit}><span>練習一覧へ</span></button>}
     </section>
   );
 }
@@ -597,9 +601,11 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       <UsageNotice page="practice" />
       {!active && <>
         <nav className="my-6 flex flex-wrap items-center gap-4 text-sm" aria-label="練習後の移動">
-          {returnTo && <Link className={secondary} to={returnTo}>元のルームに戻る</Link>}
+          {returnTo && <Link className="action-link" to={returnTo}><span>元のルームに戻る</span></Link>}
           <span>公開コースへ</span>
-          {CHALLENGE_IDS.map(id => <Link className="drill-link" key={id} to={CHALLENGES[id].path}>{CHALLENGES[id].label}</Link>)}
+          {CHALLENGE_IDS.map(id => <Link className="action-link" key={id} to={CHALLENGES[id].path}>
+            <span>{CHALLENGES[id].label}</span>
+          </Link>)}
         </nav>
         {!session && <div className="border-t border-rule pt-4 text-xs leading-6 text-ink-muted">
           {room ? "練習履歴を消してもルームの合格記録は残ります。番付への登録はありません。"
