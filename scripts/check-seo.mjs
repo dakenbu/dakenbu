@@ -243,6 +243,10 @@ try {
     assert.equal(await page.locator("h1").count(), 1, path);
     assert.equal((await page.locator("h1").textContent()).trim(), heading, path);
     assert.equal(await page.locator('meta[name="description"]').getAttribute("content"), description, path);
+    if (path === "/training") {
+      const header = await page.locator("header:has(h1)").textContent();
+      assert.ok(!header.includes(description), "Training header repeats the search description");
+    }
     assert.equal((await page.title()).replace(/ *\| */g, "｜"), title, path);
   };
   for (const path of ["/training", "/practice", "/guide/start", "/guide/room", "/"]) {
