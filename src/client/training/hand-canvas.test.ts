@@ -106,14 +106,16 @@ describe("打鍵中の手の描画", () => {
     expect(canvas.style.top).toBe("-12.8cqw");
   });
 
-  it("最初の段の読み込み待ちや失敗時は、打つ指を強調しない待機姿勢を出す", async () => {
+  it.each([false, true])("読み込み中は現在の姿勢を保ち、失敗したら待機姿勢を描く（直前の打鍵あり %s）", async pressed => {
     const { canvas, ctx } = canvasFixture();
     let fail!: () => void;
     const waiting = new Promise<null>(resolve => { fail = () => resolve(null); });
     const hand = handPainter(canvas, false, sheet => sheet === 0 ? Promise.resolve(home) : waiting);
+    if (pressed) await hand.show(handFrame("f"));
     const first = hand.show(handFrame("e"));
     await Promise.resolve();
-    expect(ctx.drawImage).toHaveBeenLastCalledWith(home, 0, 0, 432, 288, 0, 0, 432, 288);
+    expect(ctx.drawImage).toHaveBeenLastCalledWith(home, 0, pressed ? 576 : 0, 432, 288, 0, 0, 432, 288);
+    ctx.drawImage.mockClear();
     fail();
     await first;
     expect(ctx.drawImage).toHaveBeenLastCalledWith(home, 0, 0, 432, 288, 0, 0, 432, 288);
