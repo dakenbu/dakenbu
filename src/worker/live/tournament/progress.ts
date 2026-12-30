@@ -1,5 +1,5 @@
 import { LIVE_AFTER_COLLECTION, LIVE_DURATION, LIVE_GRACE, LIVE_LEAD, TEMP_FINISH_WINDOW, TEMP_START_WINDOW } from "../../../shared/room-live";
-import { relayTiming } from "../../../shared/relay";
+import { RELAY_LEAD, relayTiming } from "../../../shared/relay";
 import { seriesDeadline } from "../../../shared/series-rules";
 import { Cup } from "./cup";
 import { canSignalSeries, Series } from "./series";
@@ -44,7 +44,7 @@ export class TournamentProgress {
 
   private get anchorOffset() {
     const {config} = this.room.lobby.info.match;
-    return config.mode === "relay" ? relayTiming(LIVE_LEAD, config.teamSize).startsAt : 0;
+    return config.mode === "relay" ? relayTiming(RELAY_LEAD, config.teamSize).startsAt : 0;
   }
   private state: TournamentView["phase"] = "lobby";
   private decision?: Decision;

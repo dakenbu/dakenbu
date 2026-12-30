@@ -17,6 +17,7 @@ import { Room } from "./room";
 
 export const time = Date.UTC(2026, 11, 27, 1);
 export const offset = 90_000;
+export const relayKeysClose = 10_000 + LIVE_DURATION;
 export const keysClose = LIVE_LEAD + LIVE_DURATION;
 export const id = () => crypto.randomUUID();
 export const advance = (duration: number) => vi.advanceTimersByTimeAsync(duration);
@@ -71,7 +72,7 @@ afterEach(() => {
   database.close();
 });
 
-export async function setup(dual = true, required = true, ownerLifetime = 7_200_000, match = matchExample, openingDelay = 0) {
+export async function setup(dual = true, required = true, ownerLifetime = 7_200_000, match = matchExample, openingDelay = 0, savedSignupMs?: number) {
   const db = localDB();
   const records = tournamentRecords(db);
   const account = (userId: string): Identity => ({
@@ -119,7 +120,7 @@ export async function setup(dual = true, required = true, ownerLifetime = 7_200_
     .prepare(
       "INSERT INTO tournament_matches(id,tournament_id,position,settings_json,signup_ms,player_count) VALUES(?,?,1,?,?,?)",
     )
-    .run(scope.matchId, scope.tournamentId, JSON.stringify(match), matchStartDeadline(0, config), size);
+    .run(scope.matchId, scope.tournamentId, JSON.stringify(match), savedSignupMs ?? matchStartDeadline(0, config), size);
   const command = { ...scope, ...owner, proofHash: id(), operationId: id() };
   expect((await records.reserve({ ...command, previousGeneration: 0, version: 1, matchVersion: 1 })).status).toBe(
     "ok",

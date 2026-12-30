@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
 import { exchangeTeams } from "../../shared/exchange";
-import { LIVE_LEAD, TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW } from "../../shared/room-live";
+import { RELAY_LEAD } from "../../shared/relay";
+import { TEMP_LIFETIME, TEMP_PACKS, TEMP_START_WINDOW } from "../../shared/room-live";
 import type { WordPlayLog } from "../../shared/types";
 import { wordKeystrokeRanges } from "../../shared/word-typing";
 import { ExchangeMatch } from "./exchange-match";
+import { dayAt, LiveMeter, midnight, type LiveMeasure } from "./metrics";
 import type { Viewer } from "./round";
 import { TemporaryPractice } from "./temporary-practice";
 
@@ -12,12 +14,12 @@ const closing = created + TEMP_LIFETIME;
 
 // All offsets in the tests are relative to the beginning of leg one's
 // typing time, not the start button or the beginning of the countdown.
-function setup(teamSize = 2, ownerAt = 0, accept = created) {
-  const room = new TemporaryPractice(TEMP_PACKS[0].id, created, closing, undefined, undefined,
+function setup(teamSize = 2, ownerAt = 0, accept = created, opened = created, meter?: LiveMeter) {
+  const room = new TemporaryPractice(TEMP_PACKS[0].id, opened, opened + TEMP_LIFETIME, meter, undefined,
     { mode: "relay", teamSize, signupMinutes: 60 });
   const owner = room.viewer(ownerAt ? "b" + ownerAt : "host", "host-tab", true);
   const visitor = room.viewer("visitor", "visitor-tab", false);
-  room.connect(owner, created);
+  room.connect(owner, opened);
   const id = room.state.round!.id;
   const blue = Array.from({ length: teamSize }, (_, i) => ownerAt === i + 1 ? owner : room.viewer("b" + (i + 1), "bt" + i, false));
   const white = Array.from({ length: teamSize }, (_, i) => room.viewer("w" + (i + 1), "wt" + i, false));
@@ -29,7 +31,7 @@ function setup(teamSize = 2, ownerAt = 0, accept = created) {
   };
   const revision = () => lobby().exchange!.revision;
   const prepare = (name?: string) => {
-    for (let t = created; t < accept; t += 60_000) {
+    for (let t = opened; t < accept; t += 60_000) {
       expect(room.advance(t)).toBe(true);
       room.ping(owner, t);
     }
@@ -61,7 +63,7 @@ function setup(teamSize = 2, ownerAt = 0, accept = created) {
     }
     return list;
   }
-  const at = (t: number) => accept + LIVE_LEAD + t;
+  const at = (t: number) => accept + RELAY_LEAD + t;
   const advance = (t: number) => {
     expect(room.advance(at(t))).toBe(true);
     expect(room.deadline).toBeGreaterThan(at(t));
@@ -79,6 +81,25 @@ function setup(teamSize = 2, ownerAt = 0, accept = created) {
   return { room, owner, visitor, blue, white, roster, id, lobby, revision, prepare, start, current, logs,
     at, advance, sample, send, watch, seat };
 }
+
+it.each([-6001, -6000, -4000, -1, 0, 1])("counts both relay events on the signal day at JST midnight %ims", async offset => {
+  const day = dayAt(created) + 1;
+  const signal = midnight(day) + offset;
+  const events: LiveMeasure[] = [];
+  const pending: Promise<unknown>[] = [];
+  const meter = new LiveMeter("temporary", { waitUntil: promise => pending.push(promise) },
+    async (_, batch) => { events.push(...batch); });
+  const { start, advance, at } = setup(2, 0, signal, signal, meter);
+  start();
+  advance(60_000);
+  advance(128_000);
+  meter.flush(at(128_000));
+  await Promise.all(pending);
+  const expected = offset < 0 ? day - 1 : day;
+  expect(events.filter(e => e.type === "start" || e.type === "reveal")).toMatchObject([
+    { type: "start", day: expected, seats: 4 }, { type: "reveal", day: expected, seats: 4 },
+  ]);
+});
 
 it.each(["blue", "white"] as const)("distinguishes a full %s team from a single occupied slot", team => {
   const match = new ExchangeMatch({ mode: "relay", teamSize: 2, signupMinutes: 10 });
@@ -385,7 +406,7 @@ it("keeps the last common point until lag recovers, and removes only a confirmed
   expect(watch().board).toMatchObject({ phase: "collecting", second: 36, values: { blue: 0, white: 250 } });
 });
 
-it.each([[2, 3_533_000], [3, 3_470_000], [10, 3_029_000]])("allows a %i-leg start through the anchor cutoff", (size, offset) => {
+it.each([[2, 3_527_000], [3, 3_464_000], [10, 3_023_000]])("allows a %i-leg start through the anchor cutoff", (size, offset) => {
   const acceptedAt = created + offset;
   const { room, owner, lobby, prepare, revision, id } = setup(size, 0, acceptedAt);
   expect(lobby().expiresAt).toBe(acceptedAt);

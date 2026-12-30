@@ -1,7 +1,7 @@
 import {
   TOURNAMENT_LIFETIME, type TournamentDetail, type TournamentMatch, type TournamentSummary,
 } from "../../shared/tournament";
-import { deadline } from "./conditions";
+import { deadline, startDeadline } from "./conditions";
 import type { Identity } from "./ports";
 import { approved, authenticated, NOW, organizer, registerLogin, statement } from "./sql";
 
@@ -35,7 +35,7 @@ const matches = `SELECT m.id,m.settings_json AS settings,m.version,
     CASE WHEN m.closed_at IS NOT NULL THEN 'closed'
          WHEN r.phase='opening' THEN 'opening'
          WHEN m.opened_at IS NOT NULL THEN 'open' ELSE 'pending' END AS status,
-    m.opened_at AS openedAt,m.closed_at AS closedAt,m.start_deadline AS startDeadline,
+    m.opened_at AS openedAt,m.closed_at AS closedAt,${startDeadline} AS startDeadline,
     m.outcome,m.reason,m.published_at AS publishedAt,r.control_generation AS controlGeneration,
     CASE WHEN r.phase='opening' OR m.closed_at IS NOT NULL THEN NULL
       WHEN ${deadline}<=${NOW} OR (r.phase='saving' AND r.check_at<=${NOW}) THEN 'checking'

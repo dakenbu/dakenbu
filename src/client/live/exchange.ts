@@ -1,8 +1,8 @@
 import { durationLabel } from "./clock";
 import { exchangeTeamNames, type ExchangeConfig, type ExchangeNotice } from "../../shared/exchange";
-import { relayTiming } from "../../shared/relay";
+import { RELAY_LEAD, relayTiming } from "../../shared/relay";
 import { seriesDeadline } from "../../shared/series-rules";
-import { LIVE_CAPACITY, LIVE_LEAD, TEMP_START_WINDOW, type LiveLobby, type LiveView } from "../../shared/room-live";
+import { LIVE_CAPACITY, TEMP_START_WINDOW, type LiveLobby, type LiveView } from "../../shared/room-live";
 
 export const modes = { total: "チーム総得点", series: "3戦マッチ", wins: "1対1の勝ち数", relay: "打鍵リレー" };
 export const seriesFormat = "60秒×3戦・休憩各5分";
@@ -17,7 +17,7 @@ export function relayDuration(teamSize: number) {
 export function startLimit({ mode, teamSize, signupMinutes }: ExchangeConfig) {
   if (mode === "series") return durationLabel(Math.min(signupMinutes * 60_000, seriesDeadline(0, 1)));
   if (mode !== "relay") return signupMinutes + "分";
-  const anchor = relayTiming(LIVE_LEAD, teamSize).startsAt;
+  const anchor = relayTiming(RELAY_LEAD, teamSize).startsAt;
   return durationLabel(Math.min(signupMinutes * 60_000, TEMP_START_WINDOW - anchor));
 }
 

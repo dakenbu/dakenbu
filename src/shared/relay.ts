@@ -1,7 +1,8 @@
 import type { ExchangeOutcome, ExchangeTeam, TeamMap, TeamNumbers } from "./exchange";
-import { LIVE_DURATION, LIVE_GRACE, LIVE_LEAD } from "./room-live";
+import { LIVE_DURATION, LIVE_GRACE } from "./room-live";
 
 /** Leg numbers are one-based. All instants are on the room's clock, in ms. */
+export const RELAY_LEAD = 10_000;
 export const RELAY_HANDOFF = 3_000;
 export const RELAY_STALE_AFTER = 3_000;
 export const RELAY_RESUME_BELOW = 2_000;
@@ -26,7 +27,7 @@ export function relayTiming(firstStartsAt: number, leg: number): RelayTiming {
   const endsAt = startsAt + LIVE_DURATION;
   return {
     leg, startsAt, endsAt, deadline: endsAt + LIVE_GRACE,
-    countdownAt: startsAt - (leg === 1 ? LIVE_LEAD : RELAY_HANDOFF),
+    countdownAt: startsAt - (leg === 1 ? RELAY_LEAD : RELAY_HANDOFF),
   };
 }
 

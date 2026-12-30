@@ -30,8 +30,8 @@ export const resultExample: TotalResult = {
 export const deadlineExamples: [MatchConfig, number][] = [
   [{ mode: "total", teamSize: 2, signupMinutes: 60 }, 3_600_000],
   [{ mode: "wins", teamSize: 10, signupMinutes: 1 }, 60_000],
-  [{ mode: "relay", teamSize: 10, signupMinutes: 60 }, 3_600_000 - 4_000 - 9 * 63_000],
-  [{ mode: "relay", teamSize: 2, teamCount: 10, signupMinutes: 60 }, 3_600_000 - 4_000 - 63_000],
+  [{ mode: "relay", teamSize: 10, signupMinutes: 60 }, 3_600_000 - 10_000 - 9 * 63_000],
+  [{ mode: "relay", teamSize: 2, teamCount: 10, signupMinutes: 60 }, 3_600_000 - 10_000 - 63_000],
   [{ mode: "cup", size: 16, signupMinutes: 24, replySeconds: 300 }, 1_440_000],
   [{ mode: "series", teamSize: 2, signupMinutes: 60 }, 47 * 60_000 + 42_000],
 ];

@@ -229,14 +229,14 @@ export function finishedRound(result: FinishedRound): FinishedRound {
   };
 }
 
-export function startRound(state: RoomState, id: string, pack: LivePack, now: number) {
+export function startRound(state: RoomState, id: string, pack: LivePack, now: number, lead = LIVE_LEAD) {
   const lobby = state.round;
   if (lobby?.kind !== "lobby" || id !== lobby.id) return OLD_ROUND;
   if (!canStart(lobby)) return "準備状況が変わりました。一覧を確認してからスタートしてください。";
   const names = labels(lobby.seats);
   const players = lobby.seats.flatMap((seat, i) => ready(seat)
     ? [{ memberId: seat.memberId, seatVersion: seat.seatVersion, tab: seat.tab, name: names[i] }] : []);
-  const startsAt = now + LIVE_LEAD;
+  const startsAt = now + lead;
   state.round = {
     ...info(lobby), kind: "game", startsAt, endsAt: startsAt + LIVE_DURATION,
     order: drawOrder(pack), players, collecting: false,

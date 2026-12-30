@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExchangeConfig, ExchangeTeam } from "../../shared/exchange";
-import { relayTiming, type RelayCue, type RelayNotice, type RelayScoreboard } from "../../shared/relay";
+import { RELAY_LEAD, relayTiming, type RelayCue, type RelayNotice, type RelayScoreboard } from "../../shared/relay";
 import {
-  LIVE_LEAD, TEMP_LIFETIME, TEMP_PACKS, type LiveClientMessage, type LiveServerMessage, type LiveView,
+  TEMP_LIFETIME, TEMP_PACKS, type LiveClientMessage, type LiveServerMessage, type LiveView,
 } from "../../shared/room-live";
 import type { WordItem, WordPlayLog } from "../../shared/types";
 import { wordKeystrokeRanges } from "../../shared/word-typing";
@@ -225,7 +225,7 @@ describe("relay mock commentary", () => {
     const { revision } = lobby.exchange;
     for (const player of players) expect(room.confirm(player, id, revision)).toBeUndefined();
     expect(room.start(id, 0, revision)).toBeUndefined();
-    const first = relayTiming(LIVE_LEAD, 1), last = relayTiming(LIVE_LEAD, 2);
+    const first = relayTiming(RELAY_LEAD, 1), last = relayTiming(RELAY_LEAD, 2);
     const socket = { readyState: WebSocket.OPEN, send: vi.fn<(data: string) => void>() };
     const { send } = await vi.importActual<{
       send(ws: typeof socket, message: LiveServerMessage): void;

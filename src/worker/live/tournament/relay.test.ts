@@ -1,14 +1,14 @@
 import { TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import { expect, it, vi } from "vitest";
 import { exchangeTeams } from "../../../shared/exchange";
-import { RELAY_HANDOFF } from "../../../shared/relay";
+import { RELAY_LEAD, RELAY_HANDOFF } from "../../../shared/relay";
 import { newRelayProgress, relayBoard, relayProgress, relaySchedule } from "../../../shared/relay-rules";
-import { LIVE_DURATION, LIVE_GRACE, LIVE_LEAD } from "../../../shared/room-live";
+import { LIVE_DURATION, LIVE_GRACE } from "../../../shared/room-live";
 import { matchExample, scopeExample as scope } from "../../../shared/tournament/examples";
 import { readOwned } from "../../tournament/queries";
 import { raceResult } from "../../tournament/relay-result";
 import { arrivalOf } from "./protocol";
-import { advance, database, id, keysClose, offset, setup, time } from "./testing";
+import { advance, database, id, relayKeysClose, offset, setup, time } from "./testing";
 
 const relay = (teamCount = 2, teamSize = 2) =>
   ({ ...matchExample, config: { mode: "relay", teamCount, teamSize, signupMinutes: 60 } }) as const;
@@ -32,7 +32,8 @@ it.each([2, 3, 10])(
     expect(view(count).game).toBeUndefined();
     const first = teams.map((_, i) => make(i, 1));
     const when = view(0).game!.startsAt;
-    await advance(keysClose - 1);
+    expect(when).toBe(time + offset + 10_000);
+    await advance(relayKeysClose - 1);
     expect(view(count).game).toBeUndefined();
     await advance(1);
     expect(view(count).game?.startsAt).toBe(when + legDuration);
@@ -88,8 +89,8 @@ it.each([600, 416, 415, 412, 410, 409, 400])(
     const { room, records, direct, start, view, make, submit } = await setup(false, true, undefined, relay());
     await direct(start);
     const score = make(0);
-    await advance(keysClose + 100);
-    const end = time + keysClose;
+    await advance(relayKeysClose + 100);
+    const end = time + relayKeysClose;
     // Prior reads have narrowed D1 time to [local + offset, local + offset + 5].
     room["latestOffset"] = offset + 5;
     const login = room.lobby.players[0].login!;
@@ -119,7 +120,7 @@ it.each([[800, 0], [999, 0], [999, 1], [1000, 0], [1001, 0]])(
     await direct(start);
     const score = make(0);
     const withdraw = { ...seats[0], inputProof: seats[0].inputProof!, action: "withdraw" as const, roundId: score.roundId };
-    await advance(keysClose - 500);
+    await advance(relayKeysClose - 500);
     const sent = Date.now();
     room["latestOffset"] = offset + uncertainty;
     const { session } = room.lobby.players[0].login!;
@@ -151,7 +152,7 @@ it("keeps an accepted first leg when only the receipt authorization crosses expi
   const { room, records, direct, start, view, make, submit } = await setup(false, true, undefined, relay());
   await direct(start);
   const score = make(0);
-  await advance(keysClose + 100);
+  await advance(relayKeysClose + 100);
   const authorize = records.authorize;
   vi.spyOn(records, "authorize").mockImplementationOnce(authorize).mockImplementationOnce(async request => {
     const grant = await authorize(request);
@@ -168,7 +169,7 @@ it("keeps the first guest score across handoff when every authorization takes 60
   await direct(start);
   const first = make(0, 1), later = make(0, 6);
   const startsAt = view(0).game!.startsAt;
-  await advance(keysClose + RELAY_HANDOFF - 1);
+  await advance(relayKeysClose + RELAY_HANDOFF - 1);
   const authorize = records.authorize;
   records.authorize = async request => {
     const grant = await authorize(request);
@@ -197,7 +198,7 @@ it("takes a pinned E+3999 arrival after the next runner starts, excludes E+4000 
   const late = make(0, 1, 30),
     missed = make(2, 1);
   const round = room.progress.inputRound(late.roundId)!;
-  await advance(keysClose + 3999);
+  await advance(relayKeysClose + 3999);
   const at = Date.now(),
     pinned = round.pin(arrivalOf(late), at)!;
   expect(pinned).toBeDefined();
@@ -241,9 +242,9 @@ it("guards the slot, limits and readiness at the scheduled handoff and publishes
   }
   expect(lobby.add({ ...apply, leg: 1 }, null)).toMatchObject({ reason: "occupied" });
   await direct(start);
-  lobby.players[2].preparedAt = time + keysClose;
+  lobby.players[2].preparedAt = time + relayKeysClose;
   lobby.players[3].socket = undefined;
-  await advance(keysClose);
+  await advance(relayKeysClose);
   expect(view(2).race?.absent).toBe(true);
   expect(view(3).race?.absent).toBe(true);
   expect(view(2).game).toBeUndefined();
@@ -287,7 +288,7 @@ it.each([true, false])("only prepares a restored relay seat before its countdown
       command: { ...seats[2], action: "confirm", revision: room.lobby.revision, inputProof: seats[2].inputProof! },
     });
   };
-  await advance(keysClose - 1);
+  await advance(relayKeysClose - 1);
   expect(await returnAndPrepare()).toEqual({ status: "ok" });
   expect(view(2).game).toBeUndefined();
   await advance(1);
@@ -334,7 +335,7 @@ async function liveRelay(count: number, dual = false) {
 it.each([4400, 4999, 5000, 5001])("keeps the published recovery hold until the third sample at %i ms", async third => {
   const { room, race, at, board, sample } = await startRelay(3);
   const start = race.first.startsAt + offset;
-  const timing = relaySchedule(start - LIVE_LEAD, 2)[0];
+  const timing = relaySchedule(start - RELAY_LEAD, 2)[0];
   const event = (index: number, second: number) => ({
     team: exchangeTeams(3)[index], second, correctKeys: second, missKeys: 0,
   });
@@ -884,7 +885,7 @@ it.each([2, 3])("does not grant continuity to late arrivals approved in reverse 
 it("delivers the next runner's game during continuous updates with 600 ms authorizations", async () => {
   const { room, records, direct, start, view } = await setup(false, true, undefined, relay());
   await direct(start);
-  await advance(keysClose - 300);
+  await advance(relayKeysClose - 300);
   const send = vi.mocked(room.lobby.players[2].socket!.send);
   send.mockClear();
   const authorize = records.authorize;
@@ -981,7 +982,7 @@ it.each([3999, 4000, 4001])("projects the comparison at send time before the tim
   expect(JSON.parse(String(playing.mock.calls[0][0])).view.race.watch).toBeUndefined();
   expect(watch.results).toEqual([]);
   expect(watch.rows).toEqual([]);
-  let progress = newRelayProgress(relaySchedule(start - LIVE_LEAD, 2)[0], 3);
+  let progress = newRelayProgress(relaySchedule(start - RELAY_LEAD, 2)[0], 3);
   for (const second of [1, 2]) {
     for (const team of exchangeTeams(3).slice(second - 1)) {
       progress = relayProgress(progress, start + second * 1000, { team, second, correctKeys: second, missKeys: 0 });
@@ -1039,7 +1040,7 @@ it.each(["timeout", "seat", "socket", "stop", "newer frame"])(
 it("requires a fresh broadcast grant to reveal the final result", async () => {
   const { room, records, direct, start, view } = await setup(false, true, undefined, relay());
   await direct(start);
-  await advance(keysClose + legDuration + LIVE_GRACE - 100);
+  await advance(relayKeysClose + legDuration + LIVE_GRACE - 100);
   const send = vi.mocked(room.lobby.players[2].socket!.send);
   send.mockClear();
   const authorize = records.authorize;
@@ -1207,3 +1208,46 @@ it.each([2, 3].flatMap(count => [-700, 700].flatMap(delta =>
     room.stop();
   },
 );
+
+it.each([2, 3, 10].flatMap(size => [-1, 0, 1, 2000, 5999, 6000, 6001].map(delta => ({ size, delta }))))(
+  "caps legacy relay signup for $size runners at the inclusive cutoff ($delta ms)", async ({ size, delta }) => {
+    const limit = 3_600_000 - 10_000 - (size - 1) * 63_000;
+    const { room, db, owner, direct, start, view, records, result } =
+      await setup(true, true, undefined, relay(2, size), 0, limit + 6000);
+    database.exec("UPDATE tournament_rooms SET absent_at=NULL");
+    const cutoff = time + offset + limit;
+    const detail = await readOwned(db, owner, scope.tournamentId);
+    if (!("tournament" in detail)) throw new Error(detail.code);
+    expect.soft(detail.tournament.matches[0].startDeadline).toBe(cutoff);
+    expect.soft(view(0).startBy).toBe(cutoff);
+    expect.soft(view().startBy).toBe(cutoff);
+    vi.setSystemTime(time + limit + delta);
+    for (const actor of room.lobby.actors()) actor.seenUntil = Date.now() + 50_000;
+    const reply = await direct(start);
+    const row = database.prepare("SELECT started_at FROM tournament_rooms").get();
+    if (delta <= 0) {
+      expect(reply.status).toBe("ok");
+      expect(row?.started_at).toBe(cutoff + delta);
+      expect(view().phase).toBe("playing");
+    } else {
+      expect(row?.started_at ?? null).toBeNull();
+      expect(reply.status).not.toBe("ok");
+      await records.close({ ...scope, reason: "deadline" });
+      expect(result()).toMatchObject({ outcome: "expired", reason: "signup" });
+      const closed = await readOwned(db, owner, scope.tournamentId);
+      if (!("tournament" in closed)) throw new Error(closed.code);
+      expect(closed.tournament.matches[0].startDeadline).toBe(cutoff);
+    }
+    room.stop();
+  },
+);
+
+it.each(["short", "fixed", "started", "total"])("preserves %s signup deadlines", async kind => {
+  const match = kind === "total" ? matchExample : relay();
+  const saved = kind === "short" ? 60_000 : 3_533_000;
+  const { room, state, direct, start } = await setup(true, true, undefined, match, 0, saved);
+  if (kind === "fixed") database.exec(`UPDATE tournament_matches SET settings_json=json_set(settings_json,'$.config.wordsPerLeg',10)`);
+  if (kind === "started") expect((await direct(start)).status).toBe("ok");
+  expect((await state()).startDeadline).toBe(time + offset + saved);
+  room.stop();
+});

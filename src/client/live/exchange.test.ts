@@ -158,9 +158,9 @@ it("keeps the relay choice on reload and discloses the anchor limit", async () =
   await act(async () => root.render(createElement(TemporaryStart, { signedIn: false })));
   expect(find("[name=mode]:checked").value).toBe("relay");
   expect(host.textContent).toContain("全3区間を3分6秒");
-  expect(host.textContent).toContain("作成から57分50秒");
+  expect(host.textContent).toContain("作成から57分44秒");
   await click("招待方法へ");
-  expect(host.textContent).toContain("57分50秒後まで");
+  expect(host.textContent).toContain("57分44秒後まで");
 });
 
 async function select(name: string, value: number) {
@@ -200,7 +200,7 @@ it("preserves the field and disclosures from settings through creation", async (
   expect(find("[name=teamCount]").value).toBe("4");
   await click("招待方法へ");
   expect(host.textContent).toContain("打鍵リレー・4チーム・各5人・5分12秒");
-  expect(host.textContent).toContain("55分44秒後まで");
+  expect(host.textContent).toContain("55分38秒後まで");
   expect(host.textContent).toContain("進行専任の主催者は点差の基準を選べます");
   expect(host.textContent).toContain("同時優勝");
   expect(host.textContent).not.toContain("引き分け");

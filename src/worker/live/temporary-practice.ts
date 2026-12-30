@@ -7,6 +7,7 @@ import { LOBBY_BLOCKERS } from "../../shared/temporary-entry";
 import { TEMP_FINISH_WINDOW, TEMP_LIFETIME, type LiveAction, type LiveHistory, type LiveView, type SeatNotice } from "../../shared/room-live";
 import { CupMatch } from "./cup-match";
 import { ExchangeMatch } from "./exchange-match";
+import { RELAY_LEAD } from "../../shared/relay";
 import { RelayMatch, type RelayConnected } from "./relay-match";
 import { SeriesMatch } from "./series-match";
 import type { LiveMeter } from "./metrics";
@@ -181,7 +182,7 @@ export class TemporaryPractice {
     if (now >= this.closeDeadline) return false;
     if (this.relay) {
       const finished = this.relay.advance(now, connected);
-      if (finished) this.meter?.reveal(finished);
+      if (finished) this.meter?.reveal(finished, RELAY_LEAD);
       return now < this.hostDeadline;
     }
     if (this.cup?.started && state.round?.kind !== "game") return this.advanceCup(now, connected);
@@ -490,7 +491,7 @@ export class TemporaryPractice {
       if (lobby.seats.some(s => s.owner && s.unreadySince !== null)) return LOBBY_BLOCKERS.preparing;
       if (lobby.seats.filter(s => s.unreadySince === null).length < 2) return LOBBY_BLOCKERS.tooFew;
     }
-    const problem = startRound(this.state, id, this.pack, now);
+    const problem = startRound(this.state, id, this.pack, now, this.isRelay ? RELAY_LEAD : undefined);
     if (!problem) {
       if (lobby?.kind === "lobby") {
         for (const s of lobby.seats) if (s.unreadySince !== null) this.notices.set(s.memberId, "unready");

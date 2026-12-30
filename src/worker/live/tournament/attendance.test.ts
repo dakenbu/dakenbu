@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { matchExample, scopeExample } from "../../../shared/tournament/examples";
 import { target } from "./lobby";
-import { advance, database, id, keysClose, offset, setup, time } from "./testing";
+import { advance, database, id, keysClose, relayKeysClose, offset, setup, time } from "./testing";
 
 const relay = { ...matchExample, config: { mode: "relay", teamCount: 2, teamSize: 2, signupMinutes: 60 } } as const;
 
@@ -55,19 +55,19 @@ it("keeps the relay running when both first runners disconnect between commit an
     expect(view(i).race?.absent).toBe(true);
     expect(view(i).game).toBeUndefined();
   }
-  await advance(keysClose);
+  await advance(relayKeysClose);
   expect((await state()).phase).toBe("playing");
-  expect(view(2).game?.startsAt).toBe(time + offset + keysClose + 3000);
+  expect(view(2).game?.startsAt).toBe(time + offset + relayKeysClose + 3000);
   room.stop();
 });
 
 it("seals attendance before late expiry and reload without giving the new screen the input", async () => {
   const { room, direct, start, view } = await setup(false, false, undefined, relay);
   const [runner, absent] = room.lobby.players.slice(2);
-  runner.seenUntil = time + keysClose + 1;
-  absent.seenUntil = time + keysClose;
+  runner.seenUntil = time + relayKeysClose + 1;
+  absent.seenUntil = time + relayKeysClose;
   await direct(start);
-  vi.setSystemTime(time + keysClose + 2);
+  vi.setSystemTime(time + relayKeysClose + 2);
   room.sockets.expire();
   const game = view(2).game!;
   expect(game?.words).toBeDefined();
@@ -83,7 +83,7 @@ it("seals attendance before late expiry and reload without giving the new screen
 
 it.each([0, 1, 1000])("bounds the anchor by the real signal with %i ms of extra delay", async delay => {
   const { room, records, direct, start, view, finish, state, result } = await setup(false, false, undefined, relay, 700);
-  const limit = time + 3_533_000;
+  const limit = time + 3_527_000;
 
   for (const actor of room.lobby.actors()) actor.seenUntil = limit + 9000;
   const holder = room.lobby.holder;
@@ -130,11 +130,11 @@ it("accepts same-ms first preparation and freezes the next screen before a late 
   expect(await direct(start)).toEqual({ status: "ok" });
   expect(view(0).game?.words).toBeDefined();
   await advance(1);
-  vi.setSystemTime(time + keysClose + 1);
+  vi.setSystemTime(time + relayKeysClose + 1);
   room.sockets.drop(room.lobby.players[2]);
   const game = view(2).game!;
   expect(game?.words).toBeDefined();
-  expect(game.startsAt).toBe(time + offset + keysClose + 3000);
+  expect(game.startsAt).toBe(time + offset + relayKeysClose + 3000);
   await advance(5);
   expect(view(2).game?.roundId).toBe(game.roundId);
   room.stop();
@@ -218,7 +218,7 @@ it.each(firstStarts.flatMap(match => [true, false].map(early => ({ match, early 
       expect(view(0).game?.words).toBeDefined();
       expect(view(0).roster.find(p => p.self)?.confirmed).toBe(true);
       const score = make(0);
-      await advance(keysClose);
+      await advance(match.config.mode === "relay" ? relayKeysClose : keysClose);
       expect(await submit(score)).toMatchObject({ receipt: "accepted" });
       expect(await submit({ ...score, operationId: id(), wordLogs: [] })).toMatchObject({ receipt: "accepted" });
       if (match.config.mode === "series" || match.config.mode === "cup") {
@@ -263,7 +263,7 @@ it("leaves a disconnected second runner to prepare before handoff", async () => 
   await advance(1);
   expect(await resolve()).toEqual({ status: "ok" });
   expect(next.confirmed).toBe(false);
-  await advance(keysClose - 1);
+  await advance(relayKeysClose - 1);
   await reconnect(2);
   expect(next.confirmed).toBe(false);
   expect(await room.run({ identity: logins[2], command: { ...seats[2], action: "confirm",
@@ -300,7 +300,7 @@ it.each([
   const { room, records, direct, start, view, make, submit, seats, logins } = await setup(false, true, undefined, relay);
   expect(await direct(start)).toEqual({ status: "ok" });
   const score = make(0);
-  const handoff = time + keysClose;
+  const handoff = time + relayKeysClose;
   const runners = room.lobby.players.slice(2);
   if (uncertainty) vi.spyOn(room, "d1UpperBound").mockImplementation(at => at + offset + uncertainty);
   vi.setSystemTime(handoff + checked);
@@ -339,10 +339,10 @@ it.each([
 it.each([0, 1])("uses local receipt for an untimed relay revocation at handoff + %i ms", async delay => {
   const { room, direct, start, view, logins } = await setup(false, true, undefined, relay);
   expect(await direct(start)).toEqual({ status: "ok" });
-  vi.setSystemTime(time + keysClose + delay);
+  vi.setSystemTime(time + relayKeysClose + delay);
   room.revoke(logins[2].session.key);
   expect(view(2).race?.absent).toBe(delay ? undefined : true);
-  room.revoke(logins[3].session.key, time + keysClose + offset - 1);
+  room.revoke(logins[3].session.key, time + relayKeysClose + offset - 1);
   expect(view(3).game?.words).toBeDefined();
   room.stop();
 });
@@ -350,7 +350,7 @@ it.each([0, 1])("uses local receipt for an untimed relay revocation at handoff +
 it("counts a prepared relay runner before a plain disconnect at handoff", async () => {
   const { room, direct, start, view } = await setup(false, true, undefined, relay);
   expect(await direct(start)).toEqual({ status: "ok" });
-  vi.setSystemTime(time + keysClose);
+  vi.setSystemTime(time + relayKeysClose);
   room.sockets.drop(room.lobby.players[2]);
   expect(view(2).game?.words).toBeDefined();
   room.stop();
@@ -370,8 +370,8 @@ it("keeps preparation under a new login when the old login is denied at handoff"
   expect(await room.run({ identity, command: { ...seats[2], seatVersion: 2, screenProof: command.screenProof,
     returnProof: command.nextReturnProof, action: "confirm", revision: room.lobby.revision, inputProof: id() } }))
     .toEqual({ status: "ok" });
-  vi.setSystemTime(time + keysClose);
-  room.revoke(logins[2].session.key, time + offset + keysClose - 1);
+  vi.setSystemTime(time + relayKeysClose);
+  room.revoke(logins[2].session.key, time + offset + relayKeysClose - 1);
   room.sockets.drop(runner);
   expect(view(2).game?.words).toBeDefined();
   room.stop();

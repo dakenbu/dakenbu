@@ -1,4 +1,4 @@
-import { active, deadline, director, scope } from "./conditions";
+import { active, deadline, director, scope, startDeadline } from "./conditions";
 import { forgetClosedOperations, unusedOperation } from "./operations";
 import type { Close } from "./ports";
 import { readState } from "./room-state";
@@ -7,7 +7,7 @@ import { organizer, NOW } from "./sql";
 // An elapsed signup deadline wins only if it was the first effective cutoff.
 // If the director disappeared earlier, delayed maintenance still records that
 // cancellation. A published verdict is immutable under every closing cause.
-const expired = `r.started_at IS NULL AND ${deadline}=m.start_deadline+1 AND ${NOW}>m.start_deadline`;
+const expired = `r.started_at IS NULL AND ${deadline}=${startDeadline}+1 AND ${NOW}>${startDeadline}`;
 const reason = `CASE
   WHEN ${expired} THEN 'signup'
   WHEN ${NOW}>=${deadline} AND ${deadline}=r.absent_at THEN 'absence'
@@ -25,6 +25,7 @@ export function close(db: D1Database, request: Close) {
   const update = `UPDATE tournament_matches AS m SET
       outcome=coalesce(m.outcome,CASE WHEN ${expired} THEN 'expired' ELSE 'cancelled' END),
       reason=CASE WHEN m.outcome IS NULL THEN ${reason} ELSE m.reason END,
+      start_deadline=${startDeadline},
       closed_at=min(${NOW},${deadline}),close_operation=:operationId
       FROM tournaments t JOIN tournament_rooms r ON r.tournament_id=t.id AND r.generation=t.generation
       WHERE ${scope} AND m.id=r.match_id AND m.tournament_id=t.id AND m.generation=r.generation

@@ -188,7 +188,7 @@ it("sets the relay anchor cutoff and forwards only well-formed missed-start repo
   const proof = { guest: room.guest, tab: id(99) };
   const status = await post(room.id + "/status", proof);
   const { view } = await status.json<{ view: { round: { id: string } } }>();
-  expect(view.round).toMatchObject({ expiresAt: base + 3_470_000, exchange: { ...exchange, occupied: { blue: [], white: [] } } });
+  expect(view.round).toMatchObject({ expiresAt: base + 3_464_000, exchange: { ...exchange, occupied: { blue: [], white: [] } } });
   expect(view.round).not.toHaveProperty("roster");
   expect((await post(room.id + "/history", proof)).ok).toBe(true);
   const leave = (missed: unknown) => post(room.id + "/leave", { ...proof, id: view.round.id, missed, seatVersion: 1 });

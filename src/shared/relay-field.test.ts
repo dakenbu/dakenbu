@@ -8,7 +8,7 @@ import {
 } from "./relay-rules";
 
 type Leg = { progress: RelayProgress; result?: RelayLegResult };
-const race = (count = 4, size = 2): Leg[] => relaySchedule(-4000, size).map(t => ({ progress: newRelayProgress(t, count) }));
+const race = (count = 4, size = 2): Leg[] => relaySchedule(-10_000, size).map(t => ({ progress: newRelayProgress(t, count) }));
 const pair = (frame: RelayFrame, a: ExchangeTeam, b: ExchangeTeam) => frame.focus?.[a]?.pairs.find(p => p.opponent === b);
 
 function sample(leg: Leg, team: ExchangeTeam, second: number, at: number, correctKeys = second, missKeys = 0) {

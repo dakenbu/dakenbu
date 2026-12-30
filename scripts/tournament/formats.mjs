@@ -9,8 +9,8 @@ import { button, click } from "../tournament-match.mjs";
 const cases = [
   [{ mode: "total", teamSize: 2, signupMinutes: 1 }, "1分"],
   [{ mode: "wins", teamSize: 10, signupMinutes: 60 }, "60分"],
-  [{ mode: "relay", teamSize: 10, teamCount: 2, signupMinutes: 60 }, "50分29秒"],
-  [{ mode: "relay", teamSize: 2, teamCount: 10, signupMinutes: 60 }, "58分53秒"],
+  [{ mode: "relay", teamSize: 10, teamCount: 2, signupMinutes: 60 }, "50分23秒"],
+  [{ mode: "relay", teamSize: 2, teamCount: 10, signupMinutes: 60 }, "58分47秒"],
   [{ mode: "cup", size: 16, replySeconds: 300, signupMinutes: 24 }, "24分"],
   [{ mode: "series", teamSize: 3, signupMinutes: 60 }, "47分42秒"],
 ];

@@ -8,7 +8,7 @@ import {
 } from "./relay-rules";
 
 type Leg = { progress: RelayProgress; result?: RelayLegResult };
-const race = (size = 2): Leg[] => relaySchedule(-4000, size).map(t => ({ progress: newRelayProgress(t) }));
+const race = (size = 2): Leg[] => relaySchedule(-10_000, size).map(t => ({ progress: newRelayProgress(t) }));
 const accepted = (score: number): ExchangeRecord => ({ status: "accepted", score });
 const missing = { status: "missing" } as const;
 
@@ -41,14 +41,14 @@ describe("relay lineup and clocks", () => {
   });
 
   it("never serialises the next start behind the previous submission deadline", () => {
-    expect(relaySchedule(-4000, 3)).toEqual([
-      { leg: 1, countdownAt: -4000, startsAt: 0, endsAt: 60_000, deadline: 64_000 },
+    expect(relaySchedule(-10_000, 3)).toEqual([
+      { leg: 1, countdownAt: -10_000, startsAt: 0, endsAt: 60_000, deadline: 64_000 },
       { leg: 2, countdownAt: 60_000, startsAt: 63_000, endsAt: 123_000, deadline: 127_000 },
       { leg: 3, countdownAt: 123_000, startsAt: 126_000, endsAt: 186_000, deadline: 190_000 },
     ]);
-    expect(relaySchedule(-4000, 4).at(-1)!.endsAt).toBe(249_000);
-    expect(relayDeadline(0, 2)).toBe(3_533_000);
-    expect(relayDeadline(0, 3)).toBe(3_470_000);
+    expect(relaySchedule(-10_000, 4).at(-1)!.endsAt).toBe(249_000);
+    expect(relayDeadline(0, 2)).toBe(3_527_000);
+    expect(relayDeadline(0, 3)).toBe(3_464_000);
     for (let size = 2; size <= 10; ++size) {
       const createdAt = 7981, acceptedAt = relayDeadline(createdAt, size);
       const anchor = relaySchedule(acceptedAt, size).at(-1)!;
@@ -389,7 +389,7 @@ describe("spectator cues and timers", () => {
   it("wakes up without traffic, expires the warning at the handoff, and never predicts a winner", () => {
     const legs = race(4);
     for (const leg of legs) publish(leg, leg.progress.timing.endsAt + 2000, 100, 200);
-    let at = -4000;
+    let at = -10_000;
     let frame = relayBoard(legs, at);
     const cues: string[] = [];
     for (let i = 0; i < 100; ++i) {
@@ -407,7 +407,7 @@ describe("spectator cues and timers", () => {
       frame = relayBoard(legs, at, frame);
     }
     expect(cues).toEqual([
-      "start@-4000", "pause@3000", "next@55000", "handoff@60000", "confirmed@62000",
+      "start@-10000", "pause@3000", "next@55000", "handoff@60000", "confirmed@62000",
       "pause@66000", "next@118000", "handoff@123000", "confirmed@125000",
       "pause@129000", "next@181000", "handoff@186000", "confirmed@188000",
       "pause@192000", "result@251000",

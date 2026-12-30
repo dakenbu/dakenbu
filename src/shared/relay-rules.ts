@@ -1,11 +1,11 @@
 import { exchangeTeams, mapTeams, type ExchangeEntry, type ExchangeRecord, type ExchangeTeam, type TeamMap, type TeamNumbers } from "./exchange";
 import { exchangeOutcome, exchangeRules } from "./exchange-rules";
 import {
-  RELAY_STALE_AFTER, relayTiming, type RelayCue, type RelayFocus, type RelayLegResult, type RelayScoreboard, type RelayTiming,
+  RELAY_LEAD, RELAY_STALE_AFTER, relayTiming, type RelayCue, type RelayFocus, type RelayLegResult, type RelayScoreboard, type RelayTiming,
 } from "./relay";
 import { relayField, relayFocus } from "./relay-field";
 import { relayProgress, type RelayProgress } from "./relay-progress";
-import { LIVE_LEAD, LIVE_MAX_KEYS, TEMP_FINISH_WINDOW, TEMP_START_WINDOW } from "./room-live";
+import { LIVE_MAX_KEYS, TEMP_FINISH_WINDOW, TEMP_START_WINDOW } from "./room-live";
 import { computeScoreMetrics } from "./scoring";
 
 export { newRelayProgress, relayProgress, type RelayProgress } from "./relay-progress";
@@ -14,11 +14,11 @@ const warnBefore = 5_000;
 const maxScore = computeScoreMetrics(LIVE_MAX_KEYS, 0).score;
 
 export function relaySchedule(acceptedAt: number, teamSize: number): RelayTiming[] {
-  return Array.from({ length: teamSize }, (_, i) => relayTiming(acceptedAt + LIVE_LEAD, i + 1));
+  return Array.from({ length: teamSize }, (_, i) => relayTiming(acceptedAt + RELAY_LEAD, i + 1));
 }
 
 export function relayDeadline(createdAt: number, teamSize: number) {
-  return createdAt + TEMP_START_WINDOW - relayTiming(LIVE_LEAD, teamSize).startsAt;
+  return createdAt + TEMP_START_WINDOW - relayTiming(RELAY_LEAD, teamSize).startsAt;
 }
 
 export function relayClose(createdAt: number, anchorStartsAt: number) {

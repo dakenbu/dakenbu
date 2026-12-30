@@ -1,4 +1,4 @@
-import { deadline } from "./conditions";
+import { deadline, startDeadline } from "./conditions";
 import type { RegistrationReply, Snapshot, Scope } from "./ports";
 import { approved, NOW, statement } from "./sql";
 
@@ -38,7 +38,7 @@ export async function readState(
     ${NOW} AS now, max(0,CASE WHEN r.phase='opening' THEN r.reserved_until
       WHEN r.match_id IS NULL THEN 0 ELSE ${deadline} END - ${NOW}) AS remainingMs,
     coalesce(r.phase,'closed') AS phase,coalesce(r.reserved_until,0) AS reservedUntil,
-    m.opened_at AS openedAt,m.start_deadline AS startDeadline,r.started_at AS startedAt,
+    m.opened_at AS openedAt,${startDeadline} AS startDeadline,r.started_at AS startedAt,
     r.absent_at AS absentAt,r.room_deadline AS roomDeadline,
     ${heldControl},coalesce(r.presence_seq,0) AS presenceSeq,coalesce(r.progress_seq,0) AS progressSeq,
     coalesce(r.progress_operation,m.close_operation) AS progressOperation,coalesce(r.attempt,0) AS attempt,

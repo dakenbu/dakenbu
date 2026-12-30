@@ -175,7 +175,7 @@ async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false, t
   const startCommand = { ...director, id, op: "start", revision };
   if (!manualStart) expect((await post(startCommand)).ok).toBe(true);
   const until = async (elapsed: number) => {
-    const target = base + startDelay + 4000 + elapsed;
+    const target = base + startDelay + 10_000 + elapsed;
     while (Date.now() < target) {
       await vi.advanceTimersByTimeAsync(Math.min(5000, target - Date.now()));
       for (const peer of peers) if (peer.readyState === FakeSocket.OPEN) peer.ping();
@@ -209,7 +209,7 @@ async function relaySockets(teamSize = 2, startDelay = 0, manualStart = false, t
   return { room, id, owner, director, peers, players, until, request, send, report, sample, post, connect, history, exclusive, startCommand };
 }
 
-it.each([[0, "ready"], [3_532_500, "ready"], [3_532_501, "expired"], [0, "lost"]] as const)(
+it.each([[0, "ready"], [3_526_500, "ready"], [3_526_501, "expired"], [0, "lost"]] as const)(
   "checks the relay start 500ms after receiving it at %ims (%s)", async (arrival, state) => {
     const { room, players, owner, startCommand, exclusive } = await relaySockets(2, arrival, true);
     const request = new Request("https://temporary.internal/command", { method: "POST" });
@@ -237,8 +237,8 @@ it.each([[0, "ready"], [3_532_500, "ready"], [3_532_501, "expired"], [0, "lost"]
       expect(response.ok).toBe(true);
       const acceptedAt = base + arrival + 500;
       expect(await response.json()).toMatchObject({ now: acceptedAt,
-        view: { round: { startsAt: acceptedAt + 4000 }, relay: { firstStartsAt: acceptedAt + 4000 } } });
-      expect(players[0].view.round).toMatchObject({ kind: "game", canPlay: true, startsAt: acceptedAt + 4000 });
+        view: { round: { startsAt: acceptedAt + 10_000 }, relay: { firstStartsAt: acceptedAt + 10_000 } } });
+      expect(players[0].view.round).toMatchObject({ kind: "game", canPlay: true, startsAt: acceptedAt + 10_000 });
     }
   });
 
@@ -251,7 +251,7 @@ it.each([2, 10])("rotates 20 relay players in %i teams, with one shared order pe
     const first = teamCount * (leg - 1);
     const batters = players.slice(first, first + teamCount);
     const game = owner.view.round!;
-    expect(game).toMatchObject({ kind: "game", count: teamCount, startsAt: base + 4000 + t, endsAt: base + 64_000 + t, number: leg });
+    expect(game).toMatchObject({ kind: "game", count: teamCount, startsAt: base + 10_000 + t, endsAt: base + 70_000 + t, number: leg });
     expect(peers.filter(peer => peer.view.relay?.watch)).toHaveLength(21 - teamCount);
     for (const peer of players) {
       const playing = batters.includes(peer);
@@ -561,7 +561,7 @@ it("keeps a valid rounded zero in third behind two winners and omits a team with
   expect(players[3].view.relay!.watch!.board.focus!.pairs).toEqual([]);
 });
 
-it.each([[2, 3_533_000], [3, 3_470_000]])("keeps all pages and credentials alive through a last-instant %i-leg start",
+it.each([[2, 3_527_000], [3, 3_464_000]])("keeps all pages and credentials alive through a last-instant %i-leg start",
   async (size, delay) => {
     const { owner, players, until, peers, post } = await relaySockets(size, delay);
     const anchor = (size - 1) * 63_000;
@@ -591,7 +591,7 @@ it("rechecks a delayed status request against the actual handoff before returnin
   await until(59_999);
   const req = new Request("https://temporary.internal/command", { method: "POST" });
   vi.spyOn(req, "json").mockImplementation(async () => {
-    vi.setSystemTime(base + 64_000);
+    vi.setSystemTime(base + 70_000);
     return { op: "status", ...who(3) };
   });
   const { view } = await (await room.fetch(req)).json<{ view: LiveView }>();
@@ -611,17 +611,17 @@ it.each(["status", "history", "ticket"])("runs the countdown and opens leg two w
   expect(exclusive).not.toHaveBeenCalled();
   await until(60_000);
   const batter = players[2];
-  expect(batter.view.round).toMatchObject({ number: 2, startsAt: base + 67_000, canPlay: true });
+  expect(batter.view.round).toMatchObject({ number: 2, startsAt: base + 73_000, canPlay: true });
   expect(batter.view.relay!.watch).toBeUndefined();
   expect(batter.out.filter(m => m.type === "order" && m.id === batter.view.round!.id)).toHaveLength(1);
   await until(63_100);
   done(body);
   const response = await pending;
   if (op === "history") expect(await response.json()).toEqual({ results: [] });
-  else if (op === "ticket") expect(await response.json()).toMatchObject({ now: base + 67_100, ticket: expect.any(String) });
+  else if (op === "ticket") expect(await response.json()).toMatchObject({ now: base + 73_100, ticket: expect.any(String) });
   else {
     const { now, view } = await response.json<{ now: number; view: LiveView }>();
-    expect(now).toBe(base + 67_100);
+    expect(now).toBe(base + 73_100);
     expect(view.round).toMatchObject({ number: 2, canPlay: true });
     expect(view.relay!.watch).toBeUndefined();
   }
@@ -655,7 +655,7 @@ it.each(["packet", "timer"])("does not announce a spurious pause or resumption a
   if (first === "timer") {
     await until(33_000);
     expect(owner.view.relay!.watch!.board.phase).toBe("stale");
-  } else vi.setSystemTime(base + 37_000);
+  } else vi.setSystemTime(base + 43_000);
   send(0, 31, 11);
   expect(owner.view.relay!.watch!.board).toMatchObject({ phase: "live", second: 31, gap: 10, leader: "blue" });
   const states = owner.out.slice(from).filter(m => m.type === "state");
@@ -664,7 +664,7 @@ it.each(["packet", "timer"])("does not announce a spurious pause or resumption a
   await until(34_000);
   expect(owner.view.relay!.watch!.board.phase).toBe("stale");
   await until(34_001);
-  expect(owner.view.relay!.watch!.notice).toMatchObject({ kind: "pause", at: base + 38_000 });
+  expect(owner.view.relay!.watch!.notice).toMatchObject({ kind: "pause", at: base + 44_000 });
   send(0, 33, 12);
   send(1, 33, 11);
   expect(owner.view.relay!.watch!.notice).toMatchObject({ kind: "resume", second: 33, gap: 10 });
@@ -692,7 +692,7 @@ it.each([2, 5])("never reissues a cancelled confirmation on same-tick recovery (
   sample(2, 2);
   sample(3, 1);
   await until(65_000);
-  expect(watch().notice).toMatchObject({ kind: "confirmed", leg: 1, expiresAt: base + 72_000 });
+  expect(watch().notice).toMatchObject({ kind: "confirmed", leg: 1, expiresAt: base + 78_000 });
   const progress = { type: "relay-progress", id: owner.view.round!.id, second: 2, missKeys: 0 } as const;
   players[2].receive({ ...progress, correctKeys: 3 });
   await until(67_000);
@@ -724,7 +724,7 @@ it("applies a last-millisecond withdrawal immediately even if the response is un
   expect(await (await send(0)).json()).toEqual({ receipt: "withdrawn" });
   expect((await send(1)).ok).toBe(true);
   await until(63_100);
-  expect(await response.json()).toMatchObject({ now: base + 63_999, view: { round: { receipt: "withdrawn" } } });
+  expect(await response.json()).toMatchObject({ now: base + 69_999, view: { round: { receipt: "withdrawn" } } });
   expect(owner.view.relay!.watch!.results[0].status).toEqual({ blue: "withdrawn", white: "accepted" });
 });
 
@@ -759,7 +759,7 @@ it.each([
   await until(65_500);
   retry.resume();
   expect(await (await retry.response).json()).toEqual({ receipt: "accepted" });
-  expect(owner.view.relay!.watch!.results).toMatchObject([{ revealedAt: base + 4000 + reveal,
+  expect(owner.view.relay!.watch!.results).toMatchObject([{ revealedAt: base + 10_000 + reveal,
     status: { blue: mode === "blue missing" ? "missing" : "accepted", white: "accepted" } }]);
 });
 
@@ -776,7 +776,7 @@ it("keeps the second leg running during a 60.6s to 65.2s submission check, prese
   const retry = room.fetch(request({ ...command, wordLogs: [] }));
   expect(owner.view.relay!.watch!.results).toEqual([]);
   await until(63_000);
-  expect(players[2].view.round).toMatchObject({ canPlay: true, startsAt: base + 67_000 });
+  expect(players[2].view.round).toMatchObject({ canPlay: true, startsAt: base + 73_000 });
   expect(players[2].view.relay!.watch).toBeUndefined();
   await until(64_000);
   // This request is too late for a new result. It can still retrieve the
@@ -792,7 +792,7 @@ it("keeps the second leg running during a 60.6s to 65.2s submission check, prese
     expect(await response.json()).toEqual({ receipt: "accepted" });
   }
   expect(owner.view.relay!.watch!.board).toMatchObject({ phase: "live", leg: 2, second: 1, values: { blue: 30, white: 20 } });
-  expect(owner.view.relay!.watch!.results).toMatchObject([{ leg: 1, revealedAt: base + 69_200 }]);
+  expect(owner.view.relay!.watch!.results).toMatchObject([{ leg: 1, revealedAt: base + 75_200 }]);
   expect((await history(0)).results).toHaveLength(1);
   expect((await history(3)).results).toHaveLength(0);
 });
@@ -819,7 +819,7 @@ it("dates both tables at actual publication when the first leg finishes review a
   await until(130_000);
   release();
   expect((await delayed).ok).toBe(true);
-  const revealedAt = base + 134_000;
+  const revealedAt = base + 140_000;
   const final = owner.view.relay!.watch!;
   expect(final).toMatchObject({
     results: [{ leg: 1, revealedAt }, { leg: 2, revealedAt }],

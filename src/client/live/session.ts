@@ -425,7 +425,7 @@ export class LiveSession {
   }
 
   // Load before reporting ready. Never suspend or replace the native input
-  // during the four-second start signal, including on a slow connection.
+  // during the start signal, including on a slow connection.
   private async prepareExchange(id: string) {
     this.loadingPrompt = true;
     try {

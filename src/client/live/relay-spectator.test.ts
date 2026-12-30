@@ -55,11 +55,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("opens with only the actual two runners and four beats, then joins the observed zero to second one", () => {
+it("opens with only the actual two runners and ten beats, then joins the observed zero to second one", () => {
   const name = "Abc123長い名前👩🏽‍💻".repeat(8);
   const lineup = { blue: [name, "青2"], white: ["白1", "白2"] };
-  render(-4000, waiting, { lineup });
-  for (const beat of [4, 3, 2, 1]) {
+  render(-10000, waiting, { lineup });
+  for (const beat of [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]) {
     expect(text(".relay-countdown h2")).toBe("第1区 開始まで");
     expect(text("[role=timer]")).toBe(beat + "秒");
     expect(all(".relay-pass bdi").map(n => n.textContent)).toEqual([name, "白1"]);

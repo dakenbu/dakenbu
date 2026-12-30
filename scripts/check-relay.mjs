@@ -57,7 +57,7 @@ function inspect(client, { view, now }) {
   const { me, watch, firstStartsAt } = relay;
   if (me) {
     const start = firstStartsAt + (me.leg - 1) * 63_000;
-    const restricted = now >= start - (me.leg === 1 ? 4000 : 3000) && now < start + 60_000;
+    const restricted = now >= start - (me.leg === 1 ? 10000 : 3000) && now < start + 60_000;
     if (restricted && (watch || view.temporary.hasHistory || view.result)) errors.push("player saw the scoreboard");
     if (restricted && client.otherTab) {
       if (round?.canPlay || me.seat !== "elsewhere" || view.owner) errors.push("other tab took a seat or host role");

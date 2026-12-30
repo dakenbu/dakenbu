@@ -1,9 +1,9 @@
-import { RELAY_HANDOFF } from "../../shared/relay";
-import { LIVE_DURATION, LIVE_LEAD, LIVE_AFTER_COLLECTION, LIVE_GRACE, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_START_WINDOW } from "../../shared/room-live";
+import { RELAY_LEAD, RELAY_HANDOFF } from "../../shared/relay";
+import { LIVE_DURATION, LIVE_AFTER_COLLECTION, LIVE_GRACE, TEMP_FINISH_WINDOW, TEMP_LIFETIME, TEMP_START_WINDOW } from "../../shared/room-live";
 import { SERIES_GAMES, SERIES_REST } from "../../shared/series";
 import { seriesDeadline } from "../../shared/series-rules";
 import { HOST_GRACE } from "../../shared/tournament";
-import { active, director, holder, scope } from "./conditions";
+import { active, director, holder, scope, startDeadline } from "./conditions";
 import { rememberLiveOperation, unusedOperation } from "./operations";
 import type { FirstStart, TournamentRecords } from "./ports";
 import { readState } from "./room-state";
@@ -47,7 +47,7 @@ const authenticatedRoster = (count = "m.player_count", owner = ":ownerPlays") =>
         AND c.generation=r.generation AND c.expires_at>${NOW})`;
 
 const startDuration = `:closeAfterMs=${TEMP_FINISH_WINDOW}+CASE WHEN json_extract(m.settings_json,'$.config.mode')='relay'
-  THEN ${LIVE_LEAD}+(json_extract(m.settings_json,'$.config.teamSize')-1)*${LIVE_DURATION+RELAY_HANDOFF} ELSE 0 END`;
+  THEN ${RELAY_LEAD}+(json_extract(m.settings_json,'$.config.teamSize')-1)*${LIVE_DURATION+RELAY_HANDOFF} ELSE 0 END`;
 
 export function start(db: D1Database, request: FirstStart) {
   const fields = { ...request, ...request.session };
@@ -66,7 +66,7 @@ export function start(db: D1Database, request: FirstStart) {
         AND json_extract(m.settings_json,'$.config.mode') IN ('total','wins','relay','cup','series')
         AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion
         AND ${startDuration}
-        AND ${NOW}<:connectedUntil AND ${NOW}<=m.start_deadline AND ${authenticatedRoster()}`,
+        AND ${NOW}<:connectedUntil AND ${NOW}<=${startDeadline} AND ${authenticatedRoster()}`,
       replay: `${active} AND ${organizer} AND ${authenticatedRoster()}` },
     rememberLiveOperation,
   ], `${holder} AND ${decided} AND r.phase='playing' AND ${startDuration} AND r.room_deadline=min(m.opened_at+${TEMP_LIFETIME},

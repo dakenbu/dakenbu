@@ -136,11 +136,11 @@ export class LiveMeter {
     });
   }
 
-  reveal(game: Game) {
+  reveal(game: Game, lead = LIVE_LEAD) {
     const counts = { accepted: 0, empty: 0, withdrawn: 0, missing: 0 };
     for (const p of game.players) counts[p.receipt ?? "missing"]++;
     this.events.push({
-      type: "reveal", day: dayAt(game.startsAt - LIVE_LEAD), seats: game.players.length, ...counts,
+      type: "reveal", day: dayAt(game.startsAt - lead), seats: game.players.length, ...counts,
     });
   }
 

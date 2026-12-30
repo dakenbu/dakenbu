@@ -3,10 +3,10 @@ import { retireLiveLogin } from "../logins";
 import type { Command } from "./protocol";
 import { matchExample } from "../../../shared/tournament/examples";
 import { connected, RECONNECT_MS, target } from "./lobby";
-import { advance, database, id, keysClose, offset, setup, time } from "./testing";
+import { advance, database, id, keysClose, relayKeysClose, offset, setup, time } from "./testing";
 
 const relay = { ...matchExample, config: { mode: "relay", teamCount: 2, teamSize: 2, signupMinutes: 60 } } as const;
-const handoff = time + keysClose;
+const handoff = time + relayKeysClose;
 
 async function waitingRunner(gap = 500, lead = 100) {
   const fixture = await setup(false, true, undefined, relay);
@@ -150,7 +150,7 @@ async function delayedAuth(role: "director" | "player" | "runner", beforeHandoff
   const { room, direct, start, records, owner, logins } = fixture;
   if (role === "runner") {
     expect(await direct(start)).toEqual({ status: "ok" });
-    await advance(keysClose - beforeHandoff - 1);
+    await advance(relayKeysClose - beforeHandoff - 1);
   }
   const actor = role === "director" ? room.lobby.holder : room.lobby.players[2];
   const identity = role === "director" ? owner : logins[2];
