@@ -44,45 +44,57 @@ it("checks a standalone draft outside the catalog without editing it or requirin
 });
 
 it("checks a nonconsecutive pair of levels and flags an existing ID for review", () => {
-  const existing = readdirSync("data/practice").find(name => name.endsWith(".json") && name !== "window-1-light.json");
-  const first = draft("window-1-light.json", { level: "教養編" });
-  const third = draft(existing ?? "window-3-light.json", { references: [ref] });
-  const { status, stdout, stderr } = check(first, third);
-  expect(status, stderr).toBe(0);
-  expect(stdout).toContain(first + " 教養編");
-  expect(stdout).toContain(third + " 専門編");
-  if (existing) expect(stderr).toContain(third + " 同じ ID の掲載原稿があります");
+  const published = new Set(readdirSync("data/practice").filter(name => /^[a-z][a-z0-9-]*\.json$/.test(name)));
+  const [existing, another] = published;
+  expect(existing, "a published manuscript is required to check ID reuse").toBeDefined();
+  let n = 1;
+  let unused;
+  do {
+    unused = `window-${n++}-light.json`;
+  } while (published.has(unused));
+  const first = draft(unused, { level: "教養編" });
+  const third = draft(existing, { references: [ref] });
+  const cases = [[third], [first], [first, third], [third, first]];
+  if (another) cases.push([third, first, draft(another, { references: [ref] })]);
+  for (const files of cases) {
+    const { status, stdout, stderr } = check(...files);
+    expect(status, stderr).toBe(0);
+    expect(stdout.includes(first + " 教養編")).toBe(files.includes(first));
+    expect(stdout.includes(third + " 専門編")).toBe(files.includes(third));
+    const warned = Array.from(stderr.matchAll(/^(.*) 同じ ID の掲載原稿があります/gm), match => match[1]);
+    expect(warned).toEqual(files.filter(file => file !== first));
+  }
 });
 
 it("reports each malformed draft and also checks the remaining files", () => {
   const segment = (display, reading, alternatives) => ({ segments: [{ display, reading, alternatives }] });
   const broken = draft("broken.json");
   writeFileSync(broken, "{");
-  const { status, stdout, stderr } = check(
-    broken,
-    draft("Bad ID.json"),
-    draft("level.json", { level: "初級" }),
-    draft("empty.json", { segments: [] }),
-    draft("typo.json", { refernces: [] }),
-    draft("punctuation.json", segment("雨。", "あめ。", ["あま、"])),
-    draft("kana.json", segment("雨", "あめ", ["アメ"])),
-    draft("unsupported.json", segment("雨", "雨")),
-    draft("prefix.json", segment("愛", "あい", ["あ"])),
-    draft("scheme.json", { references: [{ ...ref, url: "http://example.org" }] }),
-    draft("hash.json", { references: [{ ...ref, url: ref.url + "#page=2" }] }),
-    draft("page.json", { references: [{ ...ref, page: 0 }] }),
-    draft("duplicate.json", { references: [ref, { ...ref, page: undefined, url: ref.url + "#page=3" }] }),
-    draft("same.json", { references: [ref] }),
-    draft("same.json"),
-  );
+  const valid = draft("same.json", { references: [ref] });
+  const invalid = [
+    [broken, /JSON/],
+    [draft("Bad ID.json"), /ファイル名を英小文字で始まる ID/],
+    [draft("level.json", { level: "初級" }), /level 無効な選択/],
+    [draft("empty.json", { segments: [] }), /segments .*1要素以上/],
+    [draft("typo.json", { refernces: [] }), /認識されていないキー.*refernces/],
+    [draft("punctuation.json", segment("雨。", "あめ。", ["あま、"])), /区間 1.*句読点/],
+    [draft("kana.json", segment("雨", "あめ", ["アメ"])), /区間 1.*重複/],
+    [draft("unsupported.json", segment("雨", "雨")), /区間 1.*入力できません/],
+    [draft("prefix.json", segment("愛", "あい", ["あ"])), /区間 1.*入力できません/],
+    [draft("scheme.json", { references: [{ ...ref, url: "http://example.org" }] }), /参考文献 1 の HTTPS URL/],
+    [draft("hash.json", { references: [{ ...ref, url: ref.url + "#page=2" }] }), /参考文献 1 の HTTPS URL とページ指定/],
+    [draft("page.json", { references: [{ ...ref, page: 0 }] }), /参考文献 1 page .*0より大きい/],
+    [draft("duplicate.json", { references: [ref, { ...ref, page: undefined, url: ref.url + "#page=3" }] }),
+      /参考文献 2 のリンクが重複/],
+  ];
+  const repeated = draft("same.json");
+  const { status, stdout, stderr } = check(...invalid.map(([file]) => file), valid, repeated);
   expect(status).toBe(1);
-  for (const name of ["broken", "Bad ID", "level", "empty", "typo", "scheme", "hash", "page", "duplicate"]) {
-    expect(stderr).toContain(name + ".json");
+  const messages = stderr.split("\n");
+  for (const [file, reason] of [...invalid, [repeated, /ID が重複/]]) {
+    const reasons = messages.filter(line => line.startsWith(file + " ")).map(line => line.slice(file.length + 1));
+    expect(reasons, file).toContainEqual(expect.stringMatching(reason));
+    expect(stdout).not.toContain(file);
   }
-  expect(stderr).toMatch(/punctuation\.json 区間 1.*句読点/);
-  expect(stderr).toMatch(/kana\.json 区間 1.*重複/);
-  expect(stderr).toMatch(/unsupported\.json 区間 1.*入力できません/);
-  expect(stderr).toMatch(/prefix\.json 区間 1.*入力できません/);
-  expect(stderr).toMatch(/same\.json .*ID が重複/);
-  expect(stdout).toContain("same.json 専門編");
+  expect(stdout).toContain(valid + " 専門編");
 });
