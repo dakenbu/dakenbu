@@ -348,8 +348,12 @@ it.for(["playing","saving","direct","retry","backup","early","throttled"] as con
   };
   if (phase==="playing" || phase==="saving") show({...view,phase,game:received});
   else if (backup) {
-    const [winner,late]=phase==="retry" ? [first,backup] : [backup,first];
+    const backupSignal=send.mock.calls[1][1];
+    expect(signal.aborted).toBe(false);
+    expect(backupSignal.aborted).toBe(false);
+    const [winner,late,lateSignal]=phase==="retry" ? [first,backup,backupSignal] : [backup,first,signal];
     await winner.accept();
+    expect(lateSignal.aborted).toBe(true);
     checkReceipt();
     await late.accept();
   } else await first.accept();
