@@ -7,13 +7,21 @@ const links = packLinks("https://example.org/r/lab", "pack-2");
 
 describe("weekly challenge", () => {
   it("keeps the database order and omits internal fields from in-app rankings", () => {
-    const base = { score: 1000, keysPerSec: 2, accuracy: 97, completedWords: 13 };
-    const scores = ["a", "b"].map((memberId, i) => ({
-      ...base, id: "score-" + memberId, weekKey: "current", memberId, nickname: memberId.toUpperCase(), createdAt: i,
-    }));
-    expect(toRankingEntries(scores)).toEqual([
-      { ...base, rank: 1, memberId: "a", nickname: "A", rankGrade: "C", achievedAt: 0 },
-      { ...base, rank: 2, memberId: "b", nickname: "B", rankGrade: "C", achievedAt: 1 },
+    const base = { keysPerSec: 2, accuracy: 97, completedWords: 13 };
+    const row = (memberId: string, score: number, createdAt: number) => ({
+      ...base, id: "score-" + memberId, weekKey: "current", memberId, nickname: memberId.toUpperCase(),
+      score, createdAt,
+    });
+    // Neither the full list nor the three tied entries are in time or member ID order.
+    const scores = [
+      row("c", 900, 2), row("b", 1000, 1), row("a", 1000, 0), row("e", 1000, 3), row("d", 800, 4),
+    ];
+    expect(toRankingEntries(scores)).toStrictEqual([
+      { ...base, rank: 1, memberId: "c", nickname: "C", score: 900, rankGrade: "C", achievedAt: 2 },
+      { ...base, rank: 2, memberId: "b", nickname: "B", score: 1000, rankGrade: "C", achievedAt: 1 },
+      { ...base, rank: 3, memberId: "a", nickname: "A", score: 1000, rankGrade: "C", achievedAt: 0 },
+      { ...base, rank: 4, memberId: "e", nickname: "E", score: 1000, rankGrade: "C", achievedAt: 3 },
+      { ...base, rank: 5, memberId: "d", nickname: "D", score: 800, rankGrade: "D", achievedAt: 4 },
     ]);
   });
 
@@ -41,7 +49,6 @@ describe("weekly challenge", () => {
       "60秒で挑戦する", "番付を見る", "/r/lab?packId=pack-2", "/r/lab/ranking?packId=pack-2"]) {
       expect(body).toContain(text);
     }
-    expect(body).not.toContain("500 pt");
   });
 
   it("does not invent runners-up or expand the Slack links", () => {

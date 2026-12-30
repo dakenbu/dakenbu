@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/d1";
 import { parse } from "jsonc-parser";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { FREE_MAX_CUSTOM_PACKS, FREE_MAX_ROOMS, ROOM_CREATE_RECOVERY_MS } from "../../shared/room-limits";
 import { createRoomOnce, pruneRoomCreationRequests } from "../db/room-creation";
 import { getJstWeekKey } from "../../shared/scoring";
@@ -298,18 +298,25 @@ it.each([false, true])("uses stored records for personal best and weekly leaders
     score: 1600, isPersonalBest: !prior, personalBestDiff: null, isNewWeeklyLeader: true, weeklyRank: 1, allTimeRank: 1,
   } });
   expect(send).toHaveBeenCalledOnce();
-  expect(send.mock.calls[0][0].event).toMatchObject({
-    type: "new_leader",
-    previousLeader: prior ? "A" : null,
-    top3: prior
-      ? [{ nickname: "D", score: 1600 }, { nickname: "A", score: 1000 }, { nickname: "B", score: 1000 }]
-      : [{ nickname: "D", score: 1600 }],
-  });
   const ranking = await (await request("/r/lab/ranking")).json() as RoomRankingResponse;
   expect(ranking.packId).toBe("z");
   expect(ranking.weeklyRanking.map(row => row.nickname)).toEqual(prior ? ["D", "A", "B", "C"] : ["D"]);
-  if (prior) expect(ranking.weeklyRanking[1].achievedAt).toBe(1);
+  if (prior) {
+    expect(ranking.weeklyRanking[1].achievedAt).toBe(1);
+    expect(ranking.weeklyRanking[3]).toMatchObject({ rank: 4, nickname: "C", score: 500 });
+  }
   expect(ranking.allTimeRanking[0].score).toBe(prior ? 1900 : 1600);
+  const event = send.mock.calls[0][0].event;
+  assert(event.type === "new_leader");
+  expect(event.previousLeader).toBe(prior ? "A" : null);
+  expect(event.top3).toEqual(prior
+    ? [{ nickname: "D", score: 1600 }, { nickname: "A", score: 1000 }, { nickname: "B", score: 1000 }]
+    : [{ nickname: "D", score: 1600 }]);
+  if (prior) {
+    for (const provider of ["slack", "discord", "teams", "google_chat"]) {
+      expect(JSON.stringify(webhook.buildWebhookPayload(provider, event))).not.toContain("500 pt");
+    }
+  }
 });
 
 it.each([
@@ -674,16 +681,33 @@ it("does not announce a hidden pack or disclose its new draft title in a weekly 
   expect(JSON.stringify(send.mock.calls[0][0].event)).not.toContain("draft title");
 });
 
-it("breaks equal growth by member and pack like the room growth board", async () => {
-  addScores();
-  const send = watchLeaderNotifications();
-  db.sqlite.exec(`DELETE FROM scores;
-    INSERT INTO scores VALUES ('p1','room','a','z',100,1,100,10,0,1,'2020-W01',1),
-                              ('p2','room','z','z',900,1,100,90,0,1,'2020-W01',2)`);
-  db.sqlite.prepare(`INSERT INTO scores VALUES ('c1','room','a','z',200,1,100,20,0,1,?,3),
-                                            ('c2','room','z','z',1000,1,100,100,0,1,?,4)`).run(getJstWeekKey(), getJstWeekKey());
-  await sendWeeklyDigestForRoom(env, "room", true);
-  expect(send.mock.calls[0][0].event).toMatchObject({ growthMvp: { nickname: "B", improvement: 100 } });
+it.each([
+  { packA: 100, packZ: 900, pctA: 100, pctZ: 11 },
+  { packA: 900, packZ: 100, pctA: 11, pctZ: 100 },
+])("breaks equal growth by member and pack like the room growth board ($pctA%)", async ({ packA, packZ, pctA, pctZ }) => {
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  try {
+    addScores();
+    const send = watchLeaderNotifications();
+    db.sqlite.exec("DELETE FROM scores");
+    const score = db.sqlite.prepare("INSERT INTO scores VALUES (?,'room',?,?,?,1,100,?,0,1,?,?)");
+    const prior = now - 7 * 86_400_000;
+    // Both packs gain 100 points. Pack a must win regardless of which percentage is higher.
+    for (const [member, pack, best] of [["a", "z", packZ], ["z", "z", packZ], ["a", "a", packA]] as const) {
+      score.run("prior-" + member + pack, member, pack, best, best / 10, getJstWeekKey(new Date(prior)), prior);
+      score.run("current-" + member + pack, member, pack, best + 100, (best + 100) / 10, week, now);
+    }
+    await sendWeeklyDigestForRoom(env, "room", true);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0].event).toMatchObject({
+      type: "weekly_digest", growthMvp: { nickname: "B", improvement: 100, improvementPct: pctA },
+    });
+    const ranking = await (await request("/r/lab/ranking")).json() as RoomRankingResponse;
+    expect(ranking.weeklyGrowth).toEqual([
+      { memberId: "a", nickname: "B", previousBest: packA, currentBest: packA + 100, improvement: 100, improvementPct: pctA },
+      { memberId: "z", nickname: "A", previousBest: packZ, currentBest: packZ + 100, improvement: 100, improvementPct: pctZ },
+    ]);
+  } finally { vi.useRealTimers(); }
 });
 
 it("allows just one simultaneous creation into the last free slot, with no orphan words or extra notice", async () => {
