@@ -7,7 +7,7 @@ import { destroyHistory, readHistory, saveRound } from "./history";
 import { freezePack, readPack } from "./pack";
 import { LiveMeter } from "./metrics";
 import { Progress, type ProgressSnapshot } from "./progress";
-import { attached, close, connectionLimit, makeHandshakeSpace, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
+import { attached, close, connectionLimit, loginDeadline, makeHandshakeSpace, samePage, send, sendPack, socketInput, type Connection, type Ticket } from "./connections";
 import {
   FULL, action, advance, closeLobby, disconnected, heartbeat, nextDeadline, openLobby,
   startRound, submit, viewFor, type RoomState, type Viewer,
@@ -16,11 +16,10 @@ import {
 // Aim for every third ping. A slightly early third ping should not postpone
 // verification until the fourth and squeeze out the single retry.
 const LOGIN_CHECK_AFTER = LIVE_HEARTBEAT * 2.5;
-const LOGIN_RETRY_LIMIT = LIVE_HEARTBEAT * 5;
 
 function allowLoginRetry(data: Connection, now: number) {
   if (!data.viewer || data.checkedAt === undefined || data.retryLogin) return false;
-  const deadline = data.checkedAt + LOGIN_RETRY_LIMIT;
+  const deadline = loginDeadline(data);
   if (now >= deadline) return false;
   data.retryLogin = true;
   data.expires = Math.min(data.expires, deadline);
@@ -252,7 +251,7 @@ export class RoomLive extends DurableObject<AppBindings> {
     const view = viewFor(this.state, viewer, this.progress.total);
     const data = attached(ws);
     if (sendPack(ws, data, view, this.state, this.pack)) ws.serializeAttachment(data);
-    send(ws, { type: "state", view, now });
+    send(ws, { type: "state", view, now }, data);
   }
 
   private authorize(ws: WebSocket, data: Connection, key: string, now: number) {
@@ -296,7 +295,7 @@ export class RoomLive extends DurableObject<AppBindings> {
     if (this.deleted || typeof message !== "string" || message.length > 512) return ws.close(1008, "invalid");
     let data = attached(ws);
     let now = Date.now();
-    if (data.viewer && (now >= data.expires || (data.viewer.session && now >= data.viewer.session.expires))) {
+    if (data.viewer && now >= Math.min(data.expires, loginDeadline(data))) {
       return this.run(now, () => {}, true);
     }
     if (now - data.since >= 1000) {
@@ -330,32 +329,34 @@ export class RoomLive extends DurableObject<AppBindings> {
       if (peer) {
         // Persist receipt before the read, including a deadline in case
         // the object restarts before the timer fires. Do not renew yet.
-        const deadline = (data.checkedAt ?? started) + LOGIN_RETRY_LIMIT;
-        data.expires = Math.min(data.expires, Math.max(deadline, started + LOGIN_CHECK_TIMEOUT));
+        data.expires = Math.min(data.expires, loginDeadline(data));
         this.run(started, () => {
           ws.serializeAttachment(data);
           heartbeat(this.state, peer, started);
         }, true);
       } else ws.serializeAttachment(data);
       const active = await isLiveLoginActive(this.env.DB, login.key);
-      if (this.deleted || ws.readyState !== WebSocket.OPEN) return;
+      if (this.deleted) return;
       now = Date.now();
-      data = attached(ws);
+      if (ws.readyState === WebSocket.OPEN) data = attached(ws);
       if (data.checking?.started !== started) return;
+      // A negative result applies to every socket for this login, even if
+      // the page which started the read has disconnected in the meantime.
+      if (active === false) {
+        this.revoke(login, now);
+        if (!peer && ws.readyState === WebSocket.OPEN) close(ws, 4001, "expired");
+        return;
+      }
+      if (ws.readyState !== WebSocket.OPEN) return;
       lastPing = data.checking.lastPing;
       delete data.checking;
       if (!this.pause && data.viewer && now >= login.expires) return this.run(now, () => {}, true);
       if (this.pause || now >= data.expires || (active === null && !allowLoginRetry(data, now))) {
         return this.retrySocket(ws);
       }
-      if (active === false) {
-        this.revoke(login, now);
-        if (!data.viewer) close(ws, 4001, "expired");
-        return;
-      }
       if (active) {
         delete data.retryLogin;
-        data.checkedAt = started;
+        data.checkedAt = Math.max(data.checkedAt ?? 0, started);
       }
     }
     const viewer = data.viewer;
@@ -364,6 +365,30 @@ export class RoomLive extends DurableObject<AppBindings> {
       return this.run(now, () => this.authorize(ws, data, msg.ticket, now), true, () => !!data.viewer);
     }
     if (msg.type === "auth") return ws.close(4001, "unauthorized");
+    // Acquiring a seat requires a fresh read. Do not reserve it, block
+    // other players or undo an intervening transfer while waiting on D1.
+    const lobby = this.state.round;
+    let seatCheck: { version?: number } | undefined;
+    if (viewer.session && viewer.member && (msg.type === "join" || msg.type === "transfer") &&
+        lobby?.kind === "lobby" && lobby.id === msg.id) {
+      seatCheck = { version: lobby.seats.find(s => s.memberId === viewer.member!.id)?.seatVersion };
+      const started = now;
+      const active = await isLiveLoginActive(this.env.DB, viewer.session.key);
+      if (this.deleted) return;
+      now = Date.now();
+      if (active === false) {
+        this.revoke(viewer.session, now);
+        return;
+      }
+      if (ws.readyState !== WebSocket.OPEN) return;
+      data = attached(ws);
+      if (data.viewer?.session?.key !== viewer.session.key ||
+          !samePage(data.viewer, viewer)) return;
+      if (this.pause || !active) return this.retrySocket(ws);
+      if (now >= Math.min(data.expires, loginDeadline(data))) return this.run(now, () => {}, true);
+      data.checkedAt = Math.max(data.checkedAt ?? 0, started);
+      ws.serializeAttachment(data);
+    }
     this.run(now, () => {
       if (msg.type === "ping") {
         data.pings++;
@@ -371,7 +396,7 @@ export class RoomLive extends DurableObject<AppBindings> {
         else if (!data.retryLogin) data.expires = Math.min(lastPing + 45_000, viewer.session?.expires ?? Infinity);
         ws.serializeAttachment(data);
         if (!login) heartbeat(this.state, viewer, now);
-        send(ws, { type: "pong", sent: msg.sent, now });
+        send(ws, { type: "pong", sent: msg.sent, now }, data);
         return;
       }
       if (msg.type === "progress") {
@@ -380,15 +405,18 @@ export class RoomLive extends DurableObject<AppBindings> {
             !this.progress.update(round, viewer, msg.seq, msg.correctKeys, now)) return;
         this.ctx.storage.kv.put("progress", this.progress.snapshot(round.id));
         for (const peer of this.ctx.getWebSockets()) {
-          const who = attached(peer).viewer;
+          const recipient = attached(peer);
+          const who = recipient.viewer;
           if (who && (who.owner || round.players.some(p => p.memberId === who.member?.id))) {
-            send(peer, { type: "total", total: this.progress.total, id: msg.id, at: now });
+            send(peer, { type: "total", total: this.progress.total, id: msg.id, at: now }, recipient);
           }
         }
         return;
       }
       const round = this.state.round;
-      if (!round || round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave")) {
+      if (!round || round.id !== msg.id || (round.kind !== "lobby" && msg.type !== "leave") ||
+          (seatCheck && (round !== lobby || round.kind !== "lobby" ||
+            round.seats.find(s => s.memberId === viewer.member?.id)?.seatVersion !== seatCheck.version))) {
         this.push(ws, viewer, now);
         return;
       }
@@ -397,7 +425,7 @@ export class RoomLive extends DurableObject<AppBindings> {
         ? "お題を読み込んで時計を合わせてください。"
         : action(this.state, msg.id, viewer, msg.type, now, msg.type === "leave" ? msg.seatVersion : undefined);
       if (problem === FULL) this.meter?.count("full", now);
-      if (problem) send(ws, { type: "error", message: problem, id: msg.id, op: msg.type, phase: round.kind, version });
+      if (problem) send(ws, { type: "error", message: problem, id: msg.id, op: msg.type, phase: round.kind, version }, data);
       if (version === this.state.version) this.push(ws, viewer, now);
     }, msg.type === "ping" && !login);
   }
@@ -489,8 +517,9 @@ export class RoomLive extends DurableObject<AppBindings> {
     // the alarm for that exact instant has not yet run.
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      const { viewer, expires } = attached(ws);
-      if (viewer?.session && now >= viewer.session.expires) {
+      const data = attached(ws);
+      const { viewer, expires } = data;
+      if (viewer?.session && (now >= viewer.session.expires || this.revoked.some(s => matches(viewer, s.key)))) {
         this.signOut(ws, viewer, now);
         heartbeatChanged = true;
       } else if (now >= expires) {
@@ -500,6 +529,10 @@ export class RoomLive extends DurableObject<AppBindings> {
           this.disconnect(ws, viewer, now, true);
           heartbeatChanged = true;
         }
+      } else if (viewer && now >= loginDeadline(data)) {
+        close(ws, LIVE_RETRY, "retry");
+        this.disconnect(ws, viewer, now, true);
+        heartbeatChanged = true;
       }
     }
     if (this.tickets.some(t => t.expires <= now)) {
@@ -524,8 +557,9 @@ export class RoomLive extends DurableObject<AppBindings> {
     let at = Math.min(...this.tickets.map(t => t.expires), ...this.revoked.map(s => s.expires));
     for (const ws of this.ctx.getWebSockets()) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      const { viewer, expires } = attached(ws);
-      at = Math.min(at, expires);
+      const data = attached(ws);
+      const { viewer, expires } = data;
+      at = Math.min(at, expires, loginDeadline(data));
       if (changed && viewer) this.push(ws, viewer, now);
     }
     // Publish first. Reading the next pack must not delay the shared reveal.

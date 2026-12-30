@@ -15,7 +15,7 @@ export default function PrivacyPage() {
 
       <header className="mt-4 border-b-2 border-[#202622] pb-4">
         <h1 className="text-2xl font-bold text-[#202622]">プライバシーポリシー</h1>
-        <p className="mt-1 font-mono text-xs text-ink-muted">最終更新日　2026年12月28日</p>
+        <p className="mt-1 font-mono text-xs text-ink-muted">最終更新日　2026年12月30日</p>
       </header>
 
       <div className="mt-8 space-y-8 text-sm leading-relaxed text-[#202622]">
@@ -25,7 +25,13 @@ export default function PrivacyPage() {
             <li>
               <strong className="text-[#202622]">管理者アカウント情報：</strong>
               メールアドレス、管理者名、パスワード（ソルト付きハッシュとして保存）または Google アカウントの識別子
+              <p>メールアドレスの確認日時と、パスワード変更前のログインを見分ける番号を退会まで記録します。再設定後は、ログインの識別子と有効期限を記録します。ログアウト、再設定、退会の際に本人との関連を外し、期限を過ぎた記録は定期的に削除します。</p>
               <p>ルームの重複作成を防ぐため、作成操作を区別する番号のハッシュ、管理者とルームの識別子、作成日時を記録します。ルームを削除するとその識別子を外します。作成から24時間を過ぎた記録は定期処理で削除します。退会時にも削除します。</p>
+            </li>
+            <li>
+              <strong className="text-ink">パスワードの再設定</strong>
+              <p>対象の方の登録先へ、再設定用のリンクと、変更後に完了のお知らせを送ります。リンクを照合するためのハッシュ、利用者の識別子、ログインの世代、発行日時と期限を記録し、変更の確定時または退会時に削除します。未使用のリンクは30分で失効します。送信対象外の申込でも、利用者と結び付かない照合用のハッシュと受付日時・期限を同じ期間記録します。この記録でパスワードを変更することはできません。</p>
+              <p>送信や試行の回数を制限するため、登録の有無にかかわらず、メールアドレスのハッシュと受付番号・受付日時を30分間、送信元のIPアドレスのハッシュと回数・期限を10分間使います。これらのハッシュも個人に関わる情報として扱います。期限を過ぎたリンクと回数制限の記録は毎日の定期処理で削除します。処理が失敗した場合は次回に再試行します。</p>
             </li>
             {official && (
               <li>
@@ -136,6 +142,7 @@ export default function PrivacyPage() {
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">2. 利用目的</h2>
           <ul className="mt-2.5 space-y-1.5 text-[#58605A]">
             <li>・管理者認証およびルーム・カスタム問題集の管理機能の提供</li>
+            <li>・登録先の確認、パスワード再設定の案内と完了の通知、古いログインの無効化</li>
             {official && <li>・お問い合わせへの返信や、記録の削除などのご依頼に対応するため</li>}
             <li>・大会運営の申請の審査、大会の運営、試合への参加、結果の保存と運営者による確認のため</li>
             <li>・ルーム内の週間ランキング・歴代記録・伸び幅賞の集計および表示、番付APIの提供</li>
@@ -152,7 +159,7 @@ export default function PrivacyPage() {
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">3. 第三者提供および外部サービス連携</h2>
           <p className="mt-2.5 text-[#58605A]">
-            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams / Google Chat Webhook 宛てに、通常プレイのニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1 / Durable Objects）を利用しています。
+            法令に基づく場合を除き、取得した個人情報を本人の同意なく第三者へ提供しません。ただし、管理者が登録した Slack / Discord / Teams / Google Chat Webhook 宛てに、通常プレイのニックネーム・スコア・順位等の通知メッセージが自動送信されます。また、本サービスのインフラとして Cloudflare（Workers / D1 / Durable Objects）を利用しています。登録確認やパスワード再設定の案内と完了通知には、Cloudflare のメール送信機能を使います。
           </p>
           {official && (
             <p className="mt-2.5 text-[#58605A]">
@@ -179,6 +186,7 @@ export default function PrivacyPage() {
 
         <section>
           <h2 className="border-l-4 border-[#176448] pl-3 text-base font-bold">4. Cookie とブラウザ内の保存領域の利用</h2>
+          <p className="mt-2.5 text-ink-muted">再設定用のリンクを開くと、打鍵部は照合に使う値をアドレス欄から取り除きます。打鍵部がこの値や入力した新しいパスワードをブラウザの保存領域に記録することはありません。</p>
           <p className="mt-2.5 text-[#58605A]">
             「世界の国と地域」では、地図に色を付けるため、打ち終えた地名をこのブラウザの localStorage に記録します。同じブラウザを使う人にも記録が見えます。保存できなかった分はこのタブの sessionStorage に一時的に記録し、世界編の読み込み時と次の地名を打ち終えたときに保存を再試行します。保存が確認できた地名の一時記録は削除します。地図の進捗はサーバーに送信しません。
           </p>

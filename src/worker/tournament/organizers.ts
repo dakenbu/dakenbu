@@ -9,7 +9,7 @@ const current = `SELECT u.id AS userId, coalesce(a.status,'none') AS status,
   FROM users u LEFT JOIN room_live_logins l ON l.login_key=:key
   LEFT JOIN tournament_organizers a ON a.user_id=u.id
   WHERE u.id=:userId AND :expires>${NOW}
-    AND (l.login_key IS NULL OR (l.user_id=u.id AND l.expires_at=:expires))`;
+    AND ((u.login_generation=0 AND l.login_key IS NULL) OR (l.user_id=u.id AND l.expires_at=:expires))`;
 
 const submit = `INSERT INTO tournament_organizers(user_id,application_id,status,purpose,requested_at)
   SELECT :userId,:newId,'pending',:purpose,${NOW}

@@ -301,6 +301,52 @@ it('requires a real change and a review question, detects CLI errors without con
   expect(result.status).toBe(1)
 })
 
+it('plans behavior changes with a diagram before scope and preserves the coordinator response', async () => {
+  const task = '保存に失敗したら同じ画面で再試行する。'
+  const result = { text: 'flowchart TD\n  A[送信] --> B{保存できたか}' }
+  const plan = vi.fn().mockResolvedValue(result)
+  expect(await coordinate(task, plan)).toEqual(result)
+  expect(plan).toHaveBeenCalledTimes(1)
+  const [role, prompt] = plan.mock.calls[0]
+  expect(role).toBe('opus')
+  const [rules, request] = prompt.split('\n依頼と資料\n')
+  expect(request).toBe(task)
+  expect(rules).toContain('Mermaid')
+  expect(rules.indexOf('Mermaid')).toBeLessThan(rules.indexOf('"guarantees"'))
+  for (const cue of ['未決', '色', '再試行', '復帰', '文言', '省略', '監査後']) expect(rules).toContain(cue)
+})
+
+it('shares the same specification diagram and cases across reviewers and invalidates outdated references', async () => {
+  const base = begin(['code.ts', 'test.ts'])
+  write('code.ts', 'changed')
+  write('test.ts', 'reconnect')
+  const diagram = 'flowchart TD\n  A[再接続] --> B[確定した勝敗を表示]'
+  const cases = 'G1 一度の再接続で勝敗を確認。G2 再送でも得点は一度だけ。'
+  write('spec.md', diagram)
+  const packets = ['code.ts', 'test.ts'].map(name =>
+    pack(root, base, cases, { context: ['spec.md'], only: [name] }))
+  for (const packet of packets) {
+    const call = vi.fn(async () => answer(packet.id))
+    expect((await audit(root, packet.path, call)).status).toBe('GO')
+    expect(call).toHaveBeenCalledTimes(3)
+    const prompts = new Set(call.mock.calls.map(([, text]) => text))
+    expect(prompts.size).toBe(1)
+    const [prompt] = prompts
+    expect(prompt).toContain(diagram)
+    expect(prompt).toContain(cases)
+    expect(prompt.split('監査資料\n')[0]).toMatch(/フローチャート.*実装.*(試験|テスト)/)
+  }
+  const revised = diagram + '\n  A --> C[受理済みの得点を保持]'
+  write('spec.md', revised)
+  for (const packet of packets) expect(() => check(root, packet.path)).toThrow()
+  const updated = pack(root, base, cases, { context: ['spec.md'], only: ['code.ts'] })
+  expect(updated.id).not.toEqual(packets[0].id)
+  expect(check(root, updated.path).body).toContain(revised)
+  const inline = pack(root, base, cases + '\n' + revised)
+  expect(check(root, inline.path).body).toContain(revised)
+  expect(check(root, inline.path).scope).toEqual(scope)
+})
+
 it('offers only the current task to the coordinator and sends identical input to three independent reviewers', async () => {
   const plan = vi.fn().mockResolvedValue({ text: 'plan' })
   await coordinate('scope', plan)

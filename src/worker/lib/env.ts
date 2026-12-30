@@ -19,6 +19,7 @@ export interface AppBindings extends Omit<Env, "ASSETS" | "EMAIL" | "EMAIL_FROM"
   OPEN_V2_PAUSED?: string;
   onOpenRankingUpdate?: (update: OpenRankingUpdate) => Promise<void>;
   EMAIL_FROM?: string;
+  PASSWORD_RESET_ENABLED?: string;
   ORGANIZER_REVIEW_URL?: string;
   ASSETS?: Fetcher;
   EMAIL?: SendEmail;

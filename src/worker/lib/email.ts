@@ -1,3 +1,5 @@
+import { type AppBindings, getSessionSecret, getWebhookEncryptionKey } from "./env";
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -5,6 +7,55 @@ function escapeHtml(value: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function sender(site: URL, from?: string) {
+  return { name: "打鍵部", email: from?.trim() || `noreply@${site.hostname}` };
+}
+
+export function passwordResetMail(env: AppBindings) {
+  if (env.PASSWORD_RESET_ENABLED !== "1" || typeof env.EMAIL?.send !== "function" ||
+      !/^https:\/\/[^\s/@?#\\]+\/?$/i.test(env.APP_URL)) return null;
+  try {
+    // The same installation must be able to save the password and sign in.
+    getWebhookEncryptionKey(env);
+    getSessionSecret(env);
+    const site = new URL(env.APP_URL);
+    const from = sender(site, env.EMAIL_FROM);
+    if (!/^[^@\s<>]+@[^@\s<>]+$/.test(from.email)) return null;
+    return { binding: env.EMAIL, site, from };
+  } catch {
+    return null;
+  }
+}
+
+type ResetMail = NonNullable<ReturnType<typeof passwordResetMail>>;
+
+export async function sendPasswordResetMail(
+  mail: ResetMail, to: string, at: number, token?: string,
+) {
+  const date = new Intl.DateTimeFormat("ja-JP", {
+    dateStyle: "long", timeStyle: "medium", timeZone: "Asia/Tokyo",
+  }).format(at) + "（日本時間）";
+  const title = token ? "パスワードの再設定" : "パスワードの再設定が完了しました";
+  const site = token ? `打鍵部（${mail.site.origin}）` : "打鍵部";
+  const link = token ? `${mail.site.origin}/login?mode=reset#reset=${token}` : "";
+  const message = token
+    ? `登録したメールアドレスと新しいパスワードを入力してください。リンクの有効期限は${date}まで（発行から30分）です。`
+    : `${date}にパスワードを変更しました。すべての端末でログインし直してください。未使用のTeams連携コードは無効になりました。`;
+  const notice = token
+    ? "心当たりがない場合は、このメールを破棄してください。パスワードは変更されません。"
+    : "心当たりがない場合は、すぐにご利用の打鍵部のサイト管理者にご相談ください。";
+  const safeLink = escapeHtml(link);
+  return mail.binding.send({
+    from: mail.from, to, subject: `【打鍵部】${title}`,
+    text: [site, title, message, link, notice].filter(Boolean).join("\n\n"),
+    html: `<!doctype html><html lang="ja"><body style="color:#202622;background:#F7F6F0;padding:24px;line-height:1.7">
+      <p>${escapeHtml(site)}</p><h1 style="font-size:20px">${title}</h1><p>${escapeHtml(message)}</p>
+      ${link ? `<a href="${safeLink}" style="display:inline-block;background:#176448;color:#F7F6F0;padding:12px 20px">パスワードを再設定する</a>
+      <p style="word-break:break-all"><a href="${safeLink}">${safeLink}</a></p>` : ""}
+      <p>${notice}</p></body></html>`,
+  });
 }
 
 export async function sendVerificationEmail(
@@ -63,7 +114,7 @@ export async function sendVerificationEmail(
 </html>`;
 
   return binding.send({
-    from: { name: "打鍵部", email: params.from?.trim() || `noreply@${site.hostname}` },
+    from: sender(site, params.from),
     to: params.to,
     subject,
     text,

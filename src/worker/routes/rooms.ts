@@ -10,7 +10,7 @@ import { createRoomOnce } from "../db/room-creation";
 import { saveRoomNotifications, type HookChange } from "../db/room-notifications";
 import * as schema from "../db/schema";
 import { ensurePresetPacksSeeded } from "../db/seed";
-import { getAuthenticatedUser } from "../lib/auth";
+import { getAuthenticatedUser, getSignedLogin, loginActive, loginBatch, LoginEnded, loginWrite } from "../lib/auth";
 import { encryptSecret, generateOpaqueToken, hashPassword, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig, sendWeeklyDigestForRoom } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
@@ -124,10 +124,11 @@ async function ownedRooms(db: DrizzleD1Database<typeof schema>, ownerId: string,
 }
 
 roomRoutes.get("/", async (c) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+  const login = await getSignedLogin(c);
+  if (!login) return c.json({ error: "ログインが必要です" }, 401);
 
-  const rows = await ownedRooms(drizzle(c.env.DB, { schema }), user.id);
+  const rows = await ownedRooms(drizzle(c.env.DB, { schema }), login.userId);
+  if (!await loginActive(c.env.DB, login)) throw new LoginEnded();
   return c.json({ rooms: rows.map(row => row.summary) });
 });
 
@@ -146,7 +147,7 @@ roomRoutes.post("/", async (c) => {
 
   const { name, passcode, createRequest } = parsed.data;
   const passcodeHash = passcode ? await hashPassword(passcode, getWebhookEncryptionKey(c.env)) : null;
-  const result = await createRoomOnce(c.env.DB, user.id, user.plan === "free", name, passcodeHash, createRequest);
+  const result = await createRoomOnce(c.env.DB, user.id, user.plan === "free", name, passcodeHash, createRequest, user.login);
   if (!result) return c.json({ error: `ルームは最大${FREE_MAX_ROOMS}個まで作成できます` }, 403);
 
   const owned = result.id ? (await ownedRooms(db, user.id, result.id))[0] : undefined;
@@ -159,14 +160,17 @@ roomRoutes.post("/", async (c) => {
 });
 
 roomRoutes.get("/:roomId", async (c) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) return c.json({ error: "ログインが必要です" }, 401);
+  const login = await getSignedLogin(c);
+  if (!login) return c.json({ error: "ログインが必要です" }, 401);
 
   const roomId = c.req.param("roomId");
   const db = drizzle(c.env.DB, { schema });
 
-  const [owned] = await ownedRooms(db, user.id, roomId);
-  if (!owned) return c.json({ error: "ルームが見つかりません" }, 404);
+  const [owned] = await ownedRooms(db, login.userId, roomId);
+  if (!owned) {
+    if (!await loginActive(c.env.DB, login)) throw new LoginEnded();
+    return c.json({ error: "ルームが見つかりません" }, 404);
+  }
 
   const packs = await roomPackDetails(db, roomId);
   const teamsBot = getTeamsBotCredentials(c.env);
@@ -180,11 +184,13 @@ roomRoutes.get("/:roomId", async (c) => {
   };
 
   c.header("Cache-Control", "no-store");
+  const rankingKeyVersion = await keyVersion(owned.rankingApiKeyHash);
+  const hookVersion = owned.encryptedUrl ? await webhookVersion(owned.encryptedUrl) : undefined;
+  if (!await loginActive(c.env.DB, login)) throw new LoginEnded();
   return c.json({
     room: {
       ...owned.summary,
-      rankingKeyVersion: await keyVersion(owned.rankingApiKeyHash),
-      webhookVersion: owned.encryptedUrl ? await webhookVersion(owned.encryptedUrl) : undefined,
+      rankingKeyVersion, webhookVersion: hookVersion,
     },
     packs, integrations, notificationVersion: owned.notificationVersion,
   });
@@ -231,10 +237,10 @@ roomRoutes.post("/:roomId/ranking-key", async (c) => {
   const key = command.action === "revoke" ? null : generateOpaqueToken();
   const hash = key ? await sha256Base64Url(key) : null;
   // Check again inside the write so two requests reading the same state cannot both win.
-  const [updated] = await db.update(rooms)
+  const [updated] = await loginWrite(c.env.DB, user.login, db.update(rooms)
     .set({ rankingApiKeyHash: hash })
     .where(and(owned, matchesRankingKey(current)))
-    .returning({ id: rooms.id });
+    .returning({ id: rooms.id }));
   if (!updated) return conflict();
   return c.json({ key, version: await keyVersion(hash) });
 });
@@ -262,10 +268,10 @@ roomRoutes.patch("/:roomId", async (c) => {
   }
 
   if (!Object.keys(updates).length) return c.json({ error: "更新する項目がありません" }, 400);
-  const [saved] = await db.update(schema.rooms).set(updates).where(and(
+  const [saved] = await loginWrite(c.env.DB, user.login, db.update(schema.rooms).set(updates).where(and(
     eq(schema.rooms.id, roomId),
     eq(schema.rooms.ownerId, user.id),
-  )).returning({ id: schema.rooms.id });
+  )).returning({ id: schema.rooms.id }));
   if (!saved) return c.json({ error: "ルームが見つかりません" }, 404);
 
   return c.json({ ok: true });
@@ -282,8 +288,10 @@ roomRoutes.delete("/:roomId", async (c) => {
   });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
+  if (!await loginActive(c.env.DB, user.login)) throw new LoginEnded();
   const deletion = await deleteWithLiveRooms(c.executionCtx, [roomId],
-    async () => db.delete(schema.rooms).where(eq(schema.rooms.id, roomId)));
+    () => loginWrite(c.env.DB, user.login, db.delete(schema.rooms).where(and(
+      eq(schema.rooms.id, roomId), eq(schema.rooms.ownerId, user.id)))));
   if (!deletion.ok) return c.json({ error: deletion.error }, deletion.status);
   return c.json({ ok: true });
 });
@@ -338,7 +346,7 @@ roomRoutes.put("/:roomId/notifications", async c => {
   const config = notifyConfig
     ? JSON.stringify({ onTrainingPass: parseNotifyConfig(room.config).onTrainingPass, ...notifyConfig })
     : null;
-  const saved = await saveRoomNotifications(c.env.DB, roomId, user.id, room.version, config, hook);
+  const saved = await saveRoomNotifications(c.env.DB, roomId, user.id, room.version, config, hook, user.login);
   if (!saved) return c.json({ error: notificationConflict }, 409);
   return c.json({ ok: true });
 });
@@ -372,18 +380,19 @@ roomRoutes.post("/:roomId/teams-link-code", async (c) => {
     const candidate = generateTeamsLinkCode();
     try {
       const owned = "FROM rooms WHERE id = ?1 AND owner_id = ?2 AND notification_version = ?3";
-      const [, issued] = await c.env.DB.batch([
+      const [, issued] = await loginBatch(c.env.DB, [
         c.env.DB.prepare(`DELETE FROM teams_link_codes WHERE (room_id = ?1 OR expires_at < ?4)
           AND EXISTS (SELECT 1 ${owned})`).bind(roomId, user.id, room.notificationVersion, now),
         c.env.DB.prepare(`INSERT INTO teams_link_codes
           (room_id, user_id, notification_version, code, created_at, expires_at)
           SELECT id, owner_id, notification_version, ?4, ?5, ?6 ${owned} RETURNING room_id`)
           .bind(roomId, user.id, room.notificationVersion, candidate, now, expiresAt),
-      ]);
+      ], user.login);
       if (!issued.results.length) return c.json({ error: notificationConflict }, 409);
       code = candidate;
       break;
-    } catch {
+    } catch (error) {
+      if (error instanceof LoginEnded) throw error;
       // retry on unlikely collision
     }
   }
@@ -427,15 +436,17 @@ async function manualNotification(c: Context<{ Bindings: AppBindings }>, kind: "
     return c.json({ error: `${label}は1分あたり${limit}回までです。少し待ってからお試しください。` }, 429);
   }
 
+  const authorize = () => loginActive(c.env.DB, user.login);
   const result = test
     ? await dispatchRoomWebhook({
-        db, roomId, manualTarget, bypassRateLimit: true,
+        db, roomId, manualTarget, authorize, bypassRateLimit: true,
         encryptionKey: getWebhookEncryptionKey(c.env),
         teamsBot: getTeamsBotCredentials(c.env),
         event: { type: "test", roomName: room.name, roomUrl: `${getAppUrl(c.env, c.req.url)}/r/${room.slug}` },
       })
-    : await sendWeeklyDigestForRoom(c.env, roomId, true, manualTarget);
+    : await sendWeeklyDigestForRoom(c.env, roomId, true, manualTarget, authorize);
   if (!result.ok) {
+    if (result.code === "signed-out") throw new LoginEnded();
     return c.json({ error: result.error, code: result.code }, result.code === "destination_changed" ? 409 : 400);
   }
   return c.json({ ok: true });
@@ -463,7 +474,7 @@ roomRoutes.post("/:roomId/packs", async (c) => {
 
   const packId = crypto.randomUUID();
   const created = await createRoomPack(c.env.DB, roomId, packId, parsed.data,
-    user.plan === "free" ? FREE_MAX_CUSTOM_PACKS : null);
+    user.plan === "free" ? FREE_MAX_CUSTOM_PACKS : null, user.login);
   if (!created) {
     return c.json({ error: `カスタム問題集は1ルーム最大${FREE_MAX_CUSTOM_PACKS}件まで作成できます` }, 403);
   }
@@ -534,7 +545,7 @@ roomRoutes.put("/:roomId/packs/:packId", async (c) => {
   }
   const updated = await updateRoomPack(c.env.DB, roomId, packId, existingPack.editVersion, {
     title, description: description ?? existingPack.description, isActive: isActive ?? Boolean(existingPack.isActive),
-  }, replacement);
+  }, replacement, user.login);
   if (!updated) return c.json({ error: conflict }, 409);
 
   return c.json({ ok: true });
@@ -553,7 +564,7 @@ roomRoutes.delete("/:roomId/packs/:packId", async (c) => {
   const packId = c.req.param("packId");
   const parsed = deletePackSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "ページを再読み込みしてから削除してください。" }, 409);
-  const result = await deleteRoomPack(c.env.DB, user.id, roomId, packId, parsed.data.editVersion, parsed.data.scoreCount);
+  const result = await deleteRoomPack(c.env.DB, user.id, roomId, packId, parsed.data.editVersion, parsed.data.scoreCount, user.login);
   if (result === "missing") return c.json({ error: "削除できる問題集が見つかりません。" }, 404);
   if (result === "changed") return c.json({ error: "問題集かスコアが更新されたため削除しませんでした。最新の一覧を確認してください。" }, 409);
   if (result === "playing") return c.json({

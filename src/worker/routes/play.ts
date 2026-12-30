@@ -15,7 +15,7 @@ import type {
 import { activeRoomPackFilter, rankingPacks, roomPackSummaries, sessionWords } from "../db/room-packs";
 import * as schema from "../db/schema";
 import { saveRoomScore } from "../db/solo-scores";
-import { getAuthenticatedSession } from "../lib/auth";
+import { getSignedLogin, loginActive, LoginEnded, loginWrite } from "../lib/auth";
 import { hashPassword, needsPasswordRehash, sha256Base64Url, verifyPassword } from "../lib/crypto";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
@@ -31,7 +31,6 @@ import {
   SCORE_RECOVERY_MS, scoreSessionExpired, scoreTimingError, soloScoreFields, submissionScoreId, verifySoloScore,
 } from "../lib/score-submission";
 import { canSendPersonalBestToday, dispatchRoomWebhook, type WebhookEventPayload } from "../lib/webhook";
-import { isLiveLoginRevoked } from "../live/logins";
 import { memberTraining } from "./training";
 
 const playRoutes = new Hono<{ Bindings: AppBindings }>();
@@ -182,12 +181,6 @@ playRoutes.post("/r/:slug/join", async (c) => {
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.slug, slug) });
   if (!room) return c.json({ error: "ルームが見つかりません" }, 404);
 
-  const auth = await getAuthenticatedSession(c);
-  const authUser = auth?.user;
-  if (parsed.data.joinRequest && auth && await isLiveLoginRevoked(c.env.DB, await auth.liveSession())) {
-    return c.json({ error: "ログインが終了しました。", code: "signed-out" }, 401);
-  }
-
   // Check existing member by token or logged-in userId
   let existing = parsed.data.anonymousToken
     ? await db.query.roomMembers.findFirst({
@@ -198,17 +191,22 @@ playRoutes.post("/r/:slug/join", async (c) => {
       })
     : undefined;
 
-  if (!existing && authUser) {
+  const signed = await getSignedLogin(c);
+  const login = signed && await loginActive(c.env.DB, signed) ? signed : null;
+  const endedUserId = login ? undefined : signed?.userId;
+  if (endedUserId && (!existing || existing.userId === endedUserId)) throw new LoginEnded();
+  const userId = login?.userId ?? null;
+  if (!existing && userId) {
     existing = await db.query.roomMembers.findFirst({
       where: and(
         eq(schema.roomMembers.roomId, room.id),
-        eq(schema.roomMembers.userId, authUser.id),
+        eq(schema.roomMembers.userId, userId),
       ),
     });
   }
 
   // Require passcode only for new members (unless owner)
-  if (!existing && room.passcodeHash && authUser?.id !== room.ownerId) {
+  if (!existing && room.passcodeHash && userId !== room.ownerId) {
     if (!parsed.data.passcode) {
       return c.json({ error: "このルームへの参加には合言葉が必要です" }, 403);
     }
@@ -239,7 +237,6 @@ playRoutes.post("/r/:slug/join", async (c) => {
   }
 
   const { joinRequest, nickname } = parsed.data;
-  const userId = authUser?.id ?? null;
   const requestedId = joinRequest
     ? await sha256Base64Url(JSON.stringify(["live-entry", room.id, userId, nickname, joinRequest]))
     : undefined;
@@ -248,26 +245,35 @@ playRoutes.post("/r/:slug/join", async (c) => {
     // participant. Compare and return the actual name in the same update.
     // Older clients and live forms omit the precondition.
     const { expectedNickname } = parsed.data;
-    const { nickname: names, nicknameRevision: revision } = schema.roomMembers;
+    const { nickname: names, nicknameRevision: revision, userId: linked } = schema.roomMembers;
     // A first entry may find a logged-in member even without a saved
     // browser token. Recover the actual name instead of undoing a rename.
     const next = joinRequest && !parsed.data.anonymousToken ? names : expectedNickname === undefined ? nickname
       : sql`case when ${names} = ${expectedNickname} then ${nickname} else ${names} end`;
-    // SQLite evaluates both assignments against the same row. Only an
-    // actual change advances the revision, even for older clients.
-    const [row] = await db.update(schema.roomMembers).set({
+    // Another join can link this member after the lookup. Only fill an
+    // empty link in the guarded write, and return what SQLite actually saved.
+    const rename = db.update(schema.roomMembers).set({
       nickname: next,
       nicknameRevision: sql`${revision} + case when ${names} <> ${next} then 1 else 0 end`,
-      userId: existing.userId ?? authUser?.id ?? null,
-    }).where(eq(schema.roomMembers.id, existing.id)).returning({ nickname: names, nicknameRevision: revision });
+      userId: login && existing.userId === null ? sql`coalesce(${linked}, ${login.userId})` : undefined,
+    }).where(and(
+      eq(schema.roomMembers.id, existing.id),
+      // With an ended login, the room token must still belong to an
+      // independent member at write time. An unlinked member counts too.
+      endedUserId ? sql`${linked} IS NOT ${endedUserId}` : undefined,
+    )).returning({ nickname: names, nickname_revision: revision, user_id: linked });
+    const [row] = login && (!existing.userId || existing.userId === userId)
+      ? await loginWrite(c.env.DB, login, rename) as Awaited<typeof rename>
+      : await rename;
+    if (!row && endedUserId) throw new LoginEnded();
     if (!row) return c.json({ error: "もう一度ルームに入室してください。" }, 401);
 
     return c.json({
       member: {
         id: existing.id,
         nickname: row.nickname,
-        nicknameRevision: row.nicknameRevision,
-        linkedUserId: existing.userId ?? authUser?.id ?? null,
+        nicknameRevision: row.nickname_revision,
+        linkedUserId: row.user_id,
         training: await memberTraining(db, room, existing.id, row.nickname),
       },
       anonymousToken: existing.anonymousToken,
@@ -286,8 +292,9 @@ playRoutes.post("/r/:slug/join", async (c) => {
   let created = true;
   let nicknameRevision = 0;
   if (joinRequest) {
-    const rows = await insert.onConflictDoNothing({ target: schema.roomMembers.id })
+    const create = insert.onConflictDoNothing({ target: schema.roomMembers.id })
       .returning({ id: schema.roomMembers.id });
+    const rows = login ? await loginWrite(c.env.DB, login, create) : await create;
     if (!rows.length) {
       // The normal passcode check above also applies on a retry. Never
       // recover another identity's token or accept a long-expired request.
@@ -300,7 +307,8 @@ playRoutes.post("/r/:slug/join", async (c) => {
       nicknameRevision = prior.nicknameRevision;
       created = false;
     }
-  } else await insert;
+  } else if (login) await loginWrite(c.env.DB, login, insert);
+  else await insert;
 
   return c.json(
     {

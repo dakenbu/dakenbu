@@ -1,4 +1,5 @@
 import type { WebhookProvider } from "../../shared/types";
+import { type AccountLogin, loginBatch } from "../lib/auth";
 
 export type HookChange =
   | { kind: "replace"; enabled: boolean; provider: WebhookProvider; encryptedUrl: string; urlHint: string;
@@ -11,6 +12,7 @@ export type HookChange =
 // advance the version again when the destination itself changes.
 export async function saveRoomNotifications(
   db: D1Database, roomId: string, ownerId: string, version: string, config: string | null, hook?: HookChange,
+  login?: AccountLogin,
 ) {
   const next = crypto.randomUUID();
   const statements = [
@@ -36,6 +38,6 @@ export async function saveRoomNotifications(
   } else if (hook?.kind === "remove") {
     statements.push(db.prepare(`DELETE FROM room_webhooks WHERE room_id = ?1 AND ${saved}`).bind(roomId, next));
   }
-  const [updated] = await db.batch(statements);
+  const [updated] = await loginBatch(db, statements, login);
   return updated.results.length === 1;
 }

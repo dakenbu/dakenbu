@@ -21,6 +21,7 @@ export async function sendWeeklyDigestForRoom(
   roomId: string,
   bypassConfigCheck = false,
   manualTarget?: string,
+  authorize?: () => Promise<boolean>,
 ): Promise<DeliveryResult> {
   const db = drizzle(env.DB, { schema });
   const room = await db.query.rooms.findFirst({ where: eq(schema.rooms.id, roomId) });
@@ -88,6 +89,7 @@ export async function sendWeeklyDigestForRoom(
     teamsBot: getTeamsBotCredentials(env),
     roomId,
     manualTarget,
+    authorize,
     notificationVersion: bypassConfigCheck ? undefined : room.notificationVersion,
     bypassRateLimit: true,
     event: {

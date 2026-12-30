@@ -553,7 +553,7 @@ export async function trainingNotification(
 
 export type DeliveryResult =
   | { ok: true }
-  | { ok: false; error: string; code?: "delivery_unconfirmed" | "destination_changed" };
+  | { ok: false; error: string; code?: "delivery_unconfirmed" | "destination_changed" | "signed-out" };
 
 // A redacted URL can be identical for different destinations. Use the
 // stored installation, without putting its URL or ciphertext on the wire.
@@ -576,6 +576,7 @@ export async function dispatchRoomWebhook(params: {
   roomId: string;
   event: WebhookEventPayload;
   manualTarget?: string;
+  authorize?: () => Promise<boolean>;
   notificationVersion?: string;
   memberId?: string;
   trainingTarget?: string;
@@ -583,6 +584,7 @@ export async function dispatchRoomWebhook(params: {
   bypassRateLimit?: boolean;
 }): Promise<DeliveryResult> {
   const { db, encryptionKey, teamsBot, roomId, event, memberId, packId, bypassRateLimit } = params;
+  const denied = { ok: false, code: "signed-out", error: "ログインが終了しました。" } as const;
 
   // An automatic event was selected under one set of preferences. Never
   // combine those preferences with a destination from a later save.
@@ -651,8 +653,17 @@ export async function dispatchRoomWebhook(params: {
       return { ok: false, error: "Teams アプリの連携先情報が不正です。再連携してください。" };
     }
 
+    // Teams may need a separate token request before posting the activity.
+    let revoked = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (params.authorize && !await params.authorize()) {
+        revoked = true;
+        throw new Error("signed-out");
+      }
+      return fetch(input, init);
+    };
     try {
-      const res = await sendTeamsBotProactive({ creds: teamsBot, target, event });
+      const res = await sendTeamsBotProactive({ creds: teamsBot, target, event, fetchImpl });
       if (!res.ok) {
         console.error(
           JSON.stringify({
@@ -683,6 +694,7 @@ export async function dispatchRoomWebhook(params: {
 
       return { ok: true };
     } catch (err) {
+      if (revoked) return denied;
       if (err instanceof TeamsBotAuthError) return { ok: false, error: err.message };
       console.error(JSON.stringify({ level: "error", msg: "teams_bot_fetch_exception", roomId }));
       return deliveryError("Teams アプリの送信結果を確認できませんでした");
@@ -708,6 +720,7 @@ export async function dispatchRoomWebhook(params: {
     destination = url.href;
   }
 
+  if (params.authorize && !await params.authorize()) return denied;
   try {
     const res = await fetch(destination, {
       method: "POST",

@@ -12,6 +12,8 @@ import { isTrainingPath } from "../shared/training-page";
 import { maintainTournaments, TOURNAMENT_CRON } from "./lib/tournament-maintenance";
 import { runWeeklyDigestCron } from "./lib/digest";
 import { type AppBindings, getAppUrl } from "./lib/env";
+import { passwordResetMail } from "./lib/email";
+import { LoginEnded } from "./lib/auth";
 import { ensurePresetPacksSeeded } from "./db/seed";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
@@ -19,6 +21,7 @@ import { pageOgp, rewriteHomeOgp, rewriteHtmlOgp, rewriteSearch, rewriteSeo } fr
 import { pruneLiveLogins } from "./live/logins";
 import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
+import { passwordResetRoutes, prunePasswordResets } from "./routes/password-reset";
 import { integrationRoutes } from "./routes/integrations";
 import { liveRoutes } from "./routes/live";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
@@ -53,6 +56,10 @@ function tournamentApi(path: string) {
   return path === "/api/tournaments" || path.startsWith("/api/tournaments/") || path.startsWith("/api/auth/tournament-session");
 }
 
+function resetApi(path: string) {
+  return path.startsWith("/api/auth/password-reset/");
+}
+
 function tournamentPage(path: string) {
   return /^\/(dashboard\/tournaments|tournaments\/join)(\/|$)/.test(path);
 }
@@ -64,9 +71,9 @@ app.use("/api/*", async (c, next) => {
   if (c.res.status === 101) return;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
-  const tournament = tournamentApi(c.req.path);
-  if (tournament) c.header("Cache-Control", "no-store");
-  c.header("Referrer-Policy", tournament ? "no-referrer" : "strict-origin-when-cross-origin");
+  const privateApi = tournamentApi(c.req.path) || resetApi(c.req.path);
+  if (privateApi) c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", privateApi ? "no-referrer" : "strict-origin-when-cross-origin");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   if (new URL(c.req.url).protocol === "https:") {
     c.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -96,8 +103,8 @@ app.use("/api/*", async (c, next) => {
       const requestOrigin = requestUrl.origin;
       const isLocalRequest =
         requestUrl.hostname === "localhost" || requestUrl.hostname === "127.0.0.1";
-      const appOrigin = getAppUrl(c.env, c.req.url);
-      if (origin !== requestOrigin || (!isLocalRequest && c.env.APP_URL && origin !== appOrigin)) {
+      const appOrigin = resetApi(c.req.path) ? passwordResetMail(c.env)?.site.origin : getAppUrl(c.env, c.req.url);
+      if (origin !== requestOrigin || (!isLocalRequest && appOrigin && origin !== appOrigin)) {
         return c.json({ error: "不正なオリジンからのリクエストです" }, 403);
       }
     }
@@ -122,6 +129,15 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.onError((err, c) => {
+  if (err instanceof LoginEnded) {
+    if (c.req.path.startsWith("/api/integrations/")) return c.redirect("/login");
+    return c.json({ error: "ログインが終了しました。", code: "signed-out" }, 401);
+  }
+  if (resetApi(c.req.path)) {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    return c.json({ code: "reset_unknown", error: "処理結果を確認できませんでした。" }, 500);
+  }
   const isTournament = tournamentApi(c.req.path) || tournamentPage(c.req.path);
   const browserPage = !c.req.path.startsWith("/api/");
   if (isTournament || matchedRoutes(c).some(route => route.handler === handlePublicPage)) {
@@ -136,7 +152,7 @@ app.onError((err, c) => {
       path: isTournament ? "/api/tournaments" : c.req.path.startsWith("/api/live/") ? "/api/live" : browserPage ? "/page" : c.req.path,
       method: c.req.method,
       error: isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error"
-        : browserPage ? "page_error" : err.message,
+        : browserPage ? "page_error" : c.req.path.startsWith("/api/auth/") ? "auth_error" : err.message,
     }),
   );
   return c.json({ error: "サーバー内部エラーが発生しました" }, 500);
@@ -147,6 +163,7 @@ app.get("/api/health", (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api/auth/password-reset", passwordResetRoutes);
 app.route("/api/tournaments/live", tournamentLiveRoutes);
 app.route("/api/tournaments", tournamentRoutes);
 app.route("/api/integrations", integrationRoutes);
@@ -267,6 +284,7 @@ export default {
       await pruneVisits(env.DB).catch(() => console.error("visit_cleanup_failed"));
       await prunePendingRegistrations(env.DB)
         .catch(() => console.error("pending_registration_cleanup_failed"));
+      await prunePasswordResets(env.DB).catch(() => console.error("password_reset_cleanup_failed"));
       await pruneOpenSessions(env.DB).catch(() => console.error("open_session_cleanup_failed"));
       await pruneRoomSessions(env.DB).catch(() => console.error("room_session_cleanup_failed"));
       await pruneRoomCreationRequests(env.DB).catch(() => console.error("room_request_cleanup_failed"));
