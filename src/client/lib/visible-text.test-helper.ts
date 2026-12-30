@@ -1,3 +1,10 @@
+function hasZeroScale(transform: string): boolean {
+  for (const [, args] of transform.matchAll(/\bscale[xy]?\(([^()]*)\)/gi)) {
+    if (args.split(",").some(arg => /^[+-]?(?:0+|0*\.0+)%?$/.test(arg.trim()))) return true;
+  }
+  return false;
+}
+
 export function visibleText(node: Node): string {
   if (node.nodeType !== Node.TEXT_NODE) return Array.from(node.childNodes, visibleText).join("");
   let colorResolved = false;
@@ -19,7 +26,7 @@ export function visibleText(node: Node): string {
         el.matches("[popover]:not(:popover-open)") ||
         display === "none" || visibility === "hidden" || visibility === "collapse" ||
         opacity === "0" || contentVisibility === "hidden" ||
-        /\bscale\(\s*[+-]?(?:0+|0*\.0+)\s*\)/i.test(transform) ||
+        hasZeroScale(transform) ||
         /\bopacity\(\s*(?:0+|0*\.0+)%?\s*\)/i.test(filter)) return "";
     if (el.matches("details:not([open])")) {
       const summary = Array.from(el.children).find(child => child.matches("summary"));
