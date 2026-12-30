@@ -292,11 +292,21 @@ it("updates the room score label and weekly header when an open tab crosses JST 
   vi.setSystemTime(new Date("2026-12-20T23:57:50+09:00"));
   act(() => { window.dispatchEvent(new Event("pageshow")); });
   vi.spyOn(api, "submitScore").mockResolvedValue({ result: { ...storedScore.result, weekKey: "2026-W51" } });
+  vi.mocked(api.getRoomPublic).mockResolvedValueOnce({ room: sundayRoom })
+    .mockResolvedValueOnce({ room: { ...sundayRoom, weekKey: "2026-W52", weeklyTotalKeys: 3 } });
   await finishRun();
   expect(host.textContent).toContain("今週 3位");
   const before = vi.mocked(api.getRoomPublic).mock.calls.length;
-  await act(async () => { vi.advanceTimersByTime(70_000); });
+  const untilMonday = Date.parse("2026-12-21T00:00:00+09:00") - Date.now();
+  await act(async () => { vi.advanceTimersByTime(untilMonday - 1); });
+  expect(host.textContent).toContain("今週 3位");
+  expect(host.textContent).toContain("今週合計 21 打鍵");
+  expect(api.getRoomPublic).toHaveBeenCalledTimes(before);
+  await act(async () => { vi.advanceTimersByTime(1); });
   expect(host.textContent).toContain("記録した週 3位");
+  expect(host.textContent).toContain("今週合計 3 打鍵");
+  expect(host.textContent).not.toContain("今週合計 21 打鍵");
+  await act(async () => { vi.advanceTimersByTime(3000); });
   expect(api.getRoomPublic).toHaveBeenCalledTimes(before + 1);
 });
 
