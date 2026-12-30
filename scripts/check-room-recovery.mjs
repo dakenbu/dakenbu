@@ -206,19 +206,27 @@ for (const [mode, status] of [["確定後に応答を失う", 200], ["保存が�
       if (r.url().startsWith(origin + detail) && r.method() !== "GET") writes.push([r.method(), new URL(r.url()).pathname]);
     });
     const path = origin + detail + "/notifications";
-    if (mode === "確定後に応答を失う") await loseResponse(page, path, 200);
-    if (mode === "保存が失敗する") {
+    const success = status === 200;
+    if (success) await loseResponse(page, path, status);
+    if (status === 500) {
       await db.prepare(`CREATE TRIGGER injected_failure BEFORE UPDATE ON room_webhooks
         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`).run();
     }
-    if (mode === "別のタブで更新する") await db.prepare("UPDATE room_webhooks SET encrypted_url='changed'").run();
+    if (status === 409) await db.prepare("UPDATE room_webhooks SET encrypted_url='changed'").run();
+    const outcome = success ? page.waitForEvent("requestfailed", r => r.url() === path && r.method() === "PUT")
+      : page.waitForResponse(path);
     const refresh = page.waitForResponse(origin + detail);
     await button(page, "通知設定を保存").click();
-    await refresh;
-    await page.getByRole("alert").filter({ hasText: /確認できません|保存しません/ }).waitFor();
+    const [result, latest] = await Promise.all([outcome, refresh]);
+    if (!success) assert.equal(result.status(), status);
+    assert.equal(latest.status(), 200);
+    const warning = page.getByRole("alert").filter({ hasText: "通知設定" });
+    await warning.waitFor();
+    assert.match(await warning.innerText(), status === 409
+      ? /^通知設定が変更されていたため保存しませんでした/
+      : /^通知設定の保存結果を確認できませんでした/);
     const stored = await db.prepare(`SELECT enabled, json_extract(notify_config_json,'$.onEveryPlay') AS each
       FROM rooms JOIN room_webhooks ON room_webhooks.room_id=rooms.id WHERE rooms.id='room'`).first();
-    const success = mode === "確定後に応答を失う";
     assert.deepEqual(writes, [["PUT", detail + "/notifications"]]);
     assert.deepEqual(stored, { enabled: Number(success), each: Number(!success) });
     assert.equal(await enabled.getAttribute("aria-checked"), String(success));
