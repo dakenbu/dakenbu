@@ -5,6 +5,7 @@ import { CHALLENGE_IDS } from "../../shared/challenges";
 import worker from "../index";
 import type { AppBindings } from "../lib/env";
 import { createTestD1 } from "../db/d1.test-helper";
+import { clearRateLimits } from "../lib/rate-limit";
 import { pruneVisits } from "./traffic";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -14,6 +15,7 @@ const midnight = Date.parse("2026-12-14T00:00:00+09:00");
 
 let db: ReturnType<typeof createTestD1>;
 beforeEach(() => {
+  clearRateLimits();
   db = createTestD1();
   vi.spyOn(Date, "now").mockReturnValue(midnight);
 });
@@ -71,6 +73,36 @@ it("preserves visits and campaign attribution when adding support for more cours
 });
 
 describe("anonymous demo measurement", () => {
+  // Reuse the same source and clock in two tests. Each must have its full allowance.
+  it.each([1, 2])("allows 30 views from one source per minute and rejects the 31st (run %i)", async () => {
+    const start = midnight + 30_000;
+    vi.mocked(Date.now).mockReturnValue(start);
+    for (let i = 0; i < 30; i++) await openPage();
+    const blocked = await send(view);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    expect(summary()).toHaveLength(30);
+
+    async function checkOtherSource(elapsedMs: number, status: 201 | 429, total: number, retryAfter: string | null = null) {
+      vi.mocked(Date.now).mockReturnValue(start + elapsedMs);
+      const response = await send(view, { "CF-Connecting-IP": "192.0.2.8" });
+      expect(response.status).toBe(status);
+      expect(response.headers.get("Retry-After")).toBe(retryAfter);
+      expect(summary()).toHaveLength(total);
+    }
+
+    // Stagger the second source's views so only its first slot reopens at 60 seconds.
+    await checkOtherSource(0, 201, 31);
+    for (let i = 1; i <= 29; i++) await checkOtherSource(10_000, 201, 31 + i);
+    await checkOtherSource(10_000, 429, 60, "50");
+    await checkOtherSource(30_000, 429, 60, "30"); // Next clock minute.
+    await checkOtherSource(59_999, 429, 60, "1");
+    await checkOtherSource(60_000, 201, 61);
+    await checkOtherSource(60_001, 429, 61, "10");
+    await checkOtherSource(69_999, 429, 61, "1");
+    await checkOtherSource(70_000, 201, 62);
+  });
+
   it.each(CHALLENGE_IDS)("records campaigns and completions for %s", async page => {
     const campaign = "abcdefghijklmnop";
     db.sqlite.prepare("INSERT INTO visit_campaigns VALUES (?, ?, ?, ?)").run(campaign, page, midnight, midnight + DAY);
@@ -165,10 +197,12 @@ describe("anonymous demo measurement", () => {
 
   it("prunes visits older than 30 days", async () => {
     vi.mocked(Date.now).mockReturnValue(midnight - 1);
-    await openPage();
+    const older = await openPage();
     vi.mocked(Date.now).mockReturnValue(midnight);
-    await openPage();
+    const boundary = await openPage();
+    const visits = db.sqlite.prepare("SELECT id, created_at FROM home_visits ORDER BY created_at");
+    expect(visits.all()).toEqual([{ id: older, created_at: midnight - 1 }, { id: boundary, created_at: midnight }]);
     await pruneVisits(db.d1, midnight + 30 * DAY);
-    expect(summary()).toHaveLength(1);
+    expect(visits.all()).toEqual([{ id: boundary, created_at: midnight }]);
   });
 });
