@@ -2,6 +2,7 @@ import { challengeWords } from "./challenge-words.ts";
 // Build one offline entry point per course.
 import { CHALLENGES } from "../src/shared/challenges.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { build } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -10,6 +11,12 @@ import { loadSiteConfig } from "./site-config.ts";
 const { output } = await build({
   configFile: false,
   publicDir: false,
+  resolve: {
+    alias: [{
+      find: /^\.\.\/recording\/(Recording|useRecording)$/,
+      replacement: join(import.meta.dirname, "../src/client/recording/offline.tsx"),
+    }],
+  },
   define: { "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig().appUrl?.origin ?? "") },
   plugins: [challengeWords(), react(), tailwindcss()],
   build: {
@@ -27,6 +34,13 @@ const script = output.find(file => file.type === "chunk")?.code;
 const css = output.find(file => file.fileName.endsWith(".css"))?.source;
 if (!script || !css || output.length !== 2) {
   throw new Error("Expected a self-contained script and one stylesheet");
+}
+
+// Check the recording UI as well as capture APIs, even if the worker is absent.
+const recording = /getDisplayMedia|MediaRecorder|crop-worker|recording-(?:start|consent|stage|result)/;
+const unexpected = recording.exec(script) ?? recording.exec(css);
+if (unexpected) {
+  throw new Error(`Unexpected recording code or UI in offline output: ${unexpected[0]}`);
 }
 
 // The offline player must be able to switch keyboards without fetching any files.
