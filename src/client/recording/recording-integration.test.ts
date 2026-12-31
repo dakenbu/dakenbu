@@ -624,11 +624,25 @@ for (const page of ["quantum", "physics", "overtime"] as const) {
       },
     );
 
-    it(`${page}・${method} で「録画だけ停止」後は計時と採点を続け、結果で戻ると動画だけ消える`, async () => {
+    it.each(["クリック", "Shift+Enter", "Shift+テンキーEnter", "ページ本体からShift+Enter"])(`${page}・${method} の録画を%sで止めても計時と採点を続け、結果で戻ると動画だけ消える`, async trigger => {
       await setup();
       await startRecording();
       await advance(3000);
-      await click("録画だけ停止");
+      if (trigger === "クリック") await click("録画だけ停止");
+      else {
+        const input = get(method === "kana" ? "[data-kana-board]" : ".prompt input");
+        act(() => input.focus());
+        const target = trigger === "ページ本体からShift+Enter" ? document.body : input;
+        if (target === document.body) act(() => input.blur());
+        const code = trigger === "Shift+テンキーEnter" ? "NumpadEnter" : "Enter";
+        expect(document.activeElement).toBe(target);
+        expect(press("Enter", code, target, true).defaultPrevented).toBe(true);
+        expect(host.textContent).not.toContain("このキーは使えません。");
+        expect(document.activeElement).toBe(input);
+        expect(press("Enter", "Enter", input, true).defaultPrevented).toBe(false);
+      }
+      expect(source.stop).toHaveBeenCalledOnce();
+      expect(recorders[0].stop).toHaveBeenCalledOnce();
       act(() => recorders[0].finish());
       await finishWithTenKeys(overtime);
       const score = get(overtime ? ".overtime-result" : ".challenge-result");
@@ -825,6 +839,69 @@ it.each(["open", "other", "reselected"])("かな入力の受付結果で設定�
     await click("完了");
     await finishWithTenKeys();
   }
+});
+
+it("かな入力で録画停止に使わないテンキーの案内は残す", async () => {
+  await mount("overtime");
+  await click("かな入力（JIS）");
+  await startRecording();
+  await advance(3000);
+  const board = get("[data-kana-board]");
+  expect(press("0", "Numpad0", board).defaultPrevented).toBe(false);
+  expect(host.textContent).toContain("このキーは使えません。");
+  expect(source.stop).not.toHaveBeenCalled();
+  typeKeys(1);
+  expect(host.textContent).not.toContain("このキーは使えません。");
+  expect(press("Enter", "NumpadEnter", board, true).defaultPrevented).toBe(true);
+  expect(host.textContent).not.toContain("このキーは使えません。");
+  expect(press("0", "Numpad0", board).defaultPrevented).toBe(false);
+  expect(host.textContent).toContain("このキーは使えません。");
+  expect(source.stop).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["waiting", "Enter"], ["preparing", "Enter"],
+  ["waiting", "NumpadEnter"], ["preparing", "NumpadEnter"],
+] as const)("%s で Shift+%s を押すと、共有を終えて練習を開始する", async (phase, code) => {
+  const accept = deferStart();
+  await mount("quantum");
+  const kana = code === "NumpadEnter";
+  if (kana) await click("かな入力（JIS）");
+  const shortcut = (target = document.body) => press("Enter", code, target, true).defaultPrevented;
+  expect(shortcut()).toBe(false);
+  await preview();
+  expect(shortcut()).toBe(false);
+  expect(source.stop).not.toHaveBeenCalled();
+  await click(confirm);
+  if (phase === "preparing") await accept();
+  const target = kana ? get(".prompt") : document.body;
+  if (kana) act(() => target.focus());
+  expect(shortcut(target)).toBe(true);
+  expect(host.textContent).not.toContain("このキーは使えません。");
+  expect(source.stop).toHaveBeenCalledOnce();
+  if (phase === "waiting") await accept();
+  expect(get(".start-countdown")).toBeTruthy();
+  await advance(3000);
+  await finishWithTenKeys();
+  expect(get(".recording-result").textContent).toContain("動画はありません。録画だけを停止しました。");
+  expect(recorders).toHaveLength(0);
+  expect(display).toHaveBeenCalledOnce();
+});
+
+it("Shift+Enter による停止後に動画確定が失敗しても、計時と採点を続ける", async () => {
+  await mount("overtime");
+  await startRecording();
+  await advance(3000);
+  const stop = button("録画だけ停止");
+  act(() => stop.focus());
+  expect(press("Enter", "Enter", stop, true).defaultPrevented).toBe(true);
+  expect(recorders[0].stop).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(get(".prompt input"));
+  act(() => recorders[0].onerror!());
+  await finishWithTenKeys(true);
+  expect(get(".recording-result").textContent).toContain("動画はありません。");
+  expect(button("動画をダウンロード")).toBeUndefined();
+  expect(display).toHaveBeenCalledOnce();
 });
 
 it.each(["click", "Space"])("かな入力で受付待ちの間に選んだ録画停止ボタンは、受付の応答後も操作できる（%s）", async method => {

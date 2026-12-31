@@ -2,7 +2,7 @@
 // 延長戦のローマ字入力を、一時プロファイルとループバックの Worker・一時 D1 で試す。
 // 1. URL 指定なし、通常開始、共有拒否、共有非対応で、録画せずに打てることを確かめる。
 // 2. 同意後、試験ページの練習枠と四隅だけを撮った PNG から無音の共有映像を作る。
-//    見本を確認して開始し、枠を移動。録画だけ停止してからも打ち、途中終了する。
+//    見本を確認して開始し、枠を移動。クリックと Shift+Enter の両方で録画だけを止め、打鍵を続けて途中終了する。
 // 3. 記録票から直接ダウンロードし、破棄後に一時 URL が無効になることを確かめる。
 //    別の空タブで保存ファイルを最後まで復号し、
 //    移動前後の枠内の色、枠外の紫と四隅の目印の混入を調べる。試験不能も失敗とする。
@@ -371,7 +371,12 @@ async function checkActions(page, result) {
   assert.deepEqual(await result.getByRole("button").allInnerTexts(), ["もう一度", "問題集を変える", save, discard]);
 }
 
-test("同意と見本から録画し、録画だけ停止後も入力。記録票で直接保存・破棄し、枠の移動前後を検査", { timeout: 30000 }, async t => {
+for (const trigger of ["クリック", "Shift+Enter"]) {
+  test(`${trigger}で録画だけ止め、入力を継続。結果の画面で保存・破棄し、枠の移動前後を検査`,
+    { timeout: 30000 }, t => checkRecording(t, trigger));
+}
+
+async function checkRecording(t, trigger) {
   const { page, check, decode } = await open(t, "record");
   await consent(page, check);
   await page.getByText("共有中・まだ録画していません").waitFor();
@@ -414,7 +419,14 @@ test("同意と見本から録画し、録画だけ停止後も入力。記録�
     });
     observer.observe(document, { childList: true, subtree: true, attributeFilter: ["open", "type"] });
   }, playbackControls);
-  await button(page, "録画だけ停止").click();
+  const stop = button(page, "録画だけ停止");
+  assert.equal(await stop.getAttribute("aria-keyshortcuts"), "Shift+Enter");
+  assert.equal(await stop.locator("kbd").innerText(), "Shift+Enter");
+  if (trigger === "Shift+Enter") {
+    await page.keyboard.press("Enter");
+    assert.ok(await stop.isVisible());
+    await page.keyboard.press("Shift+Enter");
+  } else await stop.click();
   await page.getByText(/録画だけを停止しました/).waitFor();
   await checkNoPlayback(page);
   await waitAfterStop(page, () => {
@@ -453,4 +465,4 @@ test("同意と見本から録画し、録画だけ停止後も入力。記録�
   t.diagnostic(`${download.suggestedFilename()} ${file.length} bytes、${stages.length} コマを検査`);
   await checkNoPlayback(page);
   await check(1, { starts: 1, files: 1 });
-});
+}

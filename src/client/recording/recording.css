@@ -119,6 +119,12 @@ header.sticky:has(+ main .overtime-board .recording-stage) {
 .recording-panel .btn-keycap { min-height: 46px; padding: 8px; font-weight: 700 }
 .recording-panel button > span, .recording-actions button > span { padding: 7px 14px }
 .recording-panel button > span { width: 100% }
+.recording-panel [aria-keyshortcuts] > span {
+  padding-inline: 10px;
+  flex-wrap: wrap;
+  row-gap: 5px;
+  white-space: nowrap;
+}
 .recording-sample {
   position: relative;
   width: 100%;

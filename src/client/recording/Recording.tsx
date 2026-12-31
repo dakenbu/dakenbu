@@ -1,7 +1,7 @@
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import { COUNTDOWN_SEC, keepTypingFocus } from "../components/TypingGame";
-import { hasOpenDialog } from "../lib/kana-input";
+import { hasOpenDialog, trackKanaComposition } from "../lib/kana-input";
 import { useButtonActivation } from "../training/button-activation";
 import { recordingMimeType } from "./availability";
 import { recordingCorners, recordingMarker, recordingMarkerCells, type RecordingTarget } from "./frame";
@@ -211,14 +211,37 @@ export function RecordingLayout({ children, recording, input, active }: {
   const cancel = useRef<HTMLButtonElement>(null);
   const stopHadFocus = useRef(false);
   const stopSpaceDown = useRef(false);
-  // Check before removal, while we can still distinguish focus on Stop
-  // from focus that was already on the body.
+  // Bind the shortcut for exactly the lifetime of the stop button, including
+  // the wait for the server. Other controls keep their native Enter handling.
   const stopButton = useCallback((button: HTMLButtonElement | null) => {
-    if (button) return () => {
+    if (!button) return;
+    const events = new AbortController();
+    const composing = input.current && trackKanaComposition(input.current, events.signal);
+    const stopOnEnter = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || !event.shiftKey || event.defaultPrevented || event.repeat ||
+          event.ctrlKey || event.metaKey || event.altKey || event.getModifierState("AltGraph") ||
+          event.isComposing || event.keyCode === 229 || composing?.()) return;
+      if (event.target !== document.body && event.target !== input.current && event.target !== button) return;
+      if (document.hidden || hasOpenDialog(document)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      actions.stop("user");
+      // Kana strokes only reach the board while it has focus.
+      if (event.target === document.body && canReturnFocus()) resumeTyping(input.current, false);
+    };
+    // The kana board reports Numpad keys as unsupported before keydown bubbles
+    // to the window. Consume only the accepted shortcut ahead of that check.
+    input.current?.addEventListener("keydown", event => {
+      if (event.code === "NumpadEnter" && input.current?.hasAttribute("data-kana-board")) stopOnEnter(event);
+    }, { capture: true, signal: events.signal });
+    window.addEventListener("keydown", stopOnEnter, { signal: events.signal });
+    return () => {
+      events.abort();
+      // Check before removal, while focus on Stop is still distinguishable.
       stopHadFocus.current = document.activeElement === button;
       stopSpaceDown.current = false;
     };
-  }, []);
+  }, [actions, input]);
   // Finalization can finish in a hidden tab without changing the controls.
   const previous = useRef({ framed, selecting, stoppable });
   const target = "target" in state && (state.phase === "preview" || active) ? state.target : null;
@@ -262,6 +285,7 @@ export function RecordingLayout({ children, recording, input, active }: {
       </> : stoppable ? <>
         <p role="status"><strong>{state.phase === "recording" ? "● 録画中" : "録画準備中"}</strong></p>
         <button key="stop" ref={stopButton} type="button" className="btn-scissor-light" data-keep-typing-focus=""
+          aria-label="録画だけ停止" aria-keyshortcuts="Shift+Enter"
           onKeyDown={event => {
             // 受付完了時に一時的にフォーカスが外れると、Space を離しても click が来ないことがある。
             if (event.key !== " " || event.repeat) return;
@@ -275,7 +299,9 @@ export function RecordingLayout({ children, recording, input, active }: {
             event.preventDefault();
             actions.stop("user");
           }}
-          onMouseDown={keepTypingFocus} onClick={() => actions.stop("user")}><span>録画だけ停止</span></button>
+          onMouseDown={keepTypingFocus} onClick={() => actions.stop("user")}>
+          <span>録画だけ停止<kbd className="keycap-badge" aria-hidden="true">Shift+Enter</kbd></span>
+        </button>
       </> : "reason" in state && <p role="status">
         <strong>録画終了</strong>　{reasons[state.reason]}
         {state.phase === "stopped" && "録画せずに練習を続けます。"}

@@ -55,6 +55,54 @@ const actions = {
 const cornerHelp = "四隅を画面内に収め、マウスポインターや重なるウィンドウをどけてください。";
 const zoomHelp = "難しければページ倍率を100%にしてください。";
 
+it.each(["waiting", "preparing", "recording"] as const)("%s で練習中と停止ボタン上の Shift+Enter だけを受け付ける", phase => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const input = document.body.appendChild(document.createElement("input"));
+  const other = document.body.appendChild(document.createElement("input"));
+  const dialog = document.body.appendChild(document.createElement("dialog"));
+  const stop = vi.fn();
+  const state = { phase, target: { phase: "live", runId: 1 } } as const;
+  const enter = (target: HTMLElement, options: KeyboardEventInit = {}) => target.dispatchEvent(
+    new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", shiftKey: true, ...options }));
+  try {
+    flushSync(() => root.render(createElement(RecordingLayout, {
+      recording: { state, actions: { ...actions, stop }, onConfirm: vi.fn(), confirmed: true, available: true },
+      input: { current: input }, active: true, children: null,
+    })));
+    const button = host.querySelector("button")!;
+    expect(button.getAttribute("aria-keyshortcuts")).toBe("Shift+Enter");
+    expect(button.querySelector("kbd")?.textContent).toBe("Shift+Enter");
+    for (const options of [{ shiftKey: false }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
+      { key: "Escape" }, { isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+      expect(enter(input, options)).toBe(true);
+    }
+    input.focus();
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    expect(enter(input)).toBe(true);
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    input.addEventListener("keydown", e => e.preventDefault(), { once: true });
+    expect(enter(input)).toBe(false);
+    dialog.open = true;
+    expect(enter(input)).toBe(true);
+    dialog.open = false;
+    expect(enter(other)).toBe(true);
+    expect(enter(document.body.appendChild(document.createElement("button")))).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+    for (const target of [input, document.body, button]) {
+      input.blur();
+      target.focus();
+      expect(enter(target)).toBe(false);
+      expect(stop).toHaveBeenCalledExactlyOnceWith("user");
+      stop.mockClear();
+    }
+  } finally {
+    root.unmount();
+  }
+  expect(enter(document.body)).toBe(true);
+  expect(stop).not.toHaveBeenCalled();
+});
+
 it("同じ停止ボタンで押し始めたSpaceだけを、フォーカス復帰後も離した時に一度処理する", () => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
