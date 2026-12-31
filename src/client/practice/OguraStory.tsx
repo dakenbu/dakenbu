@@ -109,7 +109,7 @@ export default function OguraStory({ choice }: { choice: PersonalMethod }) {
     const modified = event.isComposing || event.keyCode === 229 || event.ctrlKey ||
       event.metaKey || event.altKey || event.shiftKey || event.getModifierState("AltGraph");
     if (target instanceof Element && target.closest("a, button, input, textarea, select, summary, details, [contenteditable]")) {
-      if (advanceKey && (event.repeat || modified) && target instanceof HTMLButtonElement) event.preventDefault();
+      if (advanceKey && (event.repeat || modified) && target === advanceButton.current) event.preventDefault();
       return;
     }
     const current = reader.page;

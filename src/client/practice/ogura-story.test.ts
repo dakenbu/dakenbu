@@ -264,6 +264,22 @@ it("開始ボタンが画面外ならスクロールを保ち、スペースで�
   expect(find('[role="status"]')?.textContent).toBe("");
 });
 
+it("修飾付き・長押しの Enter とスペースは縦横切替では取り消さず、進行ボタンでだけ抑える", () => {
+  const { find, press, cleanup } = mount();
+  try {
+    for (const [selector, prevented] of [["header button", false], [".btn-keycap", true]] as const) {
+      find(selector)!.focus();
+      for (const options of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { repeat: true }]) {
+        expect(press("Enter", options)).toBe(prevented);
+        expect(press(" ", options)).toBe(prevented);
+      }
+      expect(find("h1")).not.toBeNull();
+    }
+  } finally {
+    cleanup();
+  }
+});
+
 it("操作部品と別の入力欄のキーを奪わず、誤打・長押し・修飾・IME・縦横切替で先に進まない", () => {
   const { find, click, press, type, cleanup } = mount();
   const outside = document.body.appendChild(document.createElement("input"));
