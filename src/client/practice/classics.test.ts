@@ -1181,6 +1181,28 @@ for (const physical of [false, true]) {
   });
 }
 
+for (const left of ["n", "N"]) {
+  test(`第3番の末尾で e→en→${left} と短縮して確定しても残った1字を再判定しない`, async ({ onTestFinished }) => {
+    const { host, click, cleanup } = await mount();
+    onTestFinished(cleanup);
+    click("一人練習　開く");
+    click(modes.full);
+    act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[2].click());
+    const field = typingField(host);
+    const keys = example(start(ogura[2], "full"));
+    typeKeys(host, keys.slice(0, -3));
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    compose(field, "compositionstart");
+    for (const value of ["e", "en", left]) preedit(field, value);
+    compose(field, "compositionend", left);
+    expect(typed(host)).toBe(keys.slice(0, -1));
+    expect(write).not.toHaveBeenCalled();
+    typeKeys(host, "n");
+    expect(typed(host)).toBe(keys);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+}
+
 for (const [deletion, first, left] of [
   ["deleteContentBackward", "n", "n"],
   ["insertCompositionText", "n", "n"],

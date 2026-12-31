@@ -57,6 +57,7 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
   // Only characters we have actually observed arriving one at a time.
   const pendingLetters = useRef("");
   const composing = useRef(false);
+  const compositionRestarted = useRef(false);
   const leavingField = useRef(false);
   const justCommitted = useRef("");
   const inputTimer = useRef<number | undefined>(undefined);
@@ -95,6 +96,7 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     conversion.current = null;
     pendingLetters.current = "";
     composing.current = false;
+    compositionRestarted.current = false;
     leavingField.current = false;
     justCommitted.current = "";
     endedDigit.current = "";
@@ -330,6 +332,8 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     // Replacing the composing text may insert a deletion between notifications.
     if ((endedDigit.current || justCommitted.current || conversion.current || unscored.current.length) &&
         (change.inputType === "deleteByComposition" || change.inputType === "deleteCompositionText")) return;
+    const restarted = compositionRestarted.current;
+    compositionRestarted.current = false;
     // A final input after compositionend can repeat the same letter
     // with different capitalization. A new keydown clears justCommitted.
     const committed = justCommitted.current;
@@ -430,11 +434,11 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     // may still become one committed ASCII letter. In live practice the
     // first Latin letter can also be the start of a conversion ("k" → "か").
     if (overtime && change.isComposing && (edit.warn || liveComposition)) conversion.current ??= "pending";
-    // A new preedit can begin without an end event. Backspacing to a
-    // nonempty prefix keeps it scored, even when only one letter remains.
-    if (liveComposition && change.isComposing && conversion.current === "forwarded" &&
-        (!value || (value.length === 1 && !matchesPrefix(previous, value)))) {
-      conversion.current = "pending";
+    // Within one composition, deleting either end can leave a scored
+    // letter. After a restart, keep only a matching prefix as scored.
+    if (liveComposition && change.isComposing && conversion.current === "forwarded" && value.length <= 1) {
+      const retained = restarted ? matchesPrefix(previous, value) : foldAscii(previous).includes(foldAscii(value));
+      if (!value || !retained) conversion.current = "pending";
     }
     // "a" → "aa" is two Latin edits. Keep "k" → "ky" provisional until
     // it becomes either "きょ" or "kyo". Never replay a suggestion.
@@ -473,9 +477,12 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     onCompositionStart: e => {
       endedDigit.current = justCommitted.current = "";
       composing.current = true;
-      // Chromium starts a new composition on every update after the
-      // textbox was emptied. The next input still carries the full prefix.
-      if (liveComposition && preedit.current) return;
+      // Chromium can restart on every update after the textbox was
+      // emptied. Keep the prefix until the next edit shows what changed.
+      if (liveComposition && preedit.current) {
+        compositionRestarted.current = true;
+        return;
+      }
       pendingLetters.current = "";
       if (overtime) {
         if (beforeStart(e.timeStamp) || keySource.current === "repeat") {
