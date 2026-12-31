@@ -26,6 +26,7 @@ const shareDescriptions: Record<string, string> = {
   "/practice": "自分のペースでじっくり打つ練習や、時間を決めて打つ練習を選べます。",
   "/practice/long-text": "好きな文章を選んで、自分のペースで最後まで打ちます。",
   "/practice/hyakunin-isshu": "小倉百人一首の全100首を、縦書きでも横書きでも練習できます。",
+  "/practice/hyakunin-isshu/17": "物語で学ぶ百人一首　第17番。物語を読み進め、ローマ字で打つと絵が動きます。",
   "/karuta": "上の句を読んで、下の句を先に打とう。百人一首の札3枚で、2人で対戦。",
   "/practice/endurance": "3分・5分・10分から練習時間を選んで、打つペースと正確率の変化を確認できます。",
   "/practice/overtime": "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
@@ -251,6 +252,8 @@ describe("Slack and X link previews", () => {
     ["/practice/long-text/", "長文打ち", "long-text", "?v=2"],
     ["/practice/hyakunin-isshu", "百人一首", "ogura"],
     ["/practice/hyakunin-isshu/", "百人一首", "ogura"],
+    ["/practice/hyakunin-isshu/17", "二本の指", "ogura-17"],
+    ["/practice/hyakunin-isshu/17/", "二本の指", "ogura-17"],
     ["/karuta", "打鍵かるた", "karuta"],
     ["/karuta/", "打鍵かるた", "karuta"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
@@ -313,6 +316,10 @@ describe("Slack and X link previews", () => {
       title: title + "｜長文打ち｜打鍵部",
       imagePath: "/og-long-text.png?v=2",
     });
+  });
+
+  it.each(["16", "18/", "017", "17/extra"])("does not create a story card for %s", number => {
+    expect(pageOgp("/practice/hyakunin-isshu/" + number)).toBeNull();
   });
 
   it.each(["/r/lab-1/live/extra", "/r/lab-1/unknown", "/r/lab%2F1/live"])(

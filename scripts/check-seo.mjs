@@ -10,6 +10,9 @@ const read = file => readFileSync(file, "utf8");
 const shell = read(assets + "/index.html");
 const entry = shell.match(/<script type="module"[^>]+src="([^"]+)"/)[1];
 const initial = read(assets + entry) + read(assets + "/../bundle/index.js");
+const story = "/practice/hyakunin-isshu/17";
+const manuscript = JSON.parse(read("data/classics/ogura-story-17/manuscript.json"));
+assert.ok(!initial.includes(manuscript.segments[0].display), "Unexpected story in entry or Worker");
 const files = readdirSync("data/practice").filter(file => file.endsWith(".json"));
 for (const file of files) {
   const { segments } = JSON.parse(read("data/practice/" + file));
@@ -120,6 +123,7 @@ try {
   const urls = Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]);
   assert.ok(urls.includes(base + "/"));
   assert.ok(urls.includes(base + "/practice/hyakunin-isshu"));
+  assert.ok(urls.includes(base + story));
   assert.ok(urls.includes(base + "/karuta"));
   assert.equal(new Set(urls).size, urls.length);
   for (const file of files) assert.ok(urls.includes(base + "/practice/long-text/" + file.slice(0, -5)));
@@ -146,6 +150,12 @@ try {
     const links = Array.from(main.querySelectorAll("a"), a => a.getAttribute("href"));
     assert.ok(links.length, path);
     for (const link of links) assert.ok(urls.includes(base + link), path + " → " + link);
+    assert.equal(links.includes(story), path === "/practice/hyakunin-isshu", path);
+    if (path === story) {
+      assert.ok(links.includes("/practice/hyakunin-isshu"));
+      assert.equal(heading, "二本の指");
+      assert.match(description, /物語で学ぶ百人一首.*第17番.*絵が動きます/);
+    }
     if (path === "/" || path === "/practice/hyakunin-isshu") assert.ok(links.includes("/karuta"), path);
     if (path === "/practice" || path === "/practice/long-text") assert.ok(!links.includes("/karuta"), path);
     if (path === "/karuta") assert.ok(links.includes("/practice/hyakunin-isshu"));
@@ -155,7 +165,8 @@ try {
     pages.set(path, { title: doc.title, description, heading });
     doc.defaultView.close();
   }
-  const missingPages = ["/missing", "/practice/long-text/missing", "/guide/unknown", "/guide/start...", "/guide/lab.v2"];
+  const missingPages = ["/missing", "/practice/long-text/missing", "/practice/hyakunin-isshu/18", story + "/extra",
+    "/guide/unknown", "/guide/start...", "/guide/lab.v2"];
   for (const path of [...missingPages, "/assets/missing.js", "/missing.png", "/missing.js", "/missing.html"]) {
     const res = await get(path);
     assert.equal(res.status, 404, path);
@@ -254,7 +265,7 @@ try {
     }
     assert.equal((await page.title()).replace(/ *\| */g, "｜"), title, path);
   };
-  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", "/karuta", "/guide/start", "/guide/room", "/"]) {
+  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", story, "/karuta", "/guide/start", "/guide/room", "/"]) {
     await page.goto(origin + path);
     await checkPage(path);
   }
@@ -283,6 +294,7 @@ try {
   await page.waitForSelector("#root > *");
   for (const [path, canonical] of [
     ["/practice/?test=1", "/practice"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
+    [story + "/", story],
     ["/karuta/", "/karuta"],
     ["/guide/start", "/guide/start"], ["/guide/room", "/guide/room"], ["/training/", "/training"],
     ["/live", ""], ["/demo", "/"], ["/login", ""], ["/", "/"],

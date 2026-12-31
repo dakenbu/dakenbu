@@ -70,10 +70,14 @@ describe("自主練", () => {
       const path = "/practice/hyakunin-isshu" + suffix;
       expect(matchPage(path)).toEqual({ page: "/practice/hyakunin-isshu", path: "/practice/hyakunin-isshu" });
       expect(practiceRoute(path)).toEqual({ page: "ogura", title: "百人一首" });
+      const story = "/practice/hyakunin-isshu/17";
+      expect(matchPage(story + suffix)).toEqual({ page: story, path: story });
+      expect(practiceRoute(story + suffix)).toEqual({ page: "ogura-story", title: "二本の指" });
       expect(matchPage("/karuta" + suffix)).toEqual({ page: "/karuta", path: "/karuta" });
       expect(practiceRoute("/karuta" + suffix)).toEqual({ page: "karuta", title: "打鍵かるた" });
     }
-    for (const path of ["/practice/classics", "/practice/hyakunin-isshu/unknown", "/karuta/unknown", "/practice/karuta"]) {
+    for (const path of ["/practice/classics", "/practice/hyakunin-isshu/unknown", "/karuta/unknown", "/practice/karuta",
+      ...["1", "16/", "18", "017", "170", "17/extra", "17//"].map(number => "/practice/hyakunin-isshu/" + number)]) {
       expect(matchPage(path)).toBeNull();
       expect(practiceRoute(path)).toBeNull();
     }
@@ -97,6 +101,7 @@ describe("自主練", () => {
     expect(menu).not.toMatch(/15分|30分/);
     expect(menu).not.toContain("時間制限なし");
     expect(menu).not.toContain("/karuta");
+    expect(menu).not.toMatch(/二本の指|物語で学ぶ百人一首/);
     const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
     expect(list).toContain("時間制限なし");
     expect(list).not.toMatch(/hyakunin-isshu|ogura-menu|一人練習　開く|karuta/);
@@ -130,6 +135,15 @@ describe("自主練", () => {
       await show("/practice");
       await show("/practice/hyakunin-isshu/");
       expect(host.querySelector("h1")?.textContent).toBe("百人一首");
+      const story = host.querySelector<HTMLAnchorElement>('a[href="/practice/hyakunin-isshu/17"]')!;
+      expect(story.textContent).toContain("第17番　二本の指");
+      await show(story.pathname);
+      expect(host.querySelector("h1")?.textContent).toBe("二本の指");
+      expect(host.querySelector(".story-intro")?.textContent).toContain("「英字・ローマ字」を選んでください。");
+      expect(host.querySelector(".ogura-story .btn-keycap:disabled")?.textContent).toBe("始める");
+      act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      expect(host.querySelector("h1")?.textContent).toBe("二本の指");
+      await show(host.querySelector<HTMLAnchorElement>('a[href="/practice/hyakunin-isshu"]')!.pathname);
       act(() => host.querySelector<HTMLButtonElement>(".classics [aria-expanded]")!.click());
       expect(host.querySelectorAll(".ogura-menu li button:disabled")).toHaveLength(10);
       expect(host.querySelector('a[href^="/practice/long-text/"]')).toBeNull();

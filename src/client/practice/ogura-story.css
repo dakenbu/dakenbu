@@ -1,0 +1,154 @@
+.ogura-story {
+  display: flex;
+  flex-direction: column;
+  max-width: 68rem;
+  min-height: 100svh;
+  margin: auto;
+  padding: clamp(.75rem, 2svh, 1.5rem) 5vw;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+
+  &:focus { outline: none }
+  & :is(button, input, summary, a):focus-visible { outline: 2px solid var(--color-pine); outline-offset: 3px }
+  & header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem .75rem;
+    padding-bottom: .5rem;
+    border-bottom: 1px solid;
+    color: var(--color-pine);
+    font-size: .9rem;
+  }
+  & header strong span { display: inline-block }
+  & .btn-scissor-light > span { padding: .45em 1em; color: var(--color-pine) }
+  & .btn-keycap { min-width: min(9em, 100%); min-height: 44px; padding: .45em 1em; font-weight: 700 }
+  & footer { min-height: 9.5rem; border-top: 1px solid var(--color-pine); padding-top: 1rem; text-align: center }
+  & fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: min(3vw, 2rem);
+    margin-top: .5rem;
+    min-width: 0;
+  }
+  & legend { margin: auto; color: var(--color-pine); font-weight: 700 }
+  & label { display: flex; align-items: center; gap: .3em; min-height: 44px; cursor: pointer }
+  & input { accent-color: var(--color-pine); cursor: pointer }
+  & details { max-width: 40rem; margin: 0 auto .75rem; text-align: start; font-size: .95rem }
+  & summary { color: var(--color-pine); font-weight: 700; cursor: pointer; padding-block: .4em }
+  & details :is(p, li) { margin-block: .65em }
+  & details ol { list-style: decimal; padding-left: 1.5em }
+  & details a { color: var(--color-pine); text-decoration: underline; text-underline-offset: .2em }
+  & details svg { display: inline }
+}
+
+.story-intro {
+  margin-bottom: 1rem;
+  font-size: .95rem;
+  text-wrap: pretty;
+  & .practice-method [role=group] { justify-content: center; margin-top: .4rem }
+}
+.story-stage {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding-block: 1rem;
+  & article {
+    max-width: 100%;
+    font-size: clamp(min(1.25rem, 8vw), min(3.2vw, 4.7svh), 2.5rem);
+    letter-spacing: .02em;
+    text-align: center;
+    text-wrap: balance;
+  }
+  & h1 { font-size: 1.2em; font-weight: 700 }
+  & [data-vertical=true] { writing-mode: vertical-rl }
+  &:has(.story-prose[data-vertical=true]) { padding-block: .25rem }
+  & .story-prose[data-vertical=true] {
+    inline-size: clamp(12.5em, 52svh, 20em);
+    & p:has(.story-phrase) {
+      inline-size: fit-content;
+      max-inline-size: 100%;
+      margin-inline: auto;
+      text-align: start;
+    }
+  }
+  & .story-poem { text-align: start; inline-size: 10em; min-block-size: 10.5em }
+}
+.story-previous { font-size: .65em; opacity: .65; margin-block-end: 1.25em }
+.story-phrase { display: inline-block; inline-size: max-content; max-inline-size: 100%; line-break: strict }
+.story-current { color: var(--color-pine); font-weight: 700 }
+.story-author { text-align: end; margin-block-start: .5em; font-size: .65em }
+
+/* The strip and the visible frame have the same height. Keep its position
+   stable when the current sentence wraps or a previous line is replaced. */
+.story-illustration { width: min(100%, 80svh, 45rem); aspect-ratio: 5 / 2; object-fit: cover }
+.story-stage:has(.story-illustration) {
+  align-content: center;
+  grid-template-rows: auto minmax(9.25rem, auto);
+  row-gap: clamp(1rem, 3.5svh, 2.5rem);
+}
+@media (width >= 48rem) {
+  .story-stage:has(.story-illustration) {
+    padding-block: .25rem;
+    grid-template-rows: auto minmax(5.5rem, auto);
+    row-gap: .75rem;
+    & .story-illustration { width: min(100%, 109svh, 56.25rem) }
+    & .story-previous { margin-block-end: .5em }
+    & [data-vertical=false] { line-height: 1.3; min-block-size: 3.85em }
+    &:has([data-vertical=true]) {
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto;
+      column-gap: 1.5vw;
+      & .story-illustration { width: min(100%, 121svh, 56.25rem) }
+      & article { min-block-size: 7.75em; align-content: center }
+    }
+  }
+}
+
+.story-guide {
+  writing-mode: horizontal-tb;
+  & .story-reading { font-size: 1.15rem }
+  & .story-romaji {
+    margin: .35rem 0;
+    font-size: clamp(1.2rem, 2.5vw, 1.75rem);
+    line-height: 1.6;
+    font-weight: 600;
+    font-variant-ligatures: none;
+    letter-spacing: 0;
+    white-space: break-spaces;
+    word-break: break-all;
+  }
+  & .story-romaji span { opacity: .55 }
+  & mark { color: var(--color-paper); background: var(--color-pine); padding: .06em .12em; border-radius: .12em }
+  & [role=status] { min-height: 1.7em; color: var(--color-pine); font-size: .9rem }
+}
+
+@media (width < 48rem) {
+  .ogura-story header strong { order: 1; width: 100%; text-align: center }
+  .story-stage .story-illustration + .story-prose[data-vertical=true] { inline-size: 12.5em }
+}
+@media (width < 48rem) and (height < 43rem) {
+  .ogura-story {
+    padding-block: .5rem;
+    & header { padding-bottom: .25rem }
+    &:not(:has(.story-cover)) header strong { display: none }
+    & footer { min-height: 8rem; padding-top: .5rem }
+    & .story-stage:has(.story-illustration) { padding-block: .25rem; row-gap: .5rem }
+    & .story-illustration { width: min(100%, 45svh) }
+    & article { font-size: min(1.125rem, 7.5vw); line-height: 1.45 }
+    & .story-previous { margin-block-end: .6em }
+    & .story-reading { font-size: .95rem; line-height: 1.4 }
+    & .story-romaji { font-size: 1.05rem; line-height: 1.4 }
+  }
+}
+@media (width < 48rem) and (height < 32rem) {
+  .ogura-story:has(.story-cover) {
+    & .story-stage { padding-block: .25rem }
+    & footer { padding-top: .25rem }
+    & .story-intro { margin-bottom: .25rem }
+    & fieldset { margin-top: 0 }
+  }
+}

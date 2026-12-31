@@ -1,0 +1,38 @@
+[
+  {
+    "from": 16,
+    "to": 18,
+    "src": "oke.webp",
+    "frames": 12
+  },
+  {
+    "from": 19,
+    "to": 20,
+    "src": "hitotsu.webp",
+    "frames": 8
+  },
+  {
+    "from": 21,
+    "to": 22,
+    "src": "futatsu.webp",
+    "frames": 11
+  },
+  {
+    "from": 29,
+    "to": 30,
+    "src": "fold-1.webp",
+    "frames": 10
+  },
+  {
+    "from": 31,
+    "to": 32,
+    "src": "fold-2.webp",
+    "frames": 8
+  },
+  {
+    "from": 33,
+    "to": 35,
+    "src": "fold-3.webp",
+    "frames": 8
+  }
+]

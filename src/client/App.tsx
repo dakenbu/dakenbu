@@ -86,6 +86,7 @@ function Site({ route, personal, reset, resetReturn }: {
   const [demoFocused, setDemoFocused] = useState(false);
   const resetDemo = useRef<() => void>(null);
   const practice = route && practiceRoute(route.path);
+  const story = practice?.page === "ogura-story";
   const isRoomIntro = page === "/guide/start";
   const isRoomGuide = page === roomGuidePath;
   const isApiGuide = page === "/docs/api";
@@ -354,10 +355,10 @@ function Site({ route, personal, reset, resetReturn }: {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F6F0] text-[#202622]">
-      <Navbar user={authLoaded ? user : null} onLogout={signedOutHere} tournament={isTournament(route)} temporaryRoom={page === "/live" || page === "invite"}
-        home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />
+      {!story && <Navbar user={authLoaded ? user : null} onLogout={signedOutHere} tournament={isTournament(route)} temporaryRoom={page === "/live" || page === "invite"}
+        home={isHome ? { focused: demoFocused, reset: () => resetDemo.current?.() } : undefined} />}
       <main className="flex-1">{renderPage()}</main>
-      <Footer />
+      {!story && <Footer />}
     </div>
   );
 }

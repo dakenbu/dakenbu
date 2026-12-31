@@ -445,6 +445,7 @@ const pageIllustrations = {
   practice: { src: "src/client/pages/home/window.webp" },
   "long-text": { src: "scripts/og-practice/long-text.webp", paper: true },
   ogura: { src: "scripts/og-practice/ogura.webp", paper: true },
+  "ogura-17": { src: "src/client/practice/ogura-story-17/oke.webp" },
   karuta: { src: "src/client/pages/home/karuta.webp", paper: true },
   endurance: { src: "scripts/og-practice/endurance.webp" },
   overtime: { src: "scripts/og-practice/overtime.webp", paper: true },
@@ -465,6 +466,9 @@ async function renderPage({ index, page: [title, description] }, icon) {
     .illustrated header { margin: 0 0 42px; }
     .illustrated p { margin: 24px 0 0; font-size: 34px; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
     .illustrated > img { width: 100%; height: 420px; object-fit: contain; }
+    ${index === "ogura-17" ? `
+    /* 12コマの6コマ目。5:2の一枚より狭い窓で、桶の中央に寄る。 */
+    .illustrated > img { min-width: 0; height: 280px; object-fit: cover; object-position: ${100 * 5 / 11}% 50%; }` : ""}
     /* Blend the artwork’s paper background into the card without changing transparent illustrations. */
     .paper { mix-blend-mode: multiply; filter: brightness(1.1) saturate(.9); }
   </style>
@@ -566,6 +570,7 @@ const workDir = await mkdtemp(join(tmpdir(), "dakenbu-og-"));
 
 try {
   for (const card of CARDS) {
+    if (process.argv.includes("--ogura-17-only") && card.index !== "ogura-17") continue;
     if (process.argv.includes("--world-only") && card.urlText !== "/open/world") continue;
     if (process.argv.includes("--pages-only") && !card.page) continue;
     const htmlPath = join(workDir, `${card.index}.html`);

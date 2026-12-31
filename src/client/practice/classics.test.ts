@@ -94,7 +94,14 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   expect(host.querySelector("a[href^='/practice/long-text']")).toBeNull();
   expect(host.textContent).toContain("ログイン不要 · 一人練習は時間制限なし · 番付なし");
   const link = () => host.querySelector('a[href="/karuta"]');
-  expect(host.querySelector(".classics")?.nextElementSibling).toBe(link());
+  const story = () => host.querySelector('a[href="/practice/hyakunin-isshu/17"]');
+  const section = host.querySelector(".classics")?.nextElementSibling;
+  expect(section?.querySelector("h2")?.textContent).toBe("物語で学ぶ百人一首");
+  expect(section?.textContent).toMatch(/読むところ.*打つところ.*絵が動きます/);
+  expect(section?.querySelector("a")).toBe(story());
+  expect(story()?.textContent).toBe("第17番　二本の指");
+  expect(host.querySelectorAll('a[href^="/practice/hyakunin-isshu/"]')).toHaveLength(1);
+  expect(section?.nextElementSibling).toBe(link());
   expect(link()?.textContent).toContain("打鍵かるた");
   expect(host.textContent).toContain("上の入力方式で「英字・ローマ字」を選んでください。");
   click("一人練習　開く");
@@ -112,8 +119,10 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   expect(host.querySelector("textarea")).not.toBeNull();
   expect(host.querySelector(".practice-method")).toBeNull();
   expect(link()).toBeNull();
+  expect(story()).toBeNull();
   click("練習を閉じる");
   expect(link()).not.toBeNull();
+  expect(story()).not.toBeNull();
   expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("英字・ローマ字");
   expect(send).not.toHaveBeenCalled();
 });
@@ -184,7 +193,7 @@ test("かるたはローマ字を選んで初めて作成・参加でき、期�
   expect(JSON.parse(send.mock.calls[1][1].body).op).toBe("issue");
   const leaving = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
   expect(leaving()).toBe(true);
-  expect(host.querySelector(".practice-method, nav, a[href='/practice/hyakunin-isshu']")).toBeNull();
+  expect(host.querySelector(".practice-method, nav, a[href^='/practice/hyakunin-isshu']")).toBeNull();
   click("対戦を閉じる");
   expect(confirmClose).toHaveBeenCalledWith(expect.stringContaining("戻れません"));
   expect(send.mock.calls[1][1].signal.aborted).toBe(false);

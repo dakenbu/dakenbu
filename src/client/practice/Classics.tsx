@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
-import { karutaPath } from "../../shared/page-routes";
+import { karutaPath, oguraStoryPath } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { Link } from "../lib/router";
 import { OguraSources } from "./OguraSources";
@@ -195,8 +195,11 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   const solo = <section className="classics" aria-label="一人練習">
     {!round && <div className="mb-5"><PracticeMethod choice={choice} /></div>}
     {round?.status !== "stopped" &&
-      <p className="mb-3 text-sm text-ink-muted">英字・ローマ字入力のみ。本文は縦書きにもできます。
-        {!round && choice.method === "kana" && "上の入力方式で「英字・ローマ字」を選んでください。"}</p>}
+      <p className="mb-3 text-sm text-ink-muted">
+        <span className="inline-block max-w-full">英字・ローマ字入力のみ。</span>
+        <span className="inline-block max-w-full">本文は縦書きにもできます。</span>
+        {!round && choice.method === "kana" && "上の入力方式で「英字・ローマ字」を選んでください。"}
+      </p>}
     {round ? <h2 className="sr-only">一人練習</h2> : <h2>
       <button type="button" className="classic-choice w-full text-left font-bold text-pine"
         aria-expanded={open} onClick={() => setOpen(!open)}>一人練習　{open ? "閉じる" : "開く"}</button>
@@ -237,9 +240,19 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   </section>;
   return <>
     {solo}
-    {!round && <Link to={karutaPath}
-      className="classic-choice flex min-h-11 items-center gap-2 font-bold text-pine hover:bg-pine-tint focus-visible:outline-pine">
-      打鍵かるた　2人で対戦<PageLinkIcon />
-    </Link>}
+    {!round && <>
+      <section className="classic-choice">
+        <h2 className="font-bold text-pine">物語で学ぶ百人一首</h2>
+        <p className="mt-1 text-sm">
+          <span className="inline-block max-w-full">読むところと打つところがあります。</span>
+          <span className="inline-block max-w-full">言葉を打つと、絵が動きます。</span>
+        </p>
+        <Link to={oguraStoryPath} className="action-link"><span>第17番　二本の指<PageLinkIcon /></span></Link>
+      </section>
+      <Link to={karutaPath}
+        className="classic-choice flex min-h-11 items-center gap-2 font-bold text-pine hover:bg-pine-tint focus-visible:outline-pine">
+        <h2>打鍵かるた　2人で対戦</h2><PageLinkIcon />
+      </Link>
+    </>}
   </>;
 }

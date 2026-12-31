@@ -1,5 +1,5 @@
 import summaries from "virtual:passage-summaries";
-import { karutaPath, oguraPath } from "../../shared/page-routes";
+import { karutaPath, oguraPath, oguraStoryPath } from "../../shared/page-routes";
 import { passageSummary } from "./manuscript";
 import { preview, readingPreview } from "./preview";
 
@@ -12,7 +12,7 @@ export function passageId(filename: string) {
 }
 
 export const longTextPath = "/practice/long-text";
-export { karutaPath, oguraPath };
+export { karutaPath, oguraPath, oguraStoryPath };
 export const endurancePath = "/practice/endurance";
 export const overtimePath = "/practice/overtime";
 export const practiceMenus = [
@@ -51,6 +51,7 @@ export function practiceRoute(path: string) {
   if (clean === overtimePath) return { title: "延長戦", page: "overtime" } as const;
   if (clean === longTextPath) return { title: "長文打ち", page: "list" } as const;
   if (clean === oguraPath) return { title: "百人一首", page: "ogura" } as const;
+  if (clean === oguraStoryPath) return { title: "二本の指", page: "ogura-story" } as const;
   if (clean === karutaPath) return { title: "打鍵かるた", page: "karuta" } as const;
   if (!clean.startsWith(longTextPath + "/")) return null;
   const id = clean.slice(longTextPath.length + 1);

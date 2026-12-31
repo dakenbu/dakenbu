@@ -1,6 +1,6 @@
 import { GAME_DURATION_SEC } from "./scoring";
 import { CHALLENGES, challengeForPath } from "./challenges";
-import { karutaPath, matchPage, oguraPath, type FixedPage, type RoomSection } from "./page-routes";
+import { karutaPath, matchPage, oguraPath, oguraStoryPath, type FixedPage, type RoomSection } from "./page-routes";
 import cards from "../worker/lib/page-cards.json";
 
 export const homeTitle = "打鍵部 — ひとりでもチームでも楽しめるタイピング練習";
@@ -21,6 +21,7 @@ export const pageCards = {
   "/practice": "practice",
   "/practice/long-text": "long-text",
   [oguraPath]: "ogura",
+  [oguraStoryPath]: "ogura-17",
   [karutaPath]: "karuta",
   "/practice/endurance": "endurance",
   "/practice/overtime": "overtime",

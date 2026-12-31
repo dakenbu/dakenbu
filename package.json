@@ -14,6 +14,7 @@
     "test:kana-training": "node --test --test-concurrency=1 --test-timeout=120000 scripts/check-kana-training.mjs scripts/check-kana-progress.mjs scripts/check-training-method.mjs",
     "test:open-kana": "node --test --test-timeout=90000 scripts/check-open-kana.mjs",
     "test:classics": "node scripts/check-classics.mjs",
+    "test:ogura-story": "node scripts/check-ogura-story.mjs",
     "test:karuta": "node scripts/check-karuta.mjs",
     "test:practice-kana": "node --test --test-timeout=60000 scripts/check-practice-kana.mjs",
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
