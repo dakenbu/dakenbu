@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>打鍵部・小倉百人一首 第十七番</title>
+  <!-- LICENSE -->
+  <style>
+    :root { --paper: #F7F6F0; --ink: #202622; --pine: #176448; }
+    * { box-sizing: border-box; }
+    body {
+      margin: auto;
+      max-width: 68rem;
+      padding: clamp(1rem, 3vh, 2rem) 5vw;
+      min-height: 100svh;
+      display: flex;
+      flex-direction: column;
+      color: var(--ink);
+      background: var(--paper);
+      font: 1rem/1.7 "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      overflow-wrap: anywhere;
+    }
+    h1, p { margin: 0; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem;
+      padding-bottom: .75rem;
+      color: var(--pine);
+      border-bottom: 1px solid;
+      font-size: .9rem;
+    }
+    button, summary { cursor: pointer; font: inherit; color: var(--pine); }
+    button {
+      border: 1px solid var(--pine);
+      border-radius: .35rem;
+      background: var(--paper);
+      font-weight: 700;
+      padding: 0;
+      min-height: 44px;
+    }
+    button > span { display: block; padding: .45em 1em; }
+    #direction { flex-shrink: 0; }
+    #direction:active, #advance { color: var(--paper); background: var(--pine); }
+    #advance { min-width: 9em; box-shadow: 0 3px var(--ink); }
+    #advance:active { box-shadow: 0 2px var(--ink); }
+    @media (prefers-reduced-motion: no-preference) {
+      button:active > span { transform: translateY(1px); }
+    }
+    :is(button, input, summary):focus-visible { outline: 2px solid var(--pine); outline-offset: 4px; }
+    article[tabindex="-1"]:focus { outline: none; }
+    main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 1rem 0; }
+    article {
+      max-width: 100%;
+      font-size: clamp(min(1.25rem, 8vw), min(3.2vw, 4.7vh), 2.5rem);
+      letter-spacing: .02em;
+      text-align: center;
+      text-wrap: balance;
+    }
+    h1 { font-size: 1.2em; }
+    .previous { font-size: .65em; opacity: .65; margin-block-end: 1.25em; }
+    .vertical { writing-mode: vertical-rl; inline-size: clamp(11em, 52svh, 20em); }
+    .phrase {
+      display: inline-block;
+      inline-size: max-content;
+      max-inline-size: 100%;
+      line-break: strict;
+    }
+    /* 縦の行を延ばす分、ローマ字が二行になるときの上下の余白を抑える。 */
+    main:has(> .vertical.phrased) { padding-block: .25rem; }
+    .vertical.phrased { inline-size: clamp(12.5em, 52svh, 20em); }
+    /* 一列なら中央に置き、複数列なら書き出しを揃える。 */
+    .vertical p:has(> .phrase) {
+      inline-size: fit-content;
+      max-inline-size: 100%;
+      margin-inline: auto;
+      text-align: start;
+    }
+    .poem { text-align: start; inline-size: 10em; min-block-size: 10.5em; }
+    .current { color: var(--pine); font-weight: 700; }
+    .author { text-align: end; margin-block-start: .5em; font-size: .65em; }
+    footer {
+      min-height: 9.5rem;
+      border-top: 1px solid var(--pine);
+      padding-top: 1rem;
+      text-align: center;
+    }
+    #intro { font-size: .95rem; margin-bottom: 1rem; }
+    fieldset {
+      writing-mode: horizontal-tb;
+      display: flex;
+      justify-content: center;
+      gap: min(3vw, 2rem);
+      margin: .5rem 0 0;
+      padding: 0;
+      border: 0;
+    }
+    legend { margin: auto; padding: 0; color: var(--pine); font-weight: 700; }
+    label { display: flex; align-items: center; gap: .3em; min-height: 44px; white-space: nowrap; cursor: pointer; }
+    input { margin: 0; accent-color: var(--pine); cursor: pointer; }
+    #guide { writing-mode: horizontal-tb; }
+    #reading { font-size: 1.15rem; }
+    #romaji {
+      margin: .35rem 0;
+      font: 600 clamp(1.2rem, 2.5vw, 1.75rem)/1.6 "JetBrains Mono", ui-monospace, Menlo, monospace;
+      font-variant-ligatures: none;
+      white-space: break-spaces;
+      word-break: break-all;
+    }
+    #typed { opacity: .55; }
+    mark { color: var(--paper); background: var(--pine); padding: .06em .12em; border-radius: .12em; }
+    #miss { color: var(--pine); font-size: .9rem; min-height: 1.7em; }
+    details { max-width: 40rem; margin: 0 auto .75rem; text-align: start; font-size: .95rem; }
+    details p, details li { margin-block: .65em; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>打鍵部・小倉百人一首 第十七番</strong>
+    <button id="direction"><span>縦書きにする</span></button>
+  </header>
+  <main>
+    <article tabindex="-1" aria-live="polite"></article>
+  </main>
+  <footer>
+    <div id="intro">
+      <p>キーボードを英数に切り替えてください。<br>読むときは Enter で次へ。ローマ字が出たら、ガイドに沿って打ちます。</p>
+    </div>
+    <div id="guide" hidden>
+      <p id="reading"></p>
+      <p id="romaji"><span id="typed"></span><mark id="next"></mark><span id="rest"></span></p>
+      <p id="miss" role="status"></p>
+    </div>
+    <div id="after"></div>
+    <button id="advance"><span>始める</span></button>
+  </footer>
+  <script>/* reader */</script>
+</body>
+</html>
