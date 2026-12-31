@@ -442,14 +442,22 @@ async function roman({ page, origin }, phase) {
     });
     await exam.click();
     const reload = button(page, "ページを再読み込み");
-    await reload.waitFor();
+    const retry = button(page, "英字・ローマ字の結果を再保存");
+    await retry.waitFor();
+    assert.equal(await reload.count(), 0);
+    assert.equal((await page.evaluate(() => window.check())).stored, false);
     observe("update", {
       text: (await page.locator(".drill").innerText()).slice(0, 300),
       ...(await page.evaluate(() => window.check())),
     });
-    await reload.click();
+    await page.evaluate(() => window.setFailure(""));
+    await retry.click();
+    await reload.waitFor();
+    assert.equal((await page.evaluate(() => window.check())).stored, true);
+    await Promise.all([page.waitForEvent("domcontentloaded"), reload.click()]);
     await exam.waitFor();
     await report("after-update");
+    assert.equal(await exam.isEnabled(), true);
   } else {
     await page.evaluate(() => window.setFailure(""));
     await exam.click();

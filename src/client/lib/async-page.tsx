@@ -1,4 +1,4 @@
-import { type ComponentType, type PointerEvent, useLayoutEffect, useState } from "react";
+import { type ComponentType, type PointerEvent, type ReactNode, useLayoutEffect, useState } from "react";
 
 // React.lazy suspends on its first render even after a speculative import.
 // Keep the module as well as the in-flight request so the page can appear
@@ -6,7 +6,8 @@ import { type ComponentType, type PointerEvent, useLayoutEffect, useState } from
 export function asyncPage<Props extends object>(
   name: string,
   load: () => Promise<{ default: ComponentType<Props> }>,
-  { getGuard, retryTarget }: {
+  { getGuard, retryTarget, reloadAction }: {
+    reloadAction?: (props: Props) => ReactNode;
     getGuard?: (props: Props) => (() => boolean) | undefined;
     retryTarget?: () => HTMLElement | null;
   } = {},
@@ -71,9 +72,9 @@ export function asyncPage<Props extends object>(
             if (document.activeElement === event.currentTarget) retryTarget?.()?.focus({ preventScroll: true });
             setPage(undefined);
           }}>もう一度試す</button>
-          <button className="font-bold text-pine underline" onClick={() => {
+          {reloadAction?.(props) ?? <button className="font-bold text-pine underline" onClick={() => {
             if (valid?.() !== false) location.reload();
-          }}>ページを再読み込み</button>
+          }}>ページを再読み込み</button>}
         </div>
       </div>
     );

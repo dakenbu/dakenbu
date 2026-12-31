@@ -19,6 +19,7 @@ import {
   achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy,
   previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
+import { CourseReload, type SaveState } from "./CourseReload";
 import { useCourseVersion } from "./version";
 import { choose, nextLesson, updateLabel, updates, type Entry, type Selection } from "./review";
 import { KeyboardDiagram, displayKeys, keyHint } from "./KeyboardDiagram";
@@ -101,16 +102,15 @@ function ignoreHeldKey(event: React.KeyboardEvent<HTMLButtonElement>) {
   if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 }
 
-function ReloadCourse() {
+function ReloadCourse({ children }: { children: ReactNode }) {
   return <section role="alert" className="my-6 text-center">
     <h2 className="text-lg font-bold">基礎練習のお題が更新されました</h2>
-    <p className="my-3 text-sm">練習を続けるには、ページを読み込み直してください。</p>
-    <button className={primary} onKeyDown={ignoreHeldKey} onClick={() => location.reload()}>ページを再読み込み</button>
+    {children}
   </section>;
 }
 
 function Summary({ session, start, exit, progress, receipt, reload }: Navigation & {
-  session: Session; exit: () => void; receipt?: React.ReactNode; reload: boolean;
+  session: Session; exit: () => void; receipt?: React.ReactNode; reload: ReactNode;
 }) {
   const { id, run, opened, cheer, review: optional } = session;
   const { accuracy, passed, speed } = result(id, run);
@@ -168,7 +168,7 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
         {stage.dan ? "力だめしでは、キーと指のガイドが消えます。" :
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
-      {reload ? <ReloadCourse /> : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
+      {reload ? reload : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
         {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
         {(next || optional) && <button key={next} ref={advance} onKeyDown={ignoreHeldKey} aria-describedby="training-result"
           className={primary + (optional && next ? " max-w-full flex-col gap-1 max-sm:px-2" : "")}
@@ -324,6 +324,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
 
 const kanaPage = asyncPage("かな入力の基礎練習", () => import("./kana/Course"), {
   getGuard: props => props.slot.checkMember,
+  reloadAction: props => props.reloadAction("load"),
   retryTarget: () => document.querySelector<HTMLButtonElement>('#training-methods button[aria-pressed="true"]'),
 });
 
@@ -428,15 +429,36 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     };
   }, [player, visible]);
   const pending = useRef(0);
+  const erasing = useRef(false);
+  const maintenance = useRef(0);
+  const [roman, setRoman] = useState<SaveState>("saved");
+  function saveState(): SaveState {
+    if (erasing.current) return "clearing";
+    if (pending.current || maintenance.current) return "saving";
+    return writer.history.hasUnsaved?.() ? "unsaved" : "saved";
+  }
+  function syncLatest() {
+    const saved = writer.readLatest(room?.member);
+    if (saved) setProgress(prev => syncHistory(prev, saved));
+  }
   const onStorage = useEffectEvent((cleared: boolean) => {
     if (cleared) {
       resetHistory();
       return;
     }
-    const saved = writer.read(room?.member);
-    setProgress(prev => syncHistory(prev, saved));
+    // The writer only knows which results need replay after the lock
+    // settles. Until then keep the on-screen completions intact.
+    if (!pending.current) syncLatest();
   });
-  useEffect(() => listenForProgress(room?.member.id, onStorage, writer.history), [room?.member.id, writer]);
+  const trackMaintenance = useEffectEvent((write: Promise<boolean>) => {
+    maintenance.current++;
+    setRoman(saveState());
+    void write.then(() => {
+      maintenance.current--;
+      setRoman(saveState());
+    });
+  });
+  useEffect(() => listenForProgress(room?.member.id, onStorage, writer.history, trackMaintenance), [room?.member.id, writer]);
   useEffect(() => {
     if (!session) startButton.current?.focus({ preventScroll: true });
   }, [session]);
@@ -448,15 +470,18 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
 
   function store(change: ProgressChange) {
     setProgress(prev => applyChange(prev, change));
+    watchSave(writer.update(room?.member, change));
+  }
+
+  function watchSave(result: Promise<boolean>) {
     pending.current++;
-    void writer.update(room?.member, change).then(saved => {
+    setRoman("saving");
+    void result.then(saved => {
       pending.current--;
       if (pending.current) return;
-      if (saved) {
-        const savedProgress = readProgress(room?.member);
-        setProgress(prev => syncHistory(prev, savedProgress));
-      }
-      setWarning(saved ? "" : "このブラウザに進捗を保存できません。練習は続けられます。");
+      setRoman(saveState());
+      syncLatest();
+      setWarning(saved ? "" : "このブラウザに進捗を保存できません。画面を離れると、未保存の変更は失われます。");
     });
   }
 
@@ -510,6 +535,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setSession(null);
     setChanged(false);
     writer.discard();
+    setRoman(saveState());
     passes.clearRetries();
     setProgress(restoredProgress());
     setWarning("");
@@ -517,13 +543,27 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
-    if (!window.confirm(message + " 入力方式の選択は残ります。")) return;
+    if (erasing.current || !window.confirm(message + " 入力方式の選択は残ります。")) return;
     const before = writer.history.clears;
-    if (await writer.update(room?.member, null)) resetHistory();
+    erasing.current = true;
+    setRoman("clearing");
+    const cleared = await writer.update(room?.member, null);
+    erasing.current = false;
+    setRoman(saveState());
+    if (cleared) resetHistory();
     else if (writer.history.clears !== before) {
       setWarning("履歴をリセットしましたが、端末からの削除は完了していません。保存できる状態でもう一度消去してください。");
     } else setWarning("保存済みの記録を消去できませんでした。");
   }
+
+  function reloadAction(context: "roman" | "kana" | "load") {
+    const current = () => currentMember(room) && saveState() === roman;
+    return <CourseReload context={context} slot={slot} roman={roman} current={current}
+      sessionOnly={room?.member.sessionOnly} retry={roman === "unsaved" && writer.canRetry() ? () => {
+        if (current()) watchSave(writer.retry(room?.member, () => currentMember(room)));
+      } : undefined} />;
+  }
+  const update = reload && <ReloadCourse>{reloadAction("roman")}</ReloadCourse>;
 
   // Keep the actual buttons above the lazy page. Replacing them even with
   // focused copies loses a Space or pointer press spanning a download.
@@ -544,17 +584,17 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   // pressed button before pointerup. Keep room until the list is ready.
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
     {heading}
-    <kanaPage.Page slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
+    <kanaPage.Page reloadAction={reloadAction} slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
   </div>;
-  if (reload && !session) return <div className={frame}>{heading}<ReloadCourse /></div>;
+  if (reload && !session) return <div className={frame}>{heading}{update}</div>;
 
   return (
     <div className={frame}>
       {heading}
-      {warning && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
+      {warning && !(reload && session?.done) && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
-        <strong className="text-pine">個人練習</strong>　記録はこのブラウザだけに残り、チームには通知されません。
+        <strong className="text-pine">個人練習</strong>　{warning ? "チームには通知されません。" : "記録はこのブラウザだけに残り、チームには通知されません。"}
         {returnTo && <> <Link className="drill-link" to={returnTo}>ルームに入室する</Link></>}
       </p>}
       {!session && room && <>
@@ -564,7 +604,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
-        reload={reload} receipt={passes.status(session.id)} /> :
+        reload={update} receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} reload={reload} checkVersion={check}
           storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
@@ -609,7 +649,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
         </nav>
         {!session && <div className="border-t border-rule pt-4 text-xs leading-6 text-ink-muted">
           {room ? "練習履歴を消してもルームの合格記録は残ります。番付への登録はありません。"
-            : "練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。"}
+            : warning ? "番付への登録や自動通知はありません。" : "練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。"}
           共有端末ではほかの人にも見えます。{" "}
           <button className="drill-link" onClick={clearHistory}>
             {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}

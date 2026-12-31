@@ -412,3 +412,96 @@ it.each(["absent", "cleared"])("preserves the old import rule if the browser sto
   expect(tab.checkForClear()).toBe(false);
   off();
 });
+
+it.each(["saved", "cleared", "left", "read failed", "new settings", "no locks"])("手動の再保存は履歴と本人を再確認して結果だけを適用する %s", async outcome => {
+  const data = new Map<string, string>();
+  let blocked = false;
+  let failRead = false;
+  const locks = outcome === "no locks" ? undefined : { request: async (_key: string, write: () => boolean) => write() };
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { navigator: { locks }, localStorage: {
+    getItem(k: string) {
+      if (failRead) { failRead = false; throw Error("unavailable"); }
+      return data.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      if (blocked) throw Error("full");
+      data.set(k, v);
+    },
+    removeItem(k: string) { data.delete(k); },
+  } }));
+  const member = { id: "learner", nickname: "部員", linkedUserId: null,
+    training: { passes: [], bestGrade: null, notification: { target: "lab", provider: "slack" as const } } };
+  expect(saveProgress({ ...fresh(), notifyTarget: "lab" }, member.id)).toBe(true);
+  const writer = createProgressWriter();
+  const off = listenForProgress(member.id, cleared => { if (cleared) writer.discard(); }, writer.history);
+  blocked = true;
+  expect(await writer.update(member, { lesson: "intro", pass: null, misses: 2 })).toBe(false);
+  expect(writer.canRetry()).toBe(outcome !== "no locks");
+  expect(await writer.retry(member, () => true)).toBe(false);
+  blocked = false;
+  const target = outcome === "new settings" ? "new" : undefined;
+  expect(saveProgress(outcome === "cleared" ? null : {
+    ...fresh(), guide: false, notifyTarget: target, danNotifyTarget: target,
+  }, member.id)).toBe(true);
+  failRead = outcome === "read failed";
+  await writer.retry(member, () => outcome !== "left");
+  if (target) member.training.notification.target = target;
+  const after = readProgress(member);
+  expect(after.completed).toEqual(outcome === "saved" || target ? ["intro"] : []);
+  expect(after.notifyTarget).toBe(target);
+  expect(after.danNotifyTarget).toBe(target);
+  if (outcome !== "cleared") expect(after.guide).toBe(false);
+  expect(writer.history.hasUnsaved?.()).toBe(["left", "read failed", "no locks"].includes(outcome));
+  off();
+});
+
+it.each([
+  { completed: ["intro", "nextEdition"] },
+  { revisions: { intro: { revision: 999 } } },
+  { revisions: { intro: { revision: 1, dismissed: 999 } } },
+  { resumeLesson: "nextEdition" },
+  { lastMisses: { nextEdition: 1 } },
+  { exams: { futureExam: ["guided"] } },
+  { generation: "broken" },
+  { historyId: null },
+  { state: "absent" }, { state: "cleared" }, { state: "linked" }, { state: "legacy" },
+  { exams: { test5: ["guided", "broken"] } },
+  { legacyHistory: { local: [null], exams: [] } },
+  { legacyHistory: { local: [], exams: ["unknown"] } },
+  { lastMisses: { intro: -1 } },
+  { completed: ["intro", null] },
+  { revisions: { intro: { revision: 0 } } },
+])("旧画面からの再保存で内容や世代を確かめられない記録を上書きしない %j", async newer => {
+  const data = new Map<string, string>();
+  let blocked = false;
+  vi.stubGlobal("window", Object.assign(new EventTarget(), {
+    navigator: { locks: { request: async (_key: string, write: () => boolean) => write() } },
+    localStorage: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (blocked) throw Error("full");
+        data.set(key, value);
+      },
+    },
+  }));
+  const member = { id: "learner", nickname: "部員", linkedUserId: null,
+    training: { passes: [], bestGrade: null, notification: null } };
+  const key = "dakenbu_training_v2:learner";
+  expect(saveProgress({ ...fresh(), completed: ["intro"] }, member.id)).toBe(true);
+  const original = data.get(key)!;
+  const writer = createProgressWriter();
+  const off = listenForProgress(member.id, cleared => { if (cleared) writer.discard(); }, writer.history);
+  blocked = true;
+  expect(await writer.update(member, { lesson: "intro", pass: null, misses: 2 })).toBe(false);
+  blocked = false;
+  const changed = JSON.stringify({ ...JSON.parse(original), ...newer });
+  data.set(key, changed);
+  expect(await writer.retry(member, () => true)).toBe(false);
+  expect(data.get(key)).toBe(changed);
+  expect(writer.history.hasUnsaved?.()).toBe(true);
+  data.set(key, original);
+  expect(await writer.retry(member, () => true)).toBe(true);
+  expect(readProgress(member).lastMisses.intro).toBe(2);
+  expect(writer.history.hasUnsaved?.()).toBe(false);
+  off();
+});

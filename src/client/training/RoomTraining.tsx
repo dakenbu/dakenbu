@@ -12,7 +12,7 @@ import { coversPass, examIds, forgetRetry, keepRetry, missingPrerequisite, unsav
 export interface TrainingRoom {
   slug: string;
   name: string;
-  member: RoomMemberInfo;
+  member: RoomMemberInfo & { sessionOnly?: boolean };
   anonymousToken: string;
   kanaSlot?: KanaSlot;
   admissionSignal?: AbortSignal;

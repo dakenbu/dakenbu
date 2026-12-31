@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:about": "node --test scripts/check-about.mjs",
     "test:training-layout": "node --test scripts/check-training-layout.mjs",
-    "test:kana-training": "node --test --test-concurrency=1 --test-timeout=120000 scripts/check-kana-training.mjs scripts/check-kana-progress.mjs scripts/check-training-method.mjs",
+    "test:kana-training": "node --test --test-concurrency=1 --test-timeout=120000 scripts/check-kana-training.mjs scripts/check-kana-progress.mjs scripts/check-training-method.mjs scripts/check-training-recovery.mjs",
     "test:open-kana": "node --test --test-timeout=90000 scripts/check-open-kana.mjs",
     "test:practice-kana": "node --test --test-timeout=60000 scripts/check-practice-kana.mjs",
     "test:typing-layout": "node --test scripts/check-typing-layout.mjs",
