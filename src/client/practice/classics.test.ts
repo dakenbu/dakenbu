@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import type { MatchView } from "../../shared/karuta";
 import { kimariji, ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
@@ -563,15 +563,26 @@ test("再挑戦の2クリック目が出典に重なっても入力を保ち、�
   expect(typed(host)).toBe("a");
 });
 
-test("暗記中は折り返しとミス通知で見切れた分だけ動かし、通常の正打では測り直さない", async ({ onTestFinished }) => {
-  let resized = () => {};
+function mockResizes() {
+  const observed = new Set<Element>();
+  let notify: (entries: { target: Element }[]) => void;
   vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: () => void) { resized = callback; }
-    observe() {}
-    disconnect() {}
+    constructor(callback: typeof notify) { notify = callback; }
+    observe(target: Element) { observed.add(target); }
+    disconnect() { observed.clear(); }
   });
+  return (...targets: Element[]) => {
+    if (!targets.every(target => observed.has(target))) return false;
+    notify(targets.map(target => ({ target })));
+    return true;
+  };
+}
+
+test("暗記中は折り返しとミス通知で見切れた分だけ動かし、通常の正打では測り直さない", async ({ onTestFinished }) => {
+  const resize = mockResizes();
   const { host, cleanup } = await openSeventeen("lower");
   onTestFinished(cleanup);
+  const resized = () => resize(host.querySelector(".ogura-typing")!);
   vi.stubGlobal("scrollY", 100);
   vi.stubGlobal("visualViewport", { pageTop: 112, height: 395 });
   let moved = 0;
@@ -595,6 +606,201 @@ test("暗記中は折り返しとミス通知で見切れた分だけ動かし�
   resized();
   expect(moved).toBe(34);
   expect(document.activeElement).not.toBe(input);
+});
+
+async function fontNotice(height = 395, keys = "ka", offset = 0) {
+  const resize = mockResizes();
+  const { host, click, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const status = host.querySelector<HTMLParagraphElement>('.ogura-typing p[role="status"]')!;
+  vi.stubGlobal("visualViewport", { get pageTop() { return window.scrollY + offset; }, height: height - offset });
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollBy", scroll);
+  const field = vi.spyOn(typingField(host), "getBoundingClientRect");
+  const text = vi.fn<() => DOMRect>();
+  const range = Object.assign(document.createRange(), { getBoundingClientRect: text });
+  vi.spyOn(document, "createRange").mockReturnValue(range);
+  function layout([scrollY, top, textHeight]: readonly [number, number, number]) {
+    vi.stubGlobal("scrollY", scrollY);
+    field.mockReturnValue(new DOMRect(0, top - 125, 200, 100));
+    text.mockReturnValue(new DOMRect(0, top, 160, textHeight));
+  }
+  typeKeys(host, keys);
+  return { host, click, status, layout, scroll, field, text, resized: (...others: Element[]) => resize(status, ...others) };
+}
+
+test("第21番の下の句の実測値で、フォント読込前後ともかなよりローマ字末尾と折り返す通知を優先する", async () => {
+  const { host, layout, scroll, field, resized } = await fontNotice(425, "ka", 107);
+  function measure(y: number, romanBottom: number, textHeight: number, moved: number) {
+    layout([y + moved, 457 - moved, textHeight]);
+    field.mockReturnValue(new DOMRect(0, 100 - moved, 192, 340));
+    for (const [selector, top] of [[".ogura-reading > span", 111], [".prompt-done", romanBottom - 40]] as const) {
+      const lines = [new DOMRect(0, top - moved, 100, 40)];
+      vi.spyOn(host.querySelector(selector)!, "getClientRects").mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
+    }
+  }
+  measure(1833, 425, 80, 0);
+  typeKeys(host, "1");
+  expect.soft(scroll).toHaveBeenCalledExactlyOnceWith({ top: 112, behavior: "instant" });
+  scroll.mockClear();
+  measure(1833, 425, 80, 112);
+  window.dispatchEvent(new Event("scroll"));
+  field.mockClear();
+  typeKeys(host, "r");
+  expect.soft(scroll).not.toHaveBeenCalled();
+  expect.soft(field).not.toHaveBeenCalled();
+
+  typeKeys(host, "1");
+  scroll.mockClear();
+  measure(1826, 435, 94, 112);
+  resized();
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 14, behavior: "instant" });
+});
+
+test("暗記の1打目でミスしたときも通知が見える", async () => {
+  const { host, layout, scroll } = await fontNotice(380, "");
+  layout([1309, 409, 70]);
+  typeKeys(host, "1");
+  expect(typed(host)).toBe("");
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 99, behavior: "instant" });
+});
+
+test("第76番の折り返しで文字上端が5px動いても、フォント読込の自動スクロールを手動と扱わない", async () => {
+  const { host, layout, scroll, resized } = await fontNotice(440);
+  layout([2478, 359, 80]);
+  typeKeys(host, "1");
+  layout([2476, 354, 94]);
+  window.dispatchEvent(new Event("scroll"));
+  resized();
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 8, behavior: "instant" });
+});
+
+test("折り返す通知と親の高さが同時に変わっても手動スクロールを戻さず、通知が消えても測り直さない", async () => {
+  const { host, status, layout, scroll, field, resized } = await fontNotice(440);
+  layout([2478, 359, 80]);
+  typeKeys(host, "1");
+  layout([2448, 389, 80]);
+  window.dispatchEvent(new Event("scroll"));
+  expect(resized(status.parentElement!)).toBe(true);
+  expect(scroll).not.toHaveBeenCalled();
+  typeKeys(host, "r");
+  field.mockClear();
+  resized(status.parentElement!);
+  expect(field).not.toHaveBeenCalled();
+});
+
+test("キーボード再表示でcompactが変わると共有入力の中央寄せの後に補正し、初回と正打では追加計測しない", async () => {
+  vi.stubGlobal("innerHeight", 800);
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  const field = vi.spyOn(HTMLInputElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 110, 192, 480));
+  click("一人練習　開く");
+  click("下の句当て");
+  act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
+  expect(field).toHaveBeenCalledTimes(1); // 共有入力の初回計測のみ
+  field.mockClear();
+  typeKeys(host, example(start(ogura[0], "lower"))[0]);
+  expect(field).not.toHaveBeenCalled();
+
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollBy", scroll);
+  vi.stubGlobal("scrollY", 1671);
+  const status = vi.spyOn(host.querySelector('[role="status"]')!, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 612, 192, 94));
+  typeKeys(host, "1");
+  const center = vi.fn(() => {
+    vi.stubGlobal("scrollY", 1781);
+    field.mockReturnValue(new DOMRect(0, 0, 192, 480));
+    status.mockReturnValue(new DOMRect(0, 502, 192, 94));
+  });
+  Object.assign(typingField(host), { scrollIntoView: center });
+  vi.stubGlobal("innerHeight", 425);
+  act(() => { window.dispatchEvent(new Event("resize")); });
+  expect(center).toHaveBeenCalledExactlyOnceWith({ block: "center", behavior: "instant" });
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 171, behavior: "instant" });
+});
+
+// [scrollY, 通知文字の上端, 文字の高さ]。入力欄と親の高さは変わらない。
+for (const { height, before, after, extra } of [
+  { height: 395, before: [244, 390.77, 16], after: [256, 374.77, 24], extra: 4 },
+  { height: 410, before: [337, 393.17, 16], after: [333, 392.17, 24], extra: 7 },
+  { height: 274, before: [775, 351.61, 20], after: [906, 252.61, 29], extra: 8 },
+  { height: 274, before: [816, 347.34, 20.6], after: [906, 253.15, 28.96], extra: 9 },
+  { height: 395, before: [299, 416.21, 17.08], after: [335, 377.18, 23.17], extra: 6 },
+] as const) {
+  test(`暗記中のフォント読込で自動スクロールがあっても通知の不足分 ${extra}px だけ補正する`, async () => {
+    const { host, layout, scroll, resized } = await fontNotice(height);
+    layout(before);
+    typeKeys(host, "1");
+    const first = Math.max(0, Math.ceil(before[1] + before[2] - height));
+    expect(scroll.mock.calls).toEqual(first ? [[{ top: first, behavior: "instant" }]] : []);
+    scroll.mockClear();
+    layout(after);
+    if (after[0] !== before[0] + first) window.dispatchEvent(new Event("scroll"));
+    resized();
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: extra, behavior: "instant" });
+  });
+}
+
+test("フォント読込で手動スクロールを戻さず、別の要素に移したフォーカスも保つ", async () => {
+  const { host, layout, scroll, field, resized } = await fontNotice();
+  layout([256, 378.77, 16]);
+  typeKeys(host, "1");
+  layout([244, 386.77, 24]);
+  window.dispatchEvent(new Event("scroll"));
+  resized();
+  expect(scroll).not.toHaveBeenCalled();
+  const button = host.querySelector<HTMLButtonElement>(".classic-sheet .action-link")!;
+  act(() => { button.focus(); });
+  layout([256, 374.77, 24]);
+  field.mockClear();
+  resized();
+  expect(field).not.toHaveBeenCalled();
+  expect(scroll).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(button);
+});
+
+test("フォント読込後に直近の正打と通知が一緒に収まらなければ動かさない", async () => {
+  const { host, layout, scroll, resized } = await fontNotice(125);
+  const lines = [new DOMRect(0, 1, 100, 20)];
+  vi.spyOn(host.querySelector(".prompt-done")!, "getClientRects")
+    .mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
+  layout([256, 108, 16]);
+  typeKeys(host, "1");
+  layout([256, 104, 24]);
+  resized();
+  expect(scroll).not.toHaveBeenCalled();
+});
+
+test("通知が収まるときは動かず、通知のない間と離脱後は幅の変化で測らない", async () => {
+  const { host, click, status, layout, scroll, field, text, resized } = await fontNotice();
+  expect(status.style.width).toBe("fit-content");
+  expect(status.style.lineHeight).toBe("normal");
+  layout([256, 360, 16]);
+  expect(resized()).toBe(true);
+  expect(field).not.toHaveBeenCalled();
+  typeKeys(host, "1");
+  layout([256, 356, 24]);
+  resized();
+  expect(scroll).not.toHaveBeenCalled();
+  field.mockClear();
+  text.mockClear();
+  typeKeys(host, "r");
+  expect(status.textContent).toBe("");
+  resized();
+  expect(field).not.toHaveBeenCalled();
+  expect(text).not.toHaveBeenCalled();
+  typeKeys(host, "1");
+  // 再び幅が変わっても、その間に手で動かした分を戻さない。
+  layout([240, 372, 24]);
+  window.dispatchEvent(new Event("scroll"));
+  resized();
+  expect(scroll).not.toHaveBeenCalled();
+  click("練習を閉じる");
+  field.mockClear();
+  expect(resized()).toBe(false);
+  expect(field).not.toHaveBeenCalled();
+  expect(scroll).not.toHaveBeenCalled();
 });
 
 test("第76番の作者当てで通知の余白だけが収まらないときは直近のかなとミスの文字を両方見せる", async ({ onTestFinished }) => {

@@ -30,11 +30,13 @@ function lastLine(board: HTMLElement, selector: string) {
   return lines[lines.length - 1];
 }
 
-// A wrapped guide can be taller than the space above the keyboard. Start
-// with the current key and include the latest correct text before the notice.
-function revealInput(board: HTMLElement, input: HTMLInputElement) {
+type Placement = { checkOnKey: boolean; notice?: { center: number; height: number; scrollY: number } };
+
+// A wrapped guide can be taller than the space above the keyboard.
+function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Placement): Placement {
   const view = window.visualViewport;
-  const offset = view ? Math.max(0, view.pageTop - window.scrollY) : 0;
+  const scrollY = window.scrollY;
+  const offset = view ? Math.max(0, view.pageTop - scrollY) : 0;
   const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
   const bottom = offset + (view?.height ?? window.innerHeight);
   const box = input.getBoundingClientRect();
@@ -46,24 +48,43 @@ function revealInput(board: HTMLElement, input: HTMLInputElement) {
     range.selectNodeContents(status);
     notice = range.getBoundingClientRect?.() ?? status.getBoundingClientRect();
   }
-  if (!box.height || bottom <= top || (box.top >= top && (notice ?? box).bottom <= bottom)) return false;
+  const center = notice ? notice.top + notice.height / 2 : 0;
+  const visibleNotice = (delta: number) =>
+    notice && notice.top - delta >= top && notice.bottom - delta <= bottom
+      ? { center: center - delta, height: notice.height, scrollY: scrollY + delta } : undefined;
+  if (previous) {
+    const last = previous.notice;
+    if (!notice || !last) return previous;
+    // Allow for scroll anchoring and changes in font metrics, but respect a manual scroll.
+    if (scrollY !== last.scrollY && Math.abs(center - last.center) > Math.abs(notice.height - last.height) + 2) return previous;
+    if (notice.bottom <= bottom) return { ...previous, notice: visibleNotice(0) };
+  }
+  if (!box.height || bottom <= top || (box.top >= top && (notice ?? box).bottom <= bottom)) {
+    return { checkOnKey: false, notice: visibleNotice(0) };
+  }
 
   const cursor = board.querySelector(".prompt-cursor")?.getBoundingClientRect();
   const typed = lastLine(board, ".prompt-done");
-  let { top: first, bottom: last } = cursor ?? typed ?? box;
-  for (const part of [typed, lastLine(board, ".ogura-reading > span"), notice, !cursor && box]) {
+  const kana = lastLine(board, ".ogura-reading > span");
+  let { top: first, bottom: last } = cursor ?? typed ?? notice ?? box;
+  // While recalling the answer, keep the notice with the last correct letters before adding kana.
+  const parts = !cursor && notice ? [notice, kana] : [typed, kana, notice, !cursor && box];
+  for (const part of parts) {
     if (!part) continue;
     const start = Math.min(first, part.top);
     const end = Math.max(last, part.bottom);
     if (end - start <= bottom - top) {
       first = start;
       last = end;
-    }
+    } else if (part === notice) break;
   }
   const delta = first < top ? Math.floor(first - top) : last > bottom ? Math.ceil(last - bottom) : 0;
+  const placed = visibleNotice(delta);
+  if (previous && !placed) return previous;
   if (delta) window.scrollBy({ top: delta, behavior: "instant" });
   // The cursor can move to another line without resizing the model.
-  return !!cursor && (box.top - delta < top || box.bottom - delta > bottom);
+  const checkOnKey = !!cursor && (box.top - delta < top || box.bottom - delta > bottom);
+  return { checkOnKey, notice: placed };
 }
 
 // One engine per attempt. Revealing the model, changing writing direction
@@ -100,7 +121,7 @@ export function OguraTyping({ round, vertical, complete, close }: {
 
   // Use the same composition and held-key handling as overtime, without
   // starting a timed game. Only the focused input receives keystrokes.
-  const { exercise, field, inputProps } = useTypingInput({
+  const { exercise, field, inputProps, compact } = useTypingInput({
     phase: "playing", mode: "ordered", word, onStart: () => {}, onAbort: close,
     onIme: () => setNotice("半角英字に切り替えてください"),
     onType(key, _code, _time, source) {
@@ -115,26 +136,39 @@ export function OguraTyping({ round, vertical, complete, close }: {
     field.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [field, round.usedModel, vertical]);
 
-  const checkOnKey = useRef(false);
-  const position = useEffectEvent(() => {
+  const placement = useRef<Placement>({ checkOnKey: false });
+  const position = useEffectEvent((noticeResize = false) => {
+    if (noticeResize && !notice) return;
     const input = field.current;
     if (!input || !exercise.current || document.hidden || document.activeElement !== input) return;
-    checkOnKey.current = revealInput(exercise.current, input);
+    placement.current = revealInput(exercise.current, input, noticeResize ? placement.current : undefined);
   });
 
   // Observe wrapping instead of measuring on every correct key. Scrolling
   // to read the poem only marks the position for the next keystroke.
   useLayoutEffect(() => {
     if (!exercise.current || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(position);
+    const status = exercise.current.querySelector('[role="status"]')!;
+    const input = field.current!;
+    const observer = new ResizeObserver(entries => {
+      // A wrapping notice can resize its parent without changing the input itself.
+      position(entries.some(entry => entry.target === status) && !entries.some(entry => entry.target === input));
+    });
     observer.observe(exercise.current);
-    const moved = () => { checkOnKey.current = true; };
+    observer.observe(input);
+    // fit-content tracks the font's width, normal line height tracks it when the width is capped.
+    observer.observe(status);
+    const moved = () => {
+      // Don't undo our own scroll when the next correct key clears the notice.
+      const last = placement.current.notice;
+      if (!last || window.scrollY !== last.scrollY) placement.current.checkOnKey = true;
+    };
     const view = window.visualViewport;
     const viewport = view ?? window;
     let frame = 0;
     const resized = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(position); // after useTypingInput positions the field
+      frame = requestAnimationFrame(() => position()); // after useTypingInput positions the field
     };
     viewport.addEventListener("resize", resized);
     view?.addEventListener("scroll", moved);
@@ -146,10 +180,13 @@ export function OguraTyping({ round, vertical, complete, close }: {
       view?.removeEventListener("scroll", moved);
       window.removeEventListener("scroll", moved);
     };
-  }, [exercise]);
+  }, [exercise, field]);
+  const wasCompact = useRef(compact);
   useLayoutEffect(() => {
-    if (notice || checkOnKey.current) position();
-  }, [state, notice]);
+    // The shared layout effect may have just centered the input over the keyboard.
+    if (wasCompact.current !== compact || notice || placement.current.checkOnKey) position();
+    wasCompact.current = compact;
+  }, [state, notice, compact]);
 
   return <section ref={exercise} className="ogura-typing">
     <p id={instruction} className="text-sm font-bold">
@@ -159,6 +196,6 @@ export function OguraTyping({ round, vertical, complete, close }: {
       <div id={guide}><Guide state={state} showModel={round.usedModel} /></div>
       <TypingInput {...inputProps} aria-describedby={instruction + " " + guide} />
     </div>
-    <p role="status" className="min-h-7 font-bold text-shu">{notice}</p>
+    <p role="status" style={{ width: "fit-content", lineHeight: "normal" }} className="min-h-7 font-bold text-shu">{notice}</p>
   </section>;
 }
