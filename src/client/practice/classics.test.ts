@@ -880,6 +880,22 @@ test("欄を空にすると毎回変換が始まり、終了通知なしで確�
   expect(host.textContent).not.toContain("ミス");
 });
 
+for (const [mode, prefix, next] of [["lower", "ka", "r"], ["kimari", "ka", "r"], ["author", "ar", "i"]] as const) {
+  test(mode + " 変換中に手本を開いても終了通知なしで次の1打を受け付ける", async ({ onTestFinished }) => {
+    const { host, click, cleanup } = await openSeventeen(mode);
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    compose(field, "compositionstart");
+    preedit(field, prefix[0]);
+    preedit(field, prefix);
+    click("答えを見る");
+    expect(typed(host)).toBe(prefix);
+    edit(field, next);
+    expect(typed(host)).toBe(prefix + next);
+    expect(host.textContent).not.toContain("ミス");
+  });
+}
+
 test("変換の先頭で手本を開いても次の開始通知で仮の子音を失わない", async ({ onTestFinished }) => {
   const { host, click, cleanup } = await openSeventeen("lower");
   onTestFinished(cleanup);

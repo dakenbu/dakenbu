@@ -2,7 +2,7 @@ import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import type { TypingDisplayState } from "../../shared/typing-engine";
 import { RomajiGuide, TypingInput } from "../components/TypingInput";
 import { useTypingInput } from "../components/useTypingInput";
-import type { Round } from "./classics";
+import { memoryMode, type Round } from "./classics";
 import { createOguraTyping, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
 
@@ -106,7 +106,7 @@ export function OguraTyping({ round, vertical, complete, close }: {
     onType(key, _code, _time, source) {
       if (source !== "repeat") judge(key);
     },
-  }, true, { liveComposition: { hidePreedit: !round.usedModel, onLetters: judge } });
+  }, true, { liveComposition: { hidePreedit: memoryMode(round.mode), onLetters: judge } });
 
   // Only explicit changes to the prompt return focus. In particular, never
   // move it back from a link or a button just because progress refreshed.
