@@ -1685,10 +1685,17 @@ describe("simultaneous recording marker constraints", () => {
     });
   }
 
-  function checkPerturbations(marks: Stamp[], rect: typeof bounds, valid: boolean) {
+  const blurModes = ["none", "x", "y", "both"] as const;
+
+  function checkPerturbations(
+    marks: Stamp[],
+    rect: typeof bounds,
+    valid: boolean,
+    modes: readonly (typeof blurModes)[number][] = blurModes,
+  ) {
     const points = marks.flatMap((mark) => [...pixels(mark, "x"), ...pixels(mark, "y")]);
     for (const coverage of [sampledCoverage, exactCoverage]) {
-      for (const mode of ["none", "x", "y", "both"] as const) {
+      for (const mode of modes) {
         const frame = image(marks, rect, { coverage });
         if (mode !== "none") blur(frame, mode === "both" ? undefined : mode);
         for (const { x, y, axis, i, corner } of points) {
@@ -1707,8 +1714,12 @@ describe("simultaneous recording marker constraints", () => {
     }
   }
 
-  it.each([26, 66])("keeps the %s-pixel limit with a one-level error at each boundary", (side) => {
-    checkPerturbations(markers(side / sizeCss), bounds, true);
+  it("keeps the 26-pixel limit with a one-level error at each boundary", () => {
+    checkPerturbations(markers(26 / sizeCss), bounds, true);
+  });
+
+  it.each(blurModes)("keeps the 66-pixel limit with a one-level error at each boundary (blur: %s)", (mode) => {
+    checkPerturbations(markers(66 / sizeCss), bounds, true, [mode]);
   });
 
   it("keeps a flush margin, one pixel of spread and two pixels of drift simultaneously", () => {
