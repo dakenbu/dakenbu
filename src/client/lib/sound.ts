@@ -1,3 +1,6 @@
+import { cleanup } from "../recording/capture";
+import type { RecordingSound } from "../recording/session";
+
 const STORAGE_KEY = "dakenbu_sound_enabled";
 const KEYBOARD_KEY = "dakenbu_sound_keyboard";
 const MISS_KEY = "dakenbu_sound_miss";
@@ -78,7 +81,7 @@ function filter(ctx: AudioContext, type: "lowpass" | "highshelf", hz: number, ga
   return node;
 }
 
-function createOutput(ctx: AudioContext) {
+function createOutput(ctx: AudioContext, destination: AudioNode = ctx.destination) {
   const master = ctx.createGain();
   // DynamicsCompressorNode buffers 6 ms. Limit only overlapping peaks,
   // sample by sample, without look-ahead or oversampling filters.
@@ -89,7 +92,7 @@ function createOutput(ctx: AudioContext) {
     const excess = Math.abs(x) - 0.6;
     return excess <= 0 ? x : Math.sign(x) * (0.6 + 0.4 * Math.tanh(excess / 0.4));
   });
-  master.connect(limiter).connect(ctx.destination);
+  master.connect(limiter);
 
   const keys = ctx.createGain();
   keys.gain.value = 0.62;
@@ -99,10 +102,13 @@ function createOutput(ctx: AudioContext) {
     .connect(filter(ctx, "lowpass", 12500)).connect(direct).connect(master);
   const miss = filter(ctx, "lowpass", 1750);
   miss.connect(keys);
-  return { ctx, master, keys, miss };
+  limiter.connect(destination);
+  return { ctx, master, keys, miss, limiter, impulse: undefined as AudioBuffer | undefined };
 }
 
-function addReflections(output: ReturnType<typeof createOutput>, impulse: AudioBuffer) {
+type Output = ReturnType<typeof createOutput>;
+
+function addReflections(output: Output, impulse: AudioBuffer) {
   const { ctx, keys, master } = output;
   const room = ctx.createConvolver();
   room.normalize = false;
@@ -112,11 +118,110 @@ function addReflections(output: ReturnType<typeof createOutput>, impulse: AudioB
   wet.gain.value = 48000 / ctx.sampleRate / 8;
   keys.connect(filter(ctx, "lowpass", 7500))
     .connect(filter(ctx, "highshelf", 2300, -0.8)).connect(room).connect(wet).connect(master);
+  output.impulse = impulse;
+}
+
+type RecordingInput = (last: AudioScheduledSourceNode | undefined) => void;
+// Capture this function at keydown / cue request, never at keyup or on resume.
+type RecordingSend = (source: AudioNode, path: "keys" | "miss" | "master") => RecordingInput | undefined;
+
+// Connect before start(). A failed start has no ended event to wait for.
+function schedule<T extends AudioScheduledSourceNode | undefined>(input: RecordingInput | undefined, play: () => T) {
+  if (!input) return play();
+  let last: T | undefined;
+  try {
+    last = play();
+    return last;
+  } finally {
+    input(last);
+  }
+}
+
+function createRecordingMix(speaker: Output, signal: AbortSignal, onInterrupted: () => void, release: () => void) {
+  const { ctx } = speaker;
+  const destination = ctx.createMediaStreamDestination();
+  const inputs = new Set<() => void>();
+  let tracks: MediaStreamTrack[] = [];
+  let mix: Output | undefined;
+  let closed = false;
+  let notified = false;
+
+  function interrupt() {
+    if (closed || notified) return;
+    notified = true;
+    cleanup(onInterrupted);
+  }
+
+  function checkState() {
+    if (ctx.state !== "running") interrupt();
+  }
+
+  function disconnect() {
+    if (closed) return;
+    closed = true;
+    release();
+    cleanup(() => signal.removeEventListener("abort", disconnect));
+    cleanup(() => ctx.removeEventListener("statechange", checkState));
+    for (const detach of inputs) detach();
+    if (mix) {
+      for (const node of [mix.keys, mix.miss, mix.master, mix.limiter]) cleanup(() => node.disconnect());
+      mix = undefined;
+    }
+  }
+
+  try {
+    tracks = destination.stream.getTracks();
+    const [track] = tracks;
+    if (tracks.length !== 1 || track.kind !== "audio" || track.readyState !== "live" || track.muted || !track.enabled) {
+      throw new Error();
+    }
+    mix = createOutput(ctx, destination);
+    // Only the impulse data is shared. The speaker's convolver may still have a tail.
+    if (speaker.impulse) addReflections(mix, speaker.impulse);
+    ctx.addEventListener("statechange", checkState);
+    signal.addEventListener("abort", disconnect, { once: true });
+    signal.throwIfAborted();
+    if (ctx.state !== "running") throw new Error();
+    const send: RecordingSend = (source, path) => {
+      if (!mix || closed) return;
+      const target = mix[path];
+      let end: AudioScheduledSourceNode | undefined;
+      function detach() {
+        if (!inputs.delete(detach)) return;
+        // The same gain also feeds the speaker.
+        cleanup(() => source.disconnect(target));
+        cleanup(() => {
+          if (end?.onended === detach) end.onended = null;
+          else end?.removeEventListener("ended", detach);
+        });
+      }
+      try { source.connect(target); } catch { interrupt(); return; }
+      inputs.add(detach);
+      return last => {
+        if (!last || closed) return detach();
+        end = last;
+        try {
+          if (last.onended) last.addEventListener("ended", detach, { once: true });
+          else last.onended = detach;
+        } catch {
+          detach();
+          interrupt();
+        }
+      };
+    };
+    return { track, mix, send, interrupt, disconnect };
+  } catch (error) {
+    disconnect();
+    // No handoff took place. After success RecordingSession owns track.stop().
+    if (!tracks.length) cleanup(() => { tracks = destination.stream.getAudioTracks(); });
+    for (const track of tracks) cleanup(() => track.stop());
+    throw error;
+  }
 }
 
 // Let the cue carry past the next key click without a loud initial spike.
 // The square wave needs a shorter tail than the sine.
-function missTone(output: ReturnType<typeof createOutput>, sound: "pop" | "buzz") {
+function missTone(output: Output, sound: "pop" | "buzz", send?: RecordingSend) {
   const { ctx, keys, miss } = output;
   const now = ctx.currentTime;
   const pop = sound === "pop";
@@ -131,12 +236,14 @@ function missTone(output: ReturnType<typeof createOutput>, sound: "pop" | "buzz"
   gain.gain.exponentialRampToValueAtTime(pop ? 0.036 : 0.074, now + (pop ? 0.21 : 0.132));
   gain.gain.exponentialRampToValueAtTime(0.0001, end);
   osc.connect(gain).connect(pop ? keys : miss);
-  osc.start(now);
-  osc.stop(end);
-  return osc;
+  return schedule(send?.(gain, pop ? "keys" : "miss"), () => {
+    osc.start(now);
+    osc.stop(end);
+    return osc;
+  });
 }
 
-function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key: string, kind: KeySound, start: number) {
+function recordedKey(output: Output, bank: KeyBank, key: string, kind: KeySound, start: number, send?: RecordingSend) {
   const { ctx, keys, miss } = output;
   const letter = key.toLowerCase();
   const charCode = letter.charCodeAt(0);
@@ -152,8 +259,10 @@ function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key
     const gain = ctx.createGain();
     gain.gain.value = volume;
     src.connect(gain).connect(kind === "miss" ? miss : keys);
-    src.start(when, (index * 2 + part) * SAMPLE_SECONDS, SAMPLE_SECONDS);
-    return src;
+    return schedule(send?.(gain, kind === "miss" ? "miss" : "keys"), () => {
+      src.start(when, (index * 2 + part) * SAMPLE_SECONDS, SAMPLE_SECONDS);
+      return src;
+    });
   };
   return {
     press: tap(0, start, level, rate),
@@ -163,7 +272,10 @@ function recordedKey(output: ReturnType<typeof createOutput>, bank: KeyBank, key
 }
 
 class SoundEngine {
-  private output: ReturnType<typeof createOutput> | null = null;
+  private output: Output | null = null;
+  private recording?: ReturnType<typeof createRecordingMix>;
+  private recordingGeneration = 0;
+  private sendToRecording?: RecordingSend;
   private keyboard: KeyboardSound = "mechanical";
   private missSound: MissSound = "buzz";
   private readonly banks = new Map<KeyboardSound, KeyBank>();
@@ -300,6 +412,13 @@ class SoundEngine {
     this.save(STORAGE_KEY, String(value));
     if (!value) this.cancelPending();
     if (this.output) this.output.master.gain.value = value ? 1 : 0;
+    const recording = this.recording;
+    if (recording) {
+      try { recording.mix.master.gain.value = value ? 1 : 0; } catch {
+        recording.interrupt();
+        recording.disconnect();
+      }
+    }
     if (value) void this.prepare();
   }
 
@@ -329,6 +448,7 @@ class SoundEngine {
     if (ctx.state !== "closed") {
       const now = performance.now();
       const needsResume = ctx.state !== "running";
+      if (needsResume) this.recording?.interrupt();
       const stateChanged = needsResume !== this.awaitingResume;
       this.awaitingResume = needsResume;
       // A successful resume may precede the first rendered audio frame.
@@ -347,6 +467,10 @@ class SoundEngine {
         // An unavailable device must not prevent opening its replacement.
       }
     }
+    // A track cannot follow the speaker to a replacement AudioContext.
+    const recording = this.recording;
+    recording?.interrupt();
+    recording?.disconnect();
     this.cancelPending();
     this.output = null;
     this.retryKeysAt = 0;
@@ -369,9 +493,16 @@ class SoundEngine {
       }
       const output = this.output;
       const { ctx } = output;
-      const resumed = ctx.state === "running" ? undefined : ctx.resume().catch(() => {});
+      const resumed = ctx.state === "running" ? undefined : ctx.resume().then(() => true, () => false);
       const keys = this.loadKeys(ctx);
-      const reflections = this.reflections.load(async bytes => addReflections(output, await ctx.decodeAudioData(bytes)));
+      const reflections = this.reflections.load(async bytes => {
+        const impulse = await ctx.decodeAudioData(bytes);
+        addReflections(output, impulse);
+        const recording = this.recording;
+        if (recording?.mix.ctx === ctx) {
+          try { addReflections(recording.mix, impulse); } catch { recording.interrupt(); }
+        }
+      });
       return { output, resumed, keys, reflections };
     } catch {
       // Audio is optional. Starting a game must work without an output device.
@@ -381,6 +512,46 @@ class SoundEngine {
   public async prepare() {
     const audio = this.prepareOutput();
     if (audio) await Promise.all([audio.resumed, audio.keys, audio.reflections]);
+  }
+
+  private async resumeRecording() {
+    const audio = this.prepareOutput();
+    if (!audio || (await audio.resumed) === false || audio.output.ctx.state !== "running") throw new Error();
+    return audio.output;
+  }
+
+  /** Create once per share. Activate synchronously on the session's "recording" notification.
+   * Interruptions can also occur in preview, after the track has been handed off. */
+  public createRecordingSound(onInterrupted: () => void): RecordingSound & { activate(): void } {
+    let ready: Promise<Output> | undefined;
+    let recording: typeof this.recording;
+    return {
+      resume: async () => { await (ready ??= this.resumeRecording()); },
+      prepare: async signal => {
+        signal.throwIfAborted();
+        const pending = ready;
+        ready = undefined;
+        const speaker = await pending;
+        signal.throwIfAborted();
+        if (!speaker || this.recording || !this.enabled || this.output !== speaker || !this.canPlayNow()) {
+          throw new Error();
+        }
+        recording = this.recording = createRecordingMix(speaker, signal, onInterrupted, () => {
+          if (recording && this.recording === recording) {
+            this.sendToRecording = undefined;
+            this.recording = undefined;
+          }
+          recording = undefined;
+        });
+        this.recordingGeneration++;
+        return { track: recording.track, disconnect: recording.disconnect };
+      },
+      activate: () => {
+        if (!recording || this.recording !== recording) return;
+        this.sendToRecording = recording.send;
+        if (!this.canPlayNow()) recording.interrupt();
+      },
+    };
   }
 
   // A timer is not a user gesture. Skip a stale cue without tearing down
@@ -410,30 +581,37 @@ class SoundEngine {
   }
 
   public playStart({ skipIfSuspended = false } = {}) {
-    if (skipIfSuspended && !this.canPlayNow()) return this.stopPreview();
-    this.playCue(START_NOTES, true);
+    if (skipIfSuspended && !this.canPlayNow()) {
+      this.recording?.interrupt();
+      return this.stopPreview();
+    }
+    this.playCue(START_NOTES, true, this.sendToRecording);
   }
 
   public playBonus() {
     if (!this.enabled) return;
+    const send = this.sendToRecording;
+    const generation = this.recording && this.recordingGeneration;
     this.checkOutput();
     // A bonus may be the first key after a device change or a suspended tab.
     // Resume now, but never replay a stale award after a slow recovery.
     const resume = this.output?.ctx.state === "running" ? undefined : this.prepareOutput()?.resumed;
     const id = ++this.bonusId;
     if (!resume) {
-      if (this.output?.ctx.state === "running") this.playCue(BONUS_NOTES, false);
+      if (this.output?.ctx.state === "running") this.playCue(BONUS_NOTES, false, send);
       return;
     }
     const deadline = performance.now() + 80;
     void resume.then(() => {
+      // Stopping recording alone leaves the speaker playing. A new round owns its own cue.
+      if (generation !== undefined && generation !== this.recordingGeneration) return;
       if (id === this.bonusId && performance.now() <= deadline && this.output?.ctx.state === "running") {
-        this.playCue(BONUS_NOTES, false);
+        this.playCue(BONUS_NOTES, false, send);
       }
     });
   }
 
-  private playCue(notes: typeof START_NOTES, stopOnKey: boolean) {
+  private playCue(notes: typeof START_NOTES, stopOnKey: boolean, send: RecordingSend | undefined) {
     this.stopPreview();
     if (!this.enabled || !this.output) return;
     const { ctx, master } = this.output;
@@ -444,19 +622,25 @@ class SoundEngine {
       cue.connect(master);
       this.activeCue = { node: cue, stopOnKey };
       const now = ctx.currentTime;
-      for (const { hz, offset, level, duration } of notes) {
-        const start = now + offset;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(hz, start);
-        gain.gain.setValueAtTime(0, start);
-        gain.gain.linearRampToValueAtTime(level, start + 0.003);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-        osc.connect(gain).connect(cue);
-        osc.start(start);
-        osc.stop(start + duration);
-      }
+      schedule(send?.(cue, "master"), () => {
+        // Both start notes share one gain. Keep it connected through the last note.
+        let last: OscillatorNode | undefined;
+        for (const { hz, offset, level, duration } of notes) {
+          const start = now + offset;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(hz, start);
+          gain.gain.setValueAtTime(0, start);
+          gain.gain.linearRampToValueAtTime(level, start + 0.003);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+          osc.connect(gain).connect(cue);
+          osc.start(start);
+          osc.stop(start + duration);
+          last = osc;
+        }
+        return last;
+      });
     } catch {
       // Keep accepting input even if the audio device is unavailable.
       this.fadeCue();
@@ -479,13 +663,13 @@ class SoundEngine {
     if (this.activeCue?.stopOnKey) this.fadeCue();
     if (!this.enabled) return;
     try {
-      this.playKey(code, key, kind);
+      this.playKey(code, key, kind, kind === "start" ? undefined : this.sendToRecording);
     } catch {
       // An unavailable audio device must never discard an accepted keystroke.
     }
   }
 
-  private playKey(code: string, key: string, kind: KeySound) {
+  private playKey(code: string, key: string, kind: KeySound, send: RecordingSend | undefined) {
     // A real keydown is also a user gesture. The context may have been lost
     // since the start button, e.g. when switching audio devices or tabs.
     this.checkOutput();
@@ -496,7 +680,7 @@ class SoundEngine {
     if (ctx.state !== "running") void ctx.resume().catch(() => {});
     this.release(code);
     if (kind === "miss" && this.missSound !== "low") {
-      if (this.missSound !== "silent") missTone(this.output, this.missSound);
+      if (this.missSound !== "silent") missTone(this.output, this.missSound, send);
       return;
     }
     const bank = this.banks.get(this.keyboard);
@@ -513,8 +697,11 @@ class SoundEngine {
       gain.gain.setValueAtTime(kind === "miss" ? 0.5 : 0.3, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
       click.connect(gain).connect(kind === "miss" ? miss : keys);
-      click.start(now);
-      click.stop(now + decay + 0.002);
+      schedule(send?.(gain, kind === "miss" ? "miss" : "keys"), () => {
+        click.start(now);
+        click.stop(now + decay + 0.002);
+        return click;
+      });
       if (kind === "start") this.previewAndStart.push(click);
       if (now >= this.retryKeysAt) {
         this.retryKeysAt = now + 2;
@@ -523,7 +710,7 @@ class SoundEngine {
       return;
     }
     const now = ctx.currentTime;
-    const { press, release } = recordedKey(this.output, bank, key, kind, now);
+    const { press, release } = recordedKey(this.output, bank, key, kind, now, send);
     if (kind === "start") {
       // The same short stroke for a tap, a held Space or a retry. No keyup required.
       this.previewAndStart.push(press);

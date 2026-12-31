@@ -23,6 +23,8 @@ import { CHALLENGE_REVISIONS, CHALLENGE_WORDS } from "../lib/physics-words";
 import { practiceResult, resultText, type PracticeResult } from "../lib/practice";
 import { Link } from "../lib/router";
 import { officialXAccount } from "../lib/site";
+import { RecordingResult } from "../recording/Recording";
+import { useRecording } from "../recording/useRecording";
 import "./challenges.css";
 
 const STORAGE_NICKNAME_KEY = "dakenbu_open_nickname";
@@ -194,6 +196,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     }
   }, [first, places, playing, result]);
   const words = useMemo(() => firstAt(CHALLENGE_WORDS[topic], first), [topic, first]);
+  const recording = useRecording(online && (topic === "quantum" || topic === "physics"), `${topic}:${first}:${choice?.method}`);
 
   useLayoutEffect(() => {
     function suspend() {
@@ -228,16 +231,22 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
     window.scrollTo(0, 0);
   }, [challenge]);
 
-  async function start(method: InputMethod) {
+  function clearAttempt() {
     setStartError(null);
     setAttempt(null);
+  }
+
+  async function start(method: InputMethod, stillStarting: () => boolean) {
+    clearAttempt();
     try {
       const session = await api.startOpenSession(topic, {
         method, revision: CHALLENGE_REVISIONS[topic][method], firstWordId: words[0].id,
       });
+      if (!stillStarting()) return;
       setAttempt({ method, sessionId: session.sessionId, expiresAt: session.startedAt + OPEN_SESSION_MS });
       return session.seed;
     } catch (err) {
+      if (!stillStarting()) return;
       if (err instanceof ApiError && err.code === "revision_mismatch") {
         setStartError("お題が更新されました。ページを再読み込みしてください。");
         throw err;
@@ -327,6 +336,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
   };
 
   const retry = () => {
+    recording?.actions.discard();
     changeFirst();
     setResult(null);
     setLastSummary(null);
@@ -475,7 +485,7 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
                   packTitle={challenge.title}
                   scoreLabel={attempt ? `今回の記録（${methodName[attempt.method]}）` : undefined}
                   isDemo
-                  rankingPanel={rankingPanel}
+                  rankingPanel={<>{rankingPanel}<RecordingResult recording={recording} /></>}
                   notesTitle={challenge.notesTitle ?? "今回打った用語メモ"}
                   practiceAction={
                     <CopyResult inScorecard text={shareText} online={online} imageShare={attempt && (
@@ -491,9 +501,11 @@ export default function ChallengePage({ topic, standaloneIcon }: ChallengeProps)
               {playing && attempt?.reason && <p className="mb-2 text-center text-sm text-shu" role="status">{attempt.reason}</p>}
               <TypingGame
                 board={ChallengeBoard}
+                recording={recording}
                 packTitle={title}
                 words={words}
-                openChallenge={choice && { choice, start: () => start(choice.method) }}
+                openChallenge={choice && { choice, start: stillStarting => start(choice.method, stillStarting) }}
+                onDiscardRun={clearAttempt}
                 onAbort={online || places ? changeFirst : undefined}
                 onFocusModeChange={setPlaying}
                 onPlayingChange={active => { if (active) visit("start"); }}

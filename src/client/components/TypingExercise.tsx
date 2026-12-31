@@ -1,5 +1,8 @@
 import { Keyboard, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, type TouchEvent, useId } from "react";
+import { flushSync } from "react-dom";
+import { RecordingLayout, RecordingStart } from "../recording/Recording";
+import { recordingLayout } from "../recording/useRecording";
 import { kanaBoardProps, KanaHint } from "./KanaBoard";
 import { kanaRequirements, PracticeMethod } from "./PracticeMethod";
 import { PracticeSettings } from "./PracticeSettings";
@@ -35,19 +38,26 @@ export function TypingExercise({ board, overtime = false, number, status, announ
 }) {
   const {
     phase, word, nextWord, reading, typed, remaining, missFlash, imeWarning, soundOn, onToggleSound, onAbort,
-    personal, kanaBoard, unavailable,
+    personal, kanaBoard, pendingKanaRef, unavailable, recording,
   } = board;
   const { exercise, field, inputProps, focused, compact, statusBelow, begin, focus } = useTypingInput(board, overtime);
   const showCursor = phase === "playing" || phase === "waiting";
   const kana = personal?.method === "kana";
   const rest = showCursor ? remaining.slice(1) : remaining;
   const active = inFocusMode(phase);
+  const framed = recordingLayout(recording?.state);
+  // Settings can close before the server responds. Return to the same prompt
+  // without adding a tab stop or binding kana keys ahead of the countdown.
+  const prompt = pendingKanaRef ? { ref: pendingKanaRef, tabIndex: -1 } : kanaBoardProps(kanaBoard);
+  const resumeField = !kana && ((overtime && active) || recording?.confirmed);
+  const resumeInput = kanaBoard?.ref ?? pendingKanaRef ?? (resumeField ? field : undefined);
+  const disabled = !!unavailable || !board.words.length || phase !== "ready";
   const timed = board.mode !== "ordered";
   const stage = timed && !(active && compact);
   const readingId = useId();
   const methods = phase === "ready" && personal && <PracticeMethod choice={personal} />;
 
-  return (
+  const exerciseBoard = (
     <section ref={exercise} className={stage ? "exercise typing-stage" : "exercise"} aria-label="タイピング"
       data-playing={active} data-compact={active && compact} data-timed={timed}>
       <div className={stage ? "stage-head" : undefined}>
@@ -67,16 +77,17 @@ export function TypingExercise({ board, overtime = false, number, status, announ
               </button>
             )}
             <PracticeSettings {...soundButtonProps(phase, soundOn, onToggleSound)} timing={phase === "playing"}
-              resumeInput={kanaBoard?.ref ?? (overtime && active ? field : undefined)} {...settings} />
+              onOpen={framed ? () => flushSync(() => recording?.actions.stop("settings")) : undefined}
+              resumeInput={resumeInput} {...settings} />
           </div>
           {timed && methods}
         </div>
         {!timed && methods}
-        {!active && readyOptions}
-        {active && !statusBelow && status}
+        {!active && !framed && readyOptions}
+        {(active || framed) && !statusBelow && status}
       </div>
       {illustration}
-      <div className="prompt" {...kanaBoardProps(kanaBoard)}>
+      <div className="prompt" {...prompt}>
         {word && <div className={stage ? "prompt-japanese stage-cue" : "prompt-japanese"} data-long={word.display.length >= 10}>{promptDisplay ?? word.display}</div>}
         {word && <div className="prompt-reading" id={readingId}>
           {!kana && imeWarning ? <>
@@ -90,16 +101,17 @@ export function TypingExercise({ board, overtime = false, number, status, announ
             <span className="prompt-done">{kana ? typed.replaceAll(" ", "␣") : typed}</span>
             {showCursor && <span className="prompt-cursor">{remaining[0] === " " ? "␣" : remaining[0]}</span>}
             <span>{overtime || kana ? rest.replaceAll(" ", "␣") : rest}</span>
-          </div> : board.startSignal ?? (board.words.length ? title : "お題を読み込み中…")}
+          </div> : board.startSignal ?? (framed ? <p className="stage-title">ここにお題が出ます</p>
+            : board.words.length ? title : "お題を読み込み中…")}
           <TypingInput {...inputProps} hidden={kana} disabled={kana} aria-describedby={word && !kana ? readingId : undefined} />
           {promptFeedback}
         </div>
         {kanaBoard && <KanaHint board={kanaBoard} imeWarning={imeWarning} />}
       </div>
-      {active ? (
+      {active || framed ? (
         <div className="exercise-bottom">
           {statusBelow && status}
-          {!kana && !overtime && !focused && (
+          {active && !kana && !overtime && !focused && (
             <button className="reopen-keyboard" type="button" onClick={focus}>
               <Keyboard size={16} aria-hidden />タップしてキーボードを開く
             </button>
@@ -110,15 +122,12 @@ export function TypingExercise({ board, overtime = false, number, status, announ
         <div className="exercise-ready">
           {unavailable ? <p role="alert" className="mb-3 text-sm text-shu">{unavailable}</p>
             : timed && !word && !!board.words.length && <StartHint />}
-          <button
-            type="button"
-            disabled={!!unavailable || !board.words.length || phase !== "ready"}
-            onClick={kana ? board.onStart : begin}
-            className="btn-keycap exercise-start"
-          >
+          <button type="button" disabled={disabled} onClick={kana ? board.onStart : begin}
+            className="btn-keycap exercise-start">
             <kbd ref={board.shortcutRef} className="keycap-badge-on-pine">Space</kbd>
             {phase === "starting" ? "準備中…" : "スタート"}
           </button>
+          {recording?.available && <RecordingStart recording={recording} disabled={disabled} soundOn={soundOn} overtime={overtime} />}
           <p className="keyboard-tip">
             <Keyboard size={16} aria-hidden />
             {kana ? <span>{kanaRequirements}　練習盤で Esc を押すと{abortLabel}できます。</span> : <>
@@ -132,4 +141,7 @@ export function TypingExercise({ board, overtime = false, number, status, announ
       {announcement}
     </section>
   );
+  return recording
+    ? <RecordingLayout recording={recording} input={resumeInput ?? field} active={active}>{exerciseBoard}</RecordingLayout>
+    : exerciseBoard;
 }

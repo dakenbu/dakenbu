@@ -4,6 +4,8 @@ import type { InputMethod } from "../training/input-method";
 import { CopyResult } from "../components/CopyResult";
 import { Link } from "../lib/router";
 import { siteOrigin } from "../lib/site";
+import { RecordingResult } from "../recording/Recording";
+import type { Recording } from "../recording/useRecording";
 import { elapsedLabel, initialSeconds, timeLabel, type OvertimeReport } from "./overtime";
 import type { saveOvertimeBest } from "./overtime-storage";
 import { overtimePath } from "./routes";
@@ -19,11 +21,12 @@ export function showOvertimeSection(start: Element, through: Element) {
   target.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
-export function OvertimeResult({ personal, report, packTitle, onRetry }: {
+export function OvertimeResult({ personal, report, packTitle, onRetry, recording }: {
   personal: PersonalMethod;
   report: Result;
   packTitle: string;
   onRetry: (edit: boolean) => void;
+  recording?: Recording;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -84,6 +87,7 @@ export function OvertimeResult({ personal, report, packTitle, onRetry }: {
       {report.eligible && <div className="mt-6 flex flex-wrap items-center gap-3">
         <CopyResult text={shareText} online />
       </div>}
+      <RecordingResult recording={recording} />
     </section>
   );
 }

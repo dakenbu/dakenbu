@@ -1,0 +1,158 @@
+.recording-start {
+  min-height: 50px;
+  padding-inline: 22px;
+  margin-left: 18px;
+  font-size: 16px;
+  font-weight: 700;
+  vertical-align: top;
+}
+.recording-start ~ [role=status] { margin-top: 20px }
+.practice-settings.recording-consent {
+  width: min(660px, 100vw - 24px);
+  line-height: 1.6;
+}
+.recording-consent header { display: block; padding-block: 14px }
+.recording-consent header p { margin-top: 3px }
+.recording-consent header strong, .recording-consent h3 { color: var(--color-pine) }
+.recording-consent .settings-body { padding-block: 14px 18px }
+.recording-consent .settings-body:focus-visible { outline: 2px solid var(--color-pine); outline-offset: -3px }
+.recording-consent section + section { margin-top: 14px }
+.recording-consent h3 { margin-bottom: 4px; font-size: 15px; font-weight: 700 }
+.recording-consent ul { list-style: disc; padding-inline-start: 1.3em }
+.recording-consent li + li { margin-top: 3px }
+.recording-consent li::marker { color: var(--color-pine) }
+.recording-sound { border-top: 1px solid var(--color-rule); margin-top: 14px; padding-top: 6px }
+.recording-sound > p { padding-inline-start: 26px; color: var(--color-ink-muted); font-size: 13px }
+
+/* Keep the actions in reach while the notes scroll, with keyboard access from the first line. */
+@media (min-height: 400px) {
+  .recording-consent[open] { display: flex; flex-direction: column }
+  .recording-consent header, .recording-consent footer { position: static; flex: none }
+  .recording-consent .settings-body { overflow-y: auto; overscroll-behavior: contain }
+}
+.recording-consent label, .recording-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-weight: 700;
+  min-height: 40px;
+  cursor: pointer;
+}
+.recording-consent input, .recording-panel input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--color-pine);
+}
+.recording-consent label:has(:disabled) { color: var(--color-ink-muted); cursor: default }
+.recording-consent footer { flex-wrap: wrap; gap: 12px }
+.recording-consent footer button { max-width: 100%; padding-inline: 14px }
+
+/* Make room alongside the exercise, including on a 1060px-wide desktop.
+   The panel owns its column even after the preview or the stop button goes away. */
+.recording-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 21vw, 260px);
+  gap: 16px;
+  align-items: center;
+  margin-inline: max(calc(50% - 610px), calc(50% - 50vw + 28px));
+  overflow-anchor: none;
+}
+header.sticky:has(+ main .overtime-board .recording-stage) {
+  position: static;
+  min-height: 81px;
+}
+.recording-stage .recording-frame .exercise.typing-stage {
+  /* The selector no longer determines the clock height. Allow two guide lines
+     and the JIS hint without moving the bottom corners on the first word. */
+  --stage-head: clamp(134px, 20vh, 170px);
+  --stage-tail: 282px;
+  --overtime-head: var(--stage-head);
+}
+.recording-stage .recording-frame .exercise.typing-stage .prompt-roman { margin-top: 10px }
+.recording-stage .prompt-guide { line-break: anywhere }
+
+/* frame.ts: 39px outer band + 14px expendable inset. The marks and
+   the 3px around them must remain opaque and stationary. */
+.recording-frame {
+  position: relative;
+  min-width: 0;
+  padding: 53px;
+  background: #F7F6F0;
+}
+.recording-markers { position: absolute; inset: 0; pointer-events: none; forced-color-adjust: none }
+.recording-markers svg { position: absolute; max-width: none }
+.recording-markers [data-corner="topLeft"] { top: 3px; left: 3px }
+.recording-markers [data-corner="topRight"] { top: 3px; right: 3px }
+.recording-markers [data-corner="bottomLeft"] { bottom: 3px; left: 3px }
+.recording-markers [data-corner="bottomRight"] { bottom: 3px; right: 3px }
+/* A small continuous change keeps still previews and countdowns arriving. */
+.recording-markers::after {
+  content: "";
+  position: absolute;
+  bottom: 17px;
+  left: 50%;
+  width: 16px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-pine);
+  animation: recording-move 1.6s linear infinite alternate;
+}
+@keyframes recording-move { from { transform: translateX(-20px) } to { transform: translateX(4px) } }
+
+.recording-panel, .recording-result {
+  min-width: 0;
+  border-top: 2px solid var(--color-pine);
+  padding-top: 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.recording-panel {
+  display: grid;
+  gap: 12px;
+  align-content: center;
+  text-wrap: pretty;
+}
+.recording-panel strong, .recording-result strong { color: var(--color-pine); font-size: 16px }
+.recording-panel .btn-keycap { min-height: 46px; padding: 8px; font-weight: 700 }
+.recording-panel button > span, .recording-actions button > span { padding: 7px 14px }
+.recording-panel button > span { width: 100% }
+.recording-panel [aria-keyshortcuts] > span {
+  padding-inline: 10px;
+  flex-wrap: wrap;
+  row-gap: 5px;
+  white-space: nowrap;
+}
+.recording-sample {
+  position: relative;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.6;
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper-sub);
+  color: var(--color-ink-muted);
+}
+.recording-sample > p { padding-inline: 8px; text-align: left }
+.recording-sample > div { position: absolute; inset: 0 }
+.recording-sample canvas { width: 100%; height: 100%; object-fit: contain }
+.recording-result { margin-top: 24px }
+.recording-result p + p { margin-top: 4px; color: var(--color-ink-muted) }
+.recording-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px }
+.recording-actions button { max-width: 100%; white-space: normal; overflow-wrap: anywhere }
+.recording-actions + p:not(:empty) { margin-top: 8px }
+.recording-actions button:focus-visible, .recording-panel button:focus-visible {
+  outline: 2px solid var(--color-pine);
+  outline-offset: 4px;
+}
+@media (max-width: 920px) {
+  .recording-stage { grid-template-columns: minmax(0, 1fr); margin-inline: 0 }
+  .recording-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center }
+  .recording-sample { max-height: 110px; width: 100% }
+}
+@media (max-width: 560px) {
+  .recording-start { display: flex; margin: 18px auto 0 }
+  .recording-panel { grid-template-columns: minmax(0, 1fr) }
+}

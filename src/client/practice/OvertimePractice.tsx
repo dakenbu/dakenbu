@@ -5,6 +5,7 @@ import { TypingExercise } from "../components/TypingExercise";
 import { TypingGame, type GameBoardProps } from "../components/TypingGame";
 import { soundEngine } from "../lib/sound";
 import { shuffle } from "../lib/typing-queue";
+import { useRecording, type Recording } from "../recording/useRecording";
 import { createOvertime, initialSeconds, timeLabel, type OvertimeReport } from "./overtime";
 import { bestId, clearOvertime, kanaOvertimeKey, overtimeKey, overtimePacks, overtimeWrites, readOvertime, saveOvertimeBest, selectOvertimePack } from "./overtime-storage";
 import { eraseNotice, type Erasure } from "./record-erasure";
@@ -76,11 +77,13 @@ function OvertimeBoard(board: GameBoardProps) {
   );
 }
 
-function OvertimeRun({ pack, onActive, onResult, personal }: {
+function OvertimeRun({ pack, onActive, onResult, onDiscardRun, personal, recording }: {
   personal: PersonalMethod;
+  recording?: Recording;
   pack: typeof overtimePacks[number];
   onActive: (active: boolean) => void;
   onResult: (report: OvertimeReport) => void;
+  onDiscardRun: () => void;
 }) {
   const [words] = useState(() => shuffle(pack.words));
   const [clock] = useState(createOvertime);
@@ -88,6 +91,7 @@ function OvertimeRun({ pack, onActive, onResult, personal }: {
     <ClockContext value={clock}>
       <TypingGame
         personal={personal} board={OvertimeBoard} packTitle={pack.title} words={words}
+        recording={recording} onDiscardRun={onDiscardRun}
         durationSec={initialSeconds} timeBonus={clock} onFocusModeChange={onActive}
         onComplete={({ durationMs }) => onResult(clock.finish(durationMs, true))}
         onAbort={elapsed => onResult(clock.finish(elapsed, false))}
@@ -121,6 +125,7 @@ export default function OvertimePractice() {
   const attempt = useRef(0);
   const packId = report?.packId ?? runPack ?? selection;
   const pack = overtimePacks.find(item => item.id === packId)!;
+  const recording = useRecording(true, `${packId}:${method}:${generation}`);
 
   useLayoutEffect(() => {
     if (!active) {
@@ -130,14 +135,6 @@ export default function OvertimePractice() {
       returnToStart.current = false;
       return;
     }
-    // A document in the back/forward cache stays mounted. Discard the clock
-    // before it freezes: visibilitychange can fire *before* pageshow on return.
-    const discard = () => {
-      flushSync(() => {
-        setRunPack(null);
-        setGeneration(id => id + 1);
-      });
-    };
     // The measured selector height only applies at its original width.
     // Opening the on-screen keyboard can change just the height.
     const width = window.innerWidth;
@@ -145,11 +142,7 @@ export default function OvertimePractice() {
       if (window.innerWidth !== width) board.current?.style.removeProperty("--overtime-ready-head");
     };
     window.addEventListener("resize", resize);
-    window.addEventListener("pagehide", discard);
-    return () => {
-      window.removeEventListener("resize", resize);
-      window.removeEventListener("pagehide", discard);
-    };
+    return () => window.removeEventListener("resize", resize);
   }, [active, report]);
 
   useEffect(() => {
@@ -240,6 +233,7 @@ export default function OvertimePractice() {
     attempt.current++;
     // Mount the fresh board and focus its field inside the original tap.
     flushSync(() => {
+      recording?.actions.discard();
       if (!edit) setRunPack(pack.id);
       setReport(null);
       setRecords(readOvertime());
@@ -326,8 +320,9 @@ export default function OvertimePractice() {
         </>}</p>
       </div>
       {report
-        ? <OvertimeResult personal={personal} report={report} packTitle={pack.title} onRetry={retry} />
-        : <OvertimeRun personal={personal} key={`${pack.id}:${generation}`} pack={pack} onActive={onActive} onResult={finish} />}
+        ? <OvertimeResult personal={personal} report={report} packTitle={pack.title} onRetry={retry} recording={recording} />
+        : <OvertimeRun personal={personal} key={`${pack.id}:${generation}`} pack={pack} onActive={onActive} onResult={finish}
+            recording={recording} onDiscardRun={() => setGeneration(id => id + 1)} />}
       {selecting && <details className="overtime-storage" onToggle={e => {
         if (!e.currentTarget.open && eraseAtButton) dismissEraseNotice();
       }}>
