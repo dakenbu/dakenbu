@@ -70,7 +70,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(reduced = false) {
+function mount(reduced = false, method: "roman" | "kana" = "roman") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
   const send = vi.fn();
@@ -78,7 +78,7 @@ function mount(reduced = false) {
   const save = vi.spyOn(Storage.prototype, "setItem");
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const choice = { method: "roman" as const, select: vi.fn() };
+  const choice = { method, select: vi.fn() };
   act(() => root.render(createElement(StrictMode, null, createElement(OguraStory, { choice }))));
   const find = (selector: string) => host.querySelector<HTMLElement>(selector);
   const texts = (selector: string) => Array.from(host.querySelectorAll(selector), el => el.textContent);
@@ -137,6 +137,7 @@ it.for([
   expect(texts("label")).toEqual(["短め 99字", "ふつう 171字", "全文 549字"]);
   expect(find("input:checked")?.getAttribute("value")).toBe("ふつう");
   const selected = amounts.find(a => a.name === name)!;
+  const advanceKey = name === "短め" ? " " : "Enter";
   expect(selected.roles).toMatch(/^[rt]{37}v{5}$/);
   expect(selected.count).toBe(count);
   expect(rows.reduce((sum, n) => sum + guides[n - 1].length, 0)).toBe(keys);
@@ -183,7 +184,7 @@ it.for([
     } else {
       expect(find(".story-guide")).toBeNull();
       expect(find(".btn-keycap")?.textContent).toBe("次へ");
-      press("Enter");
+      expect(press(advanceKey)).toBe(true);
     }
     if (number === 41) {
       type("mizukukurutoha");
@@ -192,15 +193,19 @@ it.for([
       expect(find(".story-current, .story-guide, details")).toBeNull();
       expect(host.innerHTML).not.toMatch(/水くくるとは|みずくくるとは|mizukukurutoha|在原業平/);
       press("Enter", { repeat: true });
+      press(" ", { repeat: true });
       expect(texts("article p")).toHaveLength(4);
       if (reduced) click(".btn-keycap");
-      else press("Enter");
+      else expect(press(advanceKey)).toBe(true);
     }
   }
   expect(texts("article p")).toEqual([...segments.slice(-5).map(s => s.display), "作者　" + choices.author]);
   expect(find(".story-guide, .story-current")).toBeNull();
   expect(texts("summary")).toEqual(["歌のあとで", "出典・利用条件"]);
   expect(find("details[open]")).toBeNull();
+  expect(press(" ")).toBe(false);
+  expect(press(" ", { repeat: true })).toBe(false);
+  expect(press("Enter")).toBe(false);
   find("summary")!.focus();
   expect(press("Enter")).toBe(false);
   expect(press(" ")).toBe(false);
@@ -228,6 +233,37 @@ it.for([
   expect(send).not.toHaveBeenCalled();
 });
 
+it("かな入力のままではスペースでも Enter でも始めない", ({ onTestFinished }) => {
+  const { find, press, cleanup } = mount(false, "kana");
+  onTestFinished(cleanup);
+  expect(find(".btn-keycap:disabled")).not.toBeNull();
+  expect(press(" ")).toBe(false);
+  expect(press("Enter")).toBe(false);
+  expect(find("h1")).not.toBeNull();
+});
+
+it("開始ボタンが画面外ならスクロールを保ち、スペースで一つずつ進み、打つところでは誤打にしない", ({ onTestFinished }) => {
+  const { find, press, cleanup } = mount();
+  onTestFinished(cleanup);
+  const bounds = vi.spyOn(find(".btn-keycap")!, "getBoundingClientRect");
+  for (const top of [-50, window.innerHeight, window.innerHeight - 10]) {
+    bounds.mockReturnValue(new DOMRect(0, top, 144, 44));
+    expect(press(" ")).toBe(false);
+    expect(press("Enter")).toBe(false);
+    expect(find("h1")).not.toBeNull();
+  }
+  bounds.mockReturnValue(new DOMRect(0, 50, 144, 44));
+  expect(press(" ")).toBe(true);
+  expect(press(" ", { repeat: true })).toBe(true);
+  expect(find("article")?.textContent).toBe(segments[0].display);
+  expect(press(" ")).toBe(true);
+  expect(press(" ", { repeat: true })).toBe(true);
+  expect(press(" ")).toBe(true);
+  expect(find(".story-reading")?.textContent).toBe(segments[1].reading);
+  expect(find(".story-romaji span")?.textContent).toBe("");
+  expect(find('[role="status"]')?.textContent).toBe("");
+});
+
 it("操作部品と別の入力欄のキーを奪わず、誤打・長押し・修飾・IME・縦横切替で先に進まない", () => {
   const { find, click, press, type, cleanup } = mount();
   const outside = document.body.appendChild(document.createElement("input"));
@@ -242,7 +278,10 @@ it("操作部品と別の入力欄のキーを奪わず、誤打・長押し・�
     }
     expect(press("Enter", { repeat: true })).toBe(true);
     find(".ogura-story")!.focus();
-    for (const options of ignored) press("Enter", options);
+    for (const options of ignored) {
+      press("Enter", options);
+      press(" ", options);
+    }
     expect(find("h1")).not.toBeNull();
     press("Enter");
     press("Enter", { repeat: true });
@@ -272,6 +311,7 @@ it("操作部品と別の入力欄のキーを奪わず、誤打・長押し・�
     cleanup();
   }
   expect(press("Enter")).toBe(false);
+  expect(press(" ")).toBe(false);
 });
 
 it("挿絵は確定かなで進み、切替や誤打では静止する。読み込みに失敗しても次の場面を打てる", ({ onTestFinished }) => {

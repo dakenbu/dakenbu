@@ -117,8 +117,12 @@ async function play(page, name, reduced) {
   await input.check();
   await input.press("Enter");
   await input.press("Space");
+  assert.ok(await input.evaluate(el => el.checked && el === document.activeElement));
   assert.equal(await book.locator("h1").textContent(), title);
-  await button(page, "始める").click();
+  if (name === "全文") {
+    await book.focus();
+    await page.keyboard.press("Space");
+  } else await button(page, "始める").click();
   let typed = 0;
   for (const [i, segment] of segments.entries()) {
     const n = i + 1;
@@ -144,12 +148,14 @@ async function play(page, name, reduced) {
     }
     if (mode[name][i] === "r") {
       assert.equal(await book.locator(".story-guide").count(), 0);
-      if (n % 2) await button(page, "次へ").click();
+      if (n === 1) await page.keyboard.press("Space");
+      else if (n % 2) await button(page, "次へ").click();
       else await page.keyboard.press("Enter");
     } else {
       typed++;
       assert.equal(await book.locator(".story-reading").textContent(), segment.reading);
       assert.equal(await book.locator(".story-romaji").textContent(), keys(segment));
+      assert.equal(await book.locator(".story-guide [role=status]").textContent(), "");
       if (scene?.from === n) await illustrate(page, scene, reduced);
       else await page.keyboard.type(keys(segment));
     }
@@ -160,7 +166,7 @@ async function play(page, name, reduced) {
       assert.equal(await book.locator("article p").count(), 4);
       assert.doesNotMatch(await book.innerHTML(), /水くくるとは|みずくくるとは|mizukukurutoha|在原業平|歌のあとで/);
       if (reduced) await button(page, "最後の句へ").click();
-      else await page.keyboard.press("Enter");
+      else await page.keyboard.press(name === "全文" ? "Space" : "Enter");
     }
   }
   assert.equal(typed, { 短め: 14, ふつう: 24, 全文: 42 }[name]);
@@ -174,6 +180,11 @@ async function play(page, name, reduced) {
   assert.equal(await book.locator("details p").last().textContent(), credit);
   assert.deepEqual(await book.locator("li a").evaluateAll(links => links.map(a => a.getAttribute("href"))), references.map(r => r.url));
   await layout(page, "出典");
+  await book.focus();
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => scrollY > 0);
+  assert.equal(await book.locator("details[open]").count(), 2);
   const direction = await book.locator("article").getAttribute("data-vertical");
   await button(page, "表紙に戻る").click();
   assert.equal(await book.locator("article").getAttribute("data-vertical"), direction);
@@ -219,6 +230,8 @@ async function check(browser, origin, width, height, name, reduced, fromHub) {
     assert.ok(scripts.size > before, "Story code must load on entry");
     assert.ok(await button(page, "始める").isDisabled());
     assert.equal(await button(page, "かな入力（JIS）").getAttribute("aria-pressed"), "true");
+    await book.focus();
+    await page.keyboard.press("Space");
     await page.keyboard.press("Enter");
     assert.equal(await book.locator("h1").textContent(), title);
     await button(page, "英字・ローマ字").click();
@@ -228,6 +241,7 @@ async function check(browser, origin, width, height, name, reduced, fromHub) {
   }
   await page.waitForLoadState("networkidle");
   assert.match(await page.title(), /二本の指/);
+  assert.match(await book.locator(".story-intro p").first().textContent(), /スペース/);
   assert.equal(strips.size, 6, "All strips should load with the cover");
   assert.deepEqual(await book.locator("label").allTextContents(), ["短め 99字", "ふつう 171字", "全文 549字"]);
   assert.ok(await book.locator('input[value="ふつう"]').isChecked());
@@ -244,8 +258,16 @@ async function check(browser, origin, width, height, name, reduced, fromHub) {
       assert.equal(scroll, 0, label);
       // The keycap shadow extends 6px below the button with a 0.5px spread.
       assert.ok(top >= 0 && bottom + 6.5 <= height, label + " 始める " + top + "…" + bottom);
-      await flip(page);
+      await book.locator("header button").press("Space");
     }
+    await page.setViewportSize({ width, height: 200 });
+    await page.evaluate(() => scrollTo(0, 0));
+    assert.ok(await button(page, "始める").evaluate(el => el.getBoundingClientRect().top >= innerHeight));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => scrollY > 0);
+    assert.equal(await book.locator("h1").textContent(), title);
+    await page.setViewportSize({ width, height });
   }
   if (width === 1024 || width === 390) await flip(page);
   const before = await storage(page);
@@ -256,8 +278,18 @@ async function check(browser, origin, width, height, name, reduced, fromHub) {
   // Restart and reload mid-line. The next visit starts on the original cover.
   if (await book.locator("article").getAttribute("data-vertical") === "false") await flip(page);
   await book.locator('input[value="短め"]').check();
-  await button(page, "始める").click();
+  await book.focus();
+  await page.keyboard.press("Shift+Space");
+  await book.dispatchEvent("keydown", { key: " ", code: "Space", isComposing: true });
+  assert.equal(await book.locator("h1").textContent(), title);
   await page.keyboard.press("Enter");
+  assert.equal(await book.locator("article").textContent(), segments[0].display);
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space"); // Auto-repeat as the first typing guide appears.
+  await page.keyboard.up("Space");
+  await page.keyboard.press("Space");
+  assert.equal(await book.locator(".story-guide [role=status]").textContent(), "");
+  assert.equal(await page.evaluate(() => scrollY), 0);
   await page.keyboard.type("oya");
   assert.equal(await book.locator(".story-romaji span").textContent(), "oya");
   await page.keyboard.press("Tab");

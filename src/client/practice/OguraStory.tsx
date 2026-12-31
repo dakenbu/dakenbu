@@ -105,23 +105,27 @@ export default function OguraStory({ choice }: { choice: PersonalMethod }) {
     const { target, key } = event;
     if (event.defaultPrevented || (target instanceof Element && target !== document.body &&
       target !== document.documentElement && !book.current?.contains(target))) return;
-    if (event.repeat || event.isComposing || event.keyCode === 229 || event.ctrlKey ||
-      event.metaKey || event.altKey || event.shiftKey || event.getModifierState("AltGraph")) {
-      if ((key === "Enter" || key === " ") && target instanceof HTMLButtonElement) event.preventDefault();
+    const advanceKey = key === " " || key === "Enter";
+    const modified = event.isComposing || event.keyCode === 229 || event.ctrlKey ||
+      event.metaKey || event.altKey || event.shiftKey || event.getModifierState("AltGraph");
+    if (target instanceof Element && target.closest("a, button, input, textarea, select, summary, details, [contenteditable]")) {
+      if (advanceKey && (event.repeat || modified) && target instanceof HTMLButtonElement) event.preventDefault();
       return;
     }
-    if (target instanceof Element && target.closest("a, button, input, textarea, select, summary, details, [contenteditable]")) return;
     const current = reader.page;
-    if (key === "Enter" && !disabled && !current.guide && current.index < segments.length) {
-      const button = advanceButton.current;
-      if (current.index === -1 && button) {
-        const rect = button.getBoundingClientRect();
-        if (rect.top >= window.innerHeight || rect.bottom < 0) return;
+    if (modified || disabled || current.index === segments.length) return;
+    if (advanceKey && !current.guide) {
+      if (current.index === -1) {
+        const rect = advanceButton.current?.getBoundingClientRect();
+        if (!rect || rect.top < 0 || rect.bottom > window.innerHeight ||
+          rect.left < 0 || rect.right > window.innerWidth) return;
       }
       event.preventDefault();
-      advance();
+      if (!event.repeat) advance();
     } else if (current.guide && key.length === 1) {
       event.preventDefault();
+      // Holding Space into a typing line must neither scroll nor count as a miss.
+      if (key === " " || event.repeat) return;
       setPage(reader.input(key, !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
     }
   });
@@ -153,7 +157,7 @@ export default function OguraStory({ choice }: { choice: PersonalMethod }) {
     </div>
     <footer>
       {cover && <div className="story-intro">
-        <p>Enter か「次へ」で読み進めます。<br />ガイドが出たらローマ字で打ちます。</p>
+        <p>スペースキーか「次へ」で進みます。<br />ガイドが出たらローマ字で打ちます。</p>
         <PracticeMethod choice={choice} />
         <p>{choice.method === "kana" && "「英字・ローマ字」を選んでください。"}キーボードを英数にしてください。</p>
         <fieldset>
