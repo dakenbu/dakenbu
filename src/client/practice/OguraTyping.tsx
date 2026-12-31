@@ -14,8 +14,13 @@ function Guide({ state, showModel }: { state: TypingDisplayState; showModel: boo
   </>;
 }
 
-export function OguraAnswer({ answer }: { answer: TypingDisplayState }) {
-  return <div className="ogura-typing mb-3"><Guide state={answer} showModel={false} /></div>;
+type Answer = TypingDisplayState & { missedOnFinish?: boolean };
+
+export function OguraAnswer({ answer }: { answer: Answer }) {
+  return <div className="ogura-typing mb-3">
+    <Guide state={answer} showModel={false} />
+    {answer.missedOnFinish && <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
+  </div>;
 }
 
 function lastLine(board: HTMLElement, selector: string) {
@@ -66,7 +71,7 @@ function revealInput(board: HTMLElement, input: HTMLInputElement) {
 export function OguraTyping({ round, vertical, complete, close }: {
   round: Round;
   vertical: boolean;
-  complete: (answer: TypingDisplayState) => void;
+  complete: (answer: Answer) => void;
   close: () => void;
 }) {
   const [{ word, engine }] = useState(() => createOguraTyping(round));
@@ -77,26 +82,31 @@ export function OguraTyping({ round, vertical, complete, close }: {
   const target = round.mode === "author" ? "肩書を含む作者名"
     : round.mode === "lower" || round.mode === "kimari" ? "下の句" : "全文";
 
+  function judge(letters: string) {
+    if (document.hidden || document.activeElement !== field.current || engine.isCompleted()) return;
+    let missed = false;
+    for (const key of letters) {
+      const result = engine.inputKey(key);
+      if (!result.accepted) missed = true;
+      if (result.wordCompleted) {
+        const answer = engine.getDisplayState();
+        complete(missed ? { ...answer, missedOnFinish: true } : answer);
+        return;
+      }
+    }
+    setNotice(missed ? "ミス！ もう一度" : "");
+    setState(engine.getDisplayState());
+  }
+
   // Use the same composition and held-key handling as overtime, without
   // starting a timed game. Only the focused input receives keystrokes.
   const { exercise, field, inputProps } = useTypingInput({
     phase: "playing", mode: "ordered", word, onStart: () => {}, onAbort: close,
     onIme: () => setNotice("半角英字に切り替えてください"),
     onType(key, _code, _time, source) {
-      if (source === "repeat" || document.hidden || document.activeElement !== field.current || engine.isCompleted()) return;
-      const result = engine.inputKey(key);
-      if (!result.accepted) {
-        setNotice("ミス！ もう一度");
-        return;
-      }
-      const next = engine.getDisplayState();
-      if (result.wordCompleted) complete(next);
-      else {
-        setNotice("");
-        setState(next);
-      }
+      if (source !== "repeat") judge(key);
     },
-  }, true, { deferComposition: true });
+  }, true, { liveComposition: { hidePreedit: !round.usedModel, onLetters: judge } });
 
   // Only explicit changes to the prompt return focus. In particular, never
   // move it back from a link or a button just because progress refreshed.

@@ -31,11 +31,14 @@ function matchesPrefix(value: string, prefix: string) {
 export function useTypingInput({
   phase, word, kanaBoard, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
 }: Pick<TypingBoardProps, "phase" | "word" | "kanaBoard" | "onStart" | "onAbort" | "onType" | "onIme" | "onInputBreak" | "mode" | "startedAtMs">,
-overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
+overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
   focusOnCountdown?: boolean;
-  deferComposition?: boolean;
+  // A single edit can release several keys. Report them together so a
+  // correct key in that edit cannot erase feedback for a preceding miss.
+  liveComposition?: { hidePreedit: boolean; onLetters: (letters: string) => void };
 } = {}) {
   const allowFullWidthDigits = mode === "ordered";
+  const hidePreedit = liveComposition?.hidePreedit;
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const kanaRef = kanaBoard?.ref;
@@ -145,6 +148,8 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
   }, [overtime, active]);
 
   function typeComposed(letters: string, eventMs: number) {
+    if (!letters) return;
+    if (liveComposition) return liveComposition.onLetters(letters.toLowerCase());
     for (const key of letters.toLowerCase()) onType(key, keyCodeForSound(key), eventMs, "composition");
   }
 
@@ -317,6 +322,9 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
   const input = (event: FormEvent<HTMLInputElement>) => {
     const change = event.nativeEvent as InputEvent;
     const raw = event.currentTarget.value;
+    // The focused textbox is also exposed to assistive technology. Keep
+    // provisional text only in the refs, including on ignored edits.
+    if (hidePreedit) event.currentTarget.value = "";
     const final = !change.isComposing && (!change.inputType || change.inputType === "insertText" ||
       change.inputType === "insertFromComposition" || change.inputType === "insertCompositionText");
     // Replacing the composing text may insert a deletion between notifications.
@@ -372,14 +380,17 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
       } else if (change.isComposing && keySource.current === "repeat") {
         conversion.current = "ignored";
       }
-      if (change.isComposing && document.hidden) conversion.current = "ignored";
+      // A later compositionend carries no inputType. Do not let it turn
+      // a prediction or paste into an individually typed letter.
+      const replacement = liveComposition && /^(insertReplacementText|insertFromPaste|insertFromDrop)$/.test(change.inputType);
+      if (change.isComposing && (document.hidden || replacement)) conversion.current = "ignored";
     }
     // Some keyboards omit both composition boundaries. A new insertText
     // can replace the old value or append to it. Require the inserted
     // character and the field value to agree, even after width conversion.
     const inserted = change.data;
     if (overtime && final && change.inputType === "insertText" && inserted && /^[ -~]$/.test(inserted) &&
-        preedit.current && !composing.current && !leavingField.current &&
+        preedit.current && (!composing.current || hidePreedit) && !leavingField.current &&
         keySource.current !== "repeat" && conversion.current !== "ignored" &&
         (conversion.current === "forwarded" || prefix.current === pendingLetters.current)) {
       const old = preedit.current;
@@ -388,7 +399,10 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
       const replaced = !prefix.current && raw === inserted && /^[ -~]+$/.test(foldAscii(old)) &&
         !matchesPrefix(old, inserted);
       const appended = raw.length === old.length + 1 && raw.endsWith(inserted) && matchesPrefix(raw, old);
-      if (replaced || appended) {
+      // Clearing the field can suppress compositionend on cancellation.
+      // After a forwarded prefix a new one-letter tap is independent.
+      const tap = hidePreedit && conversion.current === "forwarded" && raw === inserted;
+      if (replaced || appended || tap) {
         // Process/229 may include a physical key code without starting a
         // composition. Release only letters observed individually and
         // still pending, never a suggestion or an already scored prefix.
@@ -409,19 +423,27 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
     const edit = romanEdit(value, change.inputType, change.isComposing, previous, allowFullWidthDigits);
     prefix.current = edit.prefix;
     // Some keyboards omit compositionstart. An unscored non-ASCII preedit
-    // may still become one committed ASCII letter. When deferring until
-    // commit, even an ASCII preedit ("nn" → "ん") must stay provisional.
-    if (overtime && change.isComposing && (edit.warn || deferComposition)) conversion.current ??= "pending";
+    // may still become one committed ASCII letter. In live practice the
+    // first Latin letter can also be the start of a conversion ("k" → "か").
+    if (overtime && change.isComposing && (edit.warn || liveComposition)) conversion.current ??= "pending";
+    // A forwarded Latin run has at least two letters. A new single
+    // preedit can begin without an intervening end event ("n" → "nn" → "ん").
+    if (liveComposition && change.isComposing && conversion.current === "forwarded" && value.length <= 1) {
+      conversion.current = "pending";
+    }
     // "a" → "aa" is two Latin edits. Keep "k" → "ky" provisional until
     // it becomes either "きょ" or "kyo". Never replay a suggestion.
-    // Keep the observed prefix even when a physical key becomes identifiable
-    // halfway through. In that case only an actual commit can release it.
     if ((conversion.current === "pending" || conversion.current === "physical") && change.isComposing && value !== previous) {
       const appended = !!edit.key && previous === pendingLetters.current;
-      if (!deferComposition && conversion.current === "pending" && appended && previous && !isKanaPrefix(value)) {
+      // Live practice accepts growth even with Process/229 + code, but
+      // a standalone "nn" may still become "ん". Timed boards wait for
+      // a commit when a physical key is identifiable.
+      const canForward = liveComposition ? value.toLowerCase() !== "nn" : conversion.current === "pending";
+      if (canForward && appended && previous && !isKanaPrefix(value)) {
         conversion.current = "forwarded";
-        typeComposed(previous, change.timeStamp);
         pendingLetters.current = "";
+        if (liveComposition) return typeComposed(value, change.timeStamp);
+        typeComposed(previous, change.timeStamp);
       } else {
         const shortened = previous === pendingLetters.current && previous.startsWith(value);
         pendingLetters.current = appended || shortened || /^[!-~]$/.test(value) ? value : "";
@@ -445,8 +467,11 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
     onBlur: () => { setFocused(false); clear(); },
     onCompositionStart: e => {
       endedDigit.current = justCommitted.current = "";
-      pendingLetters.current = "";
       composing.current = true;
+      // Chromium starts a new composition on every update after the
+      // textbox was emptied. The next input still carries the full prefix.
+      if (liveComposition && preedit.current) return;
+      pendingLetters.current = "";
       if (overtime) {
         if (beforeStart(e.timeStamp) || keySource.current === "repeat") {
           skipPrefix(e.data || "");
@@ -485,6 +510,7 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
     },
     onKeyDown: e => {
       const action = typingKey(e.nativeEvent, active, allowFullWidthDigits);
+      if (hidePreedit && action === "type" && !e.repeat && preedit.current) clear();
       justCommitted.current = "";
       earlyEdit.current = false;
       keySource.current = e.repeat ? "repeat" : action === "ime" ? "composition" : "direct";
@@ -508,7 +534,7 @@ overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
         // for Latin input. Break timing without blocking or warning on it.
         onInputBreak?.();
       } else if (active && action === "abort") {
-        if (overtime && (composing.current || (deferComposition && prefix.current))) return;
+        if (overtime && (composing.current || (liveComposition && prefix.current))) return;
         e.preventDefault();
         onAbort();
       } else if (active && action === "type" && e.cancelable && e.code && e.code !== "Unidentified"

@@ -249,6 +249,191 @@ async function lowerSeventeen(area) {
   await button(area, "練習を閉じる").click();
 }
 
+async function emptyTextbox(field) {
+  assert.ok(await field.evaluate(el => document.activeElement === el && el.type === "text" && !el.readOnly));
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await field.ariaSnapshot(), '- textbox "ローマ字入力"');
+}
+
+async function checkKanaConversion(area, update, commit, author) {
+  const prefix = author ? author.slice(0, -2) : "";
+  const confirmed = author ? "ありはらのなりひらあそ" : "";
+  if (prefix) await typeKeys(area, prefix);
+  const sequences = author ? [["n", "nn", "ん"]] : [["k", "か"], ["k", "ky", "きょ"]];
+  for (const sequence of sequences) {
+    for (const value of sequence) {
+      await update(value);
+      await checkGuide(area, prefix, confirmed);
+    }
+    await commit(sequence.at(-1));
+    await checkGuide(area, prefix, confirmed);
+    assert.match(await area.getByRole("status").innerText(), /半角英字/);
+  }
+}
+
+async function checkLowerPrefix(area, update) {
+  for (const [value, kana] of [["k", ""], ["ka", "か"], ["kar", "か"], ["kara", "から"]]) {
+    await update(value);
+    await checkGuide(area, value === "k" ? "" : value, kana);
+  }
+}
+
+// Emptying the textbox can restart Chromium's native composition on every
+// update and omit its end event. Exercise that path separately from dispatchEvent.
+async function nativeComposition(area, author) {
+  const page = area.page();
+  const session = await page.context().newCDPSession(page);
+  const update = text => session.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+  const commit = text => session.send("Input.insertText", { text });
+  try {
+    if (author) return await checkKanaConversion(area, update, commit, author);
+    await update("x");
+    await emptyTextbox(typingField(area));
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    const box = nodes.find(n => !n.ignored && n.role?.value === "textbox" && n.name?.value === "ローマ字入力");
+    assert.ok(box);
+    assert.equal(box.value?.value ?? "", "");
+    await update("");
+    await checkGuide(area, "", "");
+    assert.equal(await area.getByRole("status").innerText(), "");
+    await update("x");
+    await commit("x");
+    assert.match(await area.getByRole("status").innerText(), /ミス/);
+    await checkKanaConversion(area, update, commit);
+    await checkLowerPrefix(area, update);
+    await commit("kara");
+    await checkGuide(area, "kara", "から");
+    assert.equal(await area.getByRole("status").innerText(), "");
+    await update("k");
+    await update("ku");
+    await update("");
+    await page.keyboard.insertText("r");
+    await update("x");
+    await update("");
+    await page.keyboard.press("e");
+    await checkGuide(area, "karakure", "からくれ");
+    assert.equal(await area.getByRole("status").innerText(), "");
+  } finally {
+    await session.detach();
+  }
+}
+
+async function composingPractice(browser, origin, physical) {
+  const context = await browser.newContext({ locale: "ja-JP", viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(origin + path);
+  const area = page.locator(".classics");
+  await waitForClassics(area);
+  await openMenu(area);
+  const counter = await page.evaluateHandle(key => {
+    const write = Storage.prototype.setItem;
+    let count = 0;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) count++;
+      return write.call(this, name, value);
+    };
+    return () => count;
+  }, progressKey);
+  const writes = () => counter.evaluate(read => read());
+  const item = additions.find(poem => poem.number === 17);
+  const lower = keys(item.segments.slice(3));
+  const field = typingField(area);
+  const status = area.getByRole("status");
+  const update = data => field.evaluate((el, { data, physical }) => {
+    if (physical && /^[a-z]+$/.test(data)) {
+      const code = "Key" + data.slice(-1).toUpperCase();
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Process", code, keyCode: 229 }));
+    }
+    if (/^[a-z]$/.test(data)) el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    el.value = data;
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", isComposing: true, data }));
+  }, { data, physical });
+  const end = (data, target = field) => target.evaluate((el, data) => {
+    el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data }));
+  }, data);
+  for (const [mode, example] of [
+    ["下の句当て", lower], ["決まり字", lower], ["作者当て", "ariharanonarihiraasonn"],
+    ["一首通し", keys(item.segments)], ["百首通し", keys(pilot[0].segments)],
+  ]) {
+    const hundred = mode === "百首通し";
+    const memory = !hundred && mode !== "一首通し";
+    const begin = async () => {
+      await button(area, mode).click();
+      if (hundred) await button(area, "第1番から始める").click();
+      else {
+        await area.getByLabel("歌番号").fill("17");
+        await area.locator(".ogura-menu li button").click();
+      }
+    };
+    await begin();
+    if (memory) {
+      await update("x");
+      await emptyTextbox(field);
+      await end("");
+      await checkGuide(area, "", "");
+      assert.equal(await status.innerText(), "");
+      await update("x");
+      await end("x");
+      await checkGuide(area, "", "");
+      assert.match(await status.innerText(), /ミス/);
+    }
+    if (mode === "下の句当て" || mode === "作者当て") {
+      await update("k");
+      await update("ka");
+      if (mode === "作者当て") {
+        await checkGuide(area, "a", "あ");
+        assert.match(await status.innerText(), /ミス/);
+        await end("ka");
+        assert.match(await status.innerText(), /ミス/);
+        await page.keyboard.insertText("r");
+        await checkGuide(area, "ar", "あ");
+        assert.equal(await status.innerText(), "");
+      } else {
+        await checkGuide(area, "ka", "か");
+        assert.equal(await status.innerText(), "");
+        await update("kax");
+        await checkGuide(area, "ka", "か");
+        assert.match(await status.innerText(), /ミス/);
+        await end("kax");
+      }
+      await button(area, "練習を閉じる").click();
+      await begin();
+    }
+    const before = await writes();
+    const original = await field.elementHandle();
+    if (mode === "下の句当て") await checkLowerPrefix(area, update);
+    for (let i = mode === "下の句当て" ? 5 : 1; i < example.length; i++) await update(example.slice(0, i));
+    assert.equal(await typed(area), example.slice(0, -1));
+    assert.equal(await writes(), before);
+    await update(example);
+    assert.equal(await field.count(), 0);
+    assert.equal(await typed(area), example);
+    assert.equal(await status.innerText(), memory ? "自力で正解" : "手本使用");
+    assert.equal(await writes(), before + 1);
+    await end(example, original);
+    assert.equal(await writes(), before + 1);
+    await button(area, hundred ? "次へ" : "もう一度").click();
+    await original.evaluate((el, data) => {
+      el.value = data;
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data }));
+    }, example);
+    await original.dispose();
+    assert.equal(await typed(area), "");
+    assert.equal(await status.innerText(), "");
+    if (mode === "下の句当て" || mode === "作者当て") {
+      const author = mode === "作者当て" ? example : undefined;
+      if (!useWebKit && !physical) await nativeComposition(area, author);
+      else await checkKanaConversion(area, update, end, author);
+    }
+    await button(area, "練習を閉じる").click();
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+}
+
 async function memoryModes(area) {
   const item = additions.find(poem => poem.number === 17);
   const rows = area.locator(".ogura-menu li button");
@@ -783,6 +968,7 @@ try {
   const { origin } = await worker.ready;
   await migrateTestDatabase(await worker.getD1Database("DB"));
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
+  for (const physical of [false, true]) await composingPractice(browser, origin, physical);
   for (const width of [1160, 390, 320]) {
     const context = await browser.newContext({ locale: "ja-JP", viewport: { width, height: 860 } });
     await check(await context.newPage(), origin, width);

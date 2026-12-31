@@ -401,6 +401,11 @@ function compose(field: HTMLInputElement, type: "compositionstart" | "compositio
   act(() => { field.dispatchEvent(new CompositionEvent(type, { bubbles: true, data })); });
 }
 
+function preedit(field: HTMLInputElement, value: string, physical = false) {
+  if (physical) act(() => { press(field, "Process", { code: "Key" + value.slice(-1).toUpperCase(), keyCode: 229 }); });
+  edit(field, value, "insertCompositionText", true);
+}
+
 for (const mode of ["lower", "kimari"] as const) {
   test(mode + " 第17番で正打と確定したかなだけを表示し、ミスがあっても自力で正解できる", async ({ onTestFinished }) => {
     const { host, send, click, cleanup } = await openSeventeen(mode);
@@ -692,9 +697,267 @@ test("変換開始の通知がないIMEでも仮の子音や変換中のEscで�
   expect(typed(host)).toBe("");
   edit(field, "k", "insertCompositionText", true);
   edit(field, "ka", "insertCompositionText", true);
+  expect([typed(host), confirmed(host)]).toEqual(["ka", "か"]);
   compose(field, "compositionend", "ka");
   expect(typed(host)).toBe("ka");
+  expect(host.textContent).not.toContain("ミス");
 });
+
+for (const physical of [false, true]) {
+  test("英字の伸びだけを逐次判定し、誤打を除いた位置から続ける code=" + physical, async ({ onTestFinished }) => {
+    const { host, click, cleanup } = await openSeventeen("lower");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const status = () => host.querySelector('[role="status"]')?.textContent;
+    compose(field, "compositionstart");
+    for (const [value, roman, kana] of [
+      ["k", "", ""], ["ka", "ka", "か"], ["kax", "ka", "か"], ["kaxr", "kar", "か"], ["kaxra", "kara", "から"],
+    ]) {
+      preedit(field, value, physical);
+      expect([typed(host), confirmed(host)]).toEqual([roman, kana]);
+      expect(status()?.includes("ミス")).toBe(value === "kax");
+      if (value === "ka") click("縦書き");
+    }
+    click("答えを見る");
+    expect(host.querySelector(".prompt-cursor")?.textContent).toBe("k");
+    preedit(field, "kaxrak", physical);
+    compose(field, "compositionend", "kaxrak");
+    edit(field, "kaxrak");
+    expect(typed(host)).toBe("karak");
+    expect(status()).toBe("");
+  });
+
+  test("作者の先頭で同じ入力の正打や確定がミスを消さない code=" + physical, async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen("author");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const status = () => host.querySelector('[role="status"]')?.textContent;
+    compose(field, "compositionstart");
+    preedit(field, "k", physical);
+    preedit(field, "ka", physical);
+    expect.soft([typed(host), confirmed(host), status()]).toEqual(["a", "あ", "ミス！ もう一度"]);
+    compose(field, "compositionend", "ka");
+    expect([typed(host), confirmed(host), status()]).toEqual(["a", "あ", "ミス！ もう一度"]);
+    edit(field, "r");
+    expect([typed(host), confirmed(host), status()]).toEqual(["ar", "あ", ""]);
+  });
+
+  for (const mode of ["full", "lower", "kimari", "author", "hundred"] as const) {
+    test(mode + " 変換中の最終打で一度だけ完了し、次の回に持ち越さない code=" + physical, async ({ onTestFinished }) => {
+      const { host, click, cleanup, send } = await mount();
+      onTestFinished(cleanup);
+      click("一人練習　開く");
+      click(modes[mode]);
+      if (mode === "hundred") click("第1番から始める");
+      else {
+        click("次の10首");
+        act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[6].click());
+      }
+      const round = start(ogura[mode === "hundred" ? 0 : 16], mode);
+      const keys = example(round);
+      const field = typingField(host);
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      // Some keyboards omit compositionstart, including on the first key.
+      for (let i = 1; i < keys.length; i++) preedit(field, keys.slice(0, i), physical);
+      expect(typed(host)).toBe(keys.slice(0, -1));
+      expect(write).not.toHaveBeenCalled();
+      preedit(field, keys, physical);
+      expect(typingField(host)).toBeNull();
+      expect(typed(host)).toBe(keys);
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(round.usedModel ? "手本使用" : "自力で正解");
+      expect(write).toHaveBeenCalledTimes(1);
+      compose(field, "compositionend", keys);
+      edit(field, keys);
+      expect(write).toHaveBeenCalledTimes(1);
+      click(mode === "hundred" ? "次へ" : "もう一度");
+      expect(typingField(host)).not.toBe(field);
+      edit(field, keys.slice(-1));
+      expect(typed(host)).toBe("");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+      expect(send).not.toHaveBeenCalled();
+    });
+  }
+}
+
+for (const mode of ["lower", "kimari", "author"] as const) {
+  test(mode + " 未判定の x を入力欄にも残さず、取消と確定を区別する", async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen(mode);
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    for (const end of ["", "x"]) {
+      compose(field, "compositionstart");
+      preedit(field, "x");
+      expect(field.value).toBe("");
+      expect(field.type).toBe("text");
+      expect(field.readOnly).toBe(false);
+      expect(field.closest("[aria-hidden=true]")).toBeNull();
+      expect(field.getAttribute("aria-label")).toBe("ローマ字入力");
+      expect(document.activeElement).toBe(field);
+      expect(host.textContent).not.toContain("ミス");
+      compose(field, "compositionend", end);
+      expect([typed(host), confirmed(host), field.value]).toEqual(["", "", ""]);
+      expect(host.textContent?.includes("ミス")).toBe(!!end);
+    }
+  });
+}
+
+test("同じ入力でミスの直後に打ち終えたら結果にも知らせ、記録には含めない", async ({ onTestFinished }) => {
+  const { host, click, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const keys = example(start(ogura[16], "lower"));
+  typeKeys(host, keys.slice(0, -1));
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  preedit(field, "k");
+  preedit(field, "ka");
+  expect(typed(host)).toBe(keys);
+  expect(host.textContent).toContain("自力で正解");
+  expect(host.textContent).toContain("ミス");
+  expect(host.textContent).not.toContain("ミス！ もう一度");
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0][1]).not.toMatch(/miss|typedRomaji|からくれない/i);
+  click("もう一度");
+  expect(host.textContent).not.toContain("ミス");
+});
+
+test("かなの候補だった sh を確定してまとめて判定したときも s のミスを残す", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const keys = example(start(ogura[16], "lower"));
+  typeKeys(host, keys.slice(0, -2));
+  preedit(field, "s");
+  preedit(field, "sh");
+  expect(typed(host)).toBe(keys.slice(0, -2));
+  compose(field, "compositionend", "sh");
+  edit(field, "sh");
+  expect(typed(host)).toBe(keys.slice(0, -1));
+  expect(host.textContent).toContain("ミス");
+  edit(field, "a");
+  expect(typed(host)).toBe(keys);
+  expect(host.textContent).not.toContain("ミス");
+});
+
+test("最後の1文字だけが新しい変換で届くと確定まで保留する", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const keys = example(start(ogura[16], "lower"));
+  typeKeys(host, keys.slice(0, -1));
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  compose(field, "compositionstart");
+  preedit(field, keys.slice(-1));
+  expect(typed(host)).toBe(keys.slice(0, -1));
+  expect(write).not.toHaveBeenCalled();
+  compose(field, "compositionend", keys.slice(-1));
+  expect(typed(host)).toBe(keys);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+test("欄を空にすると毎回変換が始まり、終了通知なしで確定しても英字を重ねない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  for (const value of ["k", "ka", "kar", "kara"]) {
+    compose(field, "compositionstart");
+    preedit(field, value);
+    expect(typed(host)).toBe(value === "k" ? "" : value);
+    expect(field.value).toBe("");
+  }
+  edit(field, "kara");
+  expect([typed(host), confirmed(host)]).toEqual(["kara", "から"]);
+  expect(host.textContent).not.toContain("ミス");
+  // No compositionend or final input on cancellation. A new key or tap is independent.
+  compose(field, "compositionstart");
+  preedit(field, "x");
+  typeKeys(host, "k");
+  expect(typed(host)).toBe("karak");
+  compose(field, "compositionstart");
+  preedit(field, "u");
+  preedit(field, "ur");
+  edit(field, "e");
+  expect(typed(host)).toBe("karakure");
+  expect(host.textContent).not.toContain("ミス");
+});
+
+test("変換の先頭で手本を開いても次の開始通知で仮の子音を失わない", async ({ onTestFinished }) => {
+  const { host, click, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  compose(field, "compositionstart");
+  preedit(field, "k");
+  click("答えを見る");
+  compose(field, "compositionstart");
+  preedit(field, "ka");
+  expect([typed(host), confirmed(host)]).toEqual(["ka", "か"]);
+  expect(host.querySelector(".prompt-cursor")?.textContent).toBe("r");
+});
+
+test("英字の終了通知がなくても次の日本語変換を英字の続きとして判定しない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("author");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const prefix = "ariharanonarihiraaso";
+  for (let i = 1; i <= prefix.length; i++) preedit(field, prefix.slice(0, i));
+  expect(typed(host)).toBe(prefix);
+  for (const value of ["n", "nn", "ん"]) {
+    compose(field, "compositionstart");
+    preedit(field, value);
+  }
+  edit(field, "ん");
+  expect(typed(host)).toBe(prefix);
+});
+
+test("変換中も候補の一括挿入や長押しを判定しない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  for (const type of ["insertReplacementText", "insertFromPaste", "insertFromDrop"]) {
+    compose(field, "compositionstart");
+    edit(field, "k", type, true);
+    compose(field, "compositionend", "k");
+    expect(typed(host)).toBe("");
+  }
+  for (const values of [["kara"], ["k", "kara"]]) {
+    compose(field, "compositionstart");
+    for (const value of values) preedit(field, value, true);
+    compose(field, "compositionend", "kara");
+    edit(field, "kara", "insertReplacementText");
+    expect(typed(host)).toBe("");
+  }
+  compose(field, "compositionstart");
+  preedit(field, "k", true);
+  act(() => { press(field, "Process", { code: "KeyK", keyCode: 229, repeat: true }); });
+  preedit(field, "kk");
+  expect(typed(host)).toBe("");
+  expect(field.value).toBe("");
+  preedit(field, "kka", true);
+  compose(field, "compositionend", "kka");
+  expect(typed(host)).toBe("ka");
+  expect(host.textContent).not.toContain("ミス");
+});
+
+for (const physical of [false, true]) {
+  test("変換開始の欠落や再発火でも k→か、ky→きょ は採点しない code=" + physical, async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen("lower");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    for (const restart of [false, true]) {
+      for (const [letters, kana] of [["k", "か"], ["ky", "きょ"]]) {
+        for (let i = 1; i <= letters.length; i++) {
+          if (restart) compose(field, "compositionstart");
+          preedit(field, letters.slice(0, i), physical);
+        }
+        if (restart) compose(field, "compositionstart");
+        preedit(field, kana);
+        if (restart) edit(field, kana);
+        else compose(field, "compositionend", kana);
+        expect(typed(host)).toBe("");
+        expect(host.textContent).toContain("半角英字");
+      }
+    }
+  });
+}
 
 test("作者の末尾で変換中の nn が「ん」に変わっても正解を記録しない", async ({ onTestFinished }) => {
   const { host, cleanup } = await openSeventeen("author");
@@ -703,12 +966,20 @@ test("作者の末尾で変換中の nn が「ん」に変わっても正解を�
   const prefix = "ariharanonarihiraaso";
   typeKeys(host, prefix);
   const write = vi.spyOn(Storage.prototype, "setItem");
-  compose(field, "compositionstart");
-  for (const value of ["n", "nn", "ん"]) edit(field, value, "insertCompositionText", true);
-  compose(field, "compositionend", "ん");
-  expect(write).not.toHaveBeenCalled();
-  expect(typed(host)).toBe(prefix);
-  expect(host.innerHTML).not.toContain("在原業平");
+  for (const physical of [false, true]) {
+    for (const start of ["once", "missing", "each"]) {
+      if (start === "once") compose(field, "compositionstart");
+      for (const value of ["n", "nn", "ん"]) {
+        if (start === "each") compose(field, "compositionstart");
+        preedit(field, value, physical && value !== "ん");
+        expect(typed(host)).toBe(prefix);
+      }
+      if (start === "each") edit(field, "ん");
+      else compose(field, "compositionend", "ん");
+      expect(write).not.toHaveBeenCalled();
+      expect(host.innerHTML).not.toContain("在原業平");
+    }
+  }
   edit(field, "n");
   edit(field, "n");
   expect(write).toHaveBeenCalledTimes(1);
