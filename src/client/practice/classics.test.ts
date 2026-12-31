@@ -657,6 +657,24 @@ test("第21番の下の句の実測値で、フォント読込前後ともかな
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 14, behavior: "instant" });
 });
 
+for (const [height, y, romanTop, noticeTop] of [[220, 1469, 183, 249], [230, 1459, 193, 259]]) {
+  test(`第21番の決まり字の実測値で、画面外の通知が2行から1行になるとローマ字末尾と一緒に見せる 高さ${height}px`, async () => {
+    const { host, layout, scroll, resized } = await fontNotice(height, "ka", 100);
+    const lines = [new DOMRect(0, romanTop, 100, 36)];
+    vi.spyOn(host.querySelector(".prompt-done")!, "getClientRects")
+      .mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
+    layout([y, noticeTop, 70]);
+    typeKeys(host, "1");
+    expect(scroll).not.toHaveBeenCalled();
+
+    lines[0] = new DOMRect(0, romanTop + 3, 100, 41);
+    layout([y - 6, noticeTop - 1, 40]);
+    window.dispatchEvent(new Event("scroll"));
+    resized();
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 68, behavior: "instant" });
+  });
+}
+
 test("暗記の1打目でミスしたときも通知が見える", async () => {
   const { host, layout, scroll } = await fontNotice(380, "");
   layout([1309, 409, 70]);

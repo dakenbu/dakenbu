@@ -49,18 +49,18 @@ function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Pla
     notice = range.getBoundingClientRect?.() ?? status.getBoundingClientRect();
   }
   const center = notice ? notice.top + notice.height / 2 : 0;
-  const visibleNotice = (delta: number) =>
-    notice && notice.top - delta >= top && notice.bottom - delta <= bottom
+  const noticeAt = (delta: number, keepClipped = false) =>
+    notice && (keepClipped || (notice.top - delta >= top && notice.bottom - delta <= bottom))
       ? { center: center - delta, height: notice.height, scrollY: scrollY + delta } : undefined;
   if (previous) {
     const last = previous.notice;
     if (!notice || !last) return previous;
     // Allow for scroll anchoring and changes in font metrics, but respect a manual scroll.
     if (scrollY !== last.scrollY && Math.abs(center - last.center) > Math.abs(notice.height - last.height) + 2) return previous;
-    if (notice.bottom <= bottom) return { ...previous, notice: visibleNotice(0) };
+    if (notice.top >= top && notice.bottom <= bottom) return { ...previous, notice: noticeAt(0) };
   }
   if (!box.height || bottom <= top || (box.top >= top && (notice ?? box).bottom <= bottom)) {
-    return { checkOnKey: false, notice: visibleNotice(0) };
+    return { checkOnKey: false, notice: noticeAt(0) };
   }
 
   const cursor = board.querySelector(".prompt-cursor")?.getBoundingClientRect();
@@ -79,7 +79,8 @@ function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Pla
     } else if (part === notice) break;
   }
   const delta = first < top ? Math.floor(first - top) : last > bottom ? Math.ceil(last - bottom) : 0;
-  const placed = visibleNotice(delta);
+  // A clipped notice may fit beside the last correct letters once the font loads.
+  const placed = noticeAt(delta, !cursor && !!typed);
   if (previous && !placed) return previous;
   if (delta) window.scrollBy({ top: delta, behavior: "instant" });
   // The cursor can move to another line without resizing the model.
