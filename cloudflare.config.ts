@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
         TemporaryDirectory: workerExports.durableObject({ storage: "sqlite" }),
         TournamentLive: workerExports.durableObject({ storage: "sqlite" }),
         TournamentLedger: workerExports.durableObject({ storage: "sqlite" }),
+        Karuta: workerExports.durableObject({ storage: "sqlite" }),
       },
       compatibilityDate: config.compatibility_date,
       observability: { ...config.observability, ...local.observability },

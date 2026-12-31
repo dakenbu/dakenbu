@@ -1,4 +1,5 @@
 import { useLayoutEffect, type ReactNode } from "react";
+import { karutaPath } from "../../shared/page-routes";
 import { LIVE_CAPACITY } from "../../shared/room-live";
 import { GAME_DURATION_SEC } from "../../shared/scoring";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -9,6 +10,7 @@ import { HomeDemo, type DemoProps } from "./home/HomeDemo";
 import { HomeGuide } from "./home/HomeGuide";
 import { RoomIntro } from "./home/Intro";
 import groupPracticeImage from "./home/group-practice.webp";
+import karutaImage from "./home/karuta.webp";
 import windowImage from "./home/window.webp";
 
 const HOME_SUBHEADING = "text-base font-bold text-ink md:text-lg lg:text-xl";
@@ -45,7 +47,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
   const props = {
     id: `${id}-guide`,
     "aria-labelledby": `${id}-action`,
-    "aria-describedby": `${id}-intro ${to === "/live" ? "live" : "training"}-conditions`,
+    "aria-describedby": `${id}-intro ${to === "/live" || to === karutaPath ? "live" : "training"}-conditions`,
     className: `${PRACTICE_CARD} mt-5 grid scroll-mt-44 items-center gap-y-4 px-4 pt-5 pb-6 text-center sm:scroll-mt-36 sm:grid-cols-2 sm:gap-y-5 sm:px-6 sm:pt-6 sm:pb-7 sm:text-left`,
   };
   const content = (
@@ -55,7 +57,7 @@ function PracticeEntry({ id, title, intro, preview, action, to }: {
         <p id={`${id}-intro`} className="mt-2 text-sm leading-6 text-ink-muted">{intro}</p>
       </div>
       <div className="sm:col-start-2 sm:row-span-2 sm:row-start-1">{preview}</div>
-      <span id={`${id}-action`} className="btn-keycap px-6 py-3 font-bold sm:justify-self-start">
+      <span id={`${id}-action`} className="btn-keycap max-w-full px-6 py-3 font-bold max-[24rem]:px-2 sm:justify-self-start">
         {action}
         <PageLinkIcon />
       </span>
@@ -164,6 +166,18 @@ export function HomePage(props: DemoProps) {
                 preview={<LivePreview />}
                 action="全体練習を開く"
                 to="/live"
+              />
+              <PracticeEntry
+                id="karuta"
+                title="打鍵かるた"
+                intro={<>
+                  2人で挑む、百人一首の3枚勝負。<br />
+                  <span className="inline-block max-w-full">上の句を読み、</span><span className="inline-block max-w-full">下の句を先に打とう。</span>
+                </>}
+                preview={<img src={karutaImage} alt="" width={160} height={160} loading="lazy"
+                  className="home-art mx-auto aspect-square h-auto w-[160px] max-w-full object-contain brightness-110" />}
+                action="打鍵かるたを開く"
+                to={karutaPath}
               />
             </section>
           </section>

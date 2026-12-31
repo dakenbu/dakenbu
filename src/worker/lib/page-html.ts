@@ -1,5 +1,5 @@
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
-import { oguraPath } from "../../shared/page-routes";
+import { karutaPath, oguraPath } from "../../shared/page-routes";
 import { homeQuestion, searchDescription } from "../../shared/search-copy";
 import { publicPaths } from "../../shared/seo";
 import { escapeHtml, pageOgp, type OgpMeta } from "./ogp";
@@ -9,9 +9,11 @@ const library = "/practice/long-text";
 
 function related(path: string) {
   switch (path) {
-    case "/": return ["/training", "/practice", ...courses, "/guide/start", "/guide/room", "/about"];
+    case "/": return ["/training", "/practice", karutaPath, ...courses, "/guide/start", "/guide/room", "/about"];
     case "/training": return ["/guide/romaji", "/practice"];
     case "/practice": return [library, oguraPath, "/practice/endurance", "/practice/overtime"];
+    case oguraPath: return ["/practice", karutaPath, library];
+    case karutaPath: return [oguraPath];
     case library: return ["/practice", ...Array.from(publicPaths).filter(p => p.startsWith(library + "/"))];
     case "/guide/start": return ["/guide/room", "/about"];
     case "/guide/room": return ["/guide/start", "/guide/teams", "/guide/google-chat", "/docs/api"];

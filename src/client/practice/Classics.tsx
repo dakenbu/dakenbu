@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
+import { karutaPath } from "../../shared/page-routes";
+import { PageLinkIcon } from "../components/PageLinkIcon";
+import { Link } from "../lib/router";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
 import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
@@ -189,7 +192,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     setRound(result);
   }
 
-  return <section className="classics" aria-label="一人練習">
+  const solo = <section className="classics" aria-label="一人練習">
     {!round && <div className="mb-5"><PracticeMethod choice={choice} /></div>}
     {round?.status !== "stopped" &&
       <p className="mb-3 text-sm text-ink-muted">英字・ローマ字入力のみ。本文は縦書きにもできます。
@@ -232,4 +235,11 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     </article> : round && <Exercise round={round} completed={progress.completed} dispatch={dispatch} close={close}
       next={() => beginHundred(false)} />}
   </section>;
+  return <>
+    {solo}
+    {!round && <Link to={karutaPath}
+      className="classic-choice flex min-h-11 items-center gap-2 font-bold text-pine hover:bg-pine-tint focus-visible:outline-pine">
+      打鍵かるた　2人で対戦<PageLinkIcon />
+    </Link>}
+  </>;
 }

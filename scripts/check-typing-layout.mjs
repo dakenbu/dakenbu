@@ -688,7 +688,7 @@ test("使い方の設定を保存できない場合は、選択を試しつつ�
 test("トップの練習カードにマウスを重ねても別ページのアイコンがボタン内でずれない", async t => {
   const { page } = await openHome(t);
   await page.evaluate(() => document.fonts.ready);
-  for (const id of ["training", "practice", "live"]) {
+  for (const id of ["training", "practice", "live", "karuta"]) {
     const action = page.locator(`#${id}-action`);
     const offset = () => action.evaluate(async button => {
       const icon = button.querySelector(".page-link-icon");
@@ -703,6 +703,40 @@ test("トップの練習カードにマウスを重ねても別ページのア�
     await action.hover();
     assert.deepEqual(await offset(), resting, id);
   }
+});
+
+test("打鍵かるたの絵とリンクは幅320px・文字2倍でも枠に収まり、全体練習の次にTabで開ける", async t => {
+  const { page } = await openHome(t);
+  const card = page.getByRole("link", { name: "打鍵かるたを開く", exact: true });
+  await card.scrollIntoViewIfNeeded();
+  await card.locator("img").evaluate(image => image.decode());
+  for (const [width, size] of [[1280, "100%"], [320, "100%"], [320, "200%"]]) {
+    await resizeHome(page, width, 720);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, size);
+    const layout = await card.evaluate(link => {
+      const rect = link.getBoundingClientRect();
+      const image = link.querySelector("img").getBoundingClientRect();
+      const button = link.querySelector("#karuta-action").getBoundingClientRect();
+      const icon = link.querySelector(".page-link-icon").getBoundingClientRect();
+      const fits = (child, parent) => child.left >= parent.left && child.right <= parent.right &&
+        child.top >= parent.top && child.bottom <= parent.bottom;
+      return {
+        fits: document.documentElement.scrollWidth <= innerWidth && link.scrollWidth <= link.clientWidth &&
+          fits(image, rect) && fits(button, rect) && fits(icon, button),
+        square: image.width > 0 && image.width === image.height, height: image.height,
+      };
+    });
+    assert.ok(layout.fits && layout.square, width + "px " + size);
+    if (width === 1280) assert.equal(layout.height, 160);
+  }
+  await page.locator("#live-guide").focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await card.evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Enter");
+  await page.waitForURL(origin + "/karuta");
+  await page.getByRole("heading", { level: 1, name: "打鍵かるた", exact: true }).waitFor();
+  await page.locator(".karuta form").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 });
 
 test("トップとルーム紹介は作成だけを強調し、案内リンクと表示順にたどれる", async t => {
@@ -933,13 +967,13 @@ test("公開の基礎練習を直接開くときだけ、アプリの起動前�
   const page = await browser.newPage({ javaScriptEnabled: false });
   t.after(() => page.close());
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  for (const path of ["/", "/practice", "/practice/hyakunin-isshu", "/r/lab/training", "/training", "/training/"]) {
+  for (const path of ["/", "/practice", "/practice/hyakunin-isshu", "/karuta", "/r/lab/training", "/training", "/training/"]) {
     await page.goto(origin + path);
     const links = await page.locator('head link[rel="modulepreload"]').evaluateAll(els => els.map(el => el.href));
     const training = path === "/training" || path === "/training/";
     assert.equal(links.some(url => url.includes("/TrainingPage-")), training, path);
     assert.equal(links.some(url => url.includes("/CheerSettings-")), training, path);
-    assert.ok(!links.some(url => /LongTextPage|Classics|OvertimePractice|EndurancePractice/.test(url)), path);
+    assert.ok(!links.some(url => /LongTextPage|Classics|Karuta|OvertimePractice|EndurancePractice/.test(url)), path);
   }
 });
 

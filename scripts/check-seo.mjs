@@ -120,6 +120,7 @@ try {
   const urls = Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]);
   assert.ok(urls.includes(base + "/"));
   assert.ok(urls.includes(base + "/practice/hyakunin-isshu"));
+  assert.ok(urls.includes(base + "/karuta"));
   assert.equal(new Set(urls).size, urls.length);
   for (const file of files) assert.ok(urls.includes(base + "/practice/long-text/" + file.slice(0, -5)));
   assert.ok((await (await get("/robots.txt")).text()).includes("Sitemap: " + base + "/sitemap.xml"));
@@ -145,6 +146,9 @@ try {
     const links = Array.from(main.querySelectorAll("a"), a => a.getAttribute("href"));
     assert.ok(links.length, path);
     for (const link of links) assert.ok(urls.includes(base + link), path + " → " + link);
+    if (path === "/" || path === "/practice/hyakunin-isshu") assert.ok(links.includes("/karuta"), path);
+    if (path === "/practice" || path === "/practice/long-text") assert.ok(!links.includes("/karuta"), path);
+    if (path === "/karuta") assert.ok(links.includes("/practice/hyakunin-isshu"));
     if (path === "/practice/long-text") {
       for (const file of files) assert.ok(links.includes(path + "/" + file.slice(0, -5)));
     }
@@ -250,7 +254,7 @@ try {
     }
     assert.equal((await page.title()).replace(/ *\| */g, "｜"), title, path);
   };
-  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", "/guide/start", "/guide/room", "/"]) {
+  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", "/karuta", "/guide/start", "/guide/room", "/"]) {
     await page.goto(origin + path);
     await checkPage(path);
   }
@@ -279,6 +283,7 @@ try {
   await page.waitForSelector("#root > *");
   for (const [path, canonical] of [
     ["/practice/?test=1", "/practice"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
+    ["/karuta/", "/karuta"],
     ["/guide/start", "/guide/start"], ["/guide/room", "/guide/room"], ["/training/", "/training"],
     ["/live", ""], ["/demo", "/"], ["/login", ""], ["/", "/"],
   ]) {

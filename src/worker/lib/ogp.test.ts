@@ -26,6 +26,7 @@ const shareDescriptions: Record<string, string> = {
   "/practice": "自分のペースでじっくり打つ練習や、時間を決めて打つ練習を選べます。",
   "/practice/long-text": "好きな文章を選んで、自分のペースで最後まで打ちます。",
   "/practice/hyakunin-isshu": "小倉百人一首の全100首を、縦書きでも横書きでも練習できます。",
+  "/karuta": "上の句を読んで、下の句を先に打とう。百人一首の札3枚で、2人で対戦。",
   "/practice/endurance": "3分・5分・10分から練習時間を選んで、打つペースと正確率の変化を確認できます。",
   "/practice/overtime": "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
 };
@@ -250,6 +251,8 @@ describe("Slack and X link previews", () => {
     ["/practice/long-text/", "長文打ち", "long-text", "?v=2"],
     ["/practice/hyakunin-isshu", "百人一首", "ogura"],
     ["/practice/hyakunin-isshu/", "百人一首", "ogura"],
+    ["/karuta", "打鍵かるた", "karuta"],
+    ["/karuta/", "打鍵かるた", "karuta"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
     ["/guide/romaji", "ローマ字入力ガイド", "romaji"],
     ["/guide/romaji/", "ローマ字入力ガイド", "romaji"],

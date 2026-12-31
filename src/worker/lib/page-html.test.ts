@@ -14,6 +14,12 @@ it("links directly to 百人一首 after 長文打ち before JavaScript starts",
   ]);
   expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice">自主練</a>');
   expect(markup("/practice/long-text")).not.toContain("/practice/hyakunin-isshu");
+  for (const path of ["/", "/practice/hyakunin-isshu"]) {
+    expect(markup(path)).toContain('<a href="/karuta">打鍵かるた</a>');
+  }
+  expect(markup("/karuta")).toContain('<a href="/practice/hyakunin-isshu">百人一首</a>');
+  expect(menu).not.toContain("/karuta");
+  expect(markup("/practice/long-text")).not.toContain("/karuta");
 });
 
 it("escapes manuscript labels without using raw URL values", () => {

@@ -9,6 +9,7 @@ it("keeps the Worker origin through private, public and unknown SPA pages", () =
   for (const [pathname, canonical] of [
     ["/live/invalid", ""], ["/practice/", "/practice"], ["/login", ""], ["/demo", "/"],
     ["/practice/hyakunin-isshu", "/practice/hyakunin-isshu"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
+    ["/karuta", "/karuta"], ["/karuta/", "/karuta"], ["/karuta/unknown", ""],
     ["/practice/long-text", "/practice/long-text"], ["/practice/long-text/", "/practice/long-text"],
     ["/r/lab", ""], ["/open/quantum", "/open/quantum"], ["/practice/long-text/unknown", ""],
     ["/practice/long-text/spin-1-postcard/", "/practice/long-text/spin-1-postcard"],
@@ -29,6 +30,7 @@ it("replaces the description when moving between public and private pages", () =
     ["/", homeDescription],
     ["/training/", "JISかな入力"], ["/practice", "自分のペースでじっくり打つ"], ["/guide/start", "登録が必要なのはルームを作る人だけ"],
     ["/practice/hyakunin-isshu", "小倉百人一首の全100首をローマ字で打つ"], ["/practice/hyakunin-isshu/", "縦書きと横書き"],
+    ["/karuta", "第1〜3番を使う2人対戦"], ["/karuta/", "下の句をローマ字で"],
     ["/practice/long-text", "教養編・学部編・専門編"], ["/practice/long-text/", "時間制限なし"],
     ["/guide/room", "打鍵リレー"], ["/live/broken", "打鍵杯"], ["/demo", homeDescription],
     ["/practice/long-text/spin-1-postcard/", "自分のペース"], ["/missing", ""],

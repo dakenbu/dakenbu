@@ -1,0 +1,29 @@
+.karuta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .8rem;
+  & > button { justify-self: start }
+  & .btn-keycap, & .btn-keycap-light { min-height: 44px }
+  & form { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem }
+  & label { flex: 1 1 18rem; min-width: 0; font-size: .875rem; font-weight: bold }
+  & input {
+    display: block;
+    width: 100%;
+    margin-top: .3rem;
+    padding: .55rem;
+    border: 1px solid var(--color-rule);
+    border-radius: 4px;
+    outline-color: var(--color-pine);
+    font: 1rem var(--font-mono);
+  }
+  & code { user-select: all; overflow-wrap: anywhere }
+  & .classic-sources { overflow-wrap: anywhere }
+  & .classic-paper { margin: .5rem 0 }
+  & .karuta-prompt { font-size: clamp(1.25rem, 4vw, 1.75rem); overflow-wrap: anywhere; min-height: 2lh }
+  & [data-vertical="true"] .karuta-prompt { display: block; height: 7em }
+}
+
+/* Keep all five phrases in view on compact phones. */
+@media (max-width: 359px) {
+  .karuta .karuta-result .classic-paper[data-vertical="true"] .classic-lines { gap: .3em }
+}

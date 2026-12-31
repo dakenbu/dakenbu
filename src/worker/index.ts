@@ -23,6 +23,7 @@ import { pruneRateLimits } from "./lib/rate-limit";
 import { authRoutes, prunePendingRegistrations } from "./routes/auth";
 import { passwordResetRoutes, prunePasswordResets } from "./routes/password-reset";
 import { integrationRoutes } from "./routes/integrations";
+import { karutaRoutes } from "./routes/karuta";
 import { liveRoutes } from "./routes/live";
 import { openRoutes, pruneOpenSessions } from "./routes/open";
 import { playRoutes, pruneRoomSessions } from "./routes/play";
@@ -52,6 +53,10 @@ function maxApiBodyBytes(path: string): number | null {
   return 32 * 1024;
 }
 
+function karutaApi(path: string) {
+  return path === "/api/karuta" || path === "/api/karuta/";
+}
+
 function tournamentApi(path: string) {
   return path === "/api/tournaments" || path.startsWith("/api/tournaments/") || path.startsWith("/api/auth/tournament-session");
 }
@@ -71,7 +76,7 @@ app.use("/api/*", async (c, next) => {
   if (c.res.status === 101) return;
   c.header("X-Content-Type-Options", "nosniff");
   c.header("X-Frame-Options", "DENY");
-  const privateApi = tournamentApi(c.req.path) || resetApi(c.req.path);
+  const privateApi = tournamentApi(c.req.path) || resetApi(c.req.path) || karutaApi(c.req.path);
   if (privateApi) c.header("Cache-Control", "no-store");
   c.header("Referrer-Policy", privateApi ? "no-referrer" : "strict-origin-when-cross-origin");
   c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
@@ -81,7 +86,7 @@ app.use("/api/*", async (c, next) => {
 });
 
 app.use("/api/*", async (c, next) => {
-  if (tournamentApi(c.req.path)) {
+  if (tournamentApi(c.req.path) || karutaApi(c.req.path)) {
     const origin = c.req.header("Origin");
     const url = new URL(c.req.url);
     const from = c.req.header("Sec-Fetch-Site");
@@ -151,7 +156,7 @@ app.onError((err, c) => {
       msg: "unhandled_worker_error",
       path: isTournament ? "/api/tournaments" : c.req.path.startsWith("/api/live/") ? "/api/live" : browserPage ? "/page" : c.req.path,
       method: c.req.method,
-      error: isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error"
+      error: karutaApi(c.req.path) ? "karuta_error" : isTournament ? "tournament_error" : c.req.path.startsWith("/api/live/") ? "temporary_room_error"
         : browserPage ? "page_error" : c.req.path.startsWith("/api/auth/") ? "auth_error" : err.message,
     }),
   );
@@ -170,6 +175,7 @@ app.route("/api/integrations", integrationRoutes);
 app.route("/api/rooms", roomRoutes);
 app.route("/api/visits", trafficRoutes);
 app.route("/api/open", openRoutes);
+app.route("/api/karuta", karutaRoutes);
 app.route("/api", liveRoutes);
 app.route("/api", playRoutes);
 app.route("/api", trainingRoutes);

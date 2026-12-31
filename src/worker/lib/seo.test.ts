@@ -52,6 +52,7 @@ it.each([
   ["/guide/room", /タイピングの全体練習やチーム対戦.*交流戦の打鍵リレー.*個人戦の打鍵杯.*大会の運営/],
   ["/practice/long-text", /教養編・学部編・専門編.*時間制限なし.*タイピング練習/],
   ["/practice/hyakunin-isshu", /小倉百人一首の全100首.*ローマ字.*タイピング練習.*縦書きと横書き.*下の句や作者/],
+  ["/karuta", /第1〜3番.*2人対戦.*上の句.*下の句をローマ字で.*札/],
   ["/practice/endurance", /3分・5分・10分.*タイピングのペースと正確率/],
   ["/practice/overtime", /30秒.*タイピング練習.*正確に打つほど持ち時間を延ばせます/],
 ] as const)("explains the typing activity at %s", async (path, purpose) => {
@@ -66,6 +67,7 @@ it.each([
 it.each([
   ["/practice/long-text", "長文打ち", "教養編・学部編・専門編から文章を選び、時間制限なしで最後まで打つタイピング練習です。"],
   ["/practice/hyakunin-isshu", "百人一首", "小倉百人一首の全100首をローマ字で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。"],
+  ["/karuta", "打鍵かるた", "小倉百人一首の第1〜3番を使う2人対戦です。上の句を読んで、下の句をローマ字で先に正しく打つと札を取れます。"],
 ])("uses one canonical URL and introduction for both spellings of %s", async (path, title, description) => {
   for (const url of [path, path + "/"]) {
     const res = await request(url);

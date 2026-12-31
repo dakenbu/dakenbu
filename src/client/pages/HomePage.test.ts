@@ -147,6 +147,24 @@ describe("home practice navigation", () => {
       "田中（M1）", "佐藤（B4）", "鈴木（教員）",
     ]);
     expect(card.querySelector("a, button")).toBeNull();
+    const karuta = group.querySelector('a#karuta-guide[href="/karuta"]')!;
+    expect(card.nextElementSibling).toBe(karuta);
+    expect(Array.from(join.querySelectorAll("a"), link => link.getAttribute("href")))
+      .toEqual(["/training", "/practice", "/live", "/karuta"]);
+    expect(karuta.querySelector("strong")?.textContent).toBe("打鍵かるた");
+    expect(karuta.getAttribute("aria-labelledby")).toBe("karuta-action");
+    expect(karuta.querySelector("#karuta-action")?.textContent).toBe("打鍵かるたを開く");
+    expect(karuta.getAttribute("aria-describedby")).toBe("karuta-intro live-conditions");
+    const karutaIntro = karuta.querySelector("#karuta-intro")!;
+    expect(karutaIntro.textContent).toMatch(/2人.*百人一首.*3枚.*上の句.*下の句を先に打/);
+    expect(karutaIntro.querySelector("br")?.previousSibling?.textContent).toBe("2人で挑む、百人一首の3枚勝負。");
+    expect(Array.from(karutaIntro.querySelectorAll("span.inline-block"), part => part.textContent))
+      .toEqual(["上の句を読み、", "下の句を先に打とう。"]);
+    const image = karuta.querySelector<HTMLImageElement>('img.home-art[alt=""][loading="lazy"]')!;
+    expect(image.src).toContain("karuta.webp");
+    expect(image.classList.contains("brightness-110")).toBe(true);
+    expect(image.width).toBe(image.height);
+    expect(karuta.querySelector("a, button")).toBeNull();
   });
 
   it.each([null, member])("keeps practice, chat setup and the room guide accessible (case %#)", user => {

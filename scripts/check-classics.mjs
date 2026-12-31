@@ -84,6 +84,7 @@ async function exercise(page, item, lower) {
   const row = area.locator(".ogura-menu li").filter({ hasText: item.author });
   await hidden(row, item);
   await row.getByRole("button").click();
+  assert.equal(await page.locator('main a[href="/karuta"]').count(), 0);
   await attribution(area, item);
   const field = area.locator("textarea");
   const status = area.getByRole("status");
@@ -147,6 +148,7 @@ async function exercise(page, item, lower) {
     await hidden(area, item);
   }
   await button(area, "練習を閉じる").click();
+  await page.locator('main a[href="/karuta"]').waitFor();
 }
 
 async function waitForClassics(area) {
@@ -474,7 +476,7 @@ async function visitLibrary(page, method) {
   await page.locator(`main a[href="${libraryPath}"]`).click();
   await page.getByRole("heading", { level: 1, name: "長文打ち", exact: true }).waitFor();
   assert.equal(await button(page, method).getAttribute("aria-pressed"), "true");
-  assert.equal(await page.locator(`.classics, .ogura-menu, main a[href="${path}"]`).count(), 0);
+  assert.equal(await page.locator(`.classics, .ogura-menu, main a[href="${path}"], main a[href="/karuta"]`).count(), 0);
   const files = readdirSync("data/practice").filter(file => file.endsWith(".json"));
   const links = page.locator(`main a[href^="${libraryPath}/"]`);
   assert.deepEqual((await links.evaluateAll(list => list.map(a => a.pathname))).sort(),
@@ -491,6 +493,7 @@ async function check(page, origin, width) {
   const back = page.getByRole("navigation", { name: "現在の位置" }).getByRole("link", { name: "自主練" });
   const kana = "かな入力（JIS）";
   await button(page, kana).click();
+  assert.equal(await page.locator('main a[href="/karuta"]').count(), 0);
   assert.deepEqual(await page.locator('main a[href^="/practice/"]').evaluateAll(list => list.map(a => a.pathname)),
     [libraryPath, path, "/practice/endurance", "/practice/overtime"]);
   await visitLibrary(page, kana);
@@ -499,6 +502,7 @@ async function check(page, origin, width) {
   const area = page.locator(".classics");
   await waitForClassics(area);
   assert.equal(await button(page, kana).getAttribute("aria-pressed"), "true");
+  await page.locator('main a[href="/karuta"]').waitFor();
   assert.match(await area.innerText(), /上の入力方式で「英字・ローマ字」を選んでください/);
   assert.equal(await page.locator(`main a[href^="${libraryPath}/"]`).count(), 0);
   await openMenu(area);

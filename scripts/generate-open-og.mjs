@@ -445,6 +445,7 @@ const pageIllustrations = {
   practice: { src: "src/client/pages/home/window.webp" },
   "long-text": { src: "scripts/og-practice/long-text.webp", paper: true },
   ogura: { src: "scripts/og-practice/ogura.webp", paper: true },
+  karuta: { src: "src/client/pages/home/karuta.webp", paper: true },
   endurance: { src: "scripts/og-practice/endurance.webp" },
   overtime: { src: "scripts/og-practice/overtime.webp", paper: true },
 };

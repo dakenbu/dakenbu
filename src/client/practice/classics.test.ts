@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
+import type { MatchView } from "../../shared/karuta";
 import { kimariji, ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, selectPoems, todayPoem } from "./ogura-progress";
@@ -56,7 +57,7 @@ vi.mock("virtual:passage-summaries", () => ({ default: [] }));
 
 afterEach(() => { localStorage.removeItem(progressKey); });
 
-async function mount() {
+async function mount(path = "/practice/hyakunin-isshu") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
@@ -68,12 +69,15 @@ async function mount() {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
-  act(() => root.render(createElement(PracticePage, { route: practiceRoute("/practice/hyakunin-isshu")! })));
-  await act(async () => { await vi.dynamicImportSettled(); });
+  async function show(url: string) {
+    act(() => root.render(createElement(PracticePage, { route: practiceRoute(url)! })));
+    await act(async () => { await vi.dynamicImportSettled(); });
+  }
+  await show(path);
   const click = (name: string) => act(() => {
     Array.from(host.querySelectorAll("button")).find(b => b.textContent === name)!.click();
   });
-  return { host, send, click, cleanup };
+  return { host, send, click, cleanup, show };
 }
 
 test("かな入力を保って百人一首を開き、英字・ローマ字に切り替えたら練習できる", async ({ onTestFinished }) => {
@@ -88,9 +92,13 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   expect(host.querySelector("h1")?.textContent).toBe("百人一首");
   expect(host.querySelector("nav a[href='/practice']")?.textContent).toBe("自主練");
   expect(host.querySelector("a[href^='/practice/long-text']")).toBeNull();
-  expect(host.textContent).toContain("ログイン不要 · 時間制限なし · 番付なし");
+  expect(host.textContent).toContain("ログイン不要 · 一人練習は時間制限なし · 番付なし");
+  const link = () => host.querySelector('a[href="/karuta"]');
+  expect(host.querySelector(".classics")?.nextElementSibling).toBe(link());
+  expect(link()?.textContent).toContain("打鍵かるた");
   expect(host.textContent).toContain("上の入力方式で「英字・ローマ字」を選んでください。");
   click("一人練習　開く");
+  expect(link()).not.toBeNull();
   expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("かな入力（JIS）");
   expect(host.querySelectorAll(".ogura-menu li button:disabled")).toHaveLength(10);
   click("今日の一首");
@@ -103,10 +111,202 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   click("第1番から始める");
   expect(host.querySelector("textarea")).not.toBeNull();
   expect(host.querySelector(".practice-method")).toBeNull();
+  expect(link()).toBeNull();
   click("練習を閉じる");
+  expect(link()).not.toBeNull();
   expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("英字・ローマ字");
   expect(send).not.toHaveBeenCalled();
 });
+
+function editKarutaInput(field: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+test("かるたは参加条件と記録、作成・参加、詳しい遊び方の順で対戦前から案内する", async ({ onTestFinished }) => {
+  const { host, cleanup, send } = await mount("/karuta");
+  onTestFinished(cleanup);
+  const area = host.querySelector(".karuta")!;
+  const text = area.textContent!;
+  const [before, after] = text.split("試合を作る");
+  expect(before).toMatch(/上の句.*下の句.*一時コードは対戦相手一人だけ.*サーバーが参加を受け付ける時点で試合作成から10分未満.*2人が揃うと3秒後/);
+  expect(before).toMatch(/確定した回答は判定のため送信.*入力履歴は保存しません.*一人練習の進捗や番付には記録しません/);
+  expect(area.querySelector("form label")?.textContent).toBe("一時コード");
+  expect(after).toMatch(/一時コード.*参加する.*遊び方.*第1〜3番.*サーバーの処理順.*60秒.*自動的に再接続.*1時間.*削除/);
+  expect(area.querySelector("h3")?.textContent).toBe("遊び方");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("かるたはローマ字を選んで初めて作成・参加でき、期限切れや中断で一人練習の記録を変えない", async ({ onTestFinished }) => {
+  const key = "dakenbu_training_method_v1";
+  for (const store of [localStorage, sessionStorage]) {
+    const previous = store.getItem(key);
+    onTestFinished(() => { if (previous === null) store.removeItem(key); else store.setItem(key, previous); });
+    store.setItem(key, "kana");
+  }
+  localStorage.setItem(progressKey, "broken");
+  const { host, click, cleanup, send } = await mount("/karuta");
+  onTestFinished(cleanup);
+  const field = host.querySelector<HTMLInputElement>(".karuta input")!;
+  const join = host.querySelector<HTMLButtonElement>(".karuta form button")!;
+  const create = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "試合を作る")!;
+  expect([create.disabled, field.disabled, join.disabled]).toEqual([true, true, true]);
+  expect(sessionStorage.getItem(key)).toBe("kana");
+  click("英字・ローマ字");
+  expect([create.disabled, field.disabled, join.disabled]).toEqual([false, false, true]);
+  const code = "a".repeat(22);
+  editKarutaInput(field, code);
+  expect(join.disabled).toBe(false);
+  click("かな入力（JIS）");
+  expect([create.disabled, field.disabled, join.disabled]).toEqual([true, true, true]);
+  act(() => {
+    create.click();
+    join.click();
+    field.form!.requestSubmit();
+  });
+  expect(send).not.toHaveBeenCalled();
+  click("英字・ローマ字");
+  send.mockResolvedValueOnce(new Response("{}", { status: 403 }));
+  await act(async () => { join.click(); });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toBe("/api/karuta");
+  expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ op: "join", code });
+  expect(host.textContent).toMatch(/期限切れ.*新しい試合/);
+  click("対戦の入口に戻る");
+  expect(host.querySelector<HTMLInputElement>(".karuta input")?.value).toBe("");
+  const confirmClose = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  send.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+    init.signal.addEventListener("abort", () => reject(new Error("closed")));
+  }));
+  click("試合を作る");
+  expect(JSON.parse(send.mock.calls[1][1].body).op).toBe("issue");
+  const leaving = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  expect(leaving()).toBe(true);
+  expect(host.querySelector(".practice-method, nav, a[href='/practice/hyakunin-isshu']")).toBeNull();
+  click("対戦を閉じる");
+  expect(confirmClose).toHaveBeenCalledWith(expect.stringContaining("戻れません"));
+  expect(send.mock.calls[1][1].signal.aborted).toBe(false);
+  click("対戦を閉じる");
+  expect(send.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(leaving()).toBe(false);
+  expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("英字・ローマ字");
+  expect(host.querySelector('a[href="/practice/hyakunin-isshu"]')).not.toBeNull();
+  expect(localStorage.getItem(progressKey)).toBe("broken");
+});
+
+test("打鍵かるたの共通出典は一人練習の固定版・変更履歴・利用条件を保ち、教材版を断定しない", async ({ onTestFinished }) => {
+  const { host, click, cleanup, show, send } = await mount();
+  onTestFinished(cleanup);
+  const sources = () => host.querySelector(".classic-sources")!;
+  const links = () => Array.from(sources().querySelectorAll("a"), a => [a.textContent, a.href]);
+  click("一人練習　開く");
+  const solo = links();
+  await show(host.querySelector<HTMLAnchorElement>('a[href="/karuta"]')!.pathname);
+  expect(host.querySelector(".karuta")).not.toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect(links()).toEqual(solo);
+  expect(sources().textContent).toContain("固定版 240235");
+  expect(sources().textContent).not.toMatch(/教材第\d+版/);
+  expect(sources().textContent).toContain("教材を CC BY-SA 4.0");
+  expect(sources().hasAttribute("data-edition")).toBe(false);
+});
+
+for (const winner of [1, null] as const) {
+  const outcome = winner ? "第1席が獲得" : "獲得者なし";
+  test("打鍵かるたで第2番だけを改訂。決着・再接続・縦横切替・終了でも試合の版を示す " + outcome, async ({ onTestFinished }) => {
+    const { host, send, click, cleanup } = await mount("/karuta/");
+    onTestFinished(cleanup);
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    if (!("scrollIntoView" in HTMLElement.prototype)) {
+      Object.assign(HTMLElement.prototype, { scrollIntoView: vi.fn() });
+      onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); });
+    }
+
+    const revised = {
+      ...ogura[1], revision: ogura[1].revision + 1, author: "試合開始時の作者",
+      segments: [{ text: "試合の本文", reading: "しあいのほんぶん" }, ...ogura[1].segments.slice(1)],
+    };
+    const results: MatchView["results"] = [
+      { card: revised, winner }, { card: ogura[2], winner: null }, { card: ogura[0], winner: 2 },
+    ];
+    function reply(phase: MatchView["phase"], count: number, scores: MatchView["scores"], wrong?: true) {
+      const view: MatchView = { seat: 1, phase, seconds: 3, scores, wrong, results: results.slice(0, count) };
+      send.mockResolvedValueOnce(Response.json(view));
+    }
+    const tick = (ms = 1000) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const score = winner ?? 0;
+    send.mockResolvedValueOnce(Response.json({ code: "a".repeat(22), issued: 0, signature: "test" }));
+    reply("playing", 0, [0, 0]);
+    reply("playing", 0, [0, 0], true);
+    reply("interval", 1, [score, 0]);
+    reply("playing", 1, [score, 0]);
+    send.mockRejectedValueOnce(new TypeError("offline"));
+    reply("finished", 3, [score, 1]);
+
+    function checkRevised(vertical: boolean) {
+      const card = host.querySelector(".karuta-result")!;
+      expect(card.textContent).toContain("第2番　試合開始時の作者　" + outcome);
+      expect(card.textContent).toContain("試合の本文しあいのほんぶん");
+      expect(card.textContent?.match(/教材第\d+版/g)).toEqual([`教材第${revised.revision}版`]);
+      expect(card.querySelector(".classic-paper")?.getAttribute("data-vertical")).toBe(String(vertical));
+      expect(host.querySelector(".classic-sources")!.textContent).not.toMatch(/教材第\d+版/);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("英字・ローマ字");
+    click("試合を作る");
+    await tick(0);
+    expect(host.querySelector(".karuta-prompt")).not.toBeNull();
+    expect(host.querySelector(".practice-method, nav, a[href='/practice/hyakunin-isshu']")).toBeNull();
+    expect(host.textContent).toContain("試合に戻れません");
+    expect(JSON.parse(send.mock.calls[0][1].body).op).toBe("issue");
+    expect.soft(host.innerHTML.match(/第2番|試合の本文|教材第\d+版|data-edition/g)).toBeNull();
+    const input = host.querySelector<HTMLInputElement>(".karuta form input")!;
+    editKarutaInput(input, "xyz");
+    expect(send).toHaveBeenCalledTimes(2);
+    click("確定");
+    await tick(0);
+    expect(JSON.parse(send.mock.calls[2][1].body)).toMatchObject({ op: "answer", round: 1, answer: "xyz" });
+    expect(host.textContent).toContain("もう一度");
+    input.setSelectionRange(1, 2);
+    click("縦書き");
+    expect(host.querySelector(".karuta input")).toBe(input);
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["xyz", 1, 2]);
+    expect(host.innerHTML).not.toMatch(/第2番|試合の本文|教材第\d+版|data-edition/);
+    click("横書き");
+    if (winner) {
+      const reading = revised.segments.slice(3).map(s => s.reading).join("");
+      const answer = new JapaneseTypingEngine(reading).getDisplayState().remainingRomaji;
+      editKarutaInput(input, answer);
+      expect(host.textContent).not.toContain("もう一度");
+      click("確定");
+      await tick(0);
+      expect(JSON.parse(send.mock.calls[3][1].body)).toMatchObject({ op: "answer", round: 1, answer });
+    } else await tick();
+    checkRevised(false);
+    expect(host.textContent).toContain(`第1席 ${score}枚 ／ 第2席 0枚`);
+    click("縦書き");
+    checkRevised(true);
+    await tick();
+    expect(host.innerHTML).not.toMatch(/教材第\d+版|data-edition/);
+    await tick();
+    expect(host.textContent).toContain("再接続中");
+    click("今すぐ再接続");
+    await tick(0);
+    expect(host.textContent).not.toContain("再接続中");
+    checkRevised(true);
+    click("横書き");
+    checkRevised(false);
+    expect(host.textContent).toContain(`第1席 ${score}枚 ／ 第2席 1枚`);
+    const cards = Array.from(host.querySelectorAll(".karuta-result"), el => el.textContent?.match(/第\d+番|教材第\d+版/g));
+    expect(host.textContent).toContain(winner ? "引き分け" : "第2席の勝ち");
+    expect(host.querySelector('a[href="/practice/hyakunin-isshu"]')).not.toBeNull();
+    expect(localStorage.getItem(progressKey)).toBeNull();
+    expect(cards).toEqual(results.map(({ card }) => [`第${card.number}番`, `教材第${card.revision}版`]));
+  });
+}
 
 test("出典・利用条件は全首共通で、決まり字の未開示中は歌のIDと版を伏せる", async ({ onTestFinished }) => {
   const { host, click, cleanup } = await mount();

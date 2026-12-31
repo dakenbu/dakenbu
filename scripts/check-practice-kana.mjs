@@ -427,7 +427,7 @@ test("入力方式を保存できないブラウザでもメニューから長�
   await focused(page);
 });
 
-test("入力方式を保存できなくても百人一首を開くだけではかな入力を変更しない", async t => {
+test("入力方式を保存できなくても百人一首と打鍵かるたを開くだけではかな入力を変更しない", async t => {
   const page = await visit(t, "/practice", { block: true, method: null });
   await button(page, kana).click();
   await page.locator('main a[href="/practice/hyakunin-isshu"]').click();
@@ -435,6 +435,13 @@ test("入力方式を保存できなくても百人一首を開くだけでは�
   await selected(page);
   assert.equal(await page.locator(".ogura-menu li button:disabled").count(), 10);
   assert.match(await page.locator(".practice-method [role=status]").innerText(), /選び直す/);
+  await page.locator('main a[href="/karuta"]').click();
+  await selected(page);
+  assert.ok(await button(page, "試合を作る").isDisabled());
+  assert.ok(await button(page, "参加する").isDisabled());
+  assert.ok(await page.getByLabel("一時コード").isDisabled());
+  await page.locator('main a[href="/practice/hyakunin-isshu"]').click();
+  await selected(page);
   const openLibrary = await toMenu(page, "long-text");
   await selected(page);
   await openLibrary();

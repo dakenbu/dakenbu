@@ -67,8 +67,11 @@ test("ダーク表示ではトップの挿絵を透過し、手のマスクで�
   });
   assert.equal(images.length, 6);
   for (const image of images) assert.deepEqual(image, ["normal", 0]);
+  const karuta = page.locator("#karuta-guide img.home-art");
+  assert.equal(await karuta.evaluate(el => getComputedStyle(el).mixBlendMode), "normal");
 
   await page.emulateMedia({ colorScheme: "light" });
+  assert.equal(await karuta.evaluate(el => getComputedStyle(el).mixBlendMode), "multiply");
   await page.waitForFunction(src => {
     const image = document.querySelector(".home-picture");
     return image.currentSrc !== src && image.naturalWidth > 0;
@@ -347,7 +350,7 @@ for (const [path, ready, limit] of [
     await page.locator(ready).first().waitFor();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.ok(scripts.length > 0 && scripts.length <= limit, scripts.join(" "));
-    assert.doesNotMatch(scripts.join(" "), /RoomAdminPage|GuidePage|RoomIntroPage|RankingApiPage|TermsPage|PrivacyPage/);
+    assert.doesNotMatch(scripts.join(" "), /RoomAdminPage|GuidePage|RoomIntroPage|RankingApiPage|TermsPage|PrivacyPage|Karuta/);
     if (path === "/") assert.ok(readFileSync(join(assets, scripts[0])).length <= 500_000, "初期JSが500 kBを超えています");
   });
 }

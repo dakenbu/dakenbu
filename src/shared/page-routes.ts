@@ -1,9 +1,10 @@
 // The SPA and the Worker must recognize the same pages. Public courses have
 // their own shared catalog in challenges.ts. Only "/" uses the home card.
 export const oguraPath = "/practice/hyakunin-isshu";
+export const karutaPath = "/karuta";
 
 export const publicFixedPages = [
-  "/training", "/practice", "/practice/long-text", oguraPath, "/practice/endurance", "/practice/overtime",
+  "/training", "/practice", "/practice/long-text", oguraPath, "/practice/endurance", "/practice/overtime", karutaPath,
   "/guide/romaji", "/guide/start", "/guide/room", "/guide/teams", "/guide/google-chat", "/docs/api",
   "/about", "/terms", "/privacy",
 ] as const;

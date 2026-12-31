@@ -6,3 +6,4 @@ export { TemporaryQuota } from "./live/quota";
 export { TemporaryDirectory } from "./live/directory";
 export { TournamentLive } from "./live/tournament";
 export { TournamentLedger } from "./live/tournament-ledger";
+export { Karuta } from "./live/karuta";
