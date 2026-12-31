@@ -330,9 +330,12 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     // Replacing the composing text may insert a deletion between notifications.
     if ((endedDigit.current || justCommitted.current || conversion.current || unscored.current.length) &&
         (change.inputType === "deleteByComposition" || change.inputType === "deleteCompositionText")) return;
-    // WebKit can send a final input after compositionend already counted
-    // this digit. Keep accepting commits that arrive without a prefix.
-    if (!active || (final && justCommitted.current && raw === justCommitted.current) ||
+    // A final input after compositionend can repeat the same letter
+    // with different capitalization. A new keydown clears justCommitted.
+    const committed = justCommitted.current;
+    const duplicate = final && committed && (raw === committed ||
+      (liveComposition && foldAscii(raw) === foldAscii(committed)));
+    if (!active || duplicate ||
         (change.inputType === "insertFromComposition" && endedDigit.current && raw === endedDigit.current)) {
       clear();
       return;
@@ -400,8 +403,9 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
         !matchesPrefix(old, inserted);
       const appended = raw.length === old.length + 1 && raw.endsWith(inserted) && matchesPrefix(raw, old);
       // Clearing the field can suppress compositionend on cancellation.
-      // After a forwarded prefix a new one-letter tap is independent.
-      const tap = hidePreedit && conversion.current === "forwarded" && raw === inserted;
+      // A tap can replace the preedit, but committing the one letter
+      // left after Backspace must not score it again.
+      const tap = hidePreedit && conversion.current === "forwarded" && raw === inserted && foldAscii(raw) !== foldAscii(old);
       if (replaced || appended || tap) {
         // Process/229 may include a physical key code without starting a
         // composition. Release only letters observed individually and
@@ -426,9 +430,10 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     // may still become one committed ASCII letter. In live practice the
     // first Latin letter can also be the start of a conversion ("k" → "か").
     if (overtime && change.isComposing && (edit.warn || liveComposition)) conversion.current ??= "pending";
-    // A forwarded Latin run has at least two letters. A new single
-    // preedit can begin without an intervening end event ("n" → "nn" → "ん").
-    if (liveComposition && change.isComposing && conversion.current === "forwarded" && value.length <= 1) {
+    // A new preedit can begin without an end event. Backspacing to a
+    // nonempty prefix keeps it scored, even when only one letter remains.
+    if (liveComposition && change.isComposing && conversion.current === "forwarded" &&
+        (!value || (value.length === 1 && !matchesPrefix(previous, value)))) {
       conversion.current = "pending";
     }
     // "a" → "aa" is two Latin edits. Keep "k" → "ky" provisional until
@@ -511,6 +516,11 @@ overtime: boolean, { focusOnCountdown = overtime, liveComposition }: {
     onKeyDown: e => {
       const action = typingKey(e.nativeEvent, active, allowFullWidthDigits);
       if (hidePreedit && action === "type" && !e.repeat && preedit.current) clear();
+      // The hidden field is already empty, so deleting the last letter
+      // can produce a Backspace without an input event.
+      if (hidePreedit && conversion.current === "forwarded" && preedit.current.length === 1 &&
+          e.key === "Backspace" && action !== "ime" && !e.defaultPrevented &&
+          !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) clear();
       justCommitted.current = "";
       earlyEdit.current = false;
       keySource.current = e.repeat ? "repeat" : action === "ime" ? "composition" : "direct";

@@ -269,6 +269,13 @@ async function checkKanaConversion(area, update, commit, author) {
     await checkGuide(area, prefix, confirmed);
     assert.match(await area.getByRole("status").innerText(), /半角英字/);
   }
+  if (author) {
+    for (const value of ["n", "nx", "n"]) await update(value);
+    await commit("n");
+    await checkGuide(area, prefix + "n", confirmed);
+    await typeKeys(area, "n");
+    assert.equal(await typed(area), author);
+  }
 }
 
 async function checkLowerPrefix(area, update) {

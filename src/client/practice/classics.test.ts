@@ -959,6 +959,120 @@ for (const physical of [false, true]) {
   });
 }
 
+for (const [deletion, first, left] of [
+  ["deleteContentBackward", "n", "n"],
+  ["insertCompositionText", "n", "n"],
+  ["insertCompositionText", "N", "n"],
+  ["insertCompositionText", "N", "N"],
+]) {
+  for (const [end, input] of [
+    ["n", ""], ["N", ""], ["", "n"], ["", "N"],
+    ["n", "n"], ["N", "N"], ["n", "N"], ["N", "n"], ["", ""],
+  ]) {
+    const next = [end && `compositionend(${end})`, input && `insertText(${input})`].filter(Boolean).join("→") || left + "n";
+    test(`作者末尾の ${first}→${first}x→${left} で残った1字を再判定しない ${deletion} → ${next}`, async ({ onTestFinished }) => {
+      const { host, cleanup } = await openSeventeen("author");
+      onTestFinished(cleanup);
+      const field = typingField(host);
+      const prefix = "ariharanonarihiraaso";
+      typeKeys(host, prefix);
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      compose(field, "compositionstart");
+      preedit(field, first);
+      preedit(field, first + "x");
+      edit(field, left, deletion, true);
+      if (end) compose(field, "compositionend", end);
+      if (input) edit(field, input);
+      expect(typed(host)).toBe(prefix + "n");
+      expect(field.value).toBe("");
+      expect(write).not.toHaveBeenCalled();
+      if (!end && !input) preedit(field, left + "n");
+      else typeKeys(host, "n");
+      expect(typed(host)).toBe(prefix + "nn");
+      expect(write).toHaveBeenCalledTimes(1);
+    });
+  }
+}
+
+test("下の句で kp を k に戻して a を足すと「か」に進みミスが消える", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  for (const value of ["k", "kp", "k"]) preedit(field, value);
+  expect(typed(host)).toBe("k");
+  expect(host.textContent).toContain("ミス");
+  preedit(field, "ka");
+  expect([typed(host), confirmed(host)]).toEqual(["ka", "か"]);
+  expect(host.textContent).not.toContain("ミス");
+});
+
+for (const [values, expected, miss] of [
+  [["k", "ku", "k", "ku"], "ku", true],
+  [["k", "ku", "k", "k", "ku"], "ku", true],
+  [["k", "ku", "k", "", "k", "ku"], "kuku", false],
+] as const) {
+  test(`「くく」の直前で ${values.map(v => v || "空").join("→")} は ${expected} まで進む`, async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen("lower");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const prefix = "karakurenainimizu";
+    typeKeys(host, prefix);
+    for (const value of values) preedit(field, value);
+    expect(typed(host)).toBe(prefix + expected);
+    expect(host.querySelector('[role="status"]')?.textContent?.includes("ミス")).toBe(miss);
+  });
+}
+
+for (const late of ["なし", "input", "compositionend"]) {
+  test(`「くく」の直前で残り1字をBackspaceで消して打ち直せる 空の通知=${late}`, async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen("lower");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const prefix = "karakurenainimizu";
+    typeKeys(host, prefix);
+    for (const value of ["k", "ku", "k"]) {
+      compose(field, "compositionstart");
+      preedit(field, value);
+    }
+    act(() => {
+      press(field, "Backspace");
+      field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, inputType: "deleteContentBackward" }));
+      field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "Backspace", code: "Backspace" }));
+    });
+    if (late === "input") edit(field, "", "deleteContentBackward");
+    if (late === "compositionend") compose(field, "compositionend");
+    expect(typed(host)).toBe(prefix + "ku");
+    expect(host.textContent).not.toContain("ミス");
+    for (const value of ["k", "ku"]) {
+      compose(field, "compositionstart");
+      preedit(field, value);
+    }
+    expect(typed(host)).toBe(prefix + "kuku");
+    expect(host.textContent).not.toContain("ミス");
+  });
+}
+
+for (const [action, options] of [
+  ["ku を k に戻す", undefined], ["変換中", { isComposing: true }], ["IME", { keyCode: 229 }],
+  ["Shift", { shiftKey: true }], ["Ctrl", { ctrlKey: true }], ["Alt", { altKey: true }], ["Meta", { metaKey: true }],
+] as const) {
+  test(`「くく」の直前でBackspace後も k が残れば u だけを判定する ${action}`, async ({ onTestFinished }) => {
+    const { host, cleanup } = await openSeventeen("lower");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const prefix = "karakurenainimizu";
+    typeKeys(host, prefix);
+    preedit(field, "k");
+    preedit(field, "ku");
+    if (options) preedit(field, "k");
+    act(() => { press(field, "Backspace", options); });
+    if (!options) edit(field, "k", "deleteContentBackward", true);
+    preedit(field, "ku");
+    expect(typed(host)).toBe(prefix + "ku");
+    expect(host.textContent).toContain("ミス");
+  });
+}
+
 test("作者の末尾で変換中の nn が「ん」に変わっても正解を記録しない", async ({ onTestFinished }) => {
   const { host, cleanup } = await openSeventeen("author");
   onTestFinished(cleanup);
