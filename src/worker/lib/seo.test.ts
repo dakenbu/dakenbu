@@ -47,10 +47,11 @@ it("preserves the default HTTP policy and drops stale asset metadata", async () 
 
 it.each([
   ["/training", /F と J.*初心者向けのタイピング練習.*ホームポジション.*ローマ字入力.*JISかな入力/],
-  ["/practice", /タイピングの正確さと持久力.*長文打ち、耐久練習、延長戦/],
+  ["/practice", /タイピングの正確さと持久力.*自分のペース.*時間を決めて/],
   ["/guide/start", /チームでタイピングを練習.*毎週の最高得点.*登録が必要なのはルームを作る人だけ/],
   ["/guide/room", /タイピングの全体練習やチーム対戦.*交流戦の打鍵リレー.*個人戦の打鍵杯.*大会の運営/],
   ["/practice/long-text", /教養編・学部編・専門編.*時間制限なし.*タイピング練習/],
+  ["/practice/hyakunin-isshu", /小倉百人一首の全100首.*ローマ字.*タイピング練習.*縦書きと横書き.*下の句や作者/],
   ["/practice/endurance", /3分・5分・10分.*タイピングのペースと正確率/],
   ["/practice/overtime", /30秒.*タイピング練習.*正確に打つほど持ち時間を延ばせます/],
 ] as const)("explains the typing activity at %s", async (path, purpose) => {
@@ -59,6 +60,23 @@ it.each([
   expect(description).toMatch(purpose);
   expect(html).toContain(`<p>${description}</p>`);
   if (path === "/guide/start") expect(description).not.toContain("ニックネーム");
+  if (path === "/practice") expect(description).not.toMatch(/長文打ち|百人一首|耐久練習|延長戦/);
+});
+
+it.each([
+  ["/practice/long-text", "長文打ち", "教養編・学部編・専門編から文章を選び、時間制限なしで最後まで打つタイピング練習です。"],
+  ["/practice/hyakunin-isshu", "百人一首", "小倉百人一首の全100首をローマ字で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。"],
+])("uses one canonical URL and introduction for both spellings of %s", async (path, title, description) => {
+  for (const url of [path, path + "/"]) {
+    const res = await request(url);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(`<title>${title}｜打鍵部</title>`);
+    expect(html).toContain(`rel="canonical" href="${origin}${path}"`);
+    expect(html.match(/name="description"\s+content="([^"]+)"/)?.[1]).toBe(description);
+    expect(html).toContain(`<h1>${title}</h1><p>${description}</p>`);
+    expect(html).not.toMatch(/noindex|private-value/);
+  }
 });
 
 it("uses the home copy for search and keeps the demo share card separate", async () => {

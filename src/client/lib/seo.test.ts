@@ -8,6 +8,8 @@ it("keeps the Worker origin through private, public and unknown SPA pages", () =
   document.head.innerHTML = '<meta name="robots" content="noindex">';
   for (const [pathname, canonical] of [
     ["/live/invalid", ""], ["/practice/", "/practice"], ["/login", ""], ["/demo", "/"],
+    ["/practice/hyakunin-isshu", "/practice/hyakunin-isshu"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
+    ["/practice/long-text", "/practice/long-text"], ["/practice/long-text/", "/practice/long-text"],
     ["/r/lab", ""], ["/open/quantum", "/open/quantum"], ["/practice/long-text/unknown", ""],
     ["/practice/long-text/spin-1-postcard/", "/practice/long-text/spin-1-postcard"],
     ["/dashboard/tournaments", ""], ["/", "/"],
@@ -25,7 +27,9 @@ it("replaces the description when moving between public and private pages", () =
   document.head.innerHTML = '<meta name="description" content="old">';
   for (const [path, copy] of [
     ["/", homeDescription],
-    ["/training/", "JISかな入力"], ["/practice", "耐久練習"], ["/guide/start", "登録が必要なのはルームを作る人だけ"],
+    ["/training/", "JISかな入力"], ["/practice", "自分のペースでじっくり打つ"], ["/guide/start", "登録が必要なのはルームを作る人だけ"],
+    ["/practice/hyakunin-isshu", "小倉百人一首の全100首をローマ字で打つ"], ["/practice/hyakunin-isshu/", "縦書きと横書き"],
+    ["/practice/long-text", "教養編・学部編・専門編"], ["/practice/long-text/", "時間制限なし"],
     ["/guide/room", "打鍵リレー"], ["/live/broken", "打鍵杯"], ["/demo", homeDescription],
     ["/practice/long-text/spin-1-postcard/", "自分のペース"], ["/missing", ""],
   ]) {

@@ -933,13 +933,13 @@ test("公開の基礎練習を直接開くときだけ、アプリの起動前�
   const page = await browser.newPage({ javaScriptEnabled: false });
   t.after(() => page.close());
   await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
-  for (const path of ["/", "/practice", "/r/lab/training", "/training", "/training/"]) {
+  for (const path of ["/", "/practice", "/practice/hyakunin-isshu", "/r/lab/training", "/training", "/training/"]) {
     await page.goto(origin + path);
     const links = await page.locator('head link[rel="modulepreload"]').evaluateAll(els => els.map(el => el.href));
     const training = path === "/training" || path === "/training/";
     assert.equal(links.some(url => url.includes("/TrainingPage-")), training, path);
     assert.equal(links.some(url => url.includes("/CheerSettings-")), training, path);
-    assert.ok(!links.some(url => /LongTextPage|OvertimePractice|EndurancePractice/.test(url)), path);
+    assert.ok(!links.some(url => /LongTextPage|Classics|OvertimePractice|EndurancePractice/.test(url)), path);
   }
 });
 

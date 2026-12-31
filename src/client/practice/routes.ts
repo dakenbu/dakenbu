@@ -1,4 +1,5 @@
 import summaries from "virtual:passage-summaries";
+import { oguraPath } from "../../shared/page-routes";
 import { passageSummary } from "./manuscript";
 import { preview, readingPreview } from "./preview";
 
@@ -11,6 +12,7 @@ export function passageId(filename: string) {
 }
 
 export const longTextPath = "/practice/long-text";
+export { oguraPath };
 export const endurancePath = "/practice/endurance";
 export const overtimePath = "/practice/overtime";
 export const practiceMenus = [
@@ -19,6 +21,12 @@ export const practiceMenus = [
     title: "長文打ち",
     description: "好きな文章を選んで、自分のペースで最後まで打ちます。",
     available: passageList.length > 0,
+  },
+  {
+    path: oguraPath,
+    title: "百人一首",
+    description: "小倉百人一首の全100首をローマ字で練習します。一首を通して打ったり、下の句や作者を当てたりできます。",
+    available: true,
   },
   {
     path: endurancePath,
@@ -42,6 +50,7 @@ export function practiceRoute(path: string) {
   if (clean === endurancePath) return { title: "耐久練習", page: "endurance" } as const;
   if (clean === overtimePath) return { title: "延長戦", page: "overtime" } as const;
   if (clean === longTextPath) return { title: "長文打ち", page: "list" } as const;
+  if (clean === oguraPath) return { title: "百人一首", page: "ogura" } as const;
   if (!clean.startsWith(longTextPath + "/")) return null;
   const id = clean.slice(longTextPath.length + 1);
   if (passageList.some(item => item.id === id)) return { title: "長文打ち", page: "passage", id } as const;

@@ -29,7 +29,7 @@ export function PracticeLayout({ route, passage, children }: {
       <h1 className="text-2xl font-bold">{passage?.title ?? route.title}</h1>
       <p className="mb-6 mt-2 text-sm text-ink-muted">
         {passage && <span className="mr-4 inline-block">{passage.subject} · {passage.level}</span>}
-        <span className="inline-block">{route.page === "list" || passage
+        <span className="inline-block">{route.page === "list" || route.page === "ogura" || passage
           ? "ログイン不要 · 時間制限なし · 番付なし" : "ログイン不要 · 番付なし"}</span>
       </p>
       {children}

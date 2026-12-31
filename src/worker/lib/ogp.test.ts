@@ -23,8 +23,9 @@ const shareDescriptions: Record<string, string> = {
   "/guide/start": "ルームでの練習例、メンバーの招待方法、無料で使える範囲、番付の公開範囲を紹介します。",
   "/guide/room": "ルームの作成と招待、通知設定、専用の問題集の作り方、合言葉の変更手順を紹介します。",
   "/training": "F と J に指を置くところから始めるタイピング練習。指の動きを見ながら、時間制限なしで自分のペースで進めます。",
-  "/practice": "長文打ち、耐久練習、延長戦から、目的に合う練習を選べます。",
+  "/practice": "自分のペースでじっくり打つ練習や、時間を決めて打つ練習を選べます。",
   "/practice/long-text": "好きな文章を選んで、自分のペースで最後まで打ちます。",
+  "/practice/hyakunin-isshu": "小倉百人一首の全100首を、縦書きでも横書きでも練習できます。",
   "/practice/endurance": "3分・5分・10分から練習時間を選んで、打つペースと正確率の変化を確認できます。",
   "/practice/overtime": "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
 };
@@ -241,10 +242,14 @@ describe("Slack and X link previews", () => {
   // Check the actual copy and illustration separately from route coverage.
   it.each([
     ["/demo", "タイピング体験", "demo"],
-    ["/practice", "自主練", "practice", "?v=2"],
+    ["/practice", "自主練", "practice", "?v=3"],
+    ["/practice/", "自主練", "practice", "?v=3"],
     ["/practice/endurance", "耐久練習", "endurance", "?v=2"],
     ["/practice/overtime", "延長戦", "overtime", "?v=2"],
     ["/practice/long-text", "長文打ち", "long-text", "?v=2"],
+    ["/practice/long-text/", "長文打ち", "long-text", "?v=2"],
+    ["/practice/hyakunin-isshu", "百人一首", "ogura"],
+    ["/practice/hyakunin-isshu/", "百人一首", "ogura"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
     ["/guide/romaji", "ローマ字入力ガイド", "romaji"],
     ["/guide/romaji/", "ローマ字入力ガイド", "romaji"],
@@ -280,6 +285,14 @@ describe("Slack and X link previews", () => {
     const html = await preview(path, "Slackbot-LinkExpanding 1.0");
     expect(metaContent(html, "og:title")).toBe(title + "｜打鍵部");
     expect(metaContent(html, "og:image")).toBe(`${origin}/og-${image}.png${version}`);
+    const canonical = path.replace(/\/$/, "");
+    if (shareDescriptions[canonical]) {
+      expect(metaContent(html, "og:url")).toBe(origin + canonical);
+      expect(metaContent(html, "og:description")).toBe(shareDescriptions[canonical]);
+      expect(metaContent(html, "twitter:description")).toBe(shareDescriptions[canonical]);
+      expect(metaContent(html, "twitter:title")).toBe(title + "｜打鍵部");
+      expect(metaContent(html, "twitter:image")).toBe(`${origin}/og-${image}.png${version}`);
+    }
     if (image === "tournaments") expect(metaContent(html, "og:description")).toContain("交流戦や打鍵杯");
     if (image === "tournament-join") expect(metaContent(html, "og:description")).toContain("記録の扱い");
     if (image === "about") expect(metaContent(html, "og:description")).toContain("打鍵部での練習方法");

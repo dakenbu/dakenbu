@@ -5,10 +5,11 @@ import { asyncPage } from "../lib/async-page";
 import { Link } from "../lib/router";
 import { useUsage } from "../lib/usage";
 import { PracticeLayout, row } from "./PracticeLayout";
-import { endurancePath, longTextPath, overtimePath, passageList, practiceMenus, previewOnly, type PracticeRoute } from "./routes";
+import { endurancePath, longTextPath, oguraPath, overtimePath, passageList, practiceMenus, previewOnly, type PracticeRoute } from "./routes";
 
 export const practicePages = {
   [longTextPath]: asyncPage("長文打ち", () => import("./LongTextPage")),
+  [oguraPath]: asyncPage("百人一首", () => import("./Classics.tsx")),
   [endurancePath]: asyncPage("耐久練習", () => import("./EndurancePractice")),
   [overtimePath]: asyncPage("延長戦", () => import("./OvertimePractice")),
 };
@@ -53,6 +54,10 @@ export default function PracticePage({ route }: { route: PracticeRoute }) {
 function PracticeContent({ route, choice }: { route: PracticeRoute; choice: PersonalMethod }) {
   const methods = <div className="mb-5"><PracticeMethod choice={choice} /></div>;
   if (route.page === "list") return <PracticeLayout route={route}>{methods}<PassageList choice={choice} /></PracticeLayout>;
+  if (route.page === "ogura") {
+    const { Page } = practicePages[oguraPath];
+    return <PracticeLayout route={route}><Page choice={choice} /></PracticeLayout>;
+  }
   if (route.page === "passage") {
     const { Page } = practicePages[longTextPath];
     return <Page route={route} />;

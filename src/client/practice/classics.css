@@ -1,0 +1,99 @@
+.classic-choice, .classic-sheet {
+  padding: 1rem clamp(.75rem, 3vw, 1.5rem);
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-paper-white);
+}
+
+button.classic-choice {
+  min-height: 44px;
+  &:hover, &:focus-visible { background: var(--color-pine-tint) }
+}
+.classic-sheet { border-top: 3px solid var(--color-pine); border-radius: 0 0 7px 7px }
+.classic-sheet .btn-scissor > span, .classic-sheet .btn-scissor-light > span { padding: .45rem .75rem }
+.classic-paper {
+  margin: 1rem 0;
+  padding: 1rem .5rem;
+  background: var(--color-paper);
+  overflow: auto;
+}
+
+.classic-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1em;
+  justify-content: center;
+  font-size: clamp(1rem, 3vw, 1.25rem);
+  line-height: 1.55;
+}
+
+.classic-lines p { display: flex; flex-direction: column }
+.classic-reading { font-size: .75em; color: var(--color-ink-muted) }
+
+/* Keep each phrase and its reading together. Start overflow at the right edge. */
+.classic-paper[data-vertical="true"] {
+  direction: rtl;
+  & .classic-lines {
+    direction: ltr;
+    writing-mode: vertical-rl;
+    margin-inline: .25rem;
+    margin-block: auto;
+    flex-direction: column;
+    width: max-content;
+    gap: .6em;
+    font-size: clamp(1rem, 4vw, 1.25rem);
+  }
+  & p { flex: none; white-space: nowrap; flex-direction: column-reverse }
+}
+
+.classic-sources {
+  border-top: 1px solid var(--color-rule);
+  padding-top: .65rem;
+  font-size: .8125rem;
+  line-height: 1.8;
+  color: var(--color-ink-muted);
+  & a { text-decoration: underline; text-underline-offset: .2em; color: var(--color-pine) }
+}
+
+.ogura-menu {
+  & li button:disabled { opacity: .55; cursor: not-allowed }
+  display: grid;
+  gap: .8rem;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  padding-block: .75rem;
+  & .btn-scissor > span, & .btn-scissor-light > span { padding: .5rem .65rem }
+  & ol { width: 100% }
+  & li button {
+    display: grid;
+    grid-template-columns: 4em 1fr auto;
+    gap: .5rem;
+    align-items: center;
+    width: 100%;
+    padding-block: .7rem;
+    border-block-start: 1px solid var(--color-rule);
+    text-align: left;
+    &:enabled:hover { background: var(--color-paper) }
+  }
+  @media (max-width: 560px) {
+    & li button { grid-template-columns: 4em 1fr }
+    & li button span:last-child { grid-column: 2 }
+  }
+}
+.ogura-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  align-items: center;
+  width: 100%;
+  font-size: .875rem;
+  & label { max-width: 100% }
+  & input:not([type=checkbox]), & select {
+    display: block;
+    font-size: 1rem;
+    max-width: 100%;
+    padding: .4rem;
+    border: 1px solid var(--color-rule);
+    border-radius: 4px;
+  }
+  & input[inputmode=numeric] { width: 5rem }
+}

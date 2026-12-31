@@ -481,11 +481,11 @@ test("自主練のメニューで本文を取得せず、選んだ練習だけ�
   await page.goto("http://localhost/practice");
   const link = page.locator('main a[href="/practice/overtime"]');
   await link.waitFor();
-  assert.doesNotMatch(scripts.join(" "), /PracticePage|LongTextPage|EndurancePractice|OvertimePractice|TrainingPage|CheerSettings/);
+  assert.doesNotMatch(scripts.join(" "), /PracticePage|LongTextPage|Classics|EndurancePractice|OvertimePractice|TrainingPage|CheerSettings/);
   await link.press("Enter");
   await page.locator(".overtime-page .exercise-start").waitFor();
   assert.match(scripts.join(" "), /OvertimePractice/);
-  assert.doesNotMatch(scripts.join(" "), /LongTextPage|EndurancePractice/);
+  assert.doesNotMatch(scripts.join(" "), /LongTextPage|Classics|EndurancePractice/);
 });
 
 test("基礎練習の配信ファイルが古いときは、自動更新せず手動で復帰できる", async t => {

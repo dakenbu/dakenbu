@@ -427,6 +427,21 @@ test("入力方式を保存できないブラウザでもメニューから長�
   await focused(page);
 });
 
+test("入力方式を保存できなくても百人一首を開くだけではかな入力を変更しない", async t => {
+  const page = await visit(t, "/practice", { block: true, method: null });
+  await button(page, kana).click();
+  await page.locator('main a[href="/practice/hyakunin-isshu"]').click();
+  await button(page, "一人練習　開く").click();
+  await selected(page);
+  assert.equal(await page.locator(".ogura-menu li button:disabled").count(), 10);
+  assert.match(await page.locator(".practice-method [role=status]").innerText(), /選び直す/);
+  const openLibrary = await toMenu(page, "long-text");
+  await selected(page);
+  await openLibrary();
+  await page.locator('main a[href^="/practice/long-text/"]').first().waitFor();
+  assert.equal(await page.locator(".classics, .ogura-menu").count(), 0);
+});
+
 test("幅320px・文字サイズ2倍でも入力方式を選べ、Escと次のキーを読める", async t => {
   const page = await visit(t, "/demo", { width: 320, touch: true });
   await selected(page);

@@ -119,6 +119,7 @@ try {
   const sitemap = await (await get("/sitemap.xml")).text();
   const urls = Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]);
   assert.ok(urls.includes(base + "/"));
+  assert.ok(urls.includes(base + "/practice/hyakunin-isshu"));
   assert.equal(new Set(urls).size, urls.length);
   for (const file of files) assert.ok(urls.includes(base + "/practice/long-text/" + file.slice(0, -5)));
   assert.ok((await (await get("/robots.txt")).text()).includes("Sitemap: " + base + "/sitemap.xml"));
@@ -249,7 +250,7 @@ try {
     }
     assert.equal((await page.title()).replace(/ *\| */g, "｜"), title, path);
   };
-  for (const path of ["/training", "/practice", "/guide/start", "/guide/room", "/"]) {
+  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", "/guide/start", "/guide/room", "/"]) {
     await page.goto(origin + path);
     await checkPage(path);
   }
@@ -276,7 +277,11 @@ try {
   }
   await page.goto(origin + "/live");
   await page.waitForSelector("#root > *");
-  for (const [path, canonical] of [["/practice/?test=1", "/practice"], ["/guide/start", "/guide/start"], ["/guide/room", "/guide/room"], ["/training/", "/training"], ["/live", ""], ["/demo", "/"], ["/login", ""], ["/", "/"]]) {
+  for (const [path, canonical] of [
+    ["/practice/?test=1", "/practice"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
+    ["/guide/start", "/guide/start"], ["/guide/room", "/guide/room"], ["/training/", "/training"],
+    ["/live", ""], ["/demo", "/"], ["/login", ""], ["/", "/"],
+  ]) {
     await page.evaluate(path => {
       history.pushState({}, "", path);
       dispatchEvent(new PopStateEvent("popstate"));

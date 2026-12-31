@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { matchPage } from "../../shared/page-routes";
 import { JapaneseTypingEngine, normalizeReading } from "../../shared/typing-engine";
 import { createWordEngine } from "../../shared/word-typing";
 import * as game from "../components/TypingGame";
@@ -41,6 +42,10 @@ describe("自主練", () => {
       expect(practiceRoute("/practice/overtime")).toEqual({ page: "overtime", title: "延長戦" });
       expect(practiceMenus.map(item => item.path)).toContain("/practice/endurance");
       expect(practiceMenus.map(item => item.path)).toContain("/practice/overtime");
+      expect(practiceMenus.map(({ title, path }) => [title, path])).toEqual([
+        ["長文打ち", "/practice/long-text"], ["百人一首", "/practice/hyakunin-isshu"],
+        ["耐久練習", "/practice/endurance"], ["延長戦", "/practice/overtime"],
+      ]);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
@@ -61,10 +66,27 @@ describe("自主練", () => {
     expect(practiceRoute("/practice/overtime/unknown")).toBeNull();
     expect(practiceRoute("/practice/long-text")?.page).toBe("list");
     expect(practiceRoute("/practice/long-text/unknown/path")).toBeNull();
+    for (const suffix of ["", "/"]) {
+      const path = "/practice/hyakunin-isshu" + suffix;
+      expect(matchPage(path)).toEqual({ page: "/practice/hyakunin-isshu", path: "/practice/hyakunin-isshu" });
+      expect(practiceRoute(path)).toEqual({ page: "ogura", title: "百人一首" });
+    }
+    for (const path of ["/practice/classics", "/practice/hyakunin-isshu/unknown"]) {
+      expect(matchPage(path)).toBeNull();
+      expect(practiceRoute(path)).toBeNull();
+    }
     expect(practiceRoute("/training")).toBeNull();
     const menu = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice")! }));
     expect(menu).toContain('href="/practice/long-text"');
     expect(menu).toContain("長文打ち");
+    const links = new DOMParser().parseFromString(menu, "text/html").querySelectorAll('a[href^="/practice/"]');
+    expect(Array.from(links, link => link.getAttribute("href"))).toEqual([
+      "/practice/long-text", "/practice/hyakunin-isshu", "/practice/endurance", "/practice/overtime",
+    ]);
+    expect(links[0].textContent).toContain("好きな文章を選んで、自分のペースで最後まで打ちます。");
+    expect(links[0].textContent).not.toContain("百人一首");
+    expect(links[1].querySelector("h2")?.textContent).toBe("百人一首");
+    expect(links[1].textContent).toContain("ローマ字");
     expect(menu).toContain('href="/practice/endurance"');
     expect(menu).toContain('href="/practice/overtime"');
     expect(menu).toContain("持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。");
@@ -74,6 +96,7 @@ describe("自主練", () => {
     expect(menu).not.toContain("時間制限なし");
     const list = renderToStaticMarkup(createElement(PracticePage, { route: practiceRoute("/practice/long-text")! }));
     expect(list).toContain("時間制限なし");
+    expect(list).not.toMatch(/hyakunin-isshu|ogura-menu|一人練習　開く/);
     expect(list).not.toContain("参考文献");
     expect(list.includes("ただいま原稿を準備しています。")).toBe(published.length === 0);
     for (const item of published) {
@@ -83,18 +106,63 @@ describe("自主練", () => {
     }
   });
 
+  it("かな入力のまま自主練・百人一首・長文打ちを移動しても、入力方式と長文一覧を保つ", async () => {
+    vi.unstubAllGlobals();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubEnv("ANONYMOUS_USAGE", "1");
+    const send = vi.fn();
+    vi.stubGlobal("fetch", send);
+    const key = "dakenbu_training_method_v1";
+    const previous = sessionStorage.getItem(key);
+    sessionStorage.setItem(key, "kana");
+    const save = vi.spyOn(Storage.prototype, "setItem");
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const show = async (path: string) => {
+      act(() => root.render(createElement(PracticePage, { route: practiceRoute(path)! })));
+      await act(async () => { await vi.dynamicImportSettled(); });
+      expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("かな入力（JIS）");
+    };
+    try {
+      await show("/practice");
+      await show("/practice/hyakunin-isshu/");
+      expect(host.querySelector("h1")?.textContent).toBe("百人一首");
+      act(() => host.querySelector<HTMLButtonElement>(".classics [aria-expanded]")!.click());
+      expect(host.querySelectorAll(".ogura-menu li button:disabled")).toHaveLength(10);
+      expect(host.querySelector('a[href^="/practice/long-text/"]')).toBeNull();
+      await show("/practice");
+      await show("/practice/long-text/");
+      expect(host.querySelector(".classics, .ogura-menu, a[href='/practice/hyakunin-isshu']")).toBeNull();
+      const passages = host.querySelectorAll('a[href^="/practice/long-text/"]');
+      expect(Array.from(passages, a => a.getAttribute("href")).sort())
+        .toEqual(published.map(item => "/practice/long-text/" + item.id).sort());
+      expect(save).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      save.mockRestore();
+      if (previous === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, previous);
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("shows a preparation notice without manuscript links when the published list is empty", async ({ onTestFinished }) => {
     vi.stubEnv("DEV", false);
     vi.resetModules();
     vi.doMock("virtual:passage-summaries", () => ({ default: [] }));
     try {
       const { default: Page } = await import("./PracticePage");
-      const { practiceRoute, passageList } = await import("./routes");
+      const { practiceRoute, passageList, practiceMenus } = await import("./routes");
       expect(passageList).toEqual([]);
+      expect(practiceMenus[0]).toMatchObject({ path: "/practice/long-text", available: false });
+      expect(practiceMenus[1]).toMatchObject({ path: "/practice/hyakunin-isshu", available: true });
       const page = new URL("/practice/long-text", location.href);
       const element = createElement(Page, { route: practiceRoute(page.pathname)! });
       const checkList = (container: HTMLElement) => {
         expect(visibleText(container)).toContain("ただいま原稿を準備しています。");
+        expect(container.innerHTML).not.toMatch(/hyakunin-isshu|百人一首|ogura-menu/);
         for (const link of container.querySelectorAll("a[href], area[href]")) {
           for (const base of [page.href, page.href + "/"]) {
             const url = new URL(link.getAttribute("href")!, base);

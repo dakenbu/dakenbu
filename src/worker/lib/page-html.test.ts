@@ -5,6 +5,17 @@ import { app } from "../index";
 import { pageOgp } from "./ogp";
 import { pageHtml } from "./page-html";
 
+it("links directly to 百人一首 after 長文打ち before JavaScript starts", () => {
+  const markup = (path: string) => pageHtml(path, pageOgp(path));
+  const menu = markup("/practice");
+  expect(Array.from(menu.matchAll(/<a href="(\/practice\/[^"]+)">([^<]+)<\/a>/g), m => m.slice(1))).toEqual([
+    ["/practice/long-text", "長文打ち"], ["/practice/hyakunin-isshu", "百人一首"],
+    ["/practice/endurance", "耐久練習"], ["/practice/overtime", "延長戦"],
+  ]);
+  expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice">自主練</a>');
+  expect(markup("/practice/long-text")).not.toContain("/practice/hyakunin-isshu");
+});
+
 it("escapes manuscript labels without using raw URL values", () => {
   const path = Array.from(publicPaths).find(p => p.startsWith("/practice/long-text/"))!;
   const meta = pageOgp(path)!;
