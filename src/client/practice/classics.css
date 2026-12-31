@@ -29,6 +29,25 @@ button.classic-choice {
 .classic-lines p { display: flex; flex-direction: column }
 .classic-reading { font-size: .75em; color: var(--color-ink-muted) }
 
+/* Use the exercise guide's palette and typeface outside the timed board.
+   The two horizontal lines grow with the accepted text, never the answer length. */
+.ogura-typing {
+  --pine: var(--color-pine);
+  --ink: var(--color-ink);
+  --mute: var(--color-ink-muted);
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  overflow-wrap: anywhere;
+  & .prompt-roman {
+    margin: .5rem 0 .25rem;
+    background: var(--color-paper);
+    border: 1px solid var(--color-rule-strong);
+  }
+  & .prompt-roman[data-miss="true"] { background: var(--color-shu-tint); border-color: var(--color-shu) }
+  & .ogura-reading { min-height: 1.6em; line-height: 1.6 }
+  & .prompt-guide { min-height: 1.55em; font-size: clamp(1.125rem, 3.3vw, 1.5rem); letter-spacing: .02em }
+  & input { scroll-margin-block: 6rem 2.5rem; cursor: text }
+}
+
 /* Keep each phrase and its reading together. Start overflow at the right edge. */
 .classic-paper[data-vertical="true"] {
   direction: rtl;

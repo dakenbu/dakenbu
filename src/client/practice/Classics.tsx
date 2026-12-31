@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
 import { karutaPath, oguraStoryPath } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
+import { keepTypingFocus } from "../components/TypingGame";
 import { Link } from "../lib/router";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
+import { OguraAnswer, OguraTyping } from "./OguraTyping";
 import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
 import { PracticeMethod, romanReady, type PersonalMethod } from "../components/PracticeMethod";
 import { authorReadings, modes, type Action, promptFor, start, update, type Mode, type Round } from "./classics.ts";
@@ -20,17 +22,26 @@ function Exercise({ round, completed, dispatch, next, close }: {
   round: Round; completed: number; dispatch: (action: Action) => void; next: () => void; close: () => void;
 }) {
   const [vertical, setVertical] = useState(false);
-  const { item, mode, status, input, usedModel } = round;
-  const { segments, example } = promptFor(round);
-  const lower = mode === "lower" || mode === "kimari";
+  const startedByClick = useRef(false);
+  const { item, mode, status, usedModel } = round;
+  const { segments } = promptFor(round);
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
   const visible = usedModel || done;
-  const target = lower ? "下の句" : mode === "author" ? "肩書を含む作者名" : "全文";
-  return <article className="classic-sheet" onClickCapture={e => {
-    // Confirm and retry can each move a different action under the second click.
+  return <article className="classic-sheet" onMouseDownCapture={e => {
+    // Retry/next can move text or a link under the second press. Keep
+    // focus before the browser blurs the new input, then cancel the click.
+    if (e.detail === 1) startedByClick.current = false;
+    else if (e.detail > 1 && startedByClick.current) keepTypingFocus(e);
+  }} onClickCapture={e => {
+    if (e.detail <= 1) return;
+    if (startedByClick.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     // Direction toggles remain available even on repeated clicks.
-    if (e.detail > 1 && e.target instanceof Element && e.target.closest("button:not([aria-pressed])")) {
+    if (e.target instanceof Element && e.target.closest("button:not([aria-pressed])")) {
       e.stopPropagation();
     }
   }}>
@@ -39,6 +50,7 @@ function Exercise({ round, completed, dispatch, next, close }: {
       <div role="group" aria-label="書字方向" className="flex gap-2">
         {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={vertical === value}
           className={vertical === value ? "btn-scissor" : "btn-scissor-light"}
+          onMouseDown={done ? undefined : keepTypingFocus}
           onClick={() => setVertical(value)}><span>{value ? "縦書き" : "横書き"}</span></button>)}
       </div>
     </div>
@@ -53,35 +65,24 @@ function Exercise({ round, completed, dispatch, next, close }: {
         </p>)}
       </div>
     </div>
-    {example && <p className="mb-3 text-sm text-ink-muted">{lower ? "下の句の" : mode === "author" ? "作者名の" : ""}ローマ字例
-      <span className="block font-mono text-base wrap-anywhere text-ink">{example}</span></p>}
     {done ? <>
+      {round.answer && <OguraAnswer answer={round.answer} />}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
       {finished && <p>百首通しを完走しました</p>}
-    </> : <>
-      <label className="block text-sm font-bold">
-        {target}をローマ字で入力（空白・句読点は不要）
-        <textarea autoFocus rows={3} autoComplete="off" autoCapitalize="off" spellCheck={false}
-          className="mt-2 block w-full rounded border border-rule bg-paper-white p-2 font-mono text-base font-normal focus:outline-pine"
-          value={input} onChange={e => dispatch({ type: "edit", input: e.currentTarget.value })}
-          onKeyDown={e => {
-            if (e.key !== "Enter" || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-            e.preventDefault();
-            if (!e.repeat) dispatch({ type: "confirm" });
-          }} />
-      </label>
-      <p role="status" className="min-h-7 font-bold text-shu">{status === "wrong" && "もう一度"}</p>
-    </>}
+    </> : <OguraTyping round={round} vertical={vertical} close={close}
+      complete={answer => dispatch({ type: "complete", answer })} />}
     <div className="mb-3 flex flex-wrap items-center gap-3">
       {done && !finished &&
         <button type="button" className="btn-keycap min-h-11 px-4 py-2"
-          onClick={mode === "hundred" ? next : () => dispatch({ type: "retry" })}>
+          onClick={e => {
+            startedByClick.current = e.detail === 1;
+            if (mode === "hundred") next();
+            else dispatch({ type: "retry" });
+          }}>
           {mode === "hundred" ? "次へ" : "もう一度"}
         </button>}
-      {!done && <>
-        <button type="button" className="btn-keycap min-h-11 px-5 py-2" onClick={() => dispatch({ type: "confirm" })}>確定</button>
-        {!usedModel && <button type="button" className="action-link" onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
-      </>}
+      {!visible && <button type="button" className="action-link" onMouseDown={keepTypingFocus}
+        onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
       <button type="button" className="action-link" onClick={close}><span>練習を閉じる</span></button>
     </div>
     <OguraSources item={mode === "kimari" && !visible ? undefined : item} />
@@ -183,7 +184,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
         return;
       }
       if (action.type === "show") {
-        // A reveal during corruption stays local through confirmation,
+        // A reveal during corruption stays local through completion,
         // even if this question started with a known record.
         if (saved.screenOnly) opened.current = openedProgress(saved);
         else if (saved.previous !== undefined) bindRecord(saved);

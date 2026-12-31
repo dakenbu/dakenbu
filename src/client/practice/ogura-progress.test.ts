@@ -2,6 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { ogura } from "../../shared/ogura";
 import { start, update } from "./classics";
+import { createOguraTyping } from "./ogura-typing";
 import { emptyProgress, entry, loadProgress, openedProgress, progressKey, readProgress, record, refreshProgress, saveCurrent, saveProgress, selectPoems, todayPoem } from "./ogura-progress";
 
 afterEach(() => {
@@ -31,7 +32,9 @@ for (const mode of ["author", "lower", "kimari"] as const) {
     expect(selectPoems(progress, mode, { weak: true, number: "2" })).toEqual([]);
     expect(selectPoems(progress, mode, { weak: true, status: "helped" })).toEqual([]);
     expect(record(progress, first)).toBe(progress);
-    expect(record(progress, update(first, { type: "confirm" }))).toBe(progress);
+    const { engine } = createOguraTyping(first);
+    expect(engine.inputKey("!").accepted).toBe(false);
+    expect(record(progress, update(first, { type: "complete", answer: engine.getDisplayState() }))).toBe(progress);
     progress = record(progress, { ...shown, status: "done" });
     expect(weak()).toEqual([first.item]);
     expect(entry(progress, first.item, mode)?.status).toBe("helped");

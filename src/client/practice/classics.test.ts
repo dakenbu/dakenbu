@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MatchView } from "../../shared/karuta";
@@ -9,34 +9,40 @@ import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, s
 import PracticePage from "./PracticePage.tsx";
 import { practiceRoute } from "./routes";
 import { modes, promptFor, start, update, type Round } from "./classics.ts";
+import { createOguraTyping, oguraGuide } from "./ogura-typing";
 
-const confirm = (round: Round, input: string) =>
-  update(update(round, { type: "edit", input }), { type: "confirm" });
+const example = (round: Round) => createOguraTyping(round).engine.getDisplayState().remainingRomaji;
 
 for (const item of ogura.slice(0, 3)) {
   for (const mode of ["full", "lower"] as const) {
     test(item.id + " " + mode, () => {
       const initial = start(item, mode);
-      const shown = update(initial, { type: "show" });
-      const keys = promptFor(shown).example!;
+      const keys = example(initial);
       expect(keys).toBeTruthy();
       if (mode === "lower") {
-        expect(promptFor(initial)).toEqual({ segments: item.segments.slice(0, 3), example: undefined });
+        expect(promptFor(initial)).toEqual({ segments: item.segments.slice(0, 3) });
       }
-      for (const input of ["", keys.slice(0, -1), keys + "a", keys.slice(0, 3) + "!" + keys.slice(3)]) {
-        const wrong = confirm(initial, input);
-        expect(wrong).toEqual({ ...initial, status: "wrong", input });
-        expect(promptFor(wrong)).toEqual(promptFor(initial));
-        expect(update(wrong, { type: "edit", input: keys }).status).toBe("editing");
-        const done = confirm(wrong, keys);
+      for (const at of [0, 3, keys.length - 1]) {
+        const { engine } = createOguraTyping(initial);
+        for (const key of keys.slice(0, at)) expect(engine.inputKey(key).accepted).toBe(true);
+        const partial = engine.getDisplayState();
+        expect(partial.isCompleted).toBe(false);
+        expect(update(initial, { type: "complete", answer: partial })).toBe(initial);
+        expect(engine.inputKey("!").accepted).toBe(false);
+        expect(engine.getDisplayState()).toEqual(partial);
+        const helped = update(initial, { type: "show" });
+        expect(oguraGuide(partial, helped.usedModel)).toMatchObject({ typed: keys.slice(0, at), remaining: keys.slice(at) });
+        for (const key of keys.slice(at)) expect(engine.inputKey(key).accepted).toBe(true);
+        const answer = engine.getDisplayState();
+        const done = update(initial, { type: "complete", answer });
         expect(done.status).toBe("done");
         expect(done.usedModel).toBe(mode === "full");
         expect(promptFor(done).segments).toEqual(item.segments);
-        expect(update(done, { type: "confirm" })).toBe(done);
+        expect(engine.inputKey("a").accepted).toBe(false);
+        expect(engine.getDisplayState()).toEqual(answer);
+        expect(update(done, { type: "complete", answer })).toBe(done);
         expect(update(done, { type: "show" })).toBe(done);
-        const helped = update(wrong, { type: "show" });
-        expect(helped.input).toBe(input);
-        const result = confirm(helped, keys);
+        const result = update(helped, { type: "complete", answer });
         expect(result).toMatchObject({ status: "done", usedModel: true });
         expect(update(result, { type: "retry" })).toEqual(initial);
       }
@@ -46,18 +52,18 @@ for (const item of ogura.slice(0, 3)) {
 
 // 打鍵例は data/classics/SOURCES.md に従い CC BY-SA 4.0。
 test("末尾のんは n だけでは未完了。しは si も許容する", () => {
-  const round = start(ogura[2], "lower");
-  const prefix = "naganagasiyowohitorikamone";
-  expect(confirm(round, prefix + "n").status).toBe("wrong");
-  expect(confirm(round, prefix + "nn").status).toBe("done");
-  expect(confirm(round, prefix + "nnn").status).toBe("wrong");
+  const { engine } = createOguraTyping(start(ogura[2], "lower"));
+  for (const key of "naganagasiyowohitorikamonen") expect(engine.inputKey(key).accepted).toBe(true);
+  expect(engine.isCompleted()).toBe(false);
+  expect(engine.inputKey("n")).toMatchObject({ accepted: true, wordCompleted: true });
+  expect(engine.inputKey("n").accepted).toBe(false);
 });
 
 vi.mock("virtual:passage-summaries", () => ({ default: [] }));
 
 afterEach(() => { localStorage.removeItem(progressKey); });
 
-async function mount(path = "/practice/hyakunin-isshu") {
+async function mount(path = "/practice/hyakunin-isshu", strict = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
@@ -70,7 +76,8 @@ async function mount(path = "/practice/hyakunin-isshu") {
     vi.unstubAllGlobals();
   }
   async function show(url: string) {
-    act(() => root.render(createElement(PracticePage, { route: practiceRoute(url)! })));
+    const page = createElement(PracticePage, { route: practiceRoute(url)! });
+    act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
     await act(async () => { await vi.dynamicImportSettled(); });
   }
   await show(path);
@@ -111,12 +118,13 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   click("今日の一首");
   click("百首通し");
   click("第1番から始める");
-  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.querySelector(".ogura-typing input")).toBeNull();
   expect(localStorage.getItem(progressKey)).toBeNull();
   for (const store of [localStorage, sessionStorage]) expect(store.getItem(key)).toBe("kana");
   click("英字・ローマ字");
   click("第1番から始める");
-  expect(host.querySelector("textarea")).not.toBeNull();
+  expect(host.querySelector(".ogura-typing input")).not.toBeNull();
+  expect(host.querySelector("textarea")).toBeNull();
   expect(host.querySelector(".practice-method")).toBeNull();
   expect(link()).toBeNull();
   expect(story()).toBeNull();
@@ -341,13 +349,379 @@ test("出典・利用条件は全首共通で、決まり字の未開示中は�
   expect(sources().textContent).toContain(`教材第${ogura[0].revision}版を CC BY-SA 4.0`);
 });
 
-test("長文の原稿が空でも百人一首を選べる。下の句の未開示、編集、再挑戦と記録の分離", async ({ onTestFinished }) => {
+const typingField = (host: HTMLElement) => host.querySelector<HTMLInputElement>(".ogura-typing input")!;
+const typed = (host: HTMLElement) => host.querySelector(".prompt-done")?.textContent;
+const confirmed = (host: HTMLElement) => host.querySelector(".ogura-reading > span")?.textContent;
+
+function press(target: EventTarget, key: string, options: KeyboardEventInit = {}) {
+  const code = /^[a-z]$/.test(key) ? "Key" + key.toUpperCase() : key;
+  const event = new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true, ...options });
+  target.dispatchEvent(event);
+  return event;
+}
+
+function typeKeys(host: HTMLElement, keys: string) {
+  const field = typingField(host);
+  act(() => {
+    for (const key of keys) press(field, key);
+  });
+}
+
+function enterExample(host: HTMLElement, round: Round) {
+  typeKeys(host, example(round));
+}
+
+// Give the other tab (or a storage failure) the same opportunity to intervene
+// as before, immediately before the key that records the answer.
+function beforeLastKey(host: HTMLElement, round: Round) {
+  const keys = example(round);
+  typeKeys(host, keys.slice(0, -1));
+  expect(typed(host)).toBe(keys.slice(0, -1));
+  expect(typingField(host)).not.toBeNull();
+  return () => typeKeys(host, keys.slice(-1));
+}
+
+async function openSeventeen(mode: Round["mode"]) {
+  const view = await mount("/practice/hyakunin-isshu", true);
+  view.click("一人練習　開く");
+  view.click(modes[mode]);
+  view.click("次の10首");
+  act(() => view.host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[6].click());
+  return view;
+}
+
+function edit(field: HTMLInputElement, value: string, inputType = "insertText", isComposing = false) {
+  act(() => {
+    field.value = value;
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: value, isComposing }));
+  });
+}
+
+function compose(field: HTMLInputElement, type: "compositionstart" | "compositionend", data = "") {
+  act(() => { field.dispatchEvent(new CompositionEvent(type, { bubbles: true, data })); });
+}
+
+for (const mode of ["lower", "kimari"] as const) {
+  test(mode + " 第17番で正打と確定したかなだけを表示し、ミスがあっても自力で正解できる", async ({ onTestFinished }) => {
+    const { host, send, click, cleanup } = await openSeventeen(mode);
+    onTestFinished(cleanup);
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const field = typingField(host);
+    const row = host.querySelector(".ogura-typing")!;
+    const status = () => host.querySelector('[role="status"]')?.textContent;
+    const keys = example(start(ogura[16], mode));
+    function check(roman: string, kana: string) {
+      expect(typingField(host)).toBe(field);
+      expect(field.value).toBe("");
+      expect(row.querySelector(".prompt-guide")?.textContent).toBe(roman);
+      expect(row.querySelector(".ogura-reading")?.textContent).toBe(kana);
+      expect(row.querySelectorAll(".prompt-guide > span")).toHaveLength(1);
+      expect(host.querySelector(".prompt-cursor, .next-prompt, [maxlength], [placeholder], progress")).toBeNull();
+      expect(host.innerHTML).not.toMatch(/から紅|くれない|水くくる|みずくくる|kure|mizuku|残り|次のキー/);
+      if (mode === "kimari") expect(host.innerHTML).not.toMatch(/第17番|ogura-017|在原業平|ちはやぶる/);
+      expect(write).not.toHaveBeenCalled();
+    }
+    check("", "");
+    for (const [key, roman, kana] of [
+      ["k", "k", ""], ["a", "ka", "か"], ["x", "ka", "か"], ["r", "kar", "か"], ["a", "kara", "から"],
+    ]) {
+      typeKeys(host, key);
+      if (key === "x") click("縦書き");
+      check(roman, kana);
+      expect(status()?.includes("ミス")).toBe(key === "x");
+    }
+    typeKeys(host, keys.slice(4, -1));
+    act(() => { press(field, "Enter"); });
+    expect(typed(host)).toBe(keys.slice(0, -1));
+    expect(write).not.toHaveBeenCalled();
+    typeKeys(host, keys.slice(-1).repeat(3));
+    expect(status()).toBe("自力で正解");
+    expect(typingField(host)).toBeNull();
+    expect(typed(host)).toBe(keys);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0]).toBe(progressKey);
+    expect(write.mock.calls[0][1]).not.toMatch(/kara|くれない|typedRomaji|reading|input/);
+    expect(entry(loadProgress().progress, ogura[16], mode)?.status).toBe("solo");
+    click("もう一度");
+    expect(typed(host)).toBe("");
+    expect(confirmed(host)).toBe("");
+    expect(host.querySelector(".prompt-cursor")).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+}
+
+for (const [name, kana] of [["arihara", "ありはら"], ["ariwara", "ありわら"]]) {
+  test(name + " の入力途中で手本を開き、長押しを除外して連続する同じキーを打てる", async ({ onTestFinished }) => {
+    const { host, click, cleanup } = await openSeventeen("author");
+    onTestFinished(cleanup);
+    const field = typingField(host);
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    typeKeys(host, name.slice(0, 4));
+    expect(confirmed(host)).toBe("あり");
+    expect(host.innerHTML).not.toMatch(/在原業平|ありはら|ありわら|なりひら|asonn/);
+    expect(host.querySelector(".prompt-cursor")).toBeNull();
+    click("答えを見る");
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(typingField(host)).toBe(field);
+    expect(host.querySelector(".ogura-reading")?.textContent).toBe(kana + "のなりひらあそん");
+    expect(host.querySelector(".prompt-guide")?.textContent).toBe(name + "nonarihiraasonn");
+    expect(host.querySelector(".prompt-cursor")?.textContent).toBe("a");
+    typeKeys(host, "aranonarihira");
+    act(() => { press(field, "a", { repeat: true }); });
+    expect(typed(host)).toBe(name + "nonarihira");
+    typeKeys(host, "ason");
+    act(() => { press(field, "n", { repeat: true }); });
+    expect(confirmed(host)).toBe(kana + "のなりひらあそ");
+    expect(typed(host)).toBe(name + "nonarihiraason");
+    expect(write).toHaveBeenCalledTimes(1);
+    typeKeys(host, "n");
+    expect(confirmed(host)).toBe(kana + "のなりひらあそん");
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("手本使用");
+    click("もう一度");
+    expect(host.innerHTML).not.toMatch(/在原業平|ありはら|ありわら|なりひら|asonn/);
+    expect(host.querySelector(".prompt-cursor")).toBeNull();
+    expect(typed(host)).toBe("");
+  });
+}
+
+test("別の要素を操作中は入力しない。方向の変更と開示では入力に戻り、Escで閉じる", async ({ onTestFinished }) => {
+  const { host, click, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  typeKeys(host, "k");
+  compose(field, "compositionstart");
+  edit(field, "a", "insertCompositionText", true);
+  act(() => {
+    press(field, "Tab");
+    host.querySelector<HTMLButtonElement>(".classic-sheet .action-link")!.focus();
+  });
+  // A keyboard may deliver its final edit after blur has cleared the preedit.
+  compose(field, "compositionend", "a");
+  edit(field, "a");
+  expect(typed(host)).toBe("k");
+  for (const target of host.querySelectorAll<HTMLElement>(".classic-sheet button, .classic-sheet a")) {
+    act(() => {
+      target.focus();
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("storage"));
+      for (const key of ["a", " ", "Enter", "Escape"]) expect(press(target, key).defaultPrevented).toBe(false);
+    });
+    expect(document.activeElement).toBe(target);
+    expect(typed(host)).toBe("k");
+  }
+  click("縦書き");
+  expect(document.activeElement).toBe(field);
+  edit(field, "a");
+  click("答えを見る");
+  expect(document.activeElement).toBe(field);
+  expect(typed(host)).toBe("ka");
+  expect(host.querySelector(".prompt-cursor")?.textContent).toBe("r");
+  for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { ctrlKey: true }, { shiftKey: true }]) {
+    act(() => { press(field, "Escape", options); });
+    expect(typingField(host)).toBe(field);
+  }
+  act(() => { press(field, "Escape"); });
+  expect(typingField(host)).toBeNull();
+  expect(host.querySelector(".ogura-menu")).not.toBeNull();
+  expect(entry(loadProgress().progress, ogura[16], "lower")).toMatchObject({ status: "practicing", usedModel: true });
+});
+
+test("再挑戦の2クリック目が出典に重なっても入力を保ち、別の操作では本文の選択やリンクを妨げない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("author");
+  onTestFinished(cleanup);
+  const mouse = (target: Element, type: string, detail: number) => {
+    const event = new MouseEvent(type, { detail, bubbles: true, cancelable: true });
+    act(() => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  enterExample(host, start(ogura[16], "author"));
+  const retry = host.querySelector(".classic-sheet .btn-keycap")!;
+  mouse(retry, "mousedown", 1);
+  mouse(retry, "click", 1);
+  const link = host.querySelector(".classic-sources a")!;
+  expect(mouse(link, "mousedown", 2)).toBe(true);
+  expect(mouse(link, "click", 2)).toBe(true);
+  expect(document.activeElement).toBe(typingField(host));
+  typeKeys(host, "a");
+  expect(typed(host)).toBe("a");
+  expect(host.innerHTML).not.toMatch(/在原業平|ありはら|ありわら|asonn/);
+  for (const target of [host.querySelector(".classic-lines p")!, link]) {
+    expect(mouse(target, "mousedown", 1)).toBe(false);
+    expect(mouse(target, "mousedown", 2)).toBe(false);
+    expect(mouse(target, "click", 2)).toBe(false);
+  }
+  const vertical = host.querySelectorAll(".classic-sheet [aria-pressed]")[1];
+  mouse(vertical, "mousedown", 1);
+  mouse(vertical, "click", 2);
+  expect(vertical.getAttribute("aria-pressed")).toBe("true");
+  expect(typed(host)).toBe("a");
+});
+
+test("暗記中は折り返しとミス通知で見切れた分だけ動かし、通常の正打では測り直さない", async ({ onTestFinished }) => {
+  let resized = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resized = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  vi.stubGlobal("scrollY", 100);
+  vi.stubGlobal("visualViewport", { pageTop: 112, height: 395 });
+  let moved = 0;
+  vi.stubGlobal("scrollBy", ({ top }: ScrollToOptions) => { moved += top!; });
+  const input = typingField(host);
+  let height = 83;
+  const measure = vi.spyOn(input, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 300 - moved, 200, height));
+  vi.spyOn(host.querySelector('[role="status"]')!, "getBoundingClientRect")
+    .mockImplementation(() => new DOMRect(0, 413 - moved, 200, 28));
+  resized();
+  for (const key of "kara") typeKeys(host, key);
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(moved).toBe(0);
+  height = 109;
+  resized();
+  expect(moved).toBe(2);
+  typeKeys(host, "1");
+  expect(moved).toBe(34);
+  act(() => { host.querySelector<HTMLButtonElement>(".classic-sheet .action-link")!.focus(); });
+  height += 100;
+  resized();
+  expect(moved).toBe(34);
+  expect(document.activeElement).not.toBe(input);
+});
+
+test("第76番の作者当てで通知の余白だけが収まらないときは直近のかなとミスの文字を両方見せる", async ({ onTestFinished }) => {
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  click("作者当て");
+  for (let i = 0; i < 7; i++) click("次の10首");
+  act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[5].click());
+  beforeLastKey(host, start(ogura[75], "author"));
+  vi.stubGlobal("visualViewport", { pageTop: 90, height: 184 });
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollBy", scroll);
+  vi.spyOn(typingField(host), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 70, 200, 210));
+  for (const [selector, y] of [[".ogura-reading > span", 146.375], [".prompt-done", 240]] as const) {
+    const lines = [new DOMRect(0, y, 100, 24)];
+    vi.spyOn(host.querySelector(selector)!, "getClientRects").mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
+  }
+  vi.spyOn(host.querySelector('[role="status"]')!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 284, 200, 47));
+  const range = Object.assign(document.createRange(), { getBoundingClientRect: () => new DOMRect(0, 290, 160, 35) });
+  vi.spyOn(document, "createRange").mockReturnValue(range);
+  typeKeys(host, "1");
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 51, behavior: "instant" });
+  expect(range.toString()).toBe("ミス！ もう一度");
+});
+
+test("長い手本では未入力の末尾を追わず、ミス案内が入りきらないときもカーソルと直近の正解を優先する", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("full");
+  onTestFinished(cleanup);
+  typeKeys(host, "chi");
+  vi.stubGlobal("visualViewport", { pageTop: 20, height: 254 });
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollBy", scroll);
+  const rect = (selector: string, y: number, height = 20) =>
+    vi.spyOn(host.querySelector(selector)!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, y, 100, height));
+  rect(".ogura-typing input", 10, 390);
+  rect('[role="status"]', 405);
+  const cursor = rect(".prompt-cursor", 220);
+  for (const [selector, y] of [[".ogura-reading > span", 110], [".prompt-done", 220]] as const) {
+    const lines = [new DOMRect(0, 10, 100, 20), new DOMRect(0, y, 100, 20)];
+    vi.spyOn(host.querySelector(selector)!, "getClientRects").mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
+  }
+  typeKeys(host, "1");
+  expect(scroll).not.toHaveBeenCalled();
+  cursor.mockReturnValue(new DOMRect(0, 276, 100, 20));
+  typeKeys(host, "h");
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 22, behavior: "instant" });
+});
+
+test("タップ入力の1文字は一度だけ反映。変換、長押し、貼り付け、ドロップで進まない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  for (const type of ["paste", "drop"]) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    act(() => { field.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(true);
+  }
+  for (const type of ["insertFromPaste", "insertFromDrop", "insertReplacementText"]) edit(field, "k", type);
+  edit(field, "kara");
+  for (const options of [{ repeat: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+    act(() => { press(field, "k", options); });
+  }
+  expect(typed(host)).toBe("");
+  act(() => { press(field, "Process", { code: "KeyK", keyCode: 229 }); });
+  compose(field, "compositionstart");
+  edit(field, "k", "insertCompositionText", true);
+  act(() => { press(field, "Escape"); });
+  expect(typingField(host)).toBe(field);
+  edit(field, "か", "insertCompositionText", true);
+  compose(field, "compositionend", "か");
+  expect(typed(host)).toBe("");
+  expect(host.textContent).toContain("半角英字");
+  edit(field, "k");
+  expect(typed(host)).toBe("k");
+  expect(host.textContent).not.toContain("半角英字");
+  compose(field, "compositionstart");
+  edit(field, "a", "insertCompositionText", true);
+  compose(field, "compositionend", "a");
+  edit(field, "a");
+  expect(typed(host)).toBe("ka");
+  expect(confirmed(host)).toBe("か");
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+  act(() => { expect(press(field, "r").defaultPrevented).toBe(true); });
+  edit(field, "a");
+  expect(typed(host)).toBe("kara");
+  expect(field.value).toBe("");
+});
+
+test("変換開始の通知がないIMEでも仮の子音や変換中のEscで進行・離脱しない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  edit(field, "k", "insertCompositionText", true);
+  expect(typed(host)).toBe("");
+  act(() => { press(field, "Escape"); });
+  expect(typingField(host)).toBe(field);
+  edit(field, "か", "insertCompositionText", true);
+  compose(field, "compositionend", "か");
+  expect(typed(host)).toBe("");
+  edit(field, "k", "insertCompositionText", true);
+  edit(field, "ka", "insertCompositionText", true);
+  compose(field, "compositionend", "ka");
+  expect(typed(host)).toBe("ka");
+});
+
+test("作者の末尾で変換中の nn が「ん」に変わっても正解を記録しない", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("author");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const prefix = "ariharanonarihiraaso";
+  typeKeys(host, prefix);
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  compose(field, "compositionstart");
+  for (const value of ["n", "nn", "ん"]) edit(field, value, "insertCompositionText", true);
+  compose(field, "compositionend", "ん");
+  expect(write).not.toHaveBeenCalled();
+  expect(typed(host)).toBe(prefix);
+  expect(host.innerHTML).not.toContain("在原業平");
+  edit(field, "n");
+  edit(field, "n");
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("自力で正解");
+});
+
+test("長文の原稿が空でも百人一首を選べる。下の句の未開示、誤打、再挑戦と記録の分離", async ({ onTestFinished }) => {
   const { host, send, click, cleanup } = await mount();
   onTestFinished(cleanup);
   expect(host.textContent).not.toContain("ただいま原稿を準備しています。");
   const save = vi.spyOn(Storage.prototype, "setItem");
   const item = ogura[0];
-  const keys = promptFor(update(start(item, "lower"), { type: "show" })).example!;
+  const keys = example(start(item, "lower"));
   function checkHidden() {
     for (const part of item.segments.slice(3)) {
       expect(host.innerHTML).not.toContain(part.text);
@@ -363,33 +737,34 @@ test("長文の原稿が空でも百人一首を選べる。下の句の未開�
   expect(rows()).toHaveLength(10);
   act(() => rows()[0].click());
   checkHidden();
-  const field = host.querySelector("textarea")!;
-  const edit = (value: string) => act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  edit("xyz");
-  for (const extra of [{ repeat: true }, { isComposing: true }]) {
-    act(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...extra })); });
-    expect(host.textContent).not.toContain("もう一度");
+  const field = typingField(host);
+  expect(document.activeElement).toBe(field);
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.textContent).not.toContain("確定");
+  typeKeys(host, "wag");
+  for (const extra of [{}, { repeat: true }, { isComposing: true }]) {
+    act(() => { press(field, "Enter", extra); });
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("");
   }
-  click("確定");
-  field.setSelectionRange(1, 2);
+  typeKeys(host, "xyz");
   click("縦書き");
-  expect(host.querySelector("textarea")).toBe(field);
-  expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(["xyz", 1, 2]);
-  expect(host.textContent).toContain("もう一度");
+  expect(typingField(host)).toBe(field);
+  expect([typed(host), confirmed(host), field.value]).toEqual(["wag", "わ", ""]);
+  expect(host.textContent).toContain("ミス");
   checkHidden();
   click("答えを見る");
   click("横書き");
-  expect(field.value).toBe("xyz");
-  edit(keys);
-  expect(host.textContent).not.toContain("もう一度");
-  click("確定");
+  expect(typingField(host)).toBe(field);
+  expect(typed(host)).toBe("wag");
+  expect(host.querySelector(".prompt-cursor")?.textContent).toBe(keys[3]);
+  expect(host.querySelector(".prompt-guide")?.textContent).toBe(keys);
+  typeKeys(host, keys.slice(3));
+  expect(host.textContent).not.toContain("ミス");
   expect(host.textContent).toContain("手本使用");
   expect(host.textContent).not.toContain("自力");
   click("もう一度");
-  expect(host.querySelector("textarea")!.value).toBe("");
+  expect(typed(host)).toBe("");
+  expect(confirmed(host)).toBe("");
   checkHidden();
   click("練習を閉じる");
   expect(save.mock.calls.every(([key]) => key === progressKey)).toBe(true);
@@ -410,7 +785,8 @@ test("長文の原稿が空でも百人一首を選べる。下の句の未開�
   const hiddenAuthor = () => expect(host.innerHTML).not.toMatch(/在原業平|あり[はわ]ら|ari[hw]ara/);
   hiddenAuthor();
   act(() => rows()[0].click());
-  click("確定");
+  typeKeys(host, "x");
+  expect(host.textContent).toContain("ミス");
   hiddenAuthor();
   click("答えを見る");
   expect(host.textContent).toContain(ogura[16].authorReading);
@@ -434,10 +810,17 @@ test("全100首の五句・下二句・作者を判定し、決まり字は全�
       const reading = mode === "author" ? item.authorReading : parts.map(part => part.reading).join("");
       const keys = new JapaneseTypingEngine(reading).getDisplayState().remainingRomaji;
       if (mode === "kimari") expect(promptFor(round).segments).toEqual([{ text: kimariji(item.number), reading: "" }]);
-      expect(promptFor(round).example).toBe(round.usedModel ? keys : undefined);
-      expect(confirm(round, keys).status, item.id + mode).toBe("done");
-      expect(confirm(round, keys + "a").status).toBe("wrong");
-      expect(confirm(round, "").status).toBe("wrong");
+      const { engine } = createOguraTyping(round);
+      expect(oguraGuide(engine.getDisplayState(), round.usedModel).remaining).toBe(round.usedModel ? keys : undefined);
+      expect(engine.isCompleted()).toBe(false);
+      for (const key of keys.slice(0, -1)) {
+        const result = engine.inputKey(key);
+        if (!result.accepted || result.wordCompleted) throw Error(item.id + " " + mode + " " + key);
+      }
+      expect(engine.inputKey("!").accepted).toBe(false);
+      expect(engine.inputKey(keys.slice(-1))).toMatchObject({ accepted: true, wordCompleted: true });
+      expect(engine.inputKey("a").accepted).toBe(false);
+      expect(engine.getDisplayState()).toMatchObject({ typedRomaji: keys, reading, kanaIndex: reading.length });
     }
   }
 });
@@ -445,8 +828,11 @@ test("全100首の五句・下二句・作者を判定し、決まり字は全�
 test("第17番は肩書を含む両読みを受理する", () => {
   const round = start(ogura[16], "author");
   for (const name of ["arihara", "ariwara"]) {
-    expect(confirm(round, name + "nonarihiraasonn").status).toBe("done");
-    expect(confirm(round, name + "nonarihira").status).toBe("wrong");
+    const { engine } = createOguraTyping(round);
+    for (const key of name + "nonarihira") expect(engine.inputKey(key).accepted).toBe(true);
+    expect(engine.isCompleted()).toBe(false);
+    for (const key of "asonn") expect(engine.inputKey(key).accepted).toBe(true);
+    expect(engine.isCompleted()).toBe(true);
   }
 });
 
@@ -461,13 +847,7 @@ test("完走後に明示した新しい回だけを再開し、歌別の練習�
     first.click("百首通し");
     expect(first.host.textContent).not.toContain("再開できるのは新しい回だけ");
     first.click("第100番から始める");
-    const field = first.host.querySelector("textarea")!;
-    const keys = promptFor(start(ogura[99], "hundred")).example!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, keys);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    first.click("確定");
+    enterExample(first.host, start(ogura[99], "hundred"));
     expect(first.host.textContent).toContain("百首通しを完走しました");
     expect(first.host.textContent).not.toContain("次へ");
     expect(loadProgress().progress.completed).toBe(100);
@@ -489,7 +869,6 @@ test("完走後に明示した新しい回だけを再開し、歌別の練習�
   expect(entry(fresh, ogura[99], "hundred")?.status).toBe("helped");
   expect(selectPoems(fresh, "author", { weak: true })).toEqual([ogura[3]]);
   enterExample(second.host, start(ogura[0], "hundred"));
-  second.click("確定");
   second.click("練習を閉じる");
   expect(loadProgress().progress.completed).toBe(1);
   expect(second.host.textContent).not.toContain("新しい回を始める");
@@ -528,17 +907,15 @@ test("別タブで第1番を完了後、開いたままの一覧から通知前�
   expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第2番");
   expect(entry(loadProgress().progress, ogura[1], "hundred")?.status).toBe("practicing");
 
-  const field = host.querySelector("textarea")!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "xyz");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  const field = typingField(host);
+  typeKeys(host, "har");
   finishElsewhere(1);
   act(() => {
     for (const name of ["storage", "focus", "pageshow"]) window.dispatchEvent(new Event(name));
   });
   expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第2番");
-  expect(host.querySelector("textarea")?.value).toBe("xyz");
+  expect(typingField(host)).toBe(field);
+  expect(typed(host)).toBe("har");
   click("練習を閉じる");
   expect(host.textContent).toContain("第3番から始める");
 });
@@ -573,7 +950,6 @@ test("完了画面の次へでは別タブの完走をリセットしない", as
   click("百首通し");
   click("第99番から始める");
   enterExample(host, start(ogura[98], "hundred"));
-  click("確定");
   finishElsewhere(99);
   act(() => { window.dispatchEvent(new Event("focus")); });
   click("次へ");
@@ -637,15 +1013,6 @@ test("未挑戦の歌は開始記録で練習中に変わっても出題する",
   expect(entry(loadProgress().progress, ogura[0], "full")?.status).toBe("practicing");
 });
 
-function enterExample(host: HTMLElement, round: Round) {
-  const field = host.querySelector("textarea")!;
-  act(() => {
-    const keys = promptFor(update(round, { type: "show" })).example!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, keys);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 test("作者当て中に別タブが通しを進めたら開示後は第2番から再開する", async ({ onTestFinished }) => {
   const { host, click, cleanup } = await openAuthor();
   onTestFinished(cleanup);
@@ -681,7 +1048,6 @@ test("作者当て中に別タブと同じ答えを開示しても次の第2番�
   click("練習を閉じる");
   act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[1].click());
   enterExample(host, start(ogura[1], "author"));
-  click("確定");
   expect(host.textContent).toContain("自力で正解");
   expect(entry(loadProgress().progress, ogura[1], "author")?.status).toBe("solo");
 });
@@ -695,7 +1061,6 @@ for (const completed of [5, 100]) {
     click("第1番から始める");
     for (let i = 0; i < completed; i++) finishElsewhere(i);
     enterExample(host, start(ogura[0], "hundred"));
-    click("確定");
     expect(loadProgress().progress.completed).toBe(completed);
     expect(host.querySelector(".classic-sheet")?.textContent).toContain(`${completed} / 100首 完了`);
     click("次へ");
@@ -704,7 +1069,7 @@ for (const completed of [5, 100]) {
   });
 }
 
-for (const restored of ["確定前", "確定後"]) {
+for (const restored of ["最終打前", "最終打後"]) {
   test("別タブが第1番を保存した翌日、通し未開始の記録を確認済みのタブで読込が復旧する " + restored, async ({ onTestFinished }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => { vi.useRealTimers(); });
@@ -736,9 +1101,9 @@ for (const restored of ["確定前", "確定後"]) {
     });
     notify();
     vi.setSystemTime(new Date("2026-12-30T15:00:00Z"));
-    enterExample(host, start(ogura[0], "hundred"));
-    blocked = restored === "確定後";
-    click("確定");
+    const finish = beforeLastKey(host, start(ogura[0], "hundred"));
+    blocked = restored === "最終打後";
+    finish();
     if (blocked) {
       expect(alert()).toContain("進捗を読み込めませんでした。そのため、今回の回答は記録していません。");
       expect(host.textContent).toContain("進捗を読み込めたら、一覧から再開できます。");
@@ -772,12 +1137,12 @@ for (const restored of ["確定前", "確定後"]) {
       click("次へ");
     }
     expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第2番");
-    expect(entry(loadProgress().progress, ogura[0], "hundred")?.day).toBe(restored === "確定後" ? "2026-12-30" : "2026-12-31");
+    expect(entry(loadProgress().progress, ogura[0], "hundred")?.day).toBe(restored === "最終打後" ? "2026-12-30" : "2026-12-31");
   });
 }
 
 for (const mode of ["full", "lower", "author", "kimari", "hundred"] as const) {
-  test(modes[mode] + "で確定時に初めて読めなくなったら、答えを出さずに止まり、同じ記録を読み直せる", async ({ onTestFinished }) => {
+  test(modes[mode] + "で最終打時に初めて読めなくなったら、答えを出さずに止まり、同じ記録を読み直せる", async ({ onTestFinished }) => {
     const { host, click, cleanup } = await mount();
     onTestFinished(cleanup);
     click("一人練習　開く");
@@ -786,12 +1151,12 @@ for (const mode of ["full", "lower", "author", "kimari", "hundred"] as const) {
     else act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
     const item = ogura[0];
     const original = localStorage.getItem(progressKey);
-    enterExample(host, start(item, mode));
-    const input = host.querySelector("textarea")!.value;
+    const finish = beforeLastKey(host, start(item, mode));
+    const input = typed(host)!;
     const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("unavailable"); });
-    click("確定");
+    finish();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("そのため、今回の回答は記録していません。");
-    expect(host.querySelector("textarea, .classic-paper, .ogura-menu, .classic-sources")).toBeNull();
+    expect(host.querySelector(".ogura-typing, .classic-paper, .ogura-menu, .classic-sources")).toBeNull();
     expect(host.textContent).not.toMatch(/自力で正解|手本使用|次へ|もう一度|答えを見る/);
     for (const value of [item.author, item.authorReading, input, item.id, ...item.segments.flatMap(p => [p.text, p.reading])]) {
       expect(host.innerHTML).not.toContain(value);
@@ -814,7 +1179,6 @@ test("手動の再読み込みで未保存の手本使用だけを残し、停�
   const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("unavailable"); });
   click("答えを見る");
   enterExample(host, first);
-  click("確定");
   read.mockRestore();
   click("進捗を再読み込み");
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("未保存の記録があります");
@@ -828,11 +1192,11 @@ test("作者当てで保存直前の照合だけが読めないときも、停�
   const { host, click, cleanup } = await openAuthor();
   onTestFinished(cleanup);
   const first = start(ogura[0], "author");
-  enterExample(host, first);
+  const finish = beforeLastKey(host, first);
   const original = localStorage.getItem(progressKey);
   const read = vi.spyOn(Storage.prototype, "getItem").mockReturnValueOnce(original)
     .mockImplementationOnce(() => { throw Error("unavailable"); });
-  click("確定");
+  finish();
   read.mockRestore();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("そのため、今回の回答は記録していません。");
   expect(host.innerHTML).not.toContain(ogura[0].author);
@@ -850,7 +1214,6 @@ for (const failure of ["破損", "書込失敗"]) {
     const raw = localStorage.getItem(progressKey);
     click("答えを見る");
     enterExample(host, start(ogura[0], "author"));
-    click("確定");
     click("練習を閉じる");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
     expect(host.querySelector(".ogura-menu li")?.textContent).toContain("手本使用で完走");
@@ -870,7 +1233,6 @@ test("一覧を開いた後で保存値が壊れたら、書き込む前に知�
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
   click("第2番から始める");
   enterExample(host, start(ogura[1], "hundred"));
-  click("確定");
   click("次へ");
   expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第3番");
   expect(localStorage.getItem(progressKey)).toBe("{");
@@ -883,7 +1245,6 @@ test("百首通しの正解画面を閉じる直前に別タブで進んだ分�
   click("百首通し");
   click("第1番から始める");
   enterExample(host, start(ogura[0], "hundred"));
-  click("確定");
   expect(loadProgress().progress.completed).toBe(1);
   finishElsewhere(1);
   click("練習を閉じる");
@@ -901,7 +1262,6 @@ test("重複した項目がある進捗を上書きせず、最初に警告す�
   click("百首通し");
   click("第1番から始める");
   enterExample(host, start(ogura[0], "hundred"));
-  click("確定");
   click("練習を閉じる");
   expect(host.textContent).toContain("第2番から始める");
   expect(localStorage.getItem(progressKey)).toBe(raw);
@@ -919,7 +1279,6 @@ test("初周で第1番の完了前に第2番を記録した値を上書きしな
   click("百首通し");
   click("第1番から始める");
   enterExample(host, start(ogura[0], "hundred"));
-  click("確定");
   click("練習を閉じる");
   expect(host.textContent).toContain("第2番から始める");
   expect(localStorage.getItem(progressKey)).toBe(raw);
@@ -1025,7 +1384,7 @@ test("入力中に別の回へ移ったら、進捗だけを更新して前の�
   click("一人練習　開く");
   click("百首通し");
   click("第1番から始める");
-  enterExample(host, start(ogura[0], "hundred"));
+  const finish = beforeLastKey(host, start(ogura[0], "hundred"));
   let progress = emptyProgress();
   for (const item of ogura) progress = record(progress, { ...start(item, "hundred"), status: "done" });
   localStorage.setItem(progressKey, JSON.stringify(progress));
@@ -1034,7 +1393,7 @@ test("入力中に別の回へ移ったら、進捗だけを更新して前の�
   const next = JSON.stringify({ ...progress, completed: 0, lap: 2 });
   localStorage.setItem(progressKey, next);
   act(() => { window.dispatchEvent(new Event("storage")); });
-  click("確定");
+  finish();
   expect(host.textContent).toContain("手本使用");
   expect(host.querySelector(".classic-sheet")?.textContent).toContain("0 / 100首 完了");
   expect(localStorage.getItem(progressKey)).toBe(next);
@@ -1072,16 +1431,15 @@ for (const key of [progressKey, null]) {
     click("一人練習　開く");
     click("百首通し");
     click("第1番から始める");
-    enterExample(host, first);
+    const finish = beforeLastKey(host, first);
     localStorage.removeItem(progressKey);
     localStorage.setItem(progressKey, raw);
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key, storageArea: localStorage })); });
-    click("確定");
+    finish();
     expect(localStorage.getItem(progressKey)).toBe(raw);
     click("次へ");
     expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第1番");
     enterExample(host, first);
-    click("確定");
     expect(loadProgress().progress.completed).toBe(1);
   });
 }
@@ -1099,7 +1457,6 @@ for (const mode of ["hundred", "author"] as const) {
     else act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key: progressKey, storageArea: localStorage, oldValue: prior })); });
     enterExample(host, start(ogura[0], mode));
-    click("確定");
     const saved = loadProgress().progress;
     expect(entry(saved, ogura[0], mode)?.status).toBe(mode === "hundred" ? "helped" : "solo");
     if (mode === "hundred") expect(saved.completed).toBe(1);
@@ -1135,7 +1492,7 @@ for (const key of [progressKey, null]) {
   });
 }
 
-for (const when of ["確定前", "確定後"]) {
+for (const when of ["最終打前", "最終打後"]) {
   test(`空の一覧から破損中に第1番を開き、${when}に削除したら第2番から保存する`, async ({ onTestFinished }) => {
     const { host, click, cleanup } = await mount();
     onTestFinished(cleanup);
@@ -1145,11 +1502,10 @@ for (const when of ["確定前", "確定後"]) {
     localStorage.setItem(progressKey, "{");
     act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
-    if (when === "確定前") localStorage.removeItem(progressKey);
+    if (when === "最終打前") localStorage.removeItem(progressKey);
     enterExample(host, start(ogura[0], "author"));
-    click("確定");
     expect(host.querySelector(".classic-sheet")?.textContent).toContain("もう一度");
-    if (when === "確定後") {
+    if (when === "最終打後") {
       expect(localStorage.getItem(progressKey)).toBe("{");
       localStorage.removeItem(progressKey);
     }
@@ -1173,15 +1529,13 @@ test("破損前に開いた歌で破損中に手本を見たら、同じ記録�
   localStorage.setItem(progressKey, original);
   act(() => { window.dispatchEvent(new Event("focus")); });
   enterExample(host, first);
-  click("確定");
   expect(localStorage.getItem(progressKey)).toBe(original);
   click("もう一度");
   enterExample(host, first);
-  click("確定");
   expect(entry(loadProgress().progress, first.item, first.mode)?.status).toBe("solo");
 });
 
-test("初期の破損中に開いた歌は復旧後に手本を見て確定しても記録せず、再挑戦から保存する", async ({ onTestFinished }) => {
+test("初期の破損中に開いた歌は復旧後に手本を見て打ち終えても記録せず、再挑戦から保存する", async ({ onTestFinished }) => {
   localStorage.setItem(progressKey, "{");
   const { host, click, cleanup } = await openAuthor();
   onTestFinished(cleanup);
@@ -1192,7 +1546,6 @@ test("初期の破損中に開いた歌は復旧後に手本を見て確定し�
   click("答えを見る");
   expect(localStorage.getItem(progressKey)).toBe(solo.previous);
   enterExample(host, first);
-  click("確定");
   expect(localStorage.getItem(progressKey)).toBe(solo.previous);
   click("もう一度");
   expect(localStorage.getItem(progressKey)).toBe(solo.previous);
@@ -1206,18 +1559,17 @@ for (const oldHelp of [false, true]) {
     onTestFinished(cleanup);
     if (oldHelp) click("答えを見る");
     const first = start(ogura[0], "author");
-    enterExample(host, first);
+    const finish = beforeLastKey(host, first);
     const oldValue = localStorage.getItem(progressKey);
     localStorage.removeItem(progressKey);
     const result = oldHelp ? { ...first, status: "done" } as const : update(first, { type: "show" });
     const next = JSON.stringify(record(emptyProgress(), result));
     localStorage.setItem(progressKey, next);
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key: progressKey, storageArea: localStorage, oldValue })); });
-    click("確定");
+    finish();
     expect(localStorage.getItem(progressKey)).toBe(next);
     click("もう一度");
     enterExample(host, first);
-    click("確定");
     expect(entry(loadProgress().progress, ogura[0], "author")?.status).toBe("solo");
   });
 }
@@ -1235,7 +1587,6 @@ test("削除後の第1番の開始だけが書けずそれから削除の通知�
   write.mockRestore();
   act(() => { window.dispatchEvent(new StorageEvent("storage", { key: progressKey, storageArea: localStorage, oldValue: prior })); });
   enterExample(host, start(ogura[0], "hundred"));
-  click("確定");
   expect(loadProgress().progress.completed).toBe(1);
 });
 
@@ -1250,10 +1601,10 @@ test("作者当ての開始時に書けず開示時に保存した回答も、�
   click("答えを見る");
   expect(entry(loadProgress().progress, ogura[0], "author")?.usedModel).toBe(true);
   const first = start(ogura[0], "author");
-  enterExample(host, first);
+  const finish = beforeLastKey(host, first);
   localStorage.removeItem(progressKey);
   const saved = saveCurrent(loadProgress(), { ...first, status: "done" });
-  click("確定");
+  finish();
   expect(localStorage.getItem(progressKey)).toBe(saved.previous);
 });
 
@@ -1275,7 +1626,6 @@ test("開始の書込が失敗して別タブで保存と削除を受信した�
   const saved = saveCurrent(loadProgress(), update(first, { type: "show" }));
   notify(saved.previous);
   enterExample(host, first);
-  click("確定");
   expect(localStorage.getItem(progressKey)).toBe(saved.previous);
 });
 
@@ -1286,12 +1636,11 @@ for (const key of [progressKey, null]) {
       if (name === progressKey) throw Error("unavailable");
       return get.call(this, name);
     });
-    const { host, click, cleanup } = await openAuthor();
+    const { host, cleanup } = await openAuthor();
     onTestFinished(cleanup);
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key, storageArea: localStorage })); });
     read.mockRestore();
     enterExample(host, start(ogura[0], "author"));
-    click("確定");
     expect(entry(loadProgress().progress, ogura[0], "author")?.status).toBe("solo");
   });
 }
@@ -1313,7 +1662,6 @@ for (const key of [progressKey, null]) {
     act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
     read.mockRestore();
     enterExample(host, start(ogura[0], "author"));
-    click("確定");
     const { progress } = loadProgress();
     expect(entry(progress, ogura[0], "author")?.status).toBe("solo");
     expect(entry(progress, ogura[1], "author")).toBeUndefined();
@@ -1336,7 +1684,6 @@ test("空の保存先に書けず、作者当てだけを最初に確認した�
   const actual = saveCurrent(loadProgress(), first);
   notify(actual.previous);
   enterExample(host, first);
-  click("確定");
   expect(loadProgress().progress).toMatchObject({ completed: 1, lap: actual.progress.lap });
   click("次へ");
   expect(host.querySelector(".classic-sheet h3")?.textContent).toContain("第2番");
@@ -1356,7 +1703,6 @@ test("localStorage自体を取得できない間の削除通知後に始めた�
     act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
   } finally { unavailable.mockRestore(); }
   enterExample(host, start(ogura[0], "author"));
-  click("確定");
   const { progress } = loadProgress();
   expect(entry(progress, ogura[0], "author")?.status).toBe("solo");
   expect(entry(progress, ogura[1], "author")).toBeUndefined();
@@ -1386,7 +1732,6 @@ for (const completed of [99, 97]) {
 function finishAndRestart(host: HTMLElement, click: (label: string) => void, completed: number) {
   for (const item of ogura.slice(completed)) {
     enterExample(host, start(item, "hundred"));
-    click("確定");
     if (item.number !== 100) click("次へ");
   }
   click("練習を閉じる");
@@ -1396,7 +1741,6 @@ function finishAndRestart(host: HTMLElement, click: (label: string) => void, com
 
 function checkFirstAnswer(host: HTMLElement, click: (label: string) => void, completed: number) {
   enterExample(host, start(ogura[0], "hundred"));
-  click("確定");
   const { progress } = loadProgress();
   expect(progress.completed).toBe(completed);
   expect(selectPoems(progress, "hundred", { status: "helped" })).toHaveLength(100);

@@ -7,7 +7,7 @@ import { kanaBoardProps, KanaHint } from "./KanaBoard";
 import { kanaRequirements, PracticeMethod } from "./PracticeMethod";
 import { PracticeSettings } from "./PracticeSettings";
 import { inFocusMode, keepTypingFocus, soundButtonProps, StartHint, type TypingBoardProps } from "./TypingGame";
-import { TypingInput } from "./TypingInput";
+import { RomajiGuide, TypingInput } from "./TypingInput";
 import { useTypingInput } from "./useTypingInput";
 import "./typing-exercise.css";
 
@@ -43,7 +43,6 @@ export function TypingExercise({ board, overtime = false, number, status, announ
   const { exercise, field, inputProps, focused, compact, statusBelow, begin, focus } = useTypingInput(board, overtime);
   const showCursor = phase === "playing" || phase === "waiting";
   const kana = personal?.method === "kana";
-  const rest = showCursor ? remaining.slice(1) : remaining;
   const active = inFocusMode(phase);
   const framed = recordingLayout(recording?.state);
   // Settings can close before the server responds. Return to the same prompt
@@ -97,11 +96,10 @@ export function TypingExercise({ board, overtime = false, number, status, announ
         </div>}
         {/* Keep the same focused input from the start tap through the reveal. */}
         <div className={word ? "typing-line prompt-roman" : stage ? "prompt-start stage-cue" : "prompt-start"} data-miss={missFlash}>
-          {word ? <div className="prompt-guide" aria-hidden={!kana}>
-            <span className="prompt-done">{kana ? typed.replaceAll(" ", "␣") : typed}</span>
-            {showCursor && <span className="prompt-cursor">{remaining[0] === " " ? "␣" : remaining[0]}</span>}
-            <span>{overtime || kana ? rest.replaceAll(" ", "␣") : rest}</span>
-          </div> : board.startSignal ?? (framed ? <p className="stage-title">ここにお題が出ます</p>
+          {word ? <RomajiGuide ariaHidden={!kana} showCursor={showCursor}
+            typed={kana ? typed.replaceAll(" ", "␣") : typed}
+            remaining={overtime || kana ? remaining.replaceAll(" ", "␣") : remaining} />
+            : board.startSignal ?? (framed ? <p className="stage-title">ここにお題が出ます</p>
             : board.words.length ? title : "お題を読み込み中…")}
           <TypingInput {...inputProps} hidden={kana} disabled={kana} aria-describedby={word && !kana ? readingId : undefined} />
           {promptFeedback}

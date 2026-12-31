@@ -31,7 +31,10 @@ function matchesPrefix(value: string, prefix: string) {
 export function useTypingInput({
   phase, word, kanaBoard, onStart, onAbort, onType, onIme, onInputBreak, mode = "timed", startedAtMs = 0,
 }: Pick<TypingBoardProps, "phase" | "word" | "kanaBoard" | "onStart" | "onAbort" | "onType" | "onIme" | "onInputBreak" | "mode" | "startedAtMs">,
-overtime: boolean, { focusOnCountdown = overtime }: { focusOnCountdown?: boolean } = {}) {
+overtime: boolean, { focusOnCountdown = overtime, deferComposition = false }: {
+  focusOnCountdown?: boolean;
+  deferComposition?: boolean;
+} = {}) {
   const allowFullWidthDigits = mode === "ordered";
   const exercise = useRef<HTMLElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -406,15 +409,16 @@ overtime: boolean, { focusOnCountdown = overtime }: { focusOnCountdown?: boolean
     const edit = romanEdit(value, change.inputType, change.isComposing, previous, allowFullWidthDigits);
     prefix.current = edit.prefix;
     // Some keyboards omit compositionstart. An unscored non-ASCII preedit
-    // may still become one committed ASCII letter.
-    if (overtime && change.isComposing && edit.warn) conversion.current ??= "pending";
+    // may still become one committed ASCII letter. When deferring until
+    // commit, even an ASCII preedit ("nn" → "ん") must stay provisional.
+    if (overtime && change.isComposing && (edit.warn || deferComposition)) conversion.current ??= "pending";
     // "a" → "aa" is two Latin edits. Keep "k" → "ky" provisional until
     // it becomes either "きょ" or "kyo". Never replay a suggestion.
     // Keep the observed prefix even when a physical key becomes identifiable
     // halfway through. In that case only an actual commit can release it.
     if ((conversion.current === "pending" || conversion.current === "physical") && change.isComposing && value !== previous) {
       const appended = !!edit.key && previous === pendingLetters.current;
-      if (conversion.current === "pending" && appended && previous && !isKanaPrefix(value)) {
+      if (!deferComposition && conversion.current === "pending" && appended && previous && !isKanaPrefix(value)) {
         conversion.current = "forwarded";
         typeComposed(previous, change.timeStamp);
         pendingLetters.current = "";
@@ -504,7 +508,7 @@ overtime: boolean, { focusOnCountdown = overtime }: { focusOnCountdown?: boolean
         // for Latin input. Break timing without blocking or warning on it.
         onInputBreak?.();
       } else if (active && action === "abort") {
-        if (overtime && composing.current) return;
+        if (overtime && (composing.current || (deferComposition && prefix.current))) return;
         e.preventDefault();
         onAbort();
       } else if (active && action === "type" && e.cancelable && e.code && e.code !== "Unidentified"

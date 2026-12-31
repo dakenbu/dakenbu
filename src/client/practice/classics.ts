@@ -1,6 +1,5 @@
-import { matchesClassicReading } from "../../shared/classic-typing";
 import { kimariji, type OguraPoem } from "../../shared/ogura";
-import { JapaneseTypingEngine } from "../../shared/typing-engine.ts";
+import type { TypingDisplayState } from "../../shared/typing-engine";
 
 export const modes = {
   full: "一首通し", lower: "下の句当て", author: "作者当て", kimari: "決まり字", hundred: "百首通し",
@@ -15,19 +14,13 @@ export function authorReadings(item: OguraPoem) {
 export interface Round {
   item: OguraPoem;
   mode: Mode;
-  input: string;
   usedModel: boolean;
-  status: "editing" | "wrong" | "done";
+  status: "playing" | "done";
+  answer?: TypingDisplayState;
 }
 
 export function start(item: OguraPoem, mode: Mode): Round {
-  return { item, mode, input: "", usedModel: !memoryMode(mode), status: "editing" };
-}
-
-function readings({ item, mode }: Round) {
-  if (mode === "author") return authorReadings(item);
-  const parts = memoryMode(mode) ? item.segments.slice(3) : item.segments;
-  return [parts.map(part => part.reading).join("")];
+  return { item, mode, usedModel: !memoryMode(mode), status: "playing" };
 }
 
 export function promptFor(round: Round) {
@@ -36,20 +29,16 @@ export function promptFor(round: Round) {
     if (mode === "kimari") return { segments: [{ text: kimariji(item.number), reading: "" }] };
     return { segments: mode === "author" ? item.segments : item.segments.slice(0, 3) };
   }
-  return {
-    segments: item.segments,
-    example: new JapaneseTypingEngine(readings(round)[0]).getDisplayState().remainingRomaji,
-  };
+  return { segments: item.segments };
 }
 
-export type Action = { type: "edit"; input: string } | { type: "show" | "confirm" | "retry" };
+export type Action = { type: "show" | "retry" } | { type: "complete"; answer: TypingDisplayState };
 
 export function update(round: Round, action: Action): Round {
   if (action.type === "retry") return start(round.item, round.mode);
   if (round.status === "done") return round;
   switch (action.type) {
-    case "edit": return { ...round, input: action.input, status: "editing" };
-    case "show": return { ...round, usedModel: true };
-    case "confirm": return { ...round, status: readings(round).some(reading => matchesClassicReading(reading, round.input)) ? "done" : "wrong" };
+    case "show": return round.usedModel ? round : { ...round, usedModel: true };
+    case "complete": return action.answer.isCompleted ? { ...round, status: "done", answer: action.answer } : round;
   }
 }

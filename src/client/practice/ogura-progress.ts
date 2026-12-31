@@ -42,10 +42,9 @@ export function entry(progress: Progress, item: OguraPoem, mode: Mode): Entry | 
   return progress.entries[key(item, mode)];
 }
 
-// Call only on start, reveal or successful confirmation. A retry keeps the last result until reveal or completion.
+// Call only on start, reveal or completion. A retry keeps the last result until reveal or completion.
 export function record(progress: Progress, round: Round, now = new Date()): Progress {
   const { item, mode, usedModel } = round;
-  if (round.status === "wrong" && !usedModel) return progress;
   const done = round.status === "done";
   const revealed = memoryMode(mode) && usedModel;
   const last = entry(progress, item, mode);
@@ -75,7 +74,7 @@ export function record(progress: Progress, round: Round, now = new Date()): Prog
   };
 }
 
-// Keep one version per actual reveal or confirmation. Reprocessing the
+// Keep one version per actual reveal or completion. Reprocessing the
 // same action is idempotent; a new attempt can have the same day and result.
 const answers = new WeakMap<Round, string>();
 function recordAttempt(progress: Progress, round: Round) {
@@ -492,7 +491,7 @@ export function readProgress(current?: Session, reload = false): Session | null 
   } catch { return null; }
 }
 
-// Only the caller confirming this answer needs the stop signal. Do not put
+// Only the caller completing this answer needs the stop signal. Do not put
 // the answer in pending progress, even when the final comparison fails.
 type SaveResult = Session & { stopped?: true };
 
