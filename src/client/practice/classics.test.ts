@@ -569,6 +569,58 @@ test("第17番の一首通しから物語を開いて戻ると歌の先頭にな
   expect(entry(loadProgress().progress, ogura[17], "author")?.status).toBe("solo");
 });
 
+function space(options: KeyboardEventInit = {}) {
+  let event!: KeyboardEvent;
+  act(() => { event = press(document.activeElement!, " ", { code: "Space", ...options }); });
+  return event.defaultPrevented;
+}
+
+test.each(["roman", "kana"] as const)("百首通しの結果でSpaceを押すと最新位置に一度だけ進み、長押ししても打てる (%s)", async method => {
+  if (method === "kana") rememberKana();
+  const { host, cleanup } = await mount(hub + "/all", true);
+  onTestFinished(cleanup);
+  const length = history.length;
+  beforeLastKey(host, start(ogura[0], "hundred", method))();
+  expect(loadProgress().progress.completed).toBe(1);
+  finishElsewhere(1);
+  const prepare = vi.spyOn(soundEngine, "prepare");
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  expect(space()).toBe(true);
+  expect(host.querySelector("h3")?.textContent).toContain("第3番");
+  expect(document.activeElement).toBe(method === "kana" ? kanaBoard(host) : typingField(host));
+  const sound = vi.spyOn(soundEngine, "press");
+  expect(space({ repeat: true })).toBe(true);
+  expect(sound).not.toHaveBeenCalled();
+  expect(typed(host)).toBe("");
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls.filter(([key]) => key === progressKey)).toHaveLength(1);
+  expect(loadProgress().progress.completed).toBe(2);
+  expect(history.length).toBe(length);
+  expect(location.pathname).toBe(hub + "/all");
+  document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key: " ", code: "Space", bubbles: true }));
+  if (method === "kana") typeKana(kanaBoard(host), "あ");
+  else typeKeys(host, "a");
+  expect(typed(host)).toBe(method === "kana" ? "あ" : "a");
+});
+
+test("百首通しの結果ではSpaceの長押し・変換・修飾と他のボタンを区別し、次へにフォーカスしても一度だけ進む", async () => {
+  const { host, cleanup } = await mount(hub + "/all");
+  onTestFinished(cleanup);
+  enterExample(host, start(ogura[0], "hundred"));
+  const prepare = vi.spyOn(soundEngine, "prepare");
+  expect(space({ repeat: true })).toBe(true);
+  for (const options of [{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }, { ctrlKey: true },
+    { altKey: true }, { metaKey: true }]) expect(space(options)).toBe(false);
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>(".ogura-result button"));
+  buttons.find(b => b.textContent === "縦書き")!.focus();
+  expect(space()).toBe(false);
+  expect(prepare).not.toHaveBeenCalled();
+  buttons.find(b => b.textContent === "次へ")!.focus();
+  expect(space()).toBe(true);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("h3")?.textContent).toContain("第2番");
+});
+
 test("百首通しの直開き・履歴復帰は続きから一度だけ開始し、次へで履歴を増やさない", async () => {
   finishElsewhere(0);
   const prepare = vi.spyOn(soundEngine, "prepare");
@@ -2512,6 +2564,7 @@ test("完走後に明示した新しい回だけを再開し、歌別の練習�
     enterExample(first.host, start(ogura[99], "hundred"));
     expect(first.host.textContent).toContain("百首通しを完走しました");
     expect(first.host.textContent).toContain("新しい回を始める");
+    expect(space()).toBe(false);
     expect(first.host.textContent).not.toContain("次へ");
     expect(loadProgress().progress.completed).toBe(100);
   } finally {
@@ -2603,17 +2656,56 @@ for (const event of ["storage", "focus", "pageshow", "再展開"]) {
   });
 }
 
-test("完了画面の次へでは別タブの完走をリセットしない", async ({ onTestFinished }) => {
+async function finishHundredInOtherTab() {
   let progress = emptyProgress();
   for (const item of ogura.slice(0, 98)) progress = record(progress, { ...start(item, "hundred"), status: "done" });
   localStorage.setItem(progressKey, JSON.stringify(progress));
-  const { host, click, cleanup } = await mount();
-  onTestFinished(cleanup);
-  click("一人練習　開く");
-  click("百首通し");
-  click("第99番から始める");
-  enterExample(host, start(ogura[98], "hundred"));
+  const view = await mount();
+  onTestFinished(view.cleanup);
+  view.click("一人練習　開く");
+  view.click("百首通し");
+  view.click("第99番から始める");
+  enterExample(view.host, start(ogura[98], "hundred"));
   finishElsewhere(99);
+  expect(loadProgress().progress.completed).toBe(100);
+  return view;
+}
+
+test.each(["反映前", "反映後"])("別タブの完走%sに本文でSpaceを押しても第99番の結果と完走記録を保つ", async timing => {
+  const { host } = await finishHundredInOtherTab();
+  if (timing === "反映後") act(() => { window.dispatchEvent(new Event("focus")); });
+  const result = host.querySelector(".ogura-result")!;
+  expect(result.textContent).toContain(timing === "反映後" ? "100 / 100首 完了" : "99 / 100首 完了");
+  expect(document.activeElement).toBe(document.body);
+  const saved = localStorage.getItem(progressKey);
+  const text = result.textContent;
+  space();
+  expect(host.querySelector(".ogura-result")).toBe(result);
+  expect(result.textContent).toBe(text);
+  expect(localStorage.getItem(progressKey)).toBe(saved);
+});
+
+test("別タブの完走後も次へにフォーカスしたSpaceで一度だけ完走画面へ進む", async () => {
+  const { host } = await finishHundredInOtherTab();
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  const next = Array.from(host.querySelectorAll<HTMLButtonElement>(".ogura-result button"))
+    .find(button => button.textContent === "次へ")!;
+  next.focus();
+  const clicked = vi.fn();
+  next.addEventListener("click", clicked);
+  const saved = localStorage.getItem(progressKey);
+  expect(space({ repeat: true })).toBe(true);
+  expect(clicked).not.toHaveBeenCalled();
+  expect(next.isConnected).toBe(true);
+  expect(space()).toBe(true);
+  space({ repeat: true });
+  expect(clicked).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain("新しい回を始める");
+  expect(localStorage.getItem(progressKey)).toBe(saved);
+});
+
+test("完了画面の次へでは別タブの完走をリセットしない", async () => {
+  const { host, click } = await finishHundredInOtherTab();
   act(() => { window.dispatchEvent(new Event("focus")); });
   click("次へ");
   expect(host.textContent).toContain("新しい回を始める");

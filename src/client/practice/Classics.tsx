@@ -22,7 +22,8 @@ function title(item: OguraPoem, mode: Mode, visible: boolean) {
   return `小倉百人一首　第${item.number}番${author}`;
 }
 
-function Exercise({ round, progress, dispatch, next, close, audio, startedByClick }: {
+function Exercise({ round, progress, dispatch, next, onHundredSpace, close, audio, startedByClick }: {
+  onHundredSpace: () => void;
   round: Round; progress: Progress; dispatch: (action: Action) => void; next: (restart?: Progress) => void; close: () => void;
   audio?: OguraAudio;
   startedByClick: RefObject<boolean>;
@@ -32,6 +33,25 @@ function Exercise({ round, progress, dispatch, next, close, audio, startedByClic
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && progress.completed === ogura.length;
   const visible = usedModel || done;
+
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const canAdvance = mode === "hundred" && done && !finished;
+  useLayoutEffect(() => {
+    if (!canAdvance) return;
+    const advance = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== " " || event.isComposing || event.keyCode === 229 ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const button = nextButton.current;
+      if (!button || (document.activeElement !== document.body && document.activeElement !== button)) return;
+      // Cancel scrolling and the focused button's native click on keyup.
+      event.preventDefault();
+      if (event.repeat) return;
+      if (mode === "hundred" && document.activeElement === document.body) onHundredSpace();
+      else button.click();
+    };
+    window.addEventListener("keydown", advance);
+    return () => window.removeEventListener("keydown", advance);
+  }, [canAdvance, mode, onHundredSpace]);
 
   // The input unmounts on the final press. Keep its keyup through the result.
   useEffect(() => {
@@ -94,7 +114,7 @@ function Exercise({ round, progress, dispatch, next, close, audio, startedByClic
       complete={answer => dispatch({ type: "complete", answer })} />}
     <div className={`flex flex-wrap items-center gap-x-3 ${audio ? "ogura-actions" : "mb-3 gap-y-3"}`}>
       {done && !finished &&
-        <button type="button" className="btn-keycap min-h-11 px-4 py-2"
+        <button ref={nextButton} type="button" className="btn-keycap min-h-11 px-4 py-2"
           onClick={e => {
             startedByClick.current = e.detail === 1;
             if (mode === "hundred") next();
@@ -366,6 +386,13 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
         }}>進捗を再読み込み</button>
     </article> : round && <Exercise key={round.mode === "hundred" ? "hundred" : round.item.id + round.mode}
       round={round} progress={progress} dispatch={dispatch} close={close} audio={audio}
+      onHundredSpace={() => {
+        // Another tab may have finished before its storage event arrives.
+        const current = refreshProgress(session);
+        if (current.progress.completed === ogura.length) return;
+        startedByClick.current = false;
+        beginHundred(undefined, { method: round.method, current });
+      }}
       startedByClick={startedByClick} next={restart => beginHundred(restart, { method: round.method })} />}
   </section>;
   return <>
