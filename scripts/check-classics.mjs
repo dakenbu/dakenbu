@@ -84,9 +84,46 @@ async function checkGuide(area, roman, kana, remaining) {
 }
 
 async function checkGuideLayout(area) {
-  assert.ok(await area.locator(".ogura-typing").evaluate(el =>
-    el.scrollWidth <= el.clientWidth && [...el.querySelectorAll(".prompt-guide, .ogura-reading")].every(line =>
-      getComputedStyle(line).writingMode === "horizontal-tb" && line.scrollWidth <= line.clientWidth)));
+  assert.ok(await area.locator(".ogura-typing").evaluate(el => {
+    const frame = el.querySelector(".typing-line").getBoundingClientRect();
+    const visible = node => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    const centered = box => Math.abs(box.left + box.right - frame.left - frame.right) < 3;
+    if (el.scrollWidth > el.clientWidth) return false;
+    for (const line of el.querySelectorAll(".prompt-guide, .ogura-reading")) {
+      const style = getComputedStyle(line);
+      if (style.writingMode !== "horizontal-tb" || style.textAlign !== "center" ||
+          line.scrollWidth > line.clientWidth) return false;
+      // WebKit counts the cursor underline beyond the line box. The range below must still fit the frame.
+      if (style.overflowY !== "visible" && line.scrollHeight > line.clientHeight + 1) return false;
+      if (!line.textContent) continue;
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const text = range.getBoundingClientRect();
+      if (!visible(line) || [...line.children].some(span => span.textContent && !visible(span)) ||
+          !text.height || !centered(text) || text.top < frame.top || text.bottom > frame.bottom) return false;
+    }
+    if (el.previousElementSibling?.hasAttribute("data-compact")) return true;
+    const notices = [...el.querySelectorAll(':scope > [role="status"], .kana-hint > span, [aria-live]')]
+      .filter(node => node.textContent && visible(node)).map(node => node.getBoundingClientRect());
+    if (el.querySelector('[data-miss="true"]') && !visible(el.querySelector(':scope > [role="status"], [aria-live]'))) return false;
+    return notices.every(box => box.height && box.top >= frame.bottom) &&
+      (notices.length !== 1 || centered(notices[0]));
+  }), "打鍵欄の中央揃え・折り返し・案内の位置");
+}
+
+// Check the same one-line dimensions on the first poem and the long-text board.
+async function checkSingleLine(page) {
+  const viewport = page.viewportSize();
+  if (viewport.width !== 1160) return;
+  await page.setViewportSize({ width: 1195, height: 1674 });
+  const size = await page.locator(".typing-line .prompt-guide").evaluate(guide => {
+    const style = getComputedStyle(guide);
+    const height = guide.closest(".typing-line").getBoundingClientRect().height;
+    return [style.textAlign, style.fontSize, parseFloat(style.lineHeight), height];
+  });
+  assert.ok(size[0] === "center" && size[1] === "29px" && Math.abs(size[2] - 44.95) < .1 &&
+    Math.abs(size[3] - 61) < .5, "1195px幅の一行の打鍵欄 " + size.join(" / "));
+  await page.setViewportSize(viewport);
 }
 
 async function checkPhrase(area, item, index = 0, roman = "", remaining) {
@@ -243,6 +280,7 @@ async function exercise(page, item, lower) {
     await checkGuide(area, "", "");
   }
   await initialGuide();
+  if (!lower && item.number === 1) await checkSingleLine(page);
   async function switchTo(vertical) {
     const original = await field.elementHandle();
     const before = await area.locator(".ogura-typing").textContent();
@@ -773,20 +811,23 @@ async function openFirstPoem(browser, origin, viewport) {
 }
 
 async function checkStartPosition(area, number, selectors) {
-  // Measure the initial placement before touching the field or scrolling the paper.
+  const { width, height } = area.page().viewportSize();
   await settledScroll(area.page());
   const { top, bottom, boxes } = await area.evaluate((el, selectors) => {
     const top = Math.max(visualViewport.offsetTop, document.querySelector("header").getBoundingClientRect().bottom);
     const bottom = visualViewport.offsetTop + visualViewport.height;
     const boxes = selectors.map(selector => {
-      const rect = el.querySelector(selector).getBoundingClientRect();
+      const node = el.querySelector(selector);
+      const rect = selector === ".prompt-done" ? [...node.getClientRects()].at(-1) : node.getBoundingClientRect();
+      if (selector === ".prompt-cursor" && !parseFloat(getComputedStyle(node).borderBottomWidth))
+        throw new Error("現在位置に下線がありません");
       return { selector, top: rect.top, bottom: rect.bottom, height: rect.height };
     });
     return { top, bottom, boxes };
   }, selectors);
   for (const box of boxes) {
     assert.ok(box.height && box.top >= top - 1 && box.bottom <= bottom + 1,
-      `320×568 第${number}番 ${box.selector} ${box.top}–${box.bottom} outside ${top}–${bottom}`);
+      `${width}×${height} 第${number}番 ${box.selector} ${box.top}–${box.bottom} outside ${top}–${bottom}`);
   }
 }
 
@@ -1253,17 +1294,153 @@ async function visitLibrary(page, method) {
   return links;
 }
 
-async function kanaExercises(page, area) {
-  const board = area.getByRole("group", { name: "かな入力の練習盤" });
-  const hint = board.locator(".kana-hint b");
-  // Include JIS-only codes such as IntlRo (ろ) on the focused practice board.
-  const typeKana = reading => board.evaluate((target, strokes) => {
+// Include JIS-only codes such as IntlRo (ろ) on the focused practice board.
+function pressKana(board, strokes) {
+  return board.evaluate((target, strokes) => {
     for (const { code, shift } of strokes) {
       const event = new KeyboardEvent("keydown", { code, key: "?", shiftKey: shift, bubbles: true, cancelable: true });
       Object.defineProperty(event, "timeStamp", { value: performance.now() });
       target.dispatchEvent(event);
     }
-  }, [...reading].flatMap(ch => kanaKeys(ch)));
+  }, strokes);
+}
+
+async function checkKanaScroll(area, board) {
+  const page = area.page();
+  async function scrollToEdge(selector) {
+    await settledScroll(page);
+    const y = await board.evaluate((node, selector) => {
+      if (document.activeElement !== node) throw new Error("かな盤にフォーカスがありません");
+      const el = node.querySelector(selector);
+      const edge = selector === ".kana-hint" ? innerHeight : document.querySelector("header").getBoundingClientRect().bottom;
+      scrollBy({ top: el.getBoundingClientRect().bottom - edge + 2, behavior: "instant" });
+      if (Math.abs(el.getBoundingClientRect().bottom - edge + 2) > 1) throw new Error(selector + " を端に配置できません");
+      return scrollY;
+    }, selector);
+    assert.equal(await settledScroll(page), y, "手動スクロール中にかな盤へ戻った");
+  }
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await openMenu(area);
+  await button(area, "一首通し").click();
+  await selectPoemByNumber(area, 1);
+  await scrollToEdge(".prompt-cursor");
+  await page.keyboard.press("3");
+  await checkStartPosition(area, 1, [".prompt-cursor", ".kana-hint b"]);
+  assert.equal(await board.locator(".prompt-cursor").textContent(), "き");
+  assert.equal(await board.locator(".kana-hint b").innerText(), "き（G）");
+  const before = await settledScroll(page);
+  await page.keyboard.press("g");
+  assert.equal(await settledScroll(page), before, "表示中のかな盤が動いた");
+  await button(area, "練習を閉じる").click();
+
+  await button(area, "作者当て").click();
+  await selectPoemByNumber(area, 76);
+  await pressKana(board, [...kanaKeys("ほ"), ...kanaKeys("っ")]);
+  await scrollToEdge(".prompt-done");
+  await page.keyboard.press("d");
+  await checkStartPosition(area, 76, [".prompt-done"]);
+  assert.equal(await board.locator(".prompt-guide").textContent(), "ほっし");
+  assert.equal(await board.locator(".prompt-cursor, .kana-hint b").count(), 0);
+  await button(area, "答えを見る").focus();
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.keyboard.press("a");
+  assert.equal(await settledScroll(page), 0, "ボタン操作中にかな盤へ戻った");
+  await button(area, "練習を閉じる").click();
+
+  await selectPoemByNumber(area, 76);
+  await page.setViewportSize({ width: 320, height: 360 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+  await button(area, "答えを見る").click();
+  for (let i = 0; i < 2; i++) {
+    await scrollToEdge(".kana-hint");
+    await page.keyboard.press("a");
+    await checkStartPosition(area, 76, [".prompt-cursor", ".kana-hint b", "[data-kana-board] [aria-live]"]);
+    assert.equal(await board.locator("[aria-live]").innerText(), "ミス！ もう一度");
+    assert.ok(await board.evaluate(el => el.querySelector("[aria-live]").getBoundingClientRect().top >=
+      el.querySelector(".kana-hint").getBoundingClientRect().bottom), "ミス表示が折り返していない");
+  }
+}
+
+async function checkKanaNotices(area, board) {
+  const page = area.page();
+  const author = additions.find(item => item.number === 76);
+  const strokes = [...author.authorReading].flatMap(ch => kanaKeys(ch)).slice(0, 32);
+  const prefix = strokes.map(key => key.label).join("");
+  async function checkNotice(selector, message, accepted) {
+    await checkStartPosition(area, 76, accepted ? [".prompt-done", selector] : [selector]);
+    assert.equal(await area.locator(selector).textContent(), message);
+    assert.equal(await board.locator(".prompt-guide").textContent(), accepted);
+    assert.equal(await board.locator(".prompt-cursor, .kana-hint [id]").count(), 0);
+    assert.equal(await board.getAttribute("aria-describedby"), null);
+  }
+  for (const [height, font] of [[212, "125%"], [320, "200%"]]) {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await selectPoemByNumber(area, 76);
+    await page.evaluate(size => { document.documentElement.style.fontSize = size; }, font);
+    await page.setViewportSize({ width: 320, height });
+    await settledScroll(page);
+    await page.keyboard.press("a");
+    await checkNotice("[data-kana-board] [aria-live]", "ミス！ もう一度", "");
+    for (const stroke of strokes) await pressKana(board, [stroke]);
+    await settledScroll(page);
+    for (let i = 0; i < 2; i++) {
+      if (i) await page.evaluate(() => scrollBy(0, -50));
+      await page.keyboard.press("a");
+      await checkNotice("[data-kana-board] [aria-live]", "ミス！ もう一度", prefix);
+    }
+    await board.dispatchEvent("compositionstart");
+    await checkNotice(".kana-hint [role=status]", "IMEをオフにしてください。", prefix);
+    await board.dispatchEvent("compositionend");
+    await page.keyboard.press("Escape");
+  }
+}
+
+async function checkWrappedKana(browser, origin) {
+  const viewport = { width: 1160, height: 860 };
+  const page = await browser.newPage({ locale: "ja-JP", viewport, reducedMotion: "reduce" });
+  await page.goto(origin + path);
+  const area = page.locator(".classics");
+  await button(area, "かな入力（JIS）").click();
+  const board = area.locator("[data-kana-board]");
+  for (const [number, mode] of [[76, "作者当て"], [12, "下の句当て"]]) {
+    const item = additions.find(poem => poem.number === number);
+    const reading = mode === "作者当て" ? item.authorReading : item.segments.slice(3).map(p => p.reading).join("");
+    await openMenu(area);
+    await button(area, mode).click();
+    await selectPoemByNumber(area, number);
+    await page.setViewportSize({ width: 180, height: 160 });
+    await settledScroll(page);
+    await button(area, "答えを見る").evaluate(el => el.click());
+    if (number === 76) {
+      await page.keyboard.press("a");
+      await checkStartPosition(area, number, [".prompt-cursor"]);
+      assert.match(await board.innerText(), /ミス/);
+    }
+    for (const [i, stroke] of [...reading].flatMap(ch => kanaKeys(ch)).entries()) {
+      await settledScroll(page);
+      assert.ok(await board.locator(".prompt-cursor").evaluate((el, label) => {
+        const rect = el.getBoundingClientRect(); // Includes the underline border.
+        const top = Math.max(visualViewport.offsetTop, document.querySelector("header").getBoundingClientRect().bottom);
+        return el.textContent === label && rect.height && parseFloat(getComputedStyle(el).borderBottomWidth) > 0 &&
+          rect.top >= top && rect.bottom <= visualViewport.offsetTop + visualViewport.height;
+      }, stroke.label), `第${number}番 ${mode} ${i + 1}打目の「${stroke.label}」と下線`);
+      await pressKana(board, [stroke]);
+    }
+    await checkResult(area, item, mode, "手本使用");
+    await page.setViewportSize(viewport);
+    await button(area, "練習を閉じる").click();
+  }
+  await checkKanaScroll(area, board);
+  await page.keyboard.press("Escape");
+  await checkKanaNotices(area, board);
+  await page.close();
+}
+
+async function kanaExercises(page, area) {
+  const board = area.getByRole("group", { name: "かな入力の練習盤" });
+  const hint = board.locator(".kana-hint b");
+  const typeKana = reading => pressKana(board, [...reading].flatMap(ch => kanaKeys(ch)));
   const focused = async () => {
     assert.ok(await board.evaluate(el => document.activeElement === el && el.tabIndex === 0));
     assert.equal(await board.locator(".kana-return").isVisible(), false);
@@ -1291,6 +1468,7 @@ async function kanaExercises(page, area) {
   await button(area, "百首通し").click();
   await button(area, "第1番から始める").click();
   await focused();
+  await checkSingleLine(page);
   await page.keyboard.type("3gkq"); // あきのた
   await button(area, "縦書き").click();
   await focused();
@@ -1386,7 +1564,11 @@ async function check(page, origin, width, method) {
   assert.equal(await page.locator('main a[href="/karuta"]').count(), 0);
   assert.deepEqual(await page.locator('main a[href^="/practice/"]').evaluateAll(list => list.map(a => a.pathname)),
     [libraryPath, path, "/practice/endurance", "/practice/overtime"]);
-  await visitLibrary(page, kana);
+  const library = await visitLibrary(page, kana);
+  if (method === "kana" && width === 1160 && await library.count()) {
+    await library.first().click();
+    await checkSingleLine(page);
+  }
   await back.click();
   await page.locator(`main a[href="${path}"]`).click();
   const area = page.locator(".classics");
@@ -1465,6 +1647,7 @@ async function check(page, origin, width, method) {
     await page.getByRole("region", { name: "全文" }).waitFor();
     await page.locator(".exercise-start").click();
     await page.locator(".exercise-start").waitFor({ state: "hidden" });
+    await checkSingleLine(page);
   }
   // Set a fixed clock only after the regular exercises in this browser context.
   for (const before of [true, false]) await completeAfterReadFailure(page, area, origin, before);
@@ -1490,6 +1673,7 @@ try {
   }
   await checkFirstPhrasePosition(browser, origin);
   await checkShortPhrasePosition(browser, origin);
+  await checkWrappedKana(browser, origin);
   await wrappedAnswers(browser, origin, 390, 844, 395);
   await wrappedAnswers(browser, origin, 360, 780, 448);
   await wrappedAnswers(browser, origin, 375, 812, 410);

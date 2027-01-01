@@ -181,15 +181,19 @@ export function OguraTyping(props: TypingProps) {
   return props.round.method === "kana" ? <KanaTyping {...props} /> : <RomanTyping {...props} />;
 }
 
+function kanaViewport(board: HTMLElement) {
+  const view = window.visualViewport;
+  const offset = view?.offsetTop ?? 0;
+  const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
+  return { top, bottom: offset + (view?.height ?? window.innerHeight) };
+}
+
 // Recall exercises have a clue on the paper but no current phrase.
 function revealKanaStart(board: HTMLElement) {
   const sheet = board.closest(".classic-sheet");
   const box = board.getBoundingClientRect();
   if (!sheet || !box.height) return false;
-  const view = window.visualViewport;
-  const offset = view?.offsetTop ?? 0;
-  const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
-  const bottom = offset + (view?.height ?? window.innerHeight);
+  const { top, bottom } = kanaViewport(board);
   for (const selector of ["h3", ".classic-paper"]) {
     const start = sheet.querySelector(selector)?.getBoundingClientRect().top;
     if (start === undefined || box.bottom - start > bottom - top) continue;
@@ -207,6 +211,7 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
   const { index, typed, remaining, nextKey } = guide(state, round.usedModel);
   const prompt = useId();
   const initialPlacement = useRef(true);
+  const checkOnKey = useRef(false);
 
   // Choosing a poem starts play on mount. Set the clock before useKanaBoard binds.
   useLayoutEffect(() => {
@@ -216,7 +221,8 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
     const result = engine.input(stroke);
     if (!result) return;
     playKey(stroke.code, strokeId(stroke), result);
-    if (!result.accepted) return setNotice("miss");
+    // Repeating the same miss won't trigger a render.
+    if (!result.accepted) return notice === "miss" ? followKey() : setNotice("miss");
     const display = engine.display();
     if (result.wordCompleted) return complete({ isCompleted: true, kana: display.reading });
     setNotice(undefined);
@@ -230,6 +236,33 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
     if (!initialPlacement.current) ref.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [ref, round.usedModel, vertical]);
 
+  const followKey = useEffectEvent((resized = false) => {
+    const node = ref.current;
+    if ((!resized && !checkOnKey.current) || !node || document.hidden || document.activeElement !== node) return;
+    const { top, bottom } = kanaViewport(node);
+    const box = node.getBoundingClientRect();
+    // Only a board taller than the viewport can advance out of view without resizing.
+    checkOnKey.current = box.height > bottom - top;
+    let target: Pick<DOMRect, "top" | "bottom"> | undefined = box;
+    if (checkOnKey.current) {
+      target = node.querySelector(".prompt-cursor")?.getBoundingClientRect() ?? lastLine(node, ".prompt-done");
+      // Keep the current line first, then visible warnings and the key hint if they fit.
+      for (const selector of ['[aria-live]:not(:empty)', '[role="status"]:not(:empty)', ".kana-hint [id]"]) {
+        const part = node.querySelector(selector)?.getBoundingClientRect();
+        if (!part?.height) continue;
+        if (!target) target = part;
+        const first = Math.min(target.top, part.top);
+        const last = Math.max(target.bottom, part.bottom);
+        if (last - first > bottom - top) break;
+        target = { top: first, bottom: last };
+      }
+    }
+    if (!target || target.top === target.bottom) return;
+    const delta = target.top < top ? Math.floor(target.top - top) : target.bottom > bottom ? Math.ceil(target.bottom - bottom) : 0;
+    if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+  });
+  useLayoutEffect(() => { followKey(); }, [state, notice, unsupported]);
+
   useLayoutEffect(() => {
     const node = ref.current!;
     const position = () => {
@@ -238,16 +271,30 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
         initialPlacement.current = false;
         if (revealKanaStart(node)) return;
       }
-      revealInput(node, node, document.getElementById(prompt), true);
+      const current = document.getElementById(prompt);
+      if (!current) return followKey(true);
+      checkOnKey.current = revealInput(node, node, current, true).checkOnKey;
     };
     position();
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : undefined;
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(entries => {
+      // The shared kana board can scroll to a resized key hint independently.
+      if (entries.some(entry => entry.target === node)) position();
+      else followKey(true);
+    }) : undefined;
     observer?.observe(node);
-    const viewport = window.visualViewport ?? window;
+    observer?.observe(node.querySelector(".kana-hint")!);
+    // Let the reader scroll freely until the next stroke.
+    const moved = () => { checkOnKey.current = true; };
+    const view = window.visualViewport;
+    const viewport = view ?? window;
+    window.addEventListener("scroll", moved);
+    view?.addEventListener("scroll", moved);
     viewport.addEventListener("resize", position);
     node.addEventListener("focus", position);
     return () => {
       observer?.disconnect();
+      window.removeEventListener("scroll", moved);
+      view?.removeEventListener("scroll", moved);
       viewport.removeEventListener("resize", position);
       node.removeEventListener("focus", position);
     };
@@ -259,9 +306,11 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
       {index === undefined && <p className="text-sm font-bold">
         {round.mode === "author" ? "肩書を含む作者名" : "下の句"}をかなで打ちます。<span className="inline-block">空白・句読点は不要です。</span>
       </p>}
-      <div {...kanaBoardProps(board)} className="typing-line prompt-roman" data-miss={notice === "miss"}>
-        <RomajiGuide typed={typed} remaining={remaining} />
-        <div className="flex flex-wrap items-baseline gap-x-3">
+      <div {...kanaBoardProps(board)}>
+        <div className="typing-line prompt-roman" data-miss={notice === "miss"}>
+          <RomajiGuide typed={typed} remaining={remaining} />
+        </div>
+        <div className="flex flex-wrap items-baseline justify-center">
           <KanaHint board={board} imeWarning={notice === "ime"} />
           <span aria-live="polite" className="font-bold text-shu">{notice === "miss" && "ミス！ もう一度"}</span>
         </div>

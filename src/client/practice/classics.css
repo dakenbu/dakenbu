@@ -47,21 +47,24 @@ button.classic-choice {
   --mute: var(--color-ink-muted);
   --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   overflow-wrap: anywhere;
+  text-align: center;
   & .prompt-roman {
     margin: .5rem 0 .25rem;
+    padding-block: 7px; /* Include the border in the shared 8px inset. */
     background: var(--color-paper);
     border: 1px solid var(--color-rule-strong);
   }
   & .prompt-roman[data-miss="true"] { background: var(--color-shu-tint); border-color: var(--color-shu) }
   & .ogura-reading { min-height: 1.6em; line-height: 1.6 }
-  & .prompt-guide { min-height: 1.55em; font-size: clamp(1.125rem, 3.3vw, 1.5rem); letter-spacing: .02em }
+  & .prompt-guide { min-height: 1lh }
+  & > [role="status"] { margin-inline: auto }
   & input { scroll-margin-block: 6rem 2.5rem; cursor: text }
 }
 
 .ogura-kana {
-  & .prompt-guide { font-family: inherit }
-  & [data-kana-board] { scroll-margin-block: 6rem 2.5rem; min-width: 0 }
-  & [data-kana-board] .kana-hint { margin-top: 0; text-align: left }
+  & [data-kana-board] { scroll-margin-block: 6rem 2.5rem; min-width: 0; flex: auto }
+  & [data-kana-board] .kana-hint { margin-top: 0 }
+  & [aria-live]:not(:empty) { padding-inline: .5rem }
 }
 
 /* Keep each phrase and its reading together. Start overflow at the right edge. */
@@ -126,7 +129,7 @@ header:has(+ main .classic-paper[data-compact="viewport"]) { position: static; m
     align-items: center;
     column-gap: .5rem;
     & .prompt-roman { flex: auto; margin: 0; padding-block: 2px }
-    & .prompt-guide { min-height: 0; font-size: 18px; line-height: 1.4 }
+    & .prompt-guide { min-height: 0; font-size: 18px; line-height: 1.4; letter-spacing: .02em }
     & [role="status"] { min-height: 0 }
   }
 }

@@ -475,6 +475,14 @@ function typeKana(board: HTMLElement, reading: string) {
   }
 }
 
+function expectKanaLayout(board: HTMLElement) {
+  const frame = board.querySelector(".typing-line.prompt-roman")!;
+  expect(frame.querySelector(".prompt-guide")).not.toBeNull();
+  expect(frame.querySelector(".kana-hint, [aria-live]")).toBeNull();
+  expect(board.querySelector(".kana-hint")).not.toBeNull();
+  expect(board.querySelector('[aria-live="polite"]')).not.toBeNull();
+}
+
 test("かな盤の操作だけを判定し、濁点を含む句の案内と本文が一緒に進む", async () => {
   rememberKana();
   const { host, click, cleanup } = await openSeventeen("full");
@@ -484,6 +492,8 @@ test("かな盤の操作だけを判定し、濁点を含む句の案内と本�
   const hint = () => document.getElementById(board.getAttribute("aria-describedby")!)?.textContent;
   const current = () => host.querySelector('.classic-lines [aria-current="step"] .classic-reading')?.textContent;
   expect(document.activeElement).toBe(board);
+  expectKanaLayout(board);
+  expect(board.querySelector(".kana-hint")?.contains(document.getElementById(board.getAttribute("aria-describedby")!))).toBe(true);
   expect(hint()).toBe("次のキー　ち（A）");
   kanaPress(board, "KeyA", { repeat: true });
   kanaPress(board, "KeyA", { isComposing: true });
@@ -532,6 +542,8 @@ function concealedKana(host: HTMLElement, accepted: string) {
   expect(host.querySelector(".ogura-result")).toBeNull();
   expect(document.activeElement).toBe(board);
   expect(board.hasAttribute("aria-describedby")).toBe(false);
+  expectKanaLayout(board);
+  expect(board.querySelector(".typing-line")?.textContent).toBe(accepted);
   expect(board.querySelector(".prompt-guide")?.textContent).toBe(accepted);
   expect(typed(host)).toBe(accepted);
   expect(host.querySelector([
