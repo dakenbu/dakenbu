@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { expect, it } from "vitest";
+import { basename, join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { ogura } from "../src/shared/ogura.ts";
 import { checkOguraAudio, decodesAsMp3 } from "./check-ogura-audio.mjs";
 
 it("checks a fresh clone, a separate Git directory and a partial catalog without writing audio", ({ onTestFinished }) => {
@@ -21,6 +22,8 @@ it("checks a fresh clone, a separate Git directory and a partial catalog without
   mkdirSync(join(audio, ".git"), { recursive: true });
   mkdirSync(join(audio, "_ogura"));
   writeFileSync(join(audio, "_ogura/001_1_1.mp3"), "test");
+  writeFileSync(join(audio, "_ogura/male-a_001_1_1.mp3"), "test");
+  writeFileSync(join(audio, "_ogura/female-d_001_1_1.mp3"), "test");
   expect(check()).toMatchObject({ status: 0, stdout: "台詞 431件、話者 0人\n" });
   expect(check("--missing", "_ogura").status).toBe(1);
   mkdirSync(join(audio, "aoi"));
@@ -44,25 +47,43 @@ it("checks a fresh clone, a separate Git directory and a partial catalog without
   for (const id of invalidNames) expect(invalid.stderr).toContain(id + "/");
 });
 
-it("checks exactly the opening and five current verses for each poem, including file type and size", ({ onTestFinished }) => {
+it("checks one opening and five current verses per poem for each of three voices", ({ onTestFinished }) => {
   const root = mkdtempSync(join(tmpdir(), "ogura-audio-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const valid = () => true;
-  expect(checkOguraAudio(root, valid)).toHaveLength(501);
+  expect(checkOguraAudio(root, valid)).toHaveLength(1501);
   writeFileSync(join(root, "koto.mp3"), "test");
-  for (let number = 1; number <= 100; number++) {
-    for (let i = 1; i <= 5; i++) writeFileSync(join(root, String(number).padStart(3, "0") + "_1_" + i + ".mp3"), "test");
+  for (const prefix of ["", "male-a_", "female-d_"]) {
+    for (const { number, revision } of ogura) {
+      for (let i = 1; i <= 5; i++) {
+        writeFileSync(join(root, prefix + String(number).padStart(3, "0") + "_" + revision + "_" + i + ".mp3"), "test");
+      }
+    }
+    if (!prefix) expect(checkOguraAudio(root, valid)).toHaveLength(1000);
   }
-  expect(checkOguraAudio(root, valid)).toEqual([]);
+  const decode = vi.fn(valid);
+  expect(checkOguraAudio(root, decode)).toEqual([]);
+  expect(decode).toHaveBeenCalledTimes(1501);
   rmSync(join(root, "001_1_1.mp3"));
   writeFileSync(join(root, "001_2_1.mp3"), "test");
+  rmSync(join(root, "male-a_017_1_1.mp3"));
+  writeFileSync(join(root, "male-a_017_2_1.mp3"), "test");
+  rmSync(join(root, "female-d_017_1_2.mp3"));
+  writeFileSync(join(root, "female-d_17_1_2.mp3"), "test");
+  writeFileSync(join(root, "female-c_001_1_1.mp3"), "test");
+  writeFileSync(join(root, "male-a_koto.mp3"), "test");
   writeFileSync(join(root, "100_1_5.mp3"), "");
   writeFileSync(join(root, "001_1_6.mp3"), "test");
   rmSync(join(root, "002_1_2.mp3"));
   symlinkSync("koto.mp3", join(root, "002_1_2.mp3"));
   mkdirSync(join(root, "extra"));
-  expect(checkOguraAudio(root, path => !path.endsWith("koto.mp3")).sort()).toEqual([
-    "不足　001_1_1.mp3", "対象外　001_2_1.mp3", "対象外　001_1_6.mp3", "対象外　extra",
+  const broken = ["koto.mp3", "female-d_001_1_1.mp3", "male-a_100_1_5.mp3"];
+  expect(checkOguraAudio(root, path => !broken.includes(basename(path))).sort()).toEqual([
+    "不足　女性C　001_1_1.mp3", "対象外　001_2_1.mp3", "対象外　001_1_6.mp3", "対象外　extra",
+    "不足　男性A　male-a_017_1_1.mp3", "対象外　male-a_017_2_1.mp3",
+    "不足　女性D　female-d_017_1_2.mp3", "対象外　female-d_17_1_2.mp3",
+    "対象外　female-c_001_1_1.mp3", "対象外　male-a_koto.mp3",
+    "MP3として再生不可　female-d_001_1_1.mp3", "MP3として再生不可　male-a_100_1_5.mp3",
     "通常のファイルでないか空　100_1_5.mp3", "通常のファイルでないか空　002_1_2.mp3", "MP3として再生不可　koto.mp3",
   ].sort());
 });

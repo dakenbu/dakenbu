@@ -1,6 +1,7 @@
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { kimariji, ogura, type OguraPoem } from "../../shared/ogura";
 import { memoryMode, modes, type Mode } from "./classics";
+import { OguraSettings, type OguraAudio } from "./OguraAudio";
 import { entry, selectPoems, statuses, todayPoem, type Filters, type Progress } from "./ogura-progress";
 
 interface Props {
@@ -10,7 +11,7 @@ interface Props {
   refresh: () => void;
   begin: (item: OguraPoem, mode: Mode, filters?: Filters) => void;
   beginHundred: (restart: boolean) => void;
-  autoReading?: ReactNode;
+  audio?: OguraAudio;
   children: ReactNode;
 }
 
@@ -21,7 +22,7 @@ function startOnce(begin: () => void) {
   return (event: MouseEvent) => { if (event.detail <= 1) begin(); };
 }
 
-export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHundred, autoReading, children }: Props) {
+export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHundred, audio, children }: Props) {
   const [mode, setMode] = useState<Mode>("full");
   const [filters, setFilters] = useState<Filters>({});
   const [page, setPage] = useState(0);
@@ -46,10 +47,10 @@ export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHu
           className={mode === value ? "btn-scissor" : "btn-scissor-light"}
           onClick={() => { setMode(value); change({}); }}><span>{modes[value]}</span></button>)}
     </div>
-    <div className="flex flex-wrap items-center gap-x-5">
+    <div className="flex max-w-full flex-wrap items-center gap-x-5 gap-y-1">
       <button type="button" className={mode === "hundred" ? "action-link disabled:opacity-50" : "btn-keycap-light min-h-11 px-3 py-2"}
         disabled={disabled} onClick={startOnce(() => begin(todayPoem(), "full"))}><span>今日の一首</span></button>
-      {!memory && autoReading}
+      {audio && <OguraSettings audio={audio} memory={memory} />}
     </div>
     {mode === "hundred" ? <div className="flex flex-wrap items-center gap-3">
       <p>{finished ? "百首通しを完走しました" : `${progress.completed} / 100首 完了`}</p>

@@ -6,8 +6,13 @@ import { assembleOgura } from "./check-ogura-revisions.mjs";
 
 const read = file => JSON.parse(readFileSync(join(import.meta.dirname, "../data/classics", file), "utf8"));
 const poems = assembleOgura({ pilot: read("pilot.json"), additions: read("ogura.json") });
-const expected = ["koto.mp3", ...poems.flatMap(({ number, revision }) =>
-  [1, 2, 3, 4, 5].map(i => String(number).padStart(3, "0") + "_" + revision + "_" + i + ".mp3"))];
+const expected = new Map([["koto.mp3", "琴"]]);
+for (const [voice, prefix] of [["男性A", "male-a_"], ["女性C", ""], ["女性D", "female-d_"]]) {
+  for (const { number, revision } of poems) {
+    const stem = prefix + String(number).padStart(3, "0") + "_" + revision;
+    for (let i = 1; i <= 5; i++) expected.set(stem + "_" + i + ".mp3", voice);
+  }
+}
 
 export function decodesAsMp3(path) {
   // Decode through the last frame. A correct extension or ID3 tag alone is insufficient.
@@ -22,7 +27,7 @@ export function decodesAsMp3(path) {
 
 export function checkOguraAudio(root, decodes = decodesAsMp3) {
   if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return ["収録フォルダがありません。"];
-  const missing = new Set(expected);
+  const missing = new Map(expected);
   const problems = [];
   for (const file of readdirSync(root, { withFileTypes: true })) {
     const path = join(root, file.name);
@@ -30,7 +35,7 @@ export function checkOguraAudio(root, decodes = decodesAsMp3) {
     else if (!file.isFile() || !lstatSync(path).size) problems.push("通常のファイルでないか空　" + file.name);
     else if (!decodes(path)) problems.push("MP3として再生不可　" + file.name);
   }
-  for (const name of missing) problems.push("不足　" + name);
+  for (const [name, voice] of missing) problems.push(`不足　${voice}　${name}`);
   return problems;
 }
 
@@ -40,6 +45,6 @@ if (import.meta.main) {
     console.error(problems.join("\n"));
     process.exitCode = 1;
   } else {
-    console.log("百人一首　琴1件・朗読500件のファイル名、教材版、MP3の再生を確認しました。");
+    console.log("百人一首　琴1件・朗読3人分（各500件）のファイル名、教材版、MP3の再生を確認しました。");
   }
 }

@@ -11,6 +11,7 @@ const pilot = JSON.parse(readFileSync("data/classics/pilot.json", "utf8"));
 const additions = JSON.parse(readFileSync("data/classics/ogura.json", "utf8"));
 const adoption = readFileSync("data/classics/OGURA.md", "utf8");
 const progressKey = "dakenbu:ogura";
+const voiceKey = "dakenbu:ogura:voice";
 const useWebKit = process.env.CLASSICS_BROWSER === "webkit";
 const tabToButton = useWebKit && process.platform === "darwin" ? "Alt+Tab" : "Tab";
 const sources = readFileSync("data/classics/SOURCES.md", "utf8");
@@ -23,9 +24,14 @@ const libraryPath = "/practice/long-text";
 const builtFiles = readdirSync(assets + "/assets", { withFileTypes: true });
 const recording = stem => builtFiles.find(file =>
   file.isFile() && file.name.startsWith(stem + "-") && file.name.endsWith(".mp3"))?.name;
-const verseStems = ({ number, revision }) => [1, 2, 3, 4, 5].map(i =>
-  `${String(number).padStart(3, "0")}_${revision}_${i}`);
-const recordedBuild = [...pilot, ...additions].some(item => verseStems(item).some(recording));
+const verseStems = ({ number, revision }, prefix) => [1, 2, 3, 4, 5].map(i =>
+  `${prefix}${String(number).padStart(3, "0")}_${revision}_${i}`);
+const voices = [
+  { name: "男性A", prefix: "male-a_" }, { name: "女性C", prefix: "" }, { name: "女性D", prefix: "female-d_" },
+].map(voice => ({
+  ...voice, available: [...pilot, ...additions].some(item => verseStems(item, voice.prefix).some(recording)),
+}));
+const recordedBuild = voices.some(voice => voice.available);
 
 function checkDrafts() {
   assertNoDrafts(assets, "data/practice-drafts");
@@ -335,8 +341,11 @@ async function waitForClassics(area) {
 
 async function openMenu(area) {
   const toggle = area.getByRole("button", { name: /^一人練習\s+(開く|閉じる)$/ });
+  await toggle.waitFor();
+  await settledScroll(area.page());
   if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
-  assert.equal(await area.locator(".ogura-menu").count(), 1);
+  await settledScroll(area.page());
+  assert.equal(await area.locator(".ogura-menu").count(), 1, "検査の前提: 一人練習のメニューが開いている");
 }
 
 async function openToday(area) {
@@ -756,12 +765,12 @@ async function finishFirst(library) {
   return library.page().evaluate(key => localStorage.getItem(key), progressKey);
 }
 
-async function settledScroll(page) {
-  return page.evaluate(async () => {
+async function settledScroll(page, frames = 2) {
+  return page.evaluate(async frames => {
     await document.fonts.ready;
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    for (let i = 0; i < frames; i++) await new Promise(resolve => requestAnimationFrame(resolve));
     return scrollY;
-  });
+  }, frames);
 }
 
 async function selectPoemByNumber(area, number) {
@@ -780,7 +789,7 @@ async function openFirstPoem(browser, origin, viewport) {
 }
 
 async function checkStartPosition(area, number, selectors) {
-  // Measure the initial placement before touching the field or scrolling the paper.
+  const { width, height } = area.page().viewportSize();
   await settledScroll(area.page());
   const { top, bottom, boxes } = await area.evaluate((el, selectors) => {
     const top = Math.max(visualViewport.offsetTop, document.querySelector("header").getBoundingClientRect().bottom);
@@ -793,7 +802,7 @@ async function checkStartPosition(area, number, selectors) {
   }, selectors);
   for (const box of boxes) {
     assert.ok(box.height && box.top >= top - 1 && box.bottom <= bottom + 1,
-      `320×568 第${number}番 ${box.selector} ${box.top}–${box.bottom} outside ${top}–${bottom}`);
+      `${width}×${height} 第${number}番 ${box.selector} ${box.top}–${box.bottom} outside ${top}–${bottom}`);
   }
 }
 
@@ -963,6 +972,8 @@ async function wrappedAnswers(browser, origin, width, height, short, font = "100
     const reading = mode === "作者当て" ? item.authorReading : item.segments.slice(3).map(p => p.reading).join("");
     const prefix = keys([{ reading }]).slice(0, -1);
     await button(area, mode).click();
+    await settledScroll(page);
+    assert.equal(await button(area, mode).getAttribute("aria-pressed"), "true", label + " 検査の前提: モード選択");
     await area.getByLabel("歌番号").fill(String(number));
     await area.locator(".ogura-menu li button").click();
     await typingField(area).tap();
@@ -1382,19 +1393,711 @@ async function kanaExercises(page, area) {
   assert.equal(await button(area, "かな入力（JIS）").getAttribute("aria-pressed"), "true");
 }
 
+async function checkReadingSettings(page, area, voice) {
+  const opener = button(area, "練習設定");
+  const dialog = area.getByRole("dialog", { name: "練習設定" });
+  const group = dialog.getByRole("group", { name: "読み上げの声" });
+  const sound = area.locator(".practice-tools button[aria-pressed]");
+  const automatic = area.getByRole("switch", { name: "自動読み上げ" });
+  const selected = () => group.getByRole("button", { pressed: true }).allTextContents();
+  const open = async () => {
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await group.waitFor();
+    assert.deepEqual(await group.getByRole("button").allTextContents(), voices.map(v => v.name));
+    assert.deepEqual(await group.getByRole("button", { disabled: true }).allTextContents(),
+      voices.filter(v => !v.available).map(v => v.name));
+    assert.ok(await group.getByRole("button").evaluateAll(buttons => buttons.every(el => {
+      const box = el.getBoundingClientRect();
+      return box.height >= 44 && box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+    })));
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await opener.evaluate(el => document.activeElement === el));
+  };
+  if (voice.name === "女性C") {
+    for (const mode of ["下の句当て", "作者当て", "決まり字", "百首通し", "一首通し"]) {
+      await button(area, mode).press("Enter");
+      if (mode === "一首通し") {
+        const longName = additions.find(poem => poem.number === 76);
+        await area.getByLabel("歌番号").fill(String(longName.number));
+        assert.ok((await area.locator(".ogura-menu li").innerText()).includes(longName.author));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      await open();
+      assert.deepEqual(await selected(), ["女性C"]);
+      await close();
+      assert.equal(await automatic.count(), ["一首通し", "百首通し"].includes(mode) ? 1 : 0);
+    }
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), voiceKey), null);
+    return;
+  }
+
+  if (!voice.available) {
+    // Revisit a smaller build with a selection made when all voices were available.
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [voiceKey, voice.name]);
+  } else {
+    const failSave = voice.name === "女性D";
+    if (failSave) {
+      await page.evaluate(key => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) throw new Error("quota");
+          return write.call(this, name, value);
+        };
+      }, voiceKey);
+    } else {
+      await sound.click();
+    }
+    const stored = () => page.evaluate(() => ({ ...localStorage }));
+    const before = await stored();
+    const enabled = await sound.getAttribute("aria-pressed");
+    await open();
+    assert.deepEqual(await selected(), ["女性C"]);
+    const choice = button(group, voice.name);
+    await choice.press("Space");
+    assert.ok(await choice.evaluate(el => document.activeElement === el));
+    assert.deepEqual(await selected(), [voice.name]);
+    if (failSave) assert.equal(await dialog.getByRole("status").innerText(), "設定を保存できませんでした。");
+    await button(dialog, "完了").click();
+    assert.deepEqual(await stored(), failSave ? before : { ...before, [voiceKey]: voice.name });
+    assert.equal(await sound.getAttribute("aria-pressed"), enabled);
+    assert.equal(await automatic.getAttribute("aria-checked"), "false");
+    assert.equal(await area.locator(".ogura-typing").count(), 0);
+    if (failSave) return;
+    await sound.click();
+  }
+  await page.reload();
+  await openMenu(area);
+  await open();
+  assert.deepEqual(await selected(), [voice.name]);
+  await close();
+}
+
+async function newReadingPage(browser, errors, viewport = { width: 320, height: 568 }) {
+  const page = await browser.newPage({ locale: "ja-JP", viewport, reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", error => errors.push(error.message));
+  return page;
+}
+
+const loadingNotice = area => area.getByText("音声ファイルを読み込み中です。", { exact: true });
+
+async function checkReadingPosition(area, number) {
+  await checkStartPosition(area, number, ['.classic-lines [aria-current="step"]', ".ogura-typing input", ".ogura-loading"]);
+  assert.ok(await typingField(area).evaluate(el => document.activeElement === el));
+}
+
+async function scrollToTopWhileLoading(loading) {
+  // Read before the scroll event so a passing test requires a real displacement.
+  assert.ok(await loading.evaluate(line => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    return scrollY === 0 && line.getBoundingClientRect().bottom > visualViewport.offsetTop + visualViewport.height;
+  }));
+}
+
+async function checkManualScroll(area, action) {
+  const page = area.page();
+  const loading = loadingNotice(area);
+  const start = await page.evaluate(() => scrollY);
+  assert.ok(start > 0, action);
+  const focus = action === "focus" ? button(area, "停止") : typingField(area);
+  if (action === "focus") {
+    await focus.evaluate(el => el.focus({ preventScroll: true }));
+    await scrollToTopWhileLoading(loading);
+  } else {
+    await page.mouse.move(12, 280);
+    await page.mouse.wheel(0, -Math.max(600, Math.ceil(start)));
+    await page.waitForFunction(() => scrollY === 0);
+  }
+  assert.equal(await settledScroll(page), 0, action);
+  assert.ok(await focus.evaluate(el => document.activeElement === el));
+  assert.ok(await loading.evaluate(line => line.getBoundingClientRect().bottom > visualViewport.offsetTop + visualViewport.height));
+}
+
+// Each gesture takes over placement for the rest of the opening. End the
+// page there so no later input depends on restoring an old scroll offset.
+async function checkManualOpeningScroll(browser, origin, voice, cue, action) {
+  const errors = [];
+  const page = await newReadingPage(browser, errors);
+  const gate = Promise.withResolvers();
+  try {
+    await page.route(cue, async route => {
+      await gate.promise;
+      await route.abort();
+    });
+    if (recordedBuild) {
+      await page.addInitScript(([key, name]) => localStorage.setItem(key, name), [voiceKey, voice.name]);
+    }
+    await page.goto(origin + path);
+    const area = page.locator(".classics");
+    await openMenu(area);
+    if (action === "focus") {
+      const auto = area.getByRole("switch", { name: "自動読み上げ" });
+      await auto.click();
+      await settledScroll(page);
+      assert.equal(await auto.getAttribute("aria-checked"), "true", "検査の前提: 自動読み上げがオン");
+    }
+    await Promise.all([page.waitForRequest(cue), selectPoemByNumber(area, 1)]);
+    const loading = loadingNotice(area);
+    await loading.waitFor();
+    await checkReadingPosition(area, 1);
+    await checkManualScroll(area, action);
+    assert.deepEqual(errors, []);
+  } finally {
+    gate.resolve();
+    await page.close();
+  }
+}
+
+async function observeReadings(area) {
+  const page = area.page();
+  // Only the cue and voice connect directly to the output. Observe real
+  // starts/stops without changing the keyboard mix or faking the audio clock.
+  await page.evaluate(() => {
+    window.readings = [];
+    const direct = new WeakMap();
+    const proto = AudioBufferSourceNode.prototype;
+    const { connect, start, stop } = proto;
+    proto.connect = function (...args) {
+      if (args[0] === this.context.destination) direct.set(this, { stopped: false });
+      return connect.apply(this, args);
+    };
+    proto.start = function (...args) {
+      const entry = direct.get(this);
+      const notice = entry && document.querySelector(".classics .ogura-loading")?.textContent;
+      const result = start.apply(this, args);
+      if (entry) {
+        window.readingContext = this.context;
+        window.readings.push(Object.assign(entry, { at: args[0], duration: this.buffer.duration, notice }));
+      }
+      return result;
+    };
+    proto.stop = function (...args) {
+      if (direct.has(this)) direct.get(this).stopped = true;
+      return stop.apply(this, args);
+    };
+  });
+  const loading = loadingNotice(area);
+  return async count => {
+    await page.waitForFunction(n => window.readings.length >= n, count);
+    const reads = await page.evaluate(() => window.readings);
+    assert.equal(reads.length, count);
+    for (const [i, read] of reads.entries()) assert.equal(read.notice, "", `start #${i + 1} 時点の読み込み通知`);
+    assert.equal(await loading.count(), 0);
+    return reads;
+  };
+}
+
+async function inView(locator) {
+  const bounds = await locator.evaluate(el => {
+    const { top, bottom, left, right } = el.getBoundingClientRect();
+    const view = visualViewport;
+    return { top, bottom, left, right, text: el.textContent,
+      start: Math.max(view.offsetTop, document.querySelector("header").getBoundingClientRect().bottom),
+      end: view.offsetTop + view.height, x: view.offsetLeft, width: view.width };
+  });
+  assert.ok(bounds.top >= bounds.start && bounds.bottom <= bounds.end &&
+    bounds.left >= bounds.x && bounds.right <= bounds.x + bounds.width, JSON.stringify(bounds));
+}
+
+function recordingUrl(origin, stem) {
+  const file = recording(stem);
+  return file && origin + "/assets/" + file;
+}
+
+async function openReadingMenu(page, origin, voice, font, automatic) {
+  if (voice) await page.addInitScript(([key, name]) => localStorage.setItem(key, name), [voiceKey, voice.name]);
+  await page.goto(origin + path);
+  const area = page.locator(".classics");
+  await waitForClassics(area);
+  if (font) await page.evaluate(size => { document.documentElement.style.fontSize = size; }, font);
+  await openMenu(area);
+  const auto = area.getByRole("switch", { name: "自動読み上げ" });
+  if (automatic) await auto.click();
+  await settledScroll(page);
+  if (recordedBuild) assert.equal(await auto.getAttribute("aria-checked"), String(automatic), "検査の前提: 自動読み上げ");
+  else assert.equal(await auto.count(), 0);
+  return area;
+}
+
+// The opening cue can still be pending before any source has started. Identify
+// its actual bytes by URL so neither the keyboard nor a concurrent voice waits.
+async function holdDecode(page, url) {
+  await page.evaluate(url => {
+    const read = Response.prototype.arrayBuffer;
+    const decode = AudioContext.prototype.decodeAudioData;
+    let target;
+    Response.prototype.arrayBuffer = async function () {
+      const bytes = await read.call(this);
+      if (this.url === url) target = bytes;
+      return bytes;
+    };
+    AudioContext.prototype.decodeAudioData = async function (bytes, ...args) {
+      const buffer = await decode.call(this, bytes, ...args);
+      if (bytes === target) await new Promise(resolve => { window.releaseDecode = resolve; });
+      return buffer;
+    };
+  }, url);
+}
+
+async function checkLoadingPlacement(browser, origin) {
+  const seventeen = additions.find(item => item.number === 17);
+  const cue = recordingUrl(origin, "koto");
+  const short = { width: 390, height: 369 };
+  const tall = { width: 320, height: 568 };
+  const resized = { width: 320, height: 390 };
+  async function checkHeader(page, size) {
+    const bottom = await page.locator("header").evaluate(el => el.getBoundingClientRect().bottom);
+    // At 125% the two heights must straddle the paper's compact breakpoint.
+    assert.ok(bottom > 0 && (resized.height - bottom < 280) === (size === "large"),
+      `検査の前提: ヘッダ ${size} 下端 ${bottom}`);
+  }
+  async function checkStable(area) {
+    const frames = await area.evaluate(async el => {
+      const parts = [document.querySelector("header"),
+        ...el.querySelectorAll('.classic-paper, .classic-lines [aria-current="step"], .ogura-typing input, .ogura-loading')];
+      const positions = [];
+      for (let i = 0; i < 5; i++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        positions.push([scrollY, ...parts.flatMap(part => {
+          const { top, bottom } = part.getBoundingClientRect();
+          return [top, bottom];
+        })]);
+      }
+      return positions;
+    });
+    for (const frame of frames.slice(1)) assert.deepEqual(frame, frames[0], "読み込み中に表示位置が変動");
+  }
+  async function pending(area, item, index) {
+    const loading = loadingNotice(area);
+    await loading.waitFor();
+    await settledScroll(area.page(), 22);
+    await checkPhrase(area, item, index);
+    await checkReadingPosition(area, item.number);
+    await inView(loading);
+    assert.equal(await area.page().evaluate(() => window.readings.length), 0);
+  }
+
+  // Finish the actual exercise before holding only the next first phrase.
+  for (const item of [seventeen, additions.find(poem => poem.number === 5)]) {
+    const voice = voices.find(v => recording(verseStems(item, v.prefix)[0]));
+    if (!voice) continue;
+    const clip = recordingUrl(origin, verseStems(item, voice.prefix)[0]);
+    const retry = item === seventeen;
+    // Keep the short-screen decode case and exercise both header sizes before the fetch.
+    for (const [vertical, header] of [[false], [false, "small"], [true, "small"], [false, "large"], [true, "large"]]) {
+      const holdFetch = !!header;
+      const errors = [];
+      const page = await newReadingPage(browser, errors, holdFetch ? tall : short);
+      const gate = Promise.withResolvers();
+      try {
+        const area = await openReadingMenu(page, origin, voice, "125%", true);
+        if (retry) await selectPoemByNumber(area, item.number);
+        else {
+          await button(area, "百首通し").click();
+          await button(area, "第1番から始める").click();
+          for (const poem of pilot) {
+            await typeKeys(area, keys(poem.segments));
+            await button(area, "次へ").click();
+          }
+        }
+        const before = retry ? item : additions.find(poem => poem.number === 4);
+        await checkPhrase(area, before);
+        await typeKeys(area, keys(before.segments));
+        const again = button(area, retry ? "もう一度" : "次へ");
+        await again.waitFor();
+        if (vertical) {
+          const direction = button(area, "縦書き");
+          // Clear the sticky header in WebKit without centering the retry or next button.
+          await direction.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+          await settledScroll(page);
+          await direction.click();
+          assert.equal(await direction.getAttribute("aria-pressed"), "true");
+        }
+        if (holdFetch) {
+          await page.evaluate(top => window.scrollTo({ top, behavior: "instant" }), header === "large" ? 0 : 160);
+        }
+        const resultScroll = await settledScroll(page);
+        if (holdFetch) {
+          assert.equal(resultScroll === 0, header === "large");
+          await checkHeader(page, header);
+        }
+        const started = await observeReadings(area);
+        const requests = [];
+        page.on("request", req => { if (req.url().endsWith(".mp3")) requests.push(req.url()); });
+        if (holdFetch) await page.route(clip, async route => { await gate.promise; await route.continue(); });
+        else await holdDecode(page, clip);
+        await Promise.all([page.waitForRequest(clip), again.click()]);
+        if (holdFetch) await page.setViewportSize(resized);
+        else await page.waitForFunction(() => !!window.releaseDecode);
+        await pending(area, item, 0);
+        assert.equal(await area.locator(".classic-paper").getAttribute("data-vertical"), String(vertical));
+        if (holdFetch) {
+          await checkHeader(page, "small");
+          await checkStable(area);
+        }
+        if (header === "large") {
+          await checkManualScroll(area, "wheel");
+          await checkHeader(page, "large");
+          const first = keys([item.segments[0]])[0];
+          await typeKeys(area, first);
+          assert.equal(await settledScroll(page, 22), 0, "ヘッダを手で広げた後の第一句の入力");
+          await checkPhrase(area, item, 0, first);
+          assert.ok(await loadingNotice(area).isVisible());
+          assert.equal(await page.evaluate(() => window.readings.length), 0);
+        }
+        if (holdFetch) gate.resolve();
+        else await page.evaluate(() => window.releaseDecode());
+        await started(1);
+        assert.deepEqual(requests, [clip]);
+        assert.deepEqual(errors, []);
+      } finally {
+        gate.resolve();
+        await page.close();
+      }
+    }
+  }
+
+  if (!cue) return;
+  const voice = voices.find(v => verseStems(seventeen, v.prefix).every(recording));
+  for (const automatic of [false, true]) {
+    if (automatic && !voice) continue;
+    const errors = [];
+    const page = await newReadingPage(browser, errors, short);
+    try {
+      const area = await openReadingMenu(page, origin, voice, "125%", automatic);
+      const started = await observeReadings(area);
+      const requests = [];
+      page.on("request", req => { if (req.url().endsWith(".mp3")) requests.push(req.url()); });
+      await holdDecode(page, cue);
+      await selectPoemByNumber(area, seventeen.number);
+      await page.waitForFunction(() => !!window.releaseDecode);
+      const expected = [cue];
+      for (const [i, part] of seventeen.segments.entries()) {
+        if (automatic) expected.push(recordingUrl(origin, verseStems(seventeen, voice.prefix)[i]));
+        await pending(area, seventeen, i);
+        await page.setViewportSize(tall);
+        await settledScroll(page);
+        await page.setViewportSize({ width: 320, height: 274 });
+        await pending(area, seventeen, i);
+        await page.setViewportSize(tall);
+        await settledScroll(page);
+        assert.deepEqual(requests, expected);
+        if (i < 4) {
+          if (!i) await page.setViewportSize(short);
+          await settledScroll(page);
+          await typeKeys(area, keys([part]));
+        }
+      }
+      await checkManualScroll(area, "wheel");
+      await typeKeys(area, "m");
+      assert.equal(await typed(area), "m");
+      assert.equal(await settledScroll(page, 22), 0, "手で上に戻った後の同じ句の入力");
+      await page.evaluate(() => window.releaseDecode());
+      const reads = await started(automatic ? 2 : 1);
+      if (automatic) assert.ok(Math.abs(reads[1].at - reads[0].at - 1.15) < 0.1);
+      assert.deepEqual(requests, expected);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkNextPhraseLoading(browser, origin) {
+  const item = additions.find(poem => poem.number === 17);
+  const voice = voices.find(v => verseStems(item, v.prefix).every(recording));
+  if (!voice) return;
+  const cue = recordingUrl(origin, "koto");
+  const clips = verseStems(item, voice.prefix).map(stem => recordingUrl(origin, stem));
+  const standard = useWebKit ? [360, 780, 398] : [390, 844, 395];
+  const sizes = [standard, [320, 568, 274, "125%"],
+    [390, 844, 369, "125%"], [320, 568, 390, "125%"], [390, 369, 369, "125%"]];
+  for (const [width, height, short, font] of sizes) {
+    const errors = [];
+    const page = await newReadingPage(browser, errors, { width, height });
+    try {
+      const area = await openReadingMenu(page, origin, voice, font, true);
+      const started = await observeReadings(area);
+      const requests = [];
+      page.on("request", req => { if (req.url().endsWith(".mp3")) requests.push(req.url()); });
+      const paper = area.locator(".classic-paper");
+      const paperPosition = () => paper.evaluate(el => [el.clientHeight, el.scrollTop]);
+      const loading = loadingNotice(area);
+      const checkPending = async index => {
+        await loading.waitFor();
+        const position = await settledScroll(page, 6);
+        await checkPhrase(area, item, index);
+        await checkReadingPosition(area, item.number);
+        await inView(loading);
+        return position;
+      };
+      // Hold the opening fetch before we have a reading context to instrument.
+      const gate = Promise.withResolvers();
+      await page.route(clips[0], async route => {
+        await gate.promise;
+        await route.continue();
+      });
+      let opening, initialPaper;
+      try {
+        await selectPoemByNumber(area, item.number);
+        opening = await checkPending(0);
+        initialPaper = await paperPosition();
+      } finally {
+        gate.resolve();
+      }
+      let count = cue ? 2 : 1;
+      const first = await started(count);
+      assert.equal(await settledScroll(page), opening, "第一句の準備完了");
+      assert.deepEqual(await paperPosition(), initialPaper, "第一句の準備完了");
+      if (cue) assert.ok(Math.abs(first[1].at - first[0].at - 1.15) < 0.1);
+      assert.equal(await paper.getAttribute("data-vertical"), "false");
+      // Hold just the reading context's next decodes, after the opening has finished preparing.
+      await page.evaluate(() => {
+        const ctx = window.readingContext;
+        const decode = ctx.decodeAudioData.bind(ctx);
+        ctx.decodeAudioData = async bytes => {
+          const buffer = await decode(bytes);
+          await new Promise((resolve, reject) => {
+            window.releaseDecode = fail => {
+              delete window.releaseDecode;
+              if (fail) reject(new Error("decode failed"));
+              else resolve();
+            };
+          });
+          return buffer;
+        };
+      });
+      if (height !== short) await page.setViewportSize({ width, height: short });
+      await settledScroll(page, 6);
+      for (let i = 1; i < clips.length; i++) {
+        const label = `${width}×${height}→${short} 第17番 第${i + 1}句`;
+        await typeKeys(area, keys([item.segments[i - 1]]));
+        await page.waitForFunction(() => !!window.releaseDecode);
+        let position = await checkPending(i);
+        let frame = await paperPosition();
+        assert.deepEqual(requests, [cue, ...clips.slice(0, i + 1)].filter(Boolean), label);
+        assert.equal(await page.evaluate(() => window.readings.length), count, label);
+        if (i === 1 && short !== 274) {
+          await typeKeys(area, "1");
+          assert.match(await area.getByRole("status").innerText(), /ミス/);
+          assert.equal(await settledScroll(page), position, label + " ミス");
+          assert.deepEqual(await paperPosition(), frame, label + " ミス");
+          await inView(area.getByRole("status"));
+          await inView(loading);
+        }
+        if (height === short && i === 1) {
+          // Read ahead inside the paper without moving the page or losing the chosen offset.
+          const end = await paper.evaluate(el => {
+            el.scrollTop = el.scrollHeight;
+            return el.scrollTop;
+          });
+          assert.ok(end > frame[1], label);
+          frame = [frame[0], end];
+          assert.equal(await settledScroll(page), position, label);
+          assert.deepEqual(await paperPosition(), frame, label);
+          assert.ok(await paper.evaluate(el => {
+            const last = el.querySelector(".classic-lines > p:last-child").getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            return last.top >= box.top && last.bottom <= box.bottom;
+          }), label);
+        }
+        const stop = !!font && i === 2;
+        const fail = !!font && i === 3;
+        if (i === 4) {
+          await checkManualScroll(area, font ? "focus" : "wheel");
+          position = 0;
+        }
+        if (stop) {
+          // Avoid Playwright scrolling the button into view before the click.
+          await button(area, "停止").dispatchEvent("click");
+          assert.equal(await loading.count(), 0);
+        }
+        await page.evaluate(fail => window.releaseDecode(fail), fail);
+        if (fail) await area.getByText("再生できませんでした。").waitFor();
+        if (!stop && !fail) count++;
+        await started(count);
+        assert.equal(await settledScroll(page), position, label + " 待機終了");
+        assert.deepEqual(await paperPosition(), frame, label + " 待機終了");
+        const focus = i === 4 && font ? area.locator("[data-listening]") : typingField(area);
+        assert.ok(await focus.evaluate(el => document.activeElement === el), label);
+      }
+      await typingField(area).focus();
+      await typeKeys(area, keys([item.segments.at(-1)]));
+      assert.ok(await area.locator(".ogura-result .classic-paper").evaluate(el =>
+        getComputedStyle(el).maxHeight === "none" && el.scrollHeight <= el.clientHeight), "結果の紙面に高さ制限が残った");
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+// Recall and results have no current phrase. Shrink an already visible notice
+// while the cue or the last permitted verse is still being prepared.
+async function checkLoadingWithoutPhrase(browser, origin) {
+  const item = additions.find(poem => poem.number === 17);
+  const cue = recordingUrl(origin, "koto");
+  const available = voices.filter(v => verseStems(item, v.prefix).every(recording));
+  const cases = [
+    { mode: "下の句当て", kana: true },
+    { mode: "作者当て", vertical: true, edge: true },
+    { mode: "下の句当て", vertical: true, model: true },
+    { mode: "作者当て", kana: true, model: true, edge: true },
+    { mode: "下の句当て", model: true, small: true },
+    { mode: "下の句当て", opening: true },
+    { mode: "下の句当て", opening: true, small: true },
+    { mode: "決まり字", opening: true, kana: true },
+    { mode: "下の句当て", result: true },
+    { mode: "決まり字", result: true, vertical: true },
+    { mode: "一首通し", result: true },
+  ];
+  for (const { mode, kana, vertical, model, small, edge, opening, result } of cases) {
+    const voice = kana || vertical ? available.at(-1) : available[0];
+    if (opening ? !cue : !voice) continue;
+    const width = small ? 320 : 390;
+    const tall = { width, height: small ? 568 : 844 };
+    const errors = [];
+    const page = await newReadingPage(browser, errors, tall);
+    const gate = Promise.withResolvers();
+    try {
+      const area = await openReadingMenu(page, origin, voice, small ? "125%" : undefined, false);
+      const click = name => button(area, name).click();
+      if (kana) await click("かな入力（JIS）");
+      await click(mode);
+      const started = await observeReadings(area);
+      const requests = [];
+      page.on("request", request => { if (request.url().endsWith(".mp3")) requests.push(request.url()); });
+      const select = () => selectPoemByNumber(area, item.number);
+      const initial = cue && !opening ? 1 : 0;
+      if (!opening) {
+        await select();
+        if (cue) await started(1);
+        if (vertical) {
+          await button(area, "縦書き").evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+          await settledScroll(page);
+          await click("縦書き");
+        }
+        if (model) await click("答えを見る");
+        if (result) await typeKeys(area, keys(item.segments.slice(mode === "一首通し" ? 0 : 3)));
+      }
+      const count = result || mode === "作者当て" ? 5 : 3;
+      const clips = opening ? [] : verseStems(item, voice.prefix).slice(0, count).map(stem => recordingUrl(origin, stem));
+      const last = opening ? cue : clips.at(-1);
+      if (model) await holdDecode(page, last);
+      else await page.route(last, async route => { await gate.promise; await route.continue(); }, { times: 1 });
+      const listen = () => click(result ? "一首を聴く" : "聴く");
+      await Promise.all([page.waitForRequest(last), opening ? select() : listen()]);
+      if (model) await page.waitForFunction(() => !!window.releaseDecode);
+      const loading = loadingNotice(area);
+      const anchor = result ? button(area, "停止") : kana ? area.locator("[data-kana-board]") : typingField(area);
+      const focus = await page.evaluateHandle(() => document.activeElement);
+      const pending = async priority => {
+        await loading.waitFor();
+        await settledScroll(page, 22);
+        assert.ok(await focus.evaluate(el => document.activeElement === el));
+        if (!result) assert.ok(await anchor.evaluate(el => document.activeElement === el));
+        await inView(priority ?? anchor);
+        if (!priority) await inView(loading);
+        assert.equal(await page.evaluate(() => window.readings.length), initial);
+      };
+      // Clicking may scroll the field's top edge under the header.
+      const cursor = small && model ? area.locator(".prompt-cursor") : undefined;
+      await pending(cursor);
+      if (cursor) await inView(loading);
+      assert.equal(await area.locator(".classic-paper").getAttribute("data-vertical"), String(!!vertical));
+      if (opening && !kana && !small) {
+        // Even a fractional overhang must be corrected (no 1px tolerance).
+        const height = await loading.evaluate(el => Math.ceil(el.getBoundingClientRect().bottom) - 1);
+        await page.setViewportSize({ width, height });
+        await pending();
+      }
+      const height = edge ? await anchor.evaluate(el => Math.ceil(el.getBoundingClientRect().bottom) + 3)
+        : small ? 274 : 390;
+      await page.setViewportSize({ width, height });
+      await pending(cursor);
+      if (cursor || (result && mode === "決まり字")) {
+        // Leave just the field height + 3px, or room below the header for Stop alone.
+        const tight = await anchor.evaluate(el => Math.ceil(el.getBoundingClientRect().height +
+          (el.matches("button") ? document.querySelector("header").getBoundingClientRect().bottom : 0)) + 3);
+        await page.setViewportSize({ width, height: tight });
+        await pending(cursor ?? anchor);
+      }
+      if (!result && !model) {
+        if (mode === "作者当て") assert.doesNotMatch(await area.innerHTML(), /在原業平|ありはら|ありわら|なりひら/);
+        else await hidden(area, item);
+        assert.equal(await area.locator(".prompt-cursor, .kana-hint b").count(), 0);
+      }
+      assert.deepEqual(requests, [cue, ...clips].filter(Boolean));
+      if (result) {
+        await click("停止");
+        assert.equal(await loading.count(), 0);
+      }
+      if (model) await page.evaluate(() => window.releaseDecode());
+      else gate.resolve();
+      await started(initial + (result ? 0 : opening ? 1 : count));
+      if (result) {
+        // No stale correction after stop. A retry must track a fresh resize,
+        // then yield to the reader even while the fifth decode is pending.
+        const checkReleased = async () => {
+          await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+          await page.setViewportSize({ width, height: 274 });
+          assert.equal(await settledScroll(page, 22), 0);
+          assert.equal(await loading.count(), 0);
+        };
+        await checkReleased();
+        await started(initial);
+        if (mode !== "決まり字") {
+          await page.setViewportSize(tall);
+          if (mode === "下の句当て") {
+            await page.route(last, route => route.abort(), { times: 1 });
+            await listen();
+            await area.getByText("再生できませんでした。").waitFor();
+          }
+          await holdDecode(page, last);
+          await listen();
+          await page.waitForFunction(() => !!window.releaseDecode);
+          await page.setViewportSize({ width, height });
+          await pending();
+          if (mode === "下の句当て") {
+            assert.ok(await page.evaluate(() => scrollY > 0));
+            await page.mouse.move(12, 280);
+            await page.mouse.wheel(0, -1500);
+            await page.waitForFunction(() => scrollY === 0);
+            await page.setViewportSize({ width, height: 320 });
+            assert.equal(await settledScroll(page, 22), 0);
+            assert.ok(await loading.evaluate(el => el.getBoundingClientRect().bottom > visualViewport.height));
+            assert.ok(await focus.evaluate(el => document.activeElement === el));
+          }
+          await page.evaluate(() => window.releaseDecode());
+          await started(initial + 5);
+          await checkReleased();
+        }
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      gate.resolve();
+      await page.close();
+    }
+  }
+}
+
 // Exercise real fetch/decode/playback only in a build containing recordings.
 // The ordinary input and traffic checks below also run in a public-only build.
-async function checkReadings(browser, origin) {
-  const url = stem => {
-    const file = recording(stem);
-    return file && origin + "/assets/" + file;
-  };
+async function checkReadings(browser, origin, voice) {
+  const url = stem => recordingUrl(origin, stem);
   const cue = url("koto");
   if (!recordedBuild && !cue) return;
-  const page = await browser.newPage({ locale: "ja-JP", viewport: { width: 320, height: 568 }, reducedMotion: "reduce" });
-  page.setDefaultTimeout(8000);
+  if (cue) {
+    await checkManualOpeningScroll(browser, origin, voice, cue, "wheel");
+    if (recordedBuild) await checkManualOpeningScroll(browser, origin, voice, cue, "focus");
+  }
   const errors = [];
-  page.on("pageerror", error => errors.push(error.message));
+  const page = await newReadingPage(browser, errors);
   const requests = [];
   let failNext = false;
   let held;
@@ -1411,43 +2114,13 @@ async function checkReadings(browser, origin) {
   const area = page.locator(".classics");
   await openMenu(area);
   const automatic = area.getByRole("switch", { name: "自動読み上げ" });
-  if (recordedBuild) assert.equal(await automatic.getAttribute("aria-checked"), "false");
-  else assert.equal(await automatic.count(), 0);
+  if (recordedBuild) {
+    assert.equal(await automatic.getAttribute("aria-checked"), "false");
+    await checkReadingSettings(page, area, voice);
+  } else assert.equal(await automatic.count(), 0);
   assert.deepEqual(requests, []);
-  // Only the cue and voice connect directly to the output. Observe real
-  // starts/stops without changing the keyboard mix or faking the audio clock.
-  await page.evaluate(() => {
-    window.readings = [];
-    const direct = new WeakMap();
-    const proto = AudioBufferSourceNode.prototype;
-    const { connect, start, stop } = proto;
-    proto.connect = function (...args) {
-      if (args[0] === this.context.destination) direct.set(this, { stopped: false });
-      return connect.apply(this, args);
-    };
-    proto.start = function (...args) {
-      const result = start.apply(this, args);
-      const entry = direct.get(this);
-      if (entry) window.readings.push(Object.assign(entry, { at: args[0], duration: this.buffer.duration }));
-      return result;
-    };
-    proto.stop = function (...args) {
-      if (direct.has(this)) direct.get(this).stopped = true;
-      return stop.apply(this, args);
-    };
-  });
-  const loading = area.getByText("音声ファイルを読み込み中です。", { exact: true });
-  const inView = async locator => {
-    const bounds = await locator.evaluate(el => {
-      const { top, bottom, left, right } = el.getBoundingClientRect();
-      const view = visualViewport;
-      return { top, bottom, left, right, text: el.textContent,
-        start: Math.max(view.offsetTop, document.querySelector("header").getBoundingClientRect().bottom),
-        end: view.offsetTop + view.height, x: view.offsetLeft, width: view.width };
-    });
-    assert.ok(bounds.top >= bounds.start && bounds.bottom <= bounds.end &&
-      bounds.left >= bounds.x && bounds.right <= bounds.x + bounds.width, JSON.stringify(bounds));
-  };
+  const started = await observeReadings(area);
+  const loading = loadingNotice(area);
   const whileLoading = async (url, count, action, check, status = "") => {
     const gate = Promise.withResolvers();
     held = { url, promise: gate.promise };
@@ -1469,18 +2142,18 @@ async function checkReadings(browser, origin) {
       gate.resolve();
     }
   };
-  const started = async count => {
-    await page.waitForFunction(n => window.readings.length >= n, count);
-    await loading.waitFor({ state: "detached" });
-    const reads = await page.evaluate(() => window.readings);
-    assert.equal(reads.length, count);
-    return reads;
-  };
   const click = name => button(area, name).click();
   const first = () => selectPoemByNumber(area, 1);
-  const verses = verseStems(pilot[0]).map(url);
+  const verses = verseStems(pilot[0], voice.prefix).map(url);
+  const checkOpeningScroll = async () => {
+    await checkReadingPosition(area, 1);
+    await scrollToTopWhileLoading(loading);
+    await checkReadingPosition(area, 1);
+    await inView(loading);
+  };
   if (cue) {
     await whileLoading(cue, 0, first, async () => {
+      await checkOpeningScroll();
       await typeKeys(area, "ak");
       await checkPhrase(area, pilot[0], 0, "ak");
     });
@@ -1490,6 +2163,7 @@ async function checkReadings(browser, origin) {
     await typeKeys(area, "ak");
   }
   assert.deepEqual(requests, cue ? [cue] : []);
+  assert.equal(await area.locator("dialog.practice-settings").count(), 0);
   // The sequence below needs the cue and all five clips of poem 1.
   // With an incomplete fixture, check the actual first-verse outcome instead.
   if (!cue || !verses.every(Boolean)) {
@@ -1501,10 +2175,13 @@ async function checkReadings(browser, origin) {
       assert.equal(await area.getByRole("button", { name: /聴く|停止/ }).count(), 0);
     }
     assert.deepEqual(requests, [cue, verses[0]].filter(Boolean));
+    if (recordedBuild && !voice.available && voice.name !== "女性C") {
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), voiceKey), voice.name);
+    }
     await checkPhrase(area, pilot[0], 0, "ak");
     assert.deepEqual(errors, []);
     await page.close();
-    console.log("320px: hyakunin-isshu partial recordings OK");
+    console.log("320px: hyakunin-isshu partial recordings OK", voice.name);
     return;
   }
   failNext = true;
@@ -1528,6 +2205,7 @@ async function checkReadings(browser, origin) {
   await automatic.click();
   await whileLoading(verses[0], 3, first, async () => {
     assert.ok(await button(area, "停止").isEnabled());
+    await checkOpeningScroll();
     await checkPhrase(area, pilot[0]);
   });
   const reads = await started(5);
@@ -1627,7 +2305,7 @@ async function checkReadings(browser, origin) {
   await started(25);
 
   const item = additions.find(poem => poem.number === 17);
-  const clips = verseStems(item).map(url);
+  const clips = verseStems(item, voice.prefix).map(url);
   if (clips.every(Boolean)) {
     const clickPracticeMode = async name => {
       await button(area, name).evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -1667,7 +2345,7 @@ async function checkReadings(browser, origin) {
   }
   assert.deepEqual(errors, []);
   await page.close();
-  console.log("320px: hyakunin-isshu recordings OK");
+  console.log("320px: hyakunin-isshu recordings OK", voice.name);
 }
 
 async function check(page, origin, width, method) {
@@ -1692,6 +2370,7 @@ async function check(page, origin, width, method) {
   assert.equal(await page.locator(`main a[href^="${libraryPath}/"]`).count(), 0);
   await openMenu(area);
   assert.equal(await area.locator(".ogura-menu li button:enabled").count(), 10);
+  assert.equal(await button(area, "練習設定").count(), recordedBuild ? 1 : 0);
   assert.ok(await button(area, "今日の一首").isEnabled());
   await button(area, "百首通し").click();
   assert.ok(await button(area, "第1番から始める").isEnabled());
@@ -1777,7 +2456,12 @@ try {
   const { origin } = await worker.ready;
   await migrateTestDatabase(await worker.getD1Database("DB"));
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
-  await checkReadings(browser, origin);
+  await checkLoadingPlacement(browser, origin);
+  await checkLoadingWithoutPhrase(browser, origin);
+  if (recordedBuild) await checkNextPhraseLoading(browser, origin);
+  for (const voice of voices) {
+    if (recordedBuild || voice.name === "女性C") await checkReadings(browser, origin, voice);
+  }
   for (const physical of [false, true]) await composingPractice(browser, origin, physical);
   for (const width of [1160, 390, 320]) {
     // Start monitoring each method before its first attempt, with no records or cached audio.

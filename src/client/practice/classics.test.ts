@@ -410,8 +410,9 @@ function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
 
 // Derive the expected controls from current-edition files, even if 001_1_1 is missing.
 const recordings = import.meta.glob("/src/client/audio/cheers/_ogura/*.mp3");
-const recordedBuild = ogura.some(({ number, revision }) => [1, 2, 3, 4, 5].some(i =>
-  `/src/client/audio/cheers/_ogura/${String(number).padStart(3, "0")}_${revision}_${i}.mp3` in recordings));
+const recordedBuild = ["male-a_", "", "female-d_"].some(prefix =>
+  ogura.some(({ number, revision }) => [1, 2, 3, 4, 5].some(i =>
+    `/src/client/audio/cheers/_ogura/${prefix}${String(number).padStart(3, "0")}_${revision}_${i}.mp3` in recordings)));
 
 function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"], status: string,
   { missed = false, recorded = recordedBuild } = {}) {
@@ -680,11 +681,14 @@ function keyUp(field: HTMLInputElement, key: string, code: string) {
 }
 
 test("未収録の公開版は朗読操作を出さず、五句を打って結果を記録できる", async () => {
+  const key = "dakenbu:ogura:voice";
+  localStorage.setItem(key, "女性D");
+  onTestFinished(() => localStorage.removeItem(key));
   vi.spyOn(oguraAudio, "oguraRecordings").mockReturnValue(undefined);
   const { host, click, cleanup, send } = await mount();
   onTestFinished(cleanup);
   click("一人練習　開く");
-  expect(host.textContent).not.toContain("自動読み上げ");
+  expect(host.textContent).not.toMatch(/自動読み上げ|練習設定|読み上げの声/);
   act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
   expect(host.textContent).not.toMatch(/聴く|停止|音声ファイルを読み込み中/);
   expect(host.querySelector(".ogura-actions, .ogura-loading")).toBeNull();
@@ -692,6 +696,7 @@ test("未収録の公開版は朗読操作を出さず、五句を打って結�
   expect(host.textContent).not.toMatch(/聴く|停止|音声ファイルを読み込み中/);
   expect(host.querySelector(".ogura-actions, .ogura-loading")).toBeNull();
   expectResult(host, ogura[0], "full", "手本使用", { recorded: false });
+  expect(localStorage.getItem(key)).toBe("女性D");
   expect(entry(loadProgress().progress, ogura[0], "full")?.status).toBe("helped");
   expect(send).not.toHaveBeenCalled();
 });
@@ -701,7 +706,8 @@ test("未収録の公開版は朗読操作を出さず、五句を打って結�
 async function typingWithSlowAudio(method: Round["method"] = "roman") {
   if (method === "kana") rememberKana();
   vi.spyOn(oguraAudio, "oguraRecordings").mockReturnValue({
-    koto: "koto", hasVoice: true, verse: (item, index) => item.number + "/" + (index + 1),
+    koto: "koto", voices: ["男性A", "女性C", "女性D"],
+    verse: (item, index, voice) => (voice === "女性C" ? "" : voice) + item.number + "/" + (index + 1),
   });
   vi.spyOn(soundEngine, "prepare").mockReturnValue(new Promise(() => {}));
   vi.spyOn(soundEngine, "press").mockImplementation(() => {});
@@ -763,6 +769,32 @@ test("IMEで句をまたいで二打を判定した時も現在の句だけを�
   expect(requests()).toEqual([["koto", false], ["1/1", true], ["1/2", false]]);
   typeKeys(host, "arionoionotoma");
   expect(requests()).toEqual([["koto", false], ["1/1", true], ["1/2", true], ["1/3", false]]);
+});
+
+test.each(["男性A", "女性C", "女性D"])("JISかなで保存済みの%sだけを五句・聴き直し・結果・再挑戦で使う", async voice => {
+  const key = "dakenbu:ogura:voice";
+  localStorage.setItem(key, voice);
+  onTestFinished(() => localStorage.removeItem(key));
+  const { host, click, select, requests } = await typingWithSlowAudio("kana");
+  const item = ogura[16];
+  const verses = item.segments.map((_, i) => (voice === "女性C" ? "" : voice) + "17/" + (i + 1));
+  select(17);
+  const board = kanaBoard(host);
+  for (const [i, part] of item.segments.entries()) {
+    expect(requests().at(-1)).toEqual([verses[i], false]);
+    click("停止");
+    click("聴く");
+    expect(document.activeElement).toBe(board);
+    typeKana(board, part.reading);
+  }
+  expectResult(host, item, "full", "手本使用", { recorded: true });
+  const previous = ["koto", ...verses.flatMap(url => [url, url])].map(url => [url, true]);
+  expect(requests()).toEqual(previous);
+  click("一首を聴く");
+  expect(requests()).toEqual([...previous, ...verses.map(url => [url, false])]);
+  click("もう一度");
+  expect(requests()).toEqual([...previous, ...verses.map(url => [url, true]), [verses[0], false]]);
+  expect(document.activeElement).toBe(kanaBoard(host));
 });
 
 test("JISかなは句末の濁点や小書きを含む正打がそろってから朗読を切り替える", async () => {
@@ -2623,7 +2655,8 @@ test("完走の通知前に再開を二度押ししても新しい回にしな�
   click("百首通し");
   finishElsewhere(99);
   const activate = (detail: number) => act(() => {
-    host.querySelector(".ogura-menu .btn-keycap")!.dispatchEvent(new MouseEvent("click", { detail, bubbles: true }));
+    host.querySelector(".ogura-menu .btn-keycap:not(dialog *)")!
+      .dispatchEvent(new MouseEvent("click", { detail, bubbles: true }));
   });
   activate(1);
   activate(2);

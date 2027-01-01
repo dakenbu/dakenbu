@@ -166,6 +166,12 @@ header:has(+ main .classic-paper[data-compact="viewport"]) { position: static; m
   }
 }
 .ogura-auto .setting-switch { min-height: 44px }
+.ogura-menu .practice-tools { max-width: 100%; flex-wrap: wrap }
+.ogura-voices {
+  & .settings-choices button { min-height: 44px }
+  & button:disabled { opacity: .55; cursor: not-allowed }
+  & .settings-note { margin: 6px 0 0 }
+}
 
 /* Swap the live line and an empty row without moving the controls. */
 .ogura-actions {

@@ -12,24 +12,31 @@ import { createOguraTyping } from "./ogura-typing";
 
 const folder = "/src/client/audio/cheers/_ogura/";
 const koto = "koto.mp3";
-const tracks = (number: number) => Array.from({ length: 5 }, (_, i) =>
-  String(number).padStart(3, "0") + "_1_" + (i + 1) + ".mp3");
-const all = [koto, ...ogura.flatMap(item => tracks(item.number))];
+const voiceKey = "dakenbu:ogura:voice";
+const voices = [
+  { name: "男性A", prefix: "male-a_" }, { name: "女性C", prefix: "" }, { name: "女性D", prefix: "female-d_" },
+] as const;
+const tracks = (number: number, prefix = "") => Array.from({ length: 5 }, (_, i) =>
+  prefix + String(number).padStart(3, "0") + "_" + ogura[number - 1].revision + "_" + (i + 1) + ".mp3");
+const all = [koto, ...voices.flatMap(({ prefix }) => ogura.flatMap(item => tracks(item.number, prefix)))];
 const urls = Object.fromEntries(all.map(file => [folder + file, file]));
 
-test("100首の現行版と句番号で引き、旧版や別の話者の同名ファイルで欠品を補わない", () => {
+test.each(voices)("$name の100首を現行版と句番号で引き、別の版や声で欠品を補わない", ({ name, prefix }) => {
   const catalog = audio.oguraRecordings(urls)!;
   expect(catalog.koto).toBe(koto);
-  expect(ogura.flatMap(item => item.segments.map((_, i) => catalog.verse(item, i)))).toEqual(all.slice(1));
+  expect(ogura.flatMap(item => item.segments.map((_, i) => catalog.verse(item, i, name))))
+    .toEqual(ogura.flatMap(item => tracks(item.number, prefix)));
   const missing = { ...urls };
-  delete missing[folder + "100_1_5.mp3"];
-  missing[folder + "100_2_5.mp3"] = "other edition";
-  missing["/src/client/audio/cheers/other/100_1_5.mp3"] = "other speaker";
+  delete missing[folder + prefix + "100_1_5.mp3"];
+  missing[folder + prefix + "100_2_5.mp3"] = "other edition";
+  missing["/src/client/audio/cheers/other/" + prefix + "100_1_5.mp3"] = "other speaker";
   const partial = audio.oguraRecordings(missing)!;
   expect(partial.koto).toBe(koto);
-  expect(partial.verse(ogura[99], 4)).toBeUndefined();
-  expect(partial.verse(ogura[99], 3)).toBe("100_1_4.mp3");
-  expect(audio.oguraRecordings({ [folder + "100_2_5.mp3"]: "other edition" })).toBeUndefined();
+  expect(partial.verse(ogura[99], 4, name)).toBeUndefined();
+  expect(partial.verse(ogura[99], 3, name)).toBe(prefix + "100_1_4.mp3");
+  expect(partial.verse({ ...ogura[99], revision: 2 }, 4, name)).toBe("other edition");
+  expect(audio.oguraRecordings({ [folder + prefix + "100_2_5.mp3"]: "other edition" })).toBeUndefined();
+  expect(audio.oguraRecordings({ [folder + prefix + "100_1_5.mp3"]: "last" })?.voices).toEqual([name]);
   expect(audio.oguraRecordings({})).toBeUndefined();
 });
 
@@ -75,19 +82,37 @@ function mount({ now = (): number => 10, files = urls } = {}) {
   const enabled = soundEngine.isEnabled();
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  act(() => root.render(createElement(StrictMode, null,
+  const render = () => act(() => root.render(createElement(StrictMode, null,
     createElement(Classics, { choice: { method: "roman", select() {} } }))));
+  render();
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();
     if (soundEngine.isEnabled() !== enabled) soundEngine.setEnabled(enabled);
     localStorage.removeItem(progressKey);
+    localStorage.removeItem(voiceKey);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
   const button = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name);
   const click = (name: string) => act(() => button(name)!.click());
+  const settings = () => {
+    const dialog = host.querySelector("dialog.practice-settings") as HTMLDialogElement;
+    // jsdom has no native dialog methods. The browser test exercises the modal and focus.
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    click("練習設定");
+    expect(dialog.open).toBe(true);
+    return dialog;
+  };
+  const choose = (name: string) => {
+    const dialog = settings();
+    click(name);
+    expect(button(name)?.getAttribute("aria-pressed")).toBe("true");
+    click("完了");
+    expect(dialog.open).toBe(false);
+  };
   const pointer = (name: string | Element, detail: number) => {
     const node = typeof name === "string" ? button(name)! : name;
     const target = node.querySelector("span") ?? node;
@@ -115,7 +140,9 @@ function mount({ now = (): number => 10, files = urls } = {}) {
   const end = () => act(() => sources.at(-1)!.onended!());
   click("一人練習　開く");
   const leave = () => act(() => root.render(null));
-  return { host, button, click, pointer, first, seventeen, type, field, complete, end, leave, sources, played, requested, fetch, decode, resume, close, destination };
+  const revisit = () => { leave(); render(); click("一人練習　開く"); };
+  return { host, button, click, settings, choose, revisit, pointer, first, seventeen, type, field, complete, end, leave,
+    sources, played, requested, fetch, decode, resume, close, destination };
 }
 
 function mountWithClock() {
@@ -145,6 +172,182 @@ function expectLoading(host: HTMLElement) {
   expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
 }
 
+test("全5モードの練習設定で声だけを選び、音も練習も始めずに保存する", async () => {
+  const { host, button, click, settings, revisit, first, complete, requested, played, resume } = mount();
+  const selected = () => [...host.querySelectorAll(".ogura-voices [aria-pressed=true]")].map(b => b.textContent);
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  const sound = soundEngine.getSettings();
+  for (const mode of Object.values(modes)) {
+    click(mode);
+    const dialog = settings();
+    expect(dialog.querySelector("h2")?.textContent).toBe("練習設定");
+    expect(dialog.querySelector(".ogura-voices legend")?.textContent).toBe("読み上げの声");
+    expect([...dialog.querySelectorAll(".ogura-voices button:enabled")].map(b => b.textContent))
+      .toEqual(["男性A", "女性C", "女性D"]);
+    expect(selected()).toEqual(["女性C"]);
+    click("完了");
+    expect(!!button("自動読み上げ")).toBe(mode === "一首通し" || mode === "百首通し");
+  }
+  expect(write).not.toHaveBeenCalled();
+  click("一首通し");
+  settings();
+  click("男性A");
+  expect(selected()).toEqual(["男性A"]);
+  expect(write.mock.calls).toEqual([[voiceKey, "男性A"]]);
+  click("完了");
+  expect(button("自動読み上げ")?.getAttribute("aria-checked")).toBe("false");
+  click("自動読み上げ");
+  settings();
+  click("女性D");
+  click("完了");
+  expect(button("自動読み上げ")?.getAttribute("aria-checked")).toBe("true");
+  expect(soundEngine.getSettings()).toEqual(sound);
+  expect(write.mock.calls).toEqual([[voiceKey, "男性A"], [voiceKey, "女性D"]]);
+  expect(sessionStorage.getItem(voiceKey)).toBeNull();
+  expect(localStorage.getItem(progressKey)).toBeNull();
+  revisit();
+  expect(selected()).toEqual(["女性D"]);
+  expect(button("自動読み上げ")?.getAttribute("aria-checked")).toBe("false");
+  expect(soundEngine.prepare).not.toHaveBeenCalled();
+  expect(resume).not.toHaveBeenCalled();
+  expect(requested()).toEqual([]);
+  expect(played()).toEqual([]);
+  first();
+  expect(host.querySelector("dialog")).toBeNull();
+  await settle();
+  expect(played()).toEqual([koto]);
+  click("聴く");
+  await settle();
+  expect(played()).toEqual([koto, "female-d_001_1_1.mp3"]);
+  complete("full");
+  expect(host.querySelector("dialog")).toBeNull();
+  click("練習を閉じる");
+  const progress = localStorage.getItem(progressKey);
+  expect(progress).toBeTruthy();
+  settings();
+  click("女性C");
+  click("完了");
+  expect(localStorage.getItem(progressKey)).toBe(progress);
+  expect(localStorage.getItem(voiceKey)).toBe("女性C");
+});
+
+test.each(["不正値", "読込不可"])("声の%sでは女性Cを使い、勝手に保存し直さない", async reason => {
+  const saved = reason === "不正値" ? "constructor" : "男性A";
+  localStorage.setItem(voiceKey, saved);
+  const get = Storage.prototype.getItem;
+  if (reason === "読込不可") vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+    if (key === voiceKey) throw new Error("unavailable");
+    return get.call(this, key);
+  });
+  const { button, click, first, played } = mount();
+  expect(button("女性C")?.getAttribute("aria-pressed")).toBe("true");
+  click("自動読み上げ");
+  first();
+  await settle();
+  expect(played()).toEqual([koto, "001_1_1.mp3"]);
+  expect(get.call(localStorage, voiceKey)).toBe(saved);
+});
+
+test("声を保存できないと伝え、一覧復帰・ページ再訪でもその声を使う。進捗は保存し、声の再選択で再試行する", async () => {
+  localStorage.setItem(voiceKey, "男性A");
+  const { button, click, settings, first, complete, revisit, played } = mount();
+  const put = Storage.prototype.setItem;
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === voiceKey) throw new Error("quota");
+    put.call(this, key, value);
+  });
+  const dialog = settings();
+  click("女性D");
+  expect(dialog.querySelector('[role="status"]')?.textContent).toBe("設定を保存できませんでした。");
+  click("完了");
+  click("自動読み上げ");
+  first();
+  await settle();
+  complete("full");
+  expect(entry(loadProgress().progress, ogura[0], "full")?.status).toBe("helped");
+  click("練習を閉じる");
+  expect(button("女性D")?.getAttribute("aria-pressed")).toBe("true");
+  first();
+  await settle();
+  expect(played()).toEqual([koto, "female-d_001_1_1.mp3", koto, "female-d_001_1_1.mp3"]);
+  expect(localStorage.getItem(voiceKey)).toBe("男性A");
+  revisit();
+  const again = settings();
+  expect(button("女性D")?.getAttribute("aria-pressed")).toBe("true");
+  expect(again.querySelector('[role="status"]')).not.toBeNull();
+  write.mockRestore();
+  click("女性D");
+  expect(again.querySelector('[role="status"]')).toBeNull();
+  expect(localStorage.getItem(voiceKey)).toBe("女性D");
+});
+
+test("女性Cのみの版でも保存済みの男性Aを置換せず、本人が女性Cを選べば聴ける", async () => {
+  localStorage.setItem(voiceKey, "男性A");
+  const files = Object.fromEntries(Object.entries(urls).filter(([, file]) => !file.includes("-")));
+  const { host, button, click, first, complete, choose, requested, played } = mount({ files });
+  expect(button("男性A")?.getAttribute("aria-pressed")).toBe("true");
+  expect(button("男性A")?.disabled).toBe(true);
+  expect(button("女性D")?.disabled).toBe(true);
+  click("自動読み上げ");
+  first();
+  await settle();
+  expect(host.textContent).toContain("再生できませんでした。");
+  click("聴く");
+  complete("full");
+  click("一首を聴く");
+  await settle();
+  expect(requested()).toEqual([koto]);
+  expect(localStorage.getItem(voiceKey)).toBe("男性A");
+  click("練習を閉じる");
+  choose("女性C");
+  first();
+  await settle();
+  expect(played()).toEqual([koto, koto, "001_1_1.mp3"]);
+});
+
+test.each(voices)("$name の第二句だけ欠品しても別の声を混ぜず、第三句から続ける", async ({ name, prefix }) => {
+  const files = { ...urls };
+  const verses = tracks(1, prefix);
+  delete files[folder + verses[1]];
+  const { host, click, choose, first, type, requested, played } = mount({ files });
+  choose(name);
+  click("自動読み上げ");
+  first();
+  await settle();
+  type("akinotano");
+  expect(host.textContent).toContain("再生できませんでした。");
+  click("聴く");
+  expect(requested()).toEqual([koto, verses[0]]);
+  type("karionoiono");
+  expectLoading(host);
+  await settle();
+  expect(host.textContent).not.toContain("再生できませんでした。");
+  expect(requested()).toEqual([koto, verses[0], verses[2]]);
+  expect(played()).toEqual(requested());
+  expect(localStorage.getItem(voiceKey)).toBe(name);
+});
+
+test("一覧で声を変更後に以前の声のデコードが終わっても、新しい声だけを鳴らす", async () => {
+  const { host, click, first, choose, decode, requested, played } = mount();
+  let finish!: () => void;
+  decode.mockResolvedValueOnce({ url: koto, duration: 1.8 }).mockImplementationOnce(url =>
+    new Promise(resolve => { finish = () => resolve({ url, duration: 2 }); }));
+  choose("男性A");
+  click("自動読み上げ");
+  first();
+  await settle();
+  expectLoading(host);
+  click("練習を閉じる");
+  choose("女性D");
+  first();
+  await settle();
+  finish();
+  await settle();
+  expect(requested()).toEqual([koto, "male-a_001_1_1.mp3", koto, "female-d_001_1_1.mp3"]);
+  expect(played()).toEqual([koto, "female-d_001_1_1.mp3"]);
+  expect(host.textContent).not.toContain(loadingMessage);
+});
+
 test("読み込み通知は操作群の上が隠れたときだけ下に移り、停止後も同じ通知欄を使う", async () => {
   const { host, first, pointer, field } = mount();
   first();
@@ -162,6 +365,73 @@ test("読み込み通知は操作群の上が隠れたときだけ下に移り�
   pointer("停止", 1);
   expect(line.textContent).toBe("");
   expect(host.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(line);
+});
+
+test.each(["wheel", "touchstart", "pointerdown", "PageUp", "フォーカス移動", "読み込み完了"])(
+  "開始時に見切れた読み込み通知を戻し、%sの後は戻さない", async action => {
+    const { host, first, field, button, click } = mount();
+    vi.stubGlobal("innerHeight", 568);
+    const scroll = vi.fn();
+    vi.stubGlobal("scrollBy", scroll);
+    first();
+    expectLoading(host);
+    const line = host.querySelector(".ogura-loading")!;
+    const phrase = host.querySelector('[aria-current="step"]')!;
+    vi.spyOn(line, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 692.44, 240, 16));
+    const start = vi.spyOn(phrase, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 100, 40));
+    window.dispatchEvent(new Event("scroll"));
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 141, behavior: "instant" });
+    start.mockReturnValueOnce(new DOMRect(0, 100, 100, 40));
+    window.dispatchEvent(new Event("scroll")); // No room for the phrase and the notice together.
+    expect(scroll).toHaveBeenCalledOnce();
+    if (action === "フォーカス移動") {
+      act(() => button("聴く")!.focus());
+      act(() => field().focus());
+    } else if (action === "読み込み完了") {
+      await settle();
+      click("聴く");
+      expectLoading(host);
+    } else if (action === "PageUp") {
+      field().dispatchEvent(new KeyboardEvent("keydown", { key: action, bubbles: true }));
+    } else window.dispatchEvent(new Event(action));
+    window.dispatchEvent(new Event("scroll"));
+    expect(scroll).toHaveBeenCalledOnce();
+    await settle();
+  });
+
+test("読み込み通知がDOMから消えた後に琴と声の再生時刻を決める", async () => {
+  const notices: (string | null | undefined)[] = [];
+  const { host, click, seventeen, played } = mount({ now: () => {
+    notices.push(host.querySelector(".ogura-loading")?.textContent);
+    return 10;
+  } });
+  click("自動読み上げ");
+  seventeen();
+  expectLoading(host);
+  await settle();
+  expect(played()).toEqual([koto, tracks(17)[0]]);
+  expect(notices).toEqual([""]);
+});
+
+test.each(["停止", "消音", "離脱"])("通知の消去直後に%sしたら準備済みの琴も声も予約しない", async action => {
+  const { host, first, click, button, played, fetch } = mount();
+  click("自動読み上げ");
+  first();
+  expectLoading(host);
+  const line = host.querySelector(".ogura-loading")!;
+  const observer = new MutationObserver(() => {
+    if (line.textContent) return;
+    observer.disconnect();
+    if (action === "停止") button("停止")!.click();
+    if (action === "消音") soundEngine.setEnabled(false);
+    if (action === "離脱") window.dispatchEvent(new Event("pagehide"));
+  });
+  observer.observe(line, { childList: true, characterData: true, subtree: true });
+  await settle();
+  observer.disconnect();
+  expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
+  expect(played()).toEqual([]);
+  expect(line.textContent).toBe("");
 });
 
 test("初期オフ。琴は一度だけ。聴く・停止のポインタ操作で入力やフォーカスを動かさない", async () => {
@@ -472,9 +742,10 @@ test.each(["もう一度", "次へ"])("%s の2クリック目が停止に重な�
   expect(document.activeElement).toBe(field());
 });
 
-test("琴の開始から1.15秒で第一句。終わっても待ち、打鍵で次へ。完了と再挑戦で前の音を消す", async () => {
-  const { click, first, type, field, sources, played, requested, end, destination } = mount();
-  const verses = tracks(1);
+test.each(voices)("$name は琴の1.15秒後に第一句。打鍵で次へ、完了と再挑戦で前の音を消す", async ({ name, prefix }) => {
+  const { click, choose, first, type, field, sources, played, requested, end, destination } = mount();
+  const verses = tracks(1, prefix);
+  choose(name);
   click("自動読み上げ");
   first();
   await settle();
@@ -504,6 +775,11 @@ test("琴の開始から1.15秒で第一句。終わっても待ち、打鍵で�
   await settle();
   for (const source of sources.slice(3, 8)) expect(source.stop).toHaveBeenCalledOnce();
   expect(played().slice(8)).toEqual([verses[0]]);
+  click("停止");
+  click("聴く");
+  await settle();
+  expect(requested()).toEqual([koto, verses[0], verses[1], ...verses, verses[0], verses[0]]);
+  expect(played()).toEqual(requested());
 });
 
 for (const ms of [1000, 1300]) {
@@ -528,12 +804,13 @@ for (const ms of [1000, 1300]) {
   });
 }
 
-test("今日の一首と百首通しに適用し、次へで琴を繰り返さない", async () => {
-  const { click, complete, played } = mount();
+test.each(voices)("$name を今日の一首と百首通しに適用し、次へで琴を繰り返さない", async ({ name, prefix }) => {
+  const { click, choose, complete, played, requested } = mount();
+  choose(name);
   click("自動読み上げ");
   click("今日の一首");
   await settle();
-  expect(played()).toEqual([koto, tracks(todayPoem().number)[0]]);
+  expect(played()).toEqual([koto, tracks(todayPoem().number, prefix)[0]]);
   click("練習を閉じる");
   click("百首通し");
   click("第1番から始める");
@@ -541,13 +818,16 @@ test("今日の一首と百首通しに適用し、次へで琴を繰り返さ�
   complete("hundred");
   click("次へ");
   await settle();
-  expect(played().slice(2)).toEqual([koto, tracks(1)[0], tracks(2)[0]]);
+  expect(played().slice(2)).toEqual([koto, tracks(1, prefix)[0], tracks(2, prefix)[0]]);
+  expect(requested()).toEqual(played());
 });
 
-test.each(["lower", "author", "kimari"] as const)("%s の手がかりは開示後も固定、完了後だけ一首、再挑戦で再び伏せる", async mode => {
-  const { host, button, click, first, complete, played, requested, end } = mount();
+const clues = voices.flatMap(voice => (["lower", "author", "kimari"] as const).map(mode => ({ ...voice, mode })));
+test.each(clues)("$name $mode の手がかりは開示後も固定、完了後だけ一首、再挑戦で再び伏せる", async ({ name, prefix, mode }) => {
+  const { host, button, click, choose, first, complete, played, requested, end } = mount();
   click("自動読み上げ");
   click(modes[mode]);
+  choose(name);
   first();
   expectLoading(host);
   expect(host.innerHTML).not.toMatch(/\.mp3|次のキー|残り/);
@@ -561,7 +841,7 @@ test.each(["lower", "author", "kimari"] as const)("%s の手がかりは開示�
   if (mode !== "author") expect(host.innerHTML).not.toMatch(/わが衣手は|わがころもでは|wagakoromo/);
   if (mode !== "lower") expect(host.innerHTML).not.toMatch(/天智天皇|てんじてんのう|tenji/);
   if (mode === "kimari") expect(host.innerHTML).not.toMatch(/第1番|ogura-001|秋の田の/);
-  const clue = tracks(1).slice(0, mode === "lower" ? 3 : mode === "author" ? 5 : 0);
+  const clue = tracks(1, prefix).slice(0, mode === "lower" ? 3 : mode === "author" ? 5 : 0);
   for (const reveal of [false, true]) {
     if (reveal) click("答えを見る");
     if (mode === "kimari") {
@@ -578,7 +858,8 @@ test.each(["lower", "author", "kimari"] as const)("%s の手がかりは開示�
   complete(mode);
   click("一首を聴く");
   await settle();
-  expect(played().slice(-5)).toEqual(tracks(1));
+  expect(played().slice(-5)).toEqual(tracks(1, prefix));
+  expect(requested()).toEqual(played());
   const before = requested();
   click("もう一度");
   await settle();
@@ -603,7 +884,7 @@ test("琴しかなければ開始音だけを鳴らし、一覧・入力・結�
   const { host, first, requested, played, complete } = mount({ files: {
     [folder + koto]: koto, [folder + "001_2_1.mp3"]: "other edition",
   } });
-  expect(host.textContent).not.toContain("自動読み上げ");
+  expect(host.textContent).not.toMatch(/練習設定|自動読み上げ|読み上げの声/);
   first();
   expectLoading(host);
   await settle();
@@ -1226,10 +1507,12 @@ test.each(["消音", "非表示", "離脱", "手動停止"])("%s で予約と取
   expect(decode).toHaveBeenCalledTimes(2);
 });
 
-test("共通音オフで開始すると琴も声も取得しない。解除後は次の句から", async () => {
-  const { first, click, type, requested, played, resume } = mount();
+test.each(voices)("共通音オフで $name を選んでも琴も声も取得しない。解除後は次の句から", async ({ name, prefix }) => {
+  const { first, click, choose, type, requested, played, resume } = mount();
   act(() => soundEngine.setEnabled(false));
   click("自動読み上げ");
+  choose(name);
+  expect(soundEngine.isEnabled()).toBe(false);
   first();
   type("akinotano");
   act(() => soundEngine.setEnabled(true));
@@ -1238,7 +1521,7 @@ test("共通音オフで開始すると琴も声も取得しない。解除後�
   expect(requested()).toEqual([]);
   type("karionoiono");
   await settle();
-  expect(played()).toEqual([tracks(1)[2]]);
+  expect(played()).toEqual([tracks(1, prefix)[2]]);
 });
 
 test("ページを離れてから出力が有効になっても声を出さず、予約も残らない", async () => {

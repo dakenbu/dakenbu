@@ -8,14 +8,19 @@ const urls = import.meta.glob<string>("/src/client/audio/cheers/_ogura/*.mp3", {
 });
 const folder = "/src/client/audio/cheers/_ogura/";
 
+export const oguraVoices = ["男性A", "女性C", "女性D"] as const;
+export type OguraVoice = typeof oguraVoices[number];
+const prefixes: Record<OguraVoice, string> = { 男性A: "male-a_", 女性C: "", 女性D: "female-d_" };
+
 export function oguraRecordings(files: Record<string, string | undefined> = urls) {
-  function verse(item: OguraPoem, index: number) {
-    return files[folder + String(item.number).padStart(3, "0") + "_" + item.revision + "_" + (index + 1) + ".mp3"];
+  function verse(item: OguraPoem, index: number, voice: OguraVoice) {
+    const number = String(item.number).padStart(3, "0");
+    return files[`${folder}${prefixes[voice]}${number}_${item.revision}_${index + 1}.mp3`];
   }
   const koto = files[folder + "koto.mp3"];
-  const hasVoice = ogura.some(item => item.segments.some((_, i) => verse(item, i)));
-  if (!koto && !hasVoice) return;
-  return { koto, hasVoice, verse };
+  const voices = oguraVoices.filter(voice => ogura.some(item => item.segments.some((_, i) => verse(item, i, voice))));
+  if (!koto && !voices.length) return;
+  return { koto, voices, verse };
 }
 
 // Revealing the model never expands the audible clue.
@@ -40,10 +45,12 @@ async function loadClip(ctx: AudioContext, url: string, signal: AbortSignal) {
 }
 
 export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraRecordings>>,
-  report: (state: Playback) => void) {
+  report: (state: Playback) => void, commitPrepared: typeof report) {
   let context: AudioContext | undefined;
   let active: { controller: AbortController; reading: boolean } | undefined;
   let automatic: OguraPoem | undefined;
+  let voice: OguraVoice;
+  const hasVoice = files.voices.length > 0;
   let current = 0;
 
   // A new phrase or manual reading can share the opening until it starts.
@@ -82,10 +89,10 @@ export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraReco
     let loading = !!koto || !!pendingCue?.loading || (reading && complete);
     let blocked = false;
 
-    function progress() {
+    function progress(publish = report) {
       if (signal.aborted) return;
       if (!allowed()) return stop();
-      report({ loading, canStop: reading && (!voiceFailed || loading), failed: voiceFailed || blocked });
+      publish({ loading, canStop: reading && (!voiceFailed || loading), failed: voiceFailed || blocked });
     }
 
     function requireOutput(ctx: AudioContext) {
@@ -137,7 +144,8 @@ export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraReco
       }) : [];
       const opening = await intro;
       loading = false;
-      progress();
+      // Commit the cleared notice even if output permission is still pending.
+      progress(commitPrepared);
       return { opening, voices };
     }
 
@@ -145,6 +153,7 @@ export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraReco
       if (!context || context.state === "closed") context = new AudioContext();
       const ctx = context;
       const [, { opening, voices }] = await Promise.all([resume(ctx), prepare(ctx)]);
+      // The commit itself can cancel or supersede this reading.
       if (signal.aborted) return;
       if (!allowed()) return stop();
       requireOutput(ctx);
@@ -190,21 +199,22 @@ export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraReco
     void read().catch(fail);
   }
 
-  function begin(round: Round, auto: boolean, opening: boolean) {
+  function begin(round: Round, auto: boolean, opening: boolean, selected: OguraVoice) {
+    voice = selected;
     current = 0;
-    automatic = auto && files.hasVoice && !memoryMode(round.mode) ? round.item : undefined;
-    play(automatic ? [files.verse(automatic, current)] : [], opening ? "begin" : undefined);
+    automatic = auto && hasVoice && !memoryMode(round.mode) ? round.item : undefined;
+    play(automatic ? [files.verse(automatic, current, voice)] : [], opening ? "begin" : undefined);
   }
 
   function move(index: number) {
     if (current === index) return;
     current = index;
     if (!automatic && pendingCue && !active?.reading) return;
-    play(automatic ? [files.verse(automatic, current)] : [], "carry");
+    play(automatic ? [files.verse(automatic, current, voice)] : [], "carry");
   }
 
   function listen(round: Round) {
-    play(listeningRange(round, current).map(i => files.verse(round.item, i)), "carry");
+    play(listeningRange(round, current).map(i => files.verse(round.item, i, voice)), "carry");
   }
 
   function connect() {
@@ -222,5 +232,5 @@ export function createOguraPlayer(files: NonNullable<ReturnType<typeof oguraReco
     };
   }
 
-  return { begin, move, listen, stop, connect, hasVoice: files.hasVoice };
+  return { begin, move, listen, stop, connect, hasVoice, voices: files.voices };
 }

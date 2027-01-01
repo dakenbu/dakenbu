@@ -6,7 +6,7 @@ import { keepTypingFocus } from "../components/TypingGame";
 import { keyCodeForSound } from "../components/useTypingInput";
 import { Link } from "../lib/router";
 import { soundEngine } from "../lib/sound";
-import { AutoReading, Listen, useOguraAudio, type OguraAudio } from "./OguraAudio";
+import { Listen, useOguraAudio, type OguraAudio } from "./OguraAudio";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraPaper, OguraTyping } from "./OguraTyping";
@@ -189,7 +189,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
 
   function launch(initial: Round, current: typeof session) {
     void soundEngine.prepare();
-    audio?.player.begin(initial, audio.auto, !round);
+    audio?.begin(initial, !round);
     setSession(current);
     opened.current = openedProgress(current);
     setRound(initial);
@@ -200,7 +200,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     const result = update(round, action);
     if (result !== round && action.type === "retry") {
       void soundEngine.prepare();
-      audio?.player.begin(result, audio.auto, false);
+      audio?.begin(result, false);
       const current = saveCurrent(refreshProgress(session), result);
       opened.current = openedProgress(current);
       setSession(current);
@@ -242,8 +242,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
         <p role="alert" className="text-shu">{session.pendingAfterReload
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
-      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!round}
-        autoReading={audio && <AutoReading audio={audio} />}
+      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!round} audio={audio}
         refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={beginHundred}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
