@@ -25,7 +25,7 @@ export const practiceMenus = [
   {
     path: oguraPath,
     title: "百人一首",
-    description: "小倉百人一首の全100首をローマ字で練習します。一首を通して打ったり、下の句や作者を当てたりできます。",
+    description: "小倉百人一首の全100首をローマ字入力かJISかな入力で練習します。一首を通して打ったり、下の句や作者を当てたりできます。",
     available: true,
   },
   {

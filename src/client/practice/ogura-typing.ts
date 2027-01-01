@@ -1,16 +1,43 @@
+import { kanaKeys } from "../../shared/kana-layout";
 import { JapaneseTypingEngine, type TypingDisplayState } from "../../shared/typing-engine";
 import type { WordItem } from "../../shared/types";
 import { createWordEngine } from "../../shared/word-typing";
+import { prepareKanaWords, roundWord, type RoundGuide } from "../lib/round-word";
 import { authorReadings, memoryMode, type Round } from "./classics";
 
 // Only the readings adopted for this edition count. An explicit empty list
 // also opts out of the shared dictionary for the poem and its lower verses.
-export function createOguraTyping({ item, mode }: Round) {
+function oguraWord({ item, mode }: Round): WordItem {
   const parts = memoryMode(mode) ? item.segments.slice(3) : item.segments;
-  const word: WordItem = mode === "author"
+  return mode === "author"
     ? { id: item.id, display: item.author, reading: item.authorReading, alternatives: authorReadings(item).slice(1) }
     : { id: item.id, display: parts.map(p => p.text).join(""), reading: parts.map(p => p.reading).join(""), alternatives: [] };
+}
+
+export function createOguraTyping(round: Round) {
+  const word = oguraWord(round);
   return { word, engine: createWordEngine(word) };
+}
+
+export function createOguraKana(round: Round) {
+  const word = oguraWord(round);
+  const prepared = prepareKanaWords([word]);
+  if (!prepared) throw new Error("かな入力に対応していない読みです: " + word.id);
+  const engine = roundWord(word, true, prepared);
+
+  // The shared guide has one label per stroke, including a separate voicing mark.
+  let end = 0;
+  const ends = memoryMode(round.mode) ? [] : round.item.segments.map(({ reading }) => {
+    for (const ch of reading) end += kanaKeys(ch)!.length;
+    return end;
+  });
+  function guide({ typed, remaining, nextKey }: RoundGuide, showModel: boolean) {
+    if (!showModel) return { typed };
+    const index = ends.findIndex(boundary => typed.length < boundary);
+    if (index < 0) return { typed, remaining, nextKey };
+    return { index, typed: typed.slice(ends[index - 1] ?? 0), remaining: remaining.slice(0, ends[index] - typed.length), nextKey };
+  }
+  return { engine, guide };
 }
 
 // Only the full poem judges keys. The default guides of its untouched suffixes

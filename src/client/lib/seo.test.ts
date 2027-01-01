@@ -31,7 +31,7 @@ it("replaces the description when moving between public and private pages", () =
   for (const [path, copy] of [
     ["/", homeDescription],
     ["/training/", "JISかな入力"], ["/practice", "自分のペースでじっくり打つ"], ["/guide/start", "登録が必要なのはルームを作る人だけ"],
-    ["/practice/hyakunin-isshu", "小倉百人一首の全100首をローマ字で打つ"], ["/practice/hyakunin-isshu/", "縦書きと横書き"],
+    ["/practice/hyakunin-isshu", "小倉百人一首の全100首をローマ字入力かJISかな入力で打つ"], ["/practice/hyakunin-isshu/", "縦書きと横書き"],
     ["/practice/hyakunin-isshu/17", "物語で学ぶ百人一首　第17番"], ["/practice/hyakunin-isshu/17/", "ローマ字で打つと絵が動きます"],
     ["/practice/hyakunin-isshu/18", ""],
     ["/karuta", "第1〜3番を使う2人対戦"], ["/karuta/", "下の句をローマ字で"],

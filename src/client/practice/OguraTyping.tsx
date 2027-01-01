@@ -1,10 +1,13 @@
 import { memo, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import type { TypingDisplayState } from "../../shared/typing-engine";
+import type { KeyInputResult, TypingDisplayState } from "../../shared/typing-engine";
+import { kanaBoardProps, KanaHint, useKanaBoard } from "../components/KanaBoard";
 import { RomajiGuide, TypingInput } from "../components/TypingInput";
 import { keyCodeForSound, useTypingInput } from "../components/useTypingInput";
+import { hasOpenDialog } from "../lib/kana-input";
+import { strokeId } from "../lib/kana-keys";
 import { soundEngine } from "../lib/sound";
-import { authorReadings, memoryMode, promptFor, type Round } from "./classics";
-import { createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
+import { authorReadings, memoryMode, promptFor, type Answer, type Round } from "./classics";
+import { createOguraKana, createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
 
 export const OguraPaper = memo(function OguraPaper({ round, vertical, current, currentId }: {
@@ -58,9 +61,10 @@ function Guide({ state, showModel }: { state: TypingDisplayState; showModel: boo
   </>;
 }
 
-type Answer = TypingDisplayState & { missedOnFinish?: boolean };
-
 export function OguraAnswer({ answer }: { answer: Answer }) {
+  if ("kana" in answer) return <div className="ogura-typing ogura-kana mb-3">
+    <RomajiGuide typed={answer.kana} />
+  </div>;
   return <div className="ogura-typing mb-3">
     <Guide state={answer} showModel={false} />
     {answer.missedOnFinish && <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
@@ -97,7 +101,7 @@ function fitPaperHeight(paper: HTMLElement, current: HTMLElement, lower: HTMLEle
 }
 
 // A wrapped guide can be taller than the space above the keyboard.
-function revealInput(board: HTMLElement, input: HTMLInputElement, current: HTMLElement | null | undefined,
+function revealInput(board: HTMLElement, input: HTMLElement, current: HTMLElement | null | undefined,
   fitPaper: boolean, previous?: Placement): Placement {
   const view = window.visualViewport;
   const height = view?.height ?? window.innerHeight;
@@ -169,14 +173,114 @@ function revealInput(board: HTMLElement, input: HTMLInputElement, current: HTMLE
   return { checkOnKey, notice: placed };
 }
 
-// One engine per attempt. Revealing the model, changing writing direction
-// and receiving another tab's progress all leave this component mounted.
-export function OguraTyping({ round, vertical, complete, close }: {
+interface TypingProps {
   round: Round;
   vertical: boolean;
   complete: (answer: Answer) => void;
   close: () => void;
-}) {
+}
+
+function playKey(code: string, key: string, result: KeyInputResult) {
+  const sound = !result.accepted ? "miss" : result.wordCompleted ? "clear" : "hit";
+  soundEngine.press(code, key, sound);
+}
+
+// One engine per attempt. Revealing the model, changing writing direction
+// and receiving another tab's progress all leave this component mounted.
+export function OguraTyping(props: TypingProps) {
+  return props.round.method === "kana" ? <KanaTyping {...props} /> : <RomanTyping {...props} />;
+}
+
+// Recall exercises have a clue on the paper but no current phrase.
+function revealKanaStart(board: HTMLElement) {
+  const sheet = board.closest(".classic-sheet");
+  const box = board.getBoundingClientRect();
+  if (!sheet || !box.height) return false;
+  const view = window.visualViewport;
+  const offset = view?.offsetTop ?? 0;
+  const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
+  const bottom = offset + (view?.height ?? window.innerHeight);
+  for (const selector of ["h3", ".classic-paper"]) {
+    const start = sheet.querySelector(selector)?.getBoundingClientRect().top;
+    if (start === undefined || box.bottom - start > bottom - top) continue;
+    const delta = start < top ? Math.floor(start - top) : box.bottom > bottom ? Math.ceil(box.bottom - bottom) : 0;
+    if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    return true;
+  }
+  return false;
+}
+
+function KanaTyping({ round, vertical, complete, close }: TypingProps) {
+  const [{ engine, guide }] = useState(() => createOguraKana(round));
+  const [state, setState] = useState(engine.display);
+  const [notice, setNotice] = useState<"miss" | "ime">();
+  const { index, typed, remaining, nextKey } = guide(state, round.usedModel);
+  const prompt = useId();
+  const initialPlacement = useRef(true);
+
+  // Choosing a poem starts play on mount. Set the clock before useKanaBoard binds.
+  useLayoutEffect(() => {
+    start.current = { mode: "untimed", startMs: performance.now() };
+  }, []);
+  const { ref, start, hintId, unsupported } = useKanaBoard(true, stroke => {
+    const result = engine.input(stroke);
+    if (!result) return;
+    playKey(stroke.code, strokeId(stroke), result);
+    if (!result.accepted) return setNotice("miss");
+    const display = engine.display();
+    if (result.wordCompleted) return complete({ isCompleted: true, kana: display.reading });
+    setNotice(undefined);
+    setState(display);
+  }, () => setNotice("ime"), close, () => setNotice(undefined));
+  const board = { ref, hintId, unsupported, nextKey };
+
+  useLayoutEffect(() => {
+    if (hasOpenDialog(document)) return;
+    ref.current?.focus({ preventScroll: true });
+    if (!initialPlacement.current) ref.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+  }, [ref, round.usedModel, vertical]);
+
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    const position = () => {
+      if (document.hidden || document.activeElement !== node) return;
+      if (initialPlacement.current) {
+        initialPlacement.current = false;
+        if (revealKanaStart(node)) return;
+      }
+      revealInput(node, node, document.getElementById(prompt), true);
+    };
+    position();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : undefined;
+    observer?.observe(node);
+    const viewport = window.visualViewport ?? window;
+    viewport.addEventListener("resize", position);
+    node.addEventListener("focus", position);
+    return () => {
+      observer?.disconnect();
+      viewport.removeEventListener("resize", position);
+      node.removeEventListener("focus", position);
+    };
+  }, [ref, prompt, index, round.usedModel, vertical]);
+
+  return <>
+    <OguraPaper round={round} vertical={vertical} current={index} currentId={prompt} />
+    <section className="ogura-typing ogura-kana">
+      {index === undefined && <p className="text-sm font-bold">
+        {round.mode === "author" ? "肩書を含む作者名" : "下の句"}をかなで打ちます。<span className="inline-block">空白・句読点は不要です。</span>
+      </p>}
+      <div {...kanaBoardProps(board)} className="typing-line prompt-roman" data-miss={notice === "miss"}>
+        <RomajiGuide typed={typed} remaining={remaining} />
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <KanaHint board={board} imeWarning={notice === "ime"} />
+          <span aria-live="polite" className="font-bold text-shu">{notice === "miss" && "ミス！ もう一度"}</span>
+        </div>
+      </div>
+    </section>
+  </>;
+}
+
+function RomanTyping({ round, vertical, complete, close }: TypingProps) {
   const [{ word, engine }] = useState(() => createOguraTyping(round));
   const [phraseGuide] = useState(() => memoryMode(round.mode) ? undefined : createPhraseGuide(round.item.segments));
   function snapshot() {
@@ -216,8 +320,7 @@ export function OguraTyping({ round, vertical, complete, close }: {
     let view;
     for (const key of letters) {
       const result = engine.inputKey(key);
-      const sound = !result.accepted ? "miss" : result.wordCompleted ? "clear" : "hit";
-      soundEngine.press(code ?? imeSoundCode(key), key, sound);
+      playKey(code ?? imeSoundCode(key), key, result);
       if (!result.accepted) {
         missed = true;
         continue;

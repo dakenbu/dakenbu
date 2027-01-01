@@ -1,9 +1,49 @@
 // 教材部分は data/classics/SOURCES.md と OGURA.md に従い CC BY-SA 4.0。
 import { expect, test } from "vitest";
+import { kanaKeys } from "../../shared/kana-layout";
 import { ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
-import { start } from "./classics";
-import { createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
+import { start, type Mode } from "./classics";
+import { createOguraKana, createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
+
+test("JISかなで全100首の5方式と第17番の別読みを打てる。句の切替と完了は各末尾の正打で一度だけ", () => {
+  let attempts = 0;
+  for (const item of ogura) {
+    function playKana(mode: Mode, parts: string[]) {
+      const round = start(item, mode, "kana");
+      const { engine, guide } = createOguraKana(round);
+      for (const [index, reading] of parts.entries()) {
+        const keys = [...reading].flatMap(ch => kanaKeys(ch)!);
+        const labels = keys.map(key => key.label).join("");
+        for (const [i, key] of keys.entries()) {
+          const typed = labels.slice(0, i);
+          expect(guide(engine.display(), round.usedModel), item.id + mode).toEqual(parts.length === 5
+            ? { index, typed, remaining: labels.slice(i), nextKey: key } : { typed });
+          const result = engine.input(key);
+          expect(result?.accepted).toBe(true);
+          expect(result?.wordCompleted).toBe(index === parts.length - 1 && i === keys.length - 1);
+        }
+      }
+      expect(engine.display()).toMatchObject({ reading: parts.join(""), remaining: "" });
+      expect(engine.input({ code: "KeyA", shift: false })).toBeUndefined();
+      attempts++;
+    }
+    const lines = item.segments.map(part => part.reading);
+    for (const mode of ["full", "hundred"] as const) playKana(mode, lines);
+    for (const mode of ["lower", "kimari"] as const) playKana(mode, [lines.slice(3).join("")]);
+    playKana("author", [item.authorReading]);
+    if (item.number === 17) playKana("author", ["ありわらのなりひらあそん"]);
+  }
+  expect(attempts).toBe(501);
+});
+
+test("「が」の「か」だけでは完了せず、手本を出しても濁点から続ける", () => {
+  const { engine, guide } = createOguraKana(start({ ...ogura[0], authorReading: "が" }, "author", "kana"));
+  expect(engine.input({ code: "KeyT", shift: false })).toMatchObject({ accepted: true, wordCompleted: false });
+  expect(guide(engine.display(), false)).toEqual({ typed: "か" });
+  expect(guide(engine.display(), true)).toMatchObject({ typed: "か", remaining: "゛", nextKey: { code: "BracketLeft" } });
+  expect(engine.input({ code: "BracketLeft", shift: false })).toMatchObject({ accepted: true, wordCompleted: true });
+});
 
 function play(number: number, mode: "full" | "hundred" = "full") {
   const item = ogura[number - 1];

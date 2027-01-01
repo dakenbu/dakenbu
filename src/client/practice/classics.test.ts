@@ -2,6 +2,7 @@
 import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { kanaKeys } from "../../shared/kana-layout";
 import type { MatchView } from "../../shared/karuta";
 import { kimariji, ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
@@ -10,7 +11,7 @@ import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, s
 import PracticePage from "./PracticePage.tsx";
 import { practiceRoute } from "./routes";
 import { modes, promptFor, start, update, type Round } from "./classics.ts";
-import { createOguraTyping, oguraGuide } from "./ogura-typing";
+import { createOguraKana, createOguraTyping, oguraGuide } from "./ogura-typing";
 
 const example = (round: Round) => createOguraTyping(round).engine.getDisplayState().remainingRomaji;
 
@@ -88,14 +89,20 @@ async function mount(path = "/practice/hyakunin-isshu", strict = false) {
   return { host, send, click, cleanup, show };
 }
 
-test("かな入力を保って百人一首を開き、英字・ローマ字に切り替えたら練習できる", async ({ onTestFinished }) => {
-  const prepare = vi.spyOn(soundEngine, "prepare");
-  const key = "dakenbu_training_method_v1";
+const methodKey = "dakenbu_training_method_v1";
+const kanaBoard = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-kana-board]")!;
+
+function rememberKana() {
   for (const store of [localStorage, sessionStorage]) {
-    const previous = store.getItem(key);
-    onTestFinished(() => { if (previous === null) store.removeItem(key); else store.setItem(key, previous); });
-    store.setItem(key, "kana");
+    const previous = store.getItem(methodKey);
+    onTestFinished(() => { if (previous === null) store.removeItem(methodKey); else store.setItem(methodKey, previous); });
+    store.setItem(methodKey, "kana");
   }
+}
+
+test("保存済みのかなで今日の一首と百首通しを開き、英字・ローマ字にも切り替えられる", async ({ onTestFinished }) => {
+  const prepare = vi.spyOn(soundEngine, "prepare");
+  rememberKana();
   const { host, click, send, cleanup } = await mount();
   onTestFinished(cleanup);
   expect(host.querySelector("h1")?.textContent).toBe("百人一首");
@@ -112,21 +119,32 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   expect(host.querySelectorAll('a[href^="/practice/hyakunin-isshu/"]')).toHaveLength(1);
   expect(section?.nextElementSibling).toBe(link());
   expect(link()?.textContent).toContain("打鍵かるた");
-  expect(host.textContent).toContain("上の入力方式で「英字・ローマ字」を選んでください。");
+  expect(host.textContent).toContain("日本語配列（JIS）のキーボードで、IMEをオフにして打ちます。");
+  expect(host.textContent).not.toMatch(/ローマ字入力のみ|「英字・ローマ字」を選んでください/);
   click("一人練習　開く");
   expect(link()).not.toBeNull();
   expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("かな入力（JIS）");
-  expect(host.querySelectorAll(".ogura-menu li button:disabled")).toHaveLength(10);
+  expect(host.querySelectorAll(".ogura-menu li button:enabled")).toHaveLength(10);
+  expect(localStorage.getItem(progressKey)).toBeNull();
+  expect(prepare).not.toHaveBeenCalled();
   click("今日の一首");
+  expect(host.querySelector("h3")?.textContent).toContain(`第${todayPoem().number}番`);
+  expect(document.activeElement).toBe(kanaBoard(host));
+  expect(host.querySelector(".practice-method, .ogura-typing input")).toBeNull();
+  expect(prepare).toHaveBeenCalledTimes(1);
+  click("練習を閉じる");
   click("百首通し");
   click("第1番から始める");
+  expect(document.activeElement).toBe(kanaBoard(host));
   expect(host.querySelector(".ogura-typing input")).toBeNull();
-  expect(localStorage.getItem(progressKey)).toBeNull();
-  for (const store of [localStorage, sessionStorage]) expect(store.getItem(key)).toBe("kana");
+  expect(entry(loadProgress().progress, ogura[0], "hundred")?.status).toBe("practicing");
+  click("練習を閉じる");
+  for (const store of [localStorage, sessionStorage]) expect(store.getItem(methodKey)).toBe("kana");
   click("英字・ローマ字");
-  expect(prepare).not.toHaveBeenCalled();
+  expect(prepare).toHaveBeenCalledTimes(2);
   click("第1番から始める");
-  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(kanaBoard(host)).toBeNull();
   expect(host.querySelector(".ogura-typing input")).not.toBeNull();
   expect(host.querySelector("textarea")).toBeNull();
   expect(host.querySelector(".practice-method")).toBeNull();
@@ -390,6 +408,15 @@ function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
 // Give the other tab (or a storage failure) the same opportunity to intervene
 // as before, immediately before the key that records the answer.
 function beforeLastKey(host: HTMLElement, round: Round) {
+  if (round.method === "kana") {
+    const board = kanaBoard(host);
+    const { reading } = createOguraKana(round).engine.display();
+    const keys = [...reading].flatMap(ch => kanaKeys(ch)!);
+    const last = keys.pop()!;
+    for (const key of keys) kanaPress(board, key.code, { shiftKey: key.shift });
+    expect(document.activeElement).toBe(board);
+    return () => kanaPress(board, last.code, { shiftKey: last.shift });
+  }
   const keys = example(round);
   typeKeys(host, keys.slice(0, -1));
   expectBeforeLastKey(host, round, keys);
@@ -405,6 +432,188 @@ async function openSeventeen(mode: Round["mode"]) {
   act(() => view.host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[6].click());
   return view;
 }
+
+function kanaPress(board: HTMLElement, code: string, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {
+    code, key: code === "Escape" ? code : "?", bubbles: true, cancelable: true, ...options,
+  });
+  // jsdom timestamps use the Unix epoch. Browser key events use the performance clock.
+  Object.defineProperty(event, "timeStamp", { value: performance.now() });
+  act(() => { board.dispatchEvent(event); });
+}
+
+function typeKana(board: HTMLElement, reading: string) {
+  for (const ch of reading) {
+    for (const key of kanaKeys(ch)!) kanaPress(board, key.code, { shiftKey: key.shift });
+  }
+}
+
+test("かな盤の操作だけを判定し、濁点を含む句の案内と本文が一緒に進む", async () => {
+  rememberKana();
+  const { host, click, cleanup } = await openSeventeen("full");
+  onTestFinished(cleanup);
+  const board = kanaBoard(host);
+  const sound = vi.spyOn(soundEngine, "press");
+  const hint = () => document.getElementById(board.getAttribute("aria-describedby")!)?.textContent;
+  const current = () => host.querySelector('.classic-lines [aria-current="step"] .classic-reading')?.textContent;
+  expect(document.activeElement).toBe(board);
+  expect(hint()).toBe("次のキー　ち（A）");
+  kanaPress(board, "KeyA", { repeat: true });
+  kanaPress(board, "KeyA", { isComposing: true });
+  expect(board.textContent).toContain("IMEをオフ");
+  kanaPress(board, "Escape", { keyCode: 229 });
+  kanaPress(board, "IntlBackslash");
+  expect(board.textContent).toContain("このキーは使えません");
+  const close = host.querySelector<HTMLButtonElement>(".classic-sheet .action-link")!;
+  act(() => { close.focus(); window.dispatchEvent(new Event("focus")); });
+  kanaPress(board, "KeyA");
+  kanaPress(close, "Escape");
+  expect(document.activeElement).toBe(close);
+  expect(typed(host)).toBe("");
+  expect(sound).not.toHaveBeenCalled();
+  act(() => board.click());
+  typeKana(board, "ちはやふ");
+  expect(current()).toBe("ちはやぶる");
+  expect(typed(host)).toBe("ちはやふ");
+  expect(hint()).toContain("濁点");
+  kanaPress(board, "Period");
+  click("縦書き");
+  expect(document.activeElement).toBe(board);
+  expect(board.textContent).toContain("ミス");
+  expect(hint()).toContain("濁点");
+  kanaPress(board, "BracketLeft");
+  expect(hint()).toBe("次のキー　る（.）");
+  expect(current()).toBe("ちはやぶる");
+  kanaPress(board, "Period");
+  expect(current()).toBe("かみよもきかず");
+  expect(board.querySelector(".prompt-guide")?.textContent).toBe("かみよもきかす゛");
+  expect(typed(host)).toBe("");
+  expect(hint()).toBe("次のキー　か（T）");
+  expect(sound.mock.calls.slice(-3)).toEqual([
+    ["Period", "Period", "miss"], ["BracketLeft", "BracketLeft", "hit"], ["Period", "Period", "hit"],
+  ]);
+  kanaPress(board, "Escape");
+  expect(host.querySelector(".ogura-menu")).not.toBeNull();
+});
+
+function concealedKana(host: HTMLElement, accepted: string) {
+  const board = kanaBoard(host);
+  expect(document.activeElement).toBe(board);
+  expect(board.hasAttribute("aria-describedby")).toBe(false);
+  expect(board.querySelector(".prompt-guide")?.textContent).toBe(accepted);
+  expect(typed(host)).toBe(accepted);
+  expect(host.querySelector([
+    "input", ".prompt-cursor", ".next-prompt", ".kana-hint b", "[aria-current=step]", "[maxlength]",
+    "[placeholder]", "[aria-valuemax]", "[role=progressbar]", "progress",
+  ].join(","))).toBeNull();
+  expect(host.innerHTML).not.toMatch(/次のキー|濁点|残り|Shift ＋/);
+}
+
+for (const mode of ["lower", "kimari"] as const) {
+  test(modes[mode] + "のかな盤は濁点待ちやミスでも答えを伏せ、最後の正打だけで記録する", async () => {
+    rememberKana();
+    const { host, click, cleanup, send } = await mount();
+    onTestFinished(cleanup);
+    click("一人練習　開く");
+    click(modes[mode]);
+    act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
+    const board = kanaBoard(host);
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const sound = vi.spyOn(soundEngine, "press");
+    const hidden = (accepted: string) => {
+      concealedKana(host, accepted);
+      expect(host.innerHTML).not.toMatch(/わが衣手|わがころ|つゆにぬれ|露にぬれ|゛/);
+      if (mode === "kimari") expect(host.innerHTML).not.toMatch(/第1番|天智天皇|秋の田の|ogura-001/);
+    };
+    hidden("");
+    typeKana(board, "わか");
+    hidden("わか");
+    kanaPress(board, "KeyB");
+    click("縦書き");
+    hidden("わか");
+    expect(board.textContent).toContain("ミス");
+    expect(write).not.toHaveBeenCalled();
+    const reveal = mode === "kimari";
+    if (reveal) {
+      click("答えを見る");
+      expect(kanaBoard(host)).toBe(board);
+      expect(typed(host)).toBe("わか");
+      expect(board.querySelector(".prompt-cursor")?.textContent).toBe("゛");
+      expect(board.textContent).toContain("濁点");
+    }
+    kanaPress(board, "BracketLeft");
+    typeKana(board, "ころもではつゆにぬれつ");
+    expect(typed(host)).toBe("わか゛ころもて゛はつゆにぬれつ");
+    expect(write).toHaveBeenCalledTimes(reveal ? 1 : 0);
+    sound.mockClear();
+    typeKana(board, "つつつ");
+    expect(sound).toHaveBeenCalledExactlyOnceWith("KeyZ", "KeyZ", "clear");
+    expect(kanaBoard(host)).toBeNull();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(reveal ? "手本使用" : "自力で正解");
+    expect(write).toHaveBeenCalledTimes(reveal ? 2 : 1);
+    for (const [key, value] of write.mock.calls) {
+      expect(key).toBe(progressKey);
+      expect(value).not.toMatch(/わか|わが|ころも|KeyZ|typed|reading|input|kana/);
+    }
+    expect(entry(loadProgress().progress, ogura[0], mode)?.status).toBe(reveal ? "helped" : "solo");
+    click("もう一度");
+    hidden("");
+    expect(send).not.toHaveBeenCalled();
+  });
+}
+
+test("作者当てのかなで選んだ第17番の別読みを、手本と縦横切替で保つ", async () => {
+  rememberKana();
+  const { host, click, cleanup } = await openSeventeen("author");
+  onTestFinished(cleanup);
+  const board = kanaBoard(host);
+  typeKana(board, "ありわ");
+  click("縦書き");
+  concealedKana(host, "ありわ");
+  expect(host.innerHTML).not.toMatch(/在原業平|ありはら|ありわら|なりひら|あそん/);
+  click("答えを見る");
+  click("横書き");
+  expect(document.activeElement).toBe(board);
+  expect(typed(host)).toBe("ありわ");
+  expect(board.querySelector(".prompt-guide")?.textContent).toBe("ありわらのなりひらあそん");
+  typeKana(board, "らのなりひらあそん");
+  expect(typed(host)).toBe("ありわらのなりひらあそん");
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("手本使用");
+  click("もう一度");
+  concealedKana(host, "");
+});
+
+test("復元待ちの方式はかなの百首通しや次の歌を変えず、一覧に戻るとローマ字で続きから打てる", async () => {
+  rememberKana();
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  click("百首通し");
+  click("第1番から始める");
+  const board = kanaBoard(host);
+  const sound = vi.spyOn(soundEngine, "press");
+  typeKana(board, "あき");
+  sessionStorage.setItem(methodKey, "roman");
+  act(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+  expect(kanaBoard(host)).toBe(board);
+  expect(typed(host)).toBe("あき");
+  typeKana(board, ogura[0].segments.map(p => p.reading).join("").slice(2));
+  expect(sound).toHaveBeenCalledWith("Digit0", "+Digit0", "hit");
+  expect(loadProgress().progress.completed).toBe(1);
+  click("次へ");
+  expect(host.querySelector("h3")?.textContent).toContain("第2番");
+  typeKana(kanaBoard(host), "は");
+  expect(typed(host)).toBe("は");
+  click("練習を閉じる");
+  expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("英字・ローマ字");
+  click("第2番から始める");
+  expect(document.activeElement).toBe(typingField(host));
+  enterExample(host, start(ogura[1], "hundred"));
+  click("練習を閉じる");
+  click("かな入力（JIS）");
+  click("第3番から始める");
+  expect(document.activeElement).toBe(kanaBoard(host));
+});
 
 function edit(field: HTMLInputElement, value: string, inputType = "insertText", isComposing = false) {
   act(() => {
@@ -1993,7 +2202,8 @@ for (const restored of ["最終打前", "最終打後"]) {
 }
 
 for (const mode of ["full", "lower", "author", "kimari", "hundred"] as const) {
-  test(modes[mode] + "で最終打時に初めて読めなくなったら、答えを出さずに止まり、同じ記録を読み直せる", async ({ onTestFinished }) => {
+  test.each(["roman", "kana"] as const)(modes[mode] + "（%s）で最終打時に初めて読めなくなったら、答えを出さずに止まり、同じ記録を読み直せる", async method => {
+    if (method === "kana") rememberKana();
     const { host, click, cleanup } = await mount();
     onTestFinished(cleanup);
     click("一人練習　開く");
@@ -2002,7 +2212,7 @@ for (const mode of ["full", "lower", "author", "kimari", "hundred"] as const) {
     else act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
     const item = ogura[0];
     const original = localStorage.getItem(progressKey);
-    const finish = beforeLastKey(host, start(item, mode));
+    const finish = beforeLastKey(host, start(item, mode, method));
     const input = typed(host)!;
     const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("unavailable"); });
     finish();
@@ -2057,14 +2267,16 @@ test("作者当てで保存直前の照合だけが読めないときも、停�
 });
 
 for (const failure of ["破損", "書込失敗"]) {
-  test("作者当て中の" + failure + "でも保存値を変えず画面内で続行できる", async ({ onTestFinished }) => {
+  test.each(["roman", "kana"])("作者当て中（%s）の" + failure + "でも保存値を変えず画面内で続行できる", async method => {
+    if (method === "kana") rememberKana();
     const { host, click, cleanup } = await openAuthor();
     onTestFinished(cleanup);
     if (failure === "破損") localStorage.setItem(progressKey, "{");
     else vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("quota"); });
     const raw = localStorage.getItem(progressKey);
     click("答えを見る");
-    enterExample(host, start(ogura[0], "author"));
+    if (method === "kana") typeKana(kanaBoard(host), ogura[0].authorReading);
+    else enterExample(host, start(ogura[0], "author"));
     click("練習を閉じる");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
     expect(host.querySelector(".ogura-menu li")?.textContent).toContain("手本使用で完走");

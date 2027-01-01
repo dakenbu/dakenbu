@@ -61,7 +61,7 @@ export function searchDescription(path: string, title?: string): string {
     case "/training": return trainingDescription;
     case "/practice": return practiceDescription;
     case "/practice/long-text": return "教養編・学部編・専門編から文章を選び、時間制限なしで最後まで打つタイピング練習です。";
-    case oguraPath: return "小倉百人一首の全100首をローマ字で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。";
+    case oguraPath: return "小倉百人一首の全100首をローマ字入力かJISかな入力で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。";
     case karutaPath: return "小倉百人一首の第1〜3番を使う2人対戦です。上の句を読んで、下の句をローマ字で先に正しく打つと札を取れます。";
     case "/practice/endurance": return "3分・5分・10分から練習時間を選び、タイピングのペースと正確率の変化を確かめられます。";
     case "/practice/overtime": return "30秒の持ち時間から始めるタイピング練習です。正確に打つほど持ち時間を延ばせます。";

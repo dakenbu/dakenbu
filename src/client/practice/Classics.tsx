@@ -10,7 +10,7 @@ import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraAnswer, OguraPaper, OguraTyping } from "./OguraTyping";
 import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
-import { PracticeMethod, romanReady, type PersonalMethod } from "../components/PracticeMethod";
+import { kanaRequirements, PracticeMethod, type PersonalMethod } from "../components/PracticeMethod";
 import { modes, type Action, start, update, type Mode, type Round } from "./classics.ts";
 import "./classics.css";
 
@@ -93,7 +93,8 @@ function Exercise({ round, completed, dispatch, next, close }: {
         </button>}
       {!visible && <button type="button" className="action-link" onMouseDown={keepTypingFocus}
         onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
-      <button type="button" className="action-link" onClick={close}><span>練習を閉じる</span></button>
+      <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
+        onClick={close}><span>練習を閉じる</span></button>
     </div>
     <OguraSources item={mode === "kimari" && !visible ? undefined : item} />
   </article>;
@@ -105,7 +106,6 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   const opened = useRef<ReturnType<typeof openedProgress>>({ lap: null, recordId: undefined });
   const [open, setOpen] = useState(false);
   const { progress } = session;
-  const disabled = !romanReady(choice);
 
   // Adopt the first identified record once, including after a failed
   // initial write. Never follow a later replacement for this question.
@@ -149,7 +149,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     setRound(undefined);
   }
 
-  function beginHundred(restart: boolean) {
+  function beginHundred(restart: boolean, method = choice.method) {
     const current = refreshProgress(session);
     const finished = current.progress.completed === ogura.length;
     // A stale start or next button must not reset a completed run.
@@ -158,12 +158,12 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
       close();
       return;
     }
-    const initial = start(ogura[finished ? 0 : current.progress.completed], "hundred");
+    const initial = start(ogura[finished ? 0 : current.progress.completed], "hundred", method);
     launch(initial, saveCurrent(current, initial, finished));
   }
 
   function begin(item: OguraPoem, mode: Mode, filters?: Filters) {
-    const initial = start(item, mode);
+    const initial = start(item, mode, choice.method);
     const current = refreshProgress(session);
     if ((filters?.weak || filters?.status)
       && !selectPoems(current.progress, mode, filters).some(poem => poem.id === item.id)) {
@@ -209,9 +209,8 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     {!round && <div className="mb-5"><PracticeMethod choice={choice} /></div>}
     {round?.status !== "stopped" &&
       <p className="mb-3 text-sm text-ink-muted">
-        <span className="inline-block max-w-full">英字・ローマ字入力のみ。</span>
+        {!round && choice.method === "kana" && kanaRequirements}
         <span className="inline-block max-w-full">本文は縦書きにもできます。</span>
-        {!round && choice.method === "kana" && "上の入力方式で「英字・ローマ字」を選んでください。"}
       </p>}
     {round ? <h2 className="sr-only">一人練習</h2> : <h2>
       <button type="button" className="classic-choice w-full text-left font-bold text-pine"
@@ -223,7 +222,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
         <p role="alert" className="text-shu">{session.pendingAfterReload
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
-      <OguraMenu progress={progress} disabled={disabled} playing={!!round}
+      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!round}
         refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={beginHundred}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
@@ -249,7 +248,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
           setRound(undefined);
         }}>進捗を再読み込み</button>
     </article> : round && <Exercise round={round} completed={progress.completed} dispatch={dispatch} close={close}
-      next={() => beginHundred(false)} />}
+      next={() => beginHundred(false, round.method)} />}
   </section>;
   return <>
     {solo}

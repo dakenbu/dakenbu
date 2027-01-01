@@ -433,7 +433,8 @@ test("入力方式を保存できなくても百人一首と打鍵かるたを�
   await page.locator('main a[href="/practice/hyakunin-isshu"]').click();
   await button(page, "一人練習　開く").click();
   await selected(page);
-  assert.equal(await page.locator(".ogura-menu li button:disabled").count(), 10);
+  assert.equal(await page.locator(".ogura-menu li button").count(), 10);
+  assert.equal(await page.locator(".ogura-menu li button:disabled").count(), 0);
   assert.match(await page.locator(".practice-method [role=status]").innerText(), /選び直す/);
   await page.locator('main a[href="/karuta"]').click();
   await selected(page);

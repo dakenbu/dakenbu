@@ -58,6 +58,12 @@ button.classic-choice {
   & input { scroll-margin-block: 6rem 2.5rem; cursor: text }
 }
 
+.ogura-kana {
+  & .prompt-guide { font-family: inherit }
+  & [data-kana-board] { scroll-margin-block: 6rem 2.5rem; min-width: 0 }
+  & [data-kana-board] .kana-hint { margin-top: 0; text-align: left }
+}
+
 /* Keep each phrase and its reading together. Start overflow at the right edge. */
 .classic-paper[data-vertical="true"] {
   direction: rtl;

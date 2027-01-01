@@ -93,6 +93,7 @@ describe("自主練", () => {
     expect(links[0].textContent).not.toContain("百人一首");
     expect(links[1].querySelector("h2")?.textContent).toBe("百人一首");
     expect(links[1].textContent).toContain("ローマ字");
+    expect(links[1].textContent).toContain("JISかな入力");
     expect(menu).toContain('href="/practice/endurance"');
     expect(menu).toContain('href="/practice/overtime"');
     expect(menu).toContain("持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。");
@@ -145,7 +146,7 @@ describe("自主練", () => {
       expect(host.querySelector("h1")?.textContent).toBe("二本の指");
       await show(host.querySelector<HTMLAnchorElement>('a[href="/practice/hyakunin-isshu"]')!.pathname);
       act(() => host.querySelector<HTMLButtonElement>(".classics [aria-expanded]")!.click());
-      expect(host.querySelectorAll(".ogura-menu li button:disabled")).toHaveLength(10);
+      expect(host.querySelectorAll(".ogura-menu li button:enabled")).toHaveLength(10);
       expect(host.querySelector('a[href^="/practice/long-text/"]')).toBeNull();
       const link = host.querySelector<HTMLAnchorElement>('a[href="/karuta"]')!;
       expect(link.textContent).toContain("打鍵かるた");
