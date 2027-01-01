@@ -132,7 +132,9 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     const totalsWeek = getJstWeekKey();
     const data = await api.getRoomPublic(slug).catch(err => {
       if (request === refreshId.current) {
-        setRoomError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
+        setRoomError(err instanceof ApiError && err.status === 404
+          ? "ルームが見つかりません。招待元にルームのURLを確認してください。"
+          : err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました。");
       }
     });
     if (!data) return;
@@ -317,7 +319,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
         <button type="button" className="mt-3 text-sm font-bold text-pine underline" onClick={() => {
           setRoomError(null);
           void refreshRoom();
-        }}>再読み込み</button>
+        }}>ルームを再読み込み</button>
       </div>
     );
   }

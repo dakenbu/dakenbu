@@ -100,7 +100,7 @@ it("keeps the receipt if its GET fails and replaces both periods only on a manua
   expect(share()).toContain(OPEN_WEEKLY_ENABLED ? "ローマ字｜12月14日の週 1位" : "ローマ字｜歴代 1位");
   expect(share()).not.toContain("stored-id");
   get.mockResolvedValueOnce(list(51));
-  await click("再読み込み");
+  await click("番付を再読み込み");
   expect(host.querySelectorAll("tbody tr")).toHaveLength(20);
   expect(host.textContent).toContain("51人参加");
   await click("上位50件");
@@ -145,7 +145,7 @@ it.each(["method", "week", "topic", "count", "grade", "keys"])("hides both lists
   expect(host.textContent).not.toMatch(/週間1号|歴代1号|0人参加/);
   expect(read).toHaveBeenCalledOnce();
   Object.assign(data, list());
-  await click("再読み込み");
+  await click("番付を再読み込み");
   expect(host.textContent).toContain("歴代1号");
   if (OPEN_WEEKLY_ENABLED) {
     await click("今週");
@@ -368,7 +368,7 @@ it.each(["sessions", "scores", "ranking", "revision"])("ignores a %s response af
     await show();
     expect(host.textContent).toContain("番付を取得できません");
     delay(14999);
-    await click("再読み込み");
+    await click("番付を再読み込み");
     expect(host.textContent).toContain(OPEN_WEEKLY_ENABLED ? "週間1号" : "歴代1号");
     return;
   }

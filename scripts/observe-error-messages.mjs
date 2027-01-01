@@ -270,7 +270,7 @@ async function score(fixture, course, phase, action = "retry") {
   await retry.waitFor({ state: "detached" });
   await (open ? page.locator(".open-register-done") : button(page, "もう一度打つ")).waitFor();
   if (interruptList) {
-    const refresh = button(page, "再読み込み");
+    const refresh = button(page, "番付を再読み込み");
     await refresh.waitFor();
     observe("ranking-failed", {
       rows: await count(),
@@ -881,7 +881,7 @@ async function directory(f) {
   await seedRoom(db);
   await page.route(origin + "/api/r/lab", (r) => r.abort(), { times: 1 });
   await page.goto(origin + "/r/lab");
-  const retry = button(page, "再読み込み");
+  const retry = button(page, "ルームを再読み込み");
   await retry.waitFor();
   observe("unavailable", { text: await visibleText(page.locator("h1").locator("..")) });
   await retry.click();
@@ -899,14 +899,16 @@ async function directory(f) {
   observe("pack-ok", { text: await visibleText(alert), member: await member(), ready: await start.isEnabled() });
   await page.route("**/api/r/lab/ranking*", (r) => r.abort(), { times: 1 });
   await page.goto(origin + "/r/lab/ranking");
-  await retry.waitFor();
+  const ranking = button(page, "番付を再読み込み");
+  await ranking.waitFor();
   observe("ranking", { text: await visibleText(alert) });
-  await retry.click();
+  await ranking.click();
   await page.getByText(/まだ記録がありません/).waitFor();
   observe("ranking-ok", { text: await visibleText(alert), member: await member() });
   await page.goto(origin + "/r/empty-room");
   await retry.waitFor();
   observe("missing", { text: await visibleText(page.locator("h1").locator("..")) });
+  assert.equal(await page.getByText(/招待元にルームのURL/).isVisible(), true);
   const again = page.waitForResponse((r) => r.url().endsWith("/api/r/empty-room"));
   await retry.click();
   observe("missing-retry", { status: (await again).status() });

@@ -75,7 +75,7 @@ export function OpenRanking({
         <button type="button"
           className="min-h-11 cursor-pointer text-sm font-bold text-pine underline aria-disabled:cursor-wait aria-disabled:opacity-60"
           aria-disabled={loading} onClick={loading ? undefined : onRetryFetch}>
-          {error ? "再読み込み" : "番付を更新"}
+          {error ? "番付を再読み込み" : "番付を更新"}
         </button>
         {OPEN_WEEKLY_ENABLED && <div className="open-ranking-tabs" role="tablist" aria-label="集計期間の切り替え">
           {periods.map(([period, label], index) => (

@@ -639,7 +639,7 @@ test("トップのデモは15秒で待機を終え、再試行して練習に戻
     await page.goto(origin + "/");
     await request;
     await page.clock.fastForward(15001);
-    await button(page.locator(".home-demo"), "再読み込み").click();
+    await button(page.locator(".home-demo"), "お題を再読み込み").click();
     await button(page, "日常のことばで試す").waitFor();
   } finally { release(); }
 });

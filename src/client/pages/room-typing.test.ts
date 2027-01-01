@@ -538,14 +538,30 @@ const sundayRoom = {
   weekKey: "2026-W51", weeklyTotalKeys: 21,
 };
 
+it("does not suggest checking the invitation after a temporary room lookup failure", async () => {
+  vi.mocked(api.joinRoom).mockClear();
+  vi.mocked(api.getRoomPublic)
+    .mockRejectedValueOnce(new ApiError("ルームの情報を取得できませんでした。", 500))
+    .mockRejectedValueOnce(new TypeError("offline"));
+  await act(async () => root.render(createElement(RoomPlayPage, { slug: "lab", key: "unavailable" })));
+  expect(host.textContent).toContain("ルームの情報を取得できませんでした。");
+  expect(host.textContent).not.toMatch(/ルームが見つかりません|招待元/);
+  await click("ルームを再読み込み");
+  expect(host.textContent).toContain("ルームの読み込みに失敗しました");
+  expect(host.textContent).not.toMatch(/ルームが見つかりません|招待元/);
+  expect(button("ルームを再読み込み")).toBeTruthy();
+  expect(api.joinRoom).not.toHaveBeenCalled();
+});
+
 it("keeps a failed room lookup distinct from a missing total and allows a fresh lookup", async () => {
   vi.mocked(api.joinRoom).mockClear();
   vi.mocked(api.getRoomPublic).mockRejectedValueOnce(new ApiError("ルームが見つかりません", 404));
   vi.mocked(api.getPackWords).mockResolvedValue(pack(0));
   await act(async () => root.render(createElement(RoomPlayPage, { slug: "lab", key: "missing" })));
   expect(host.textContent).toContain("ルームが見つかりません");
+  expect(host.textContent).toContain("招待元にルームのURL");
   expect(api.joinRoom).not.toHaveBeenCalled();
-  await click("再読み込み");
+  await click("ルームを再読み込み");
   expect(api.joinRoom).toHaveBeenCalledOnce();
   expect(button("で開始")?.disabled).toBe(false);
 });

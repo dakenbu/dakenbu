@@ -59,7 +59,7 @@ it("clears stale rows and growth on failure, then retries the selected pack", as
   await click("B");
   expect(host.textContent).not.toMatch(/Aの部員|Aの成長/);
   expect(host.querySelector('[role="alert"]')).toBeTruthy();
-  await click("再読み込み");
+  await click("番付を再読み込み");
   expect(api.getRanking).toHaveBeenLastCalledWith("lab", "B");
   expect(host.textContent).toContain("Bの部員");
   expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -79,7 +79,7 @@ it("uses the returned pack for every link and tab when the server falls back", a
 it("discards out-of-order responses and retries a failed room lookup", async () => {
   vi.mocked(api.getRoomPublic).mockRejectedValueOnce(new Error("offline"));
   await show();
-  await click("再読み込み");
+  await click("番付を再読み込み");
   let finish!: (value: RoomRankingResponse) => void;
   vi.mocked(api.getRanking).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await click("B");
@@ -123,7 +123,7 @@ it("refreshes the chosen ranking only once at JST Monday and clears the past wee
   expect(api.getRanking).toHaveBeenLastCalledWith("lab", "B");
   expect(host.textContent).not.toMatch(/Bの部員|Bの成長|2026-W51/);
   vi.mocked(api.getRanking).mockResolvedValueOnce({ ...ranking("B"), weekKey: "2026-W52" });
-  await click("再読み込み");
+  await click("番付を再読み込み");
   expect(host.textContent).toContain("2026-W52");
 });
 
@@ -195,7 +195,7 @@ it("keeps room all-time standings available when the browser is ahead by more th
   await click("今週");
   expect(host.textContent).not.toContain("Bの部員");
   response.weekKey = "2026-W52";
-  await click("再読み込み");
+  await click("番付を再読み込み");
   expect(host.textContent).toContain("Aの部員");
 });
 
