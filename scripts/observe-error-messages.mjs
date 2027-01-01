@@ -727,7 +727,11 @@ async function settings(f, phase) {
     headingChanged: await page.getByRole("heading", { name: "変更中", exact: true }).isVisible(),
     draftKept: (await field.inputValue()) === "変更中",
   });
-  observe("basic-" + phase, await snapshot());
+  const observed = await snapshot();
+  observe("basic-" + phase, observed);
+  assert.match(await alert.innerText(), /ページ上部のルーム名/);
+  assert.equal(observed.headingChanged, phase === "after");
+  assert.equal(observed.draftKept, true);
   assert.equal(patch().confirmed, phase === "after");
   await save.click();
   await page.getByText("基本設定を保存しました", { exact: true }).waitFor();

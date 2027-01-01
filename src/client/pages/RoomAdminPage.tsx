@@ -288,6 +288,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const saveBasicSettings = async (clearPasscode = false) => {
     if (!room || settingsBusy || blocked) return;
     const nextPasscode = clearPasscode ? null : passcode.trim() || undefined;
+    let resultNotice: string | undefined;
     setSettingsBusy(true);
     setSettingsError("");
     try {
@@ -304,12 +305,16 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         setSettingsError(err.message);
         return;
       }
-      setSettingsError(err instanceof ApiError && err.status === 409
-        ? err.message : "保存結果を確認できませんでした。ルーム名と合言葉の設定を確認してください。");
+      if (err instanceof ApiError && err.status === 409) {
+        setSettingsError(err.message);
+      } else {
+        resultNotice = "保存結果を確認できませんでした。入力内容は残っています。";
+        setSettingsError(resultNotice + "設定を再取得したら、ページ上部のルーム名と合言葉欄の「現在」（設定の有無）をご確認ください。");
+      }
     } finally {
       setSettingsBusy(false);
     }
-    await loadDetail();
+    await loadDetail(resultNotice);
   };
 
   const handleDeleteRoom = async () => {

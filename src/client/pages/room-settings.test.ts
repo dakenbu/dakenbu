@@ -704,3 +704,53 @@ it("does not advance the edit version of an open form when notification settings
   expect(nameField().value).toBe("編集中");
   expect(host.textContent).toContain("別の画面で更新されました");
 });
+
+it.each([true, false])("基本設定の保存結果が分からないとき、保存先の表示と下書きを区別する（変更済み %s）", async changed => {
+  vi.mocked(api.updateRoom).mockRejectedValueOnce(new TypeError("offline"));
+  vi.mocked(api.getRoomDetail).mockResolvedValueOnce(detail(null, changed ? "新名称" : "研究室", changed));
+  type(nameField(), "新名称");
+  type(passField(), "変更中");
+  await click("基本設定を保存");
+  const message = host.querySelector('[role="alert"]')?.textContent;
+  expect(message).toContain("ページ上部のルーム名");
+  expect(message).toContain("合言葉欄の「現在」");
+  expect(message).toContain("設定の有無");
+  expect(message).toContain("入力内容は残っています");
+  expect(host.querySelector("h1")?.textContent).toBe(changed ? "新名称" : "研究室");
+  expect(host.textContent).toContain(changed ? "現在：設定済み" : "現在：未設定");
+  expect(nameField().value).toBe("新名称");
+  expect(passField().value).toBe("変更中");
+  expect(api.updateRoom).toHaveBeenCalledOnce();
+});
+
+it("基本設定の再取得失敗時は上部から設定だけを読み込み直す", async () => {
+  vi.mocked(api.updateRoom).mockRejectedValueOnce(new TypeError("offline"));
+  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(detail(null, "保存済み", true));
+  type(nameField(), "新名称");
+  type(passField(), "変更中");
+  await click("基本設定を保存");
+  const alert = host.querySelector('[role="alert"]')!;
+  expect(alert.closest("[inert]")).toBeNull();
+  expect(alert.textContent).toContain("保存結果");
+  expect(alert.textContent).toContain("もう一度試す");
+  expect(alert.textContent).not.toContain("ページ上部のルーム名");
+  expect(nameField().closest("[inert]")).not.toBeNull();
+  await click("もう一度試す");
+  expect(nameField().closest("[inert]")).toBeNull();
+  expect(nameField().value).toBe("新名称");
+  expect(passField().value).toBe("変更中");
+  expect(host.querySelector("h1")?.textContent).toBe("保存済み");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("ページ上部のルーム名");
+  expect(api.updateRoom).toHaveBeenCalledOnce();
+});
+
+it.each([400, 409])("基本設定の拒否と競合は従来どおり理由を示す %i", async status => {
+  vi.mocked(api.updateRoom).mockRejectedValueOnce(new ApiError("既存の理由", status));
+  type(nameField(), "変更中");
+  await click("基本設定を保存");
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("既存の理由");
+  expect(nameField().value).toBe("変更中");
+  expect(api.updateRoom).toHaveBeenCalledOnce();
+  expect(api.getRoomDetail).toHaveBeenCalledTimes(status === 409 ? 2 : 1);
+});
