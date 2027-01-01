@@ -10,6 +10,7 @@ import { PageLinkIcon } from "../components/PageLinkIcon";
 import { UsageNotice } from "../components/UsageNotice";
 import { useUsage } from "../lib/usage";
 import { Link } from "../lib/router";
+import { readStoredMember } from "../lib/room-member";
 import { scrollWithinPage } from "../lib/page-scroll";
 import { CHALLENGES, CHALLENGE_IDS } from "../lib/challenges";
 import { soundEngine } from "../lib/sound";
@@ -19,7 +20,7 @@ import {
   achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy,
   previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
-import { CourseReload, type SaveState } from "./CourseReload";
+import { CourseReload, ResultSave, type SaveState } from "./CourseReload";
 import { useCourseVersion } from "./version";
 import { choose, nextLesson, updateLabel, updates, type Entry, type Selection } from "./review";
 import { KeyboardDiagram, displayKeys, keyHint } from "./KeyboardDiagram";
@@ -109,10 +110,11 @@ function ReloadCourse({ children }: { children: ReactNode }) {
   </section>;
 }
 
-function Summary({ session, start, exit, progress, receipt, reload }: Navigation & {
-  session: Session; exit: () => void; receipt?: React.ReactNode; reload: ReactNode;
+function Summary({ session, start, exit, progress, receipt, recovery, saved }: Navigation & {
+  session: Session; exit: () => void; receipt?: React.ReactNode; recovery: ReactNode; saved: boolean;
 }) {
   const { id, run, opened, cheer, review: optional } = session;
+  const blocked = !!recovery;
   const { accuracy, passed, speed } = result(id, run);
   const { stage, exam, practice, finalExam } = lessons[id];
   const next = nextLesson(progress, session);
@@ -133,9 +135,9 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
   const heading = useRef<HTMLHeadingElement>(null);
   // Restore focus after the next action changes, unless the user has tabbed away.
   useEffect(() => {
-    if (document.activeElement === document.body)
+    if (document.activeElement === document.body || document.activeElement === heading.current)
       (advance.current ?? heading.current)?.focus({ preventScroll: true });
-  }, [next]);
+  }, [next, blocked]);
   const missed = run.reviewKey;
   const review = missed && reviewLesson(stage, missed);
   const message = practice?.done ?? (exam ? passed ? `${label(stage)}に合格しました` : "力だめしの記録"
@@ -155,10 +157,10 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
       {exam && !passed && missed && (
         <p className="mt-4 text-sm">
           {keyHint(missed, progress.layout)}
-          {!reload && review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
+          {!blocked && review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
         </p>
       )}
-      {opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
+      {saved && opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
         <LockKeyholeOpen size={18} />実績解除　{opened.length ? opened.join("と") + "が開きました" : label(stage)}
       </p>}
       {optional && progress.resume && <p className="mt-4 text-sm text-ink-muted">
@@ -168,7 +170,7 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
         {stage.dan ? "力だめしでは、キーと指のガイドが消えます。" :
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
-      {reload ? reload : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
+      {blocked ? recovery : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
         {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
         {(next || optional) && <button key={next} ref={advance} onKeyDown={ignoreHeldKey} aria-describedby="training-result"
           className={primary + (optional && next ? " max-w-full flex-col gap-1 max-sm:px-2" : "")}
@@ -191,7 +193,7 @@ function Summary({ session, start, exit, progress, receipt, reload }: Navigation
         {next !== id && <button className="action-link" onClick={() => start(id, repeatGuide)}><span>もう一度</span></button>}
       </div>}
       {passed && <><div className="mb-4">{receipt}</div><TrainingShare examId={id} guided={run.guided} /></>}
-      {!reload && (!optional || next) && <button className="action-link" onClick={exit}><span>練習一覧へ</span></button>}
+      {!blocked && (!optional || next) && <button className="action-link" onClick={exit}><span>練習一覧へ</span></button>}
     </section>
   );
 }
@@ -334,6 +336,13 @@ function currentMember(room?: TrainingRoom) {
   return !room || (!!room.member.id?.trim() && !room.admissionSignal?.aborted && (room.kanaSlot?.checkMember?.() ?? true));
 }
 
+function canFinishWrite(room?: TrainingRoom) {
+  if (room?.admissionSignal?.reason === "left-room") {
+    return !!room.anonymousToken && readStoredMember(room.slug)?.anonymousToken === room.anonymousToken;
+  }
+  return currentMember(room);
+}
+
 export default function TrainingPage({ room, personal }: { room?: TrainingRoom; personal?: KanaSlot }) {
   return <TrainingVisit key={JSON.stringify([room?.slug, room?.member.id])} room={room} slot={room ? room.kanaSlot : personal} />;
 }
@@ -385,17 +394,19 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const { reload, check, outdated } = useCourseVersion(true, !kana);
   const starting = useRef<symbol | null>(null);
   const [writer] = useState(createProgressWriter);
-  const [progress, setProgress] = useState(() => readProgress(room?.member));
+  const [initial] = useState(() => writer.inspect(room?.member));
+  const [progress, setProgress] = useState(() => initial ?? readProgress(room?.member, null));
+  const [readError, setReadError] = useState<boolean | "cleared" | "kept">(!initial && typeof document !== "undefined");
   const [cheers] = useState(() => createCheers());
   const [player] = useState(createCheerPlayer);
   const voice = voices.find(item => item.id === progress.cheerVoice);
-  const passes = useRoomPasses(room, progress, reload ? undefined : start, writer.history);
   const [changed, setChanged] = useState(false);
   const [warning, setWarning] = useState("");
   // Keep the clicked choice, but use settings changed while checking the course.
-  const latest = useRef({ progress, warning });
-  useLayoutEffect(() => { latest.current = { progress, warning }; }, [progress, warning]);
+  const latest = useRef(progress);
+  useLayoutEffect(() => { latest.current = progress; }, [progress]);
   const [session, setSession] = useState<Session | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
   const startButton = useRef<HTMLButtonElement>(null);
   const visible = !kana;
   const cancelPending = () => {
@@ -432,23 +443,55 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const erasing = useRef(false);
   const maintenance = useRef(0);
   const [roman, setRoman] = useState<SaveState>("saved");
+  const [checkFirst, setCheckFirst] = useState(false);
+  const blockedResult = !!session?.done && roman !== "saved";
+  const passes = useRoomPasses(room, progress, reload || readError || blockedResult ? undefined : start, writer.history, !readError);
   function saveState(): SaveState {
     if (erasing.current) return "clearing";
     if (pending.current || maintenance.current) return "saving";
     return writer.history.hasUnsaved?.() ? "unsaved" : "saved";
   }
+  // A delayed write can finish on a different screen. Check the list
+  // that's visible now, not the screen that queued the write.
+  const listVisible = useRef(visible && !session);
+  useLayoutEffect(() => {
+    const wasVisible = listVisible.current;
+    listVisible.current = visible && !session;
+    if (listVisible.current && !wasVisible && !readError) syncLatest();
+  }, [visible, session, readError]);
+  function sameMember() {
+    return !room || room.member.sessionOnly === true || readStoredMember(room.slug)?.anonymousToken === room.anonymousToken;
+  }
   function syncLatest() {
-    const saved = writer.readLatest(room?.member);
-    if (saved) setProgress(prev => syncHistory(prev, saved));
+    const retained = writer.canRetry();
+    const saved = writer.inspect(currentRecord(), retained);
+    setCheckFirst(retained && (!saved || !writer.verified() || !sameMember()));
+    if (listVisible.current && !saved) setReadError(true);
+    if (saved) {
+      latest.current = syncHistory(latest.current, saved);
+      setProgress(prev => syncHistory(prev, saved));
+    }
+  }
+  function reread() {
+    if (pending.current || erasing.current || !currentMember(room)) return;
+    starting.current = null;
+    const saved = writer.inspect(currentRecord());
+    if (!saved || !currentMember(room)) return;
+    setProgress(saved);
+    setReadError(false);
+    setChanged(false);
   }
   const onStorage = useEffectEvent((cleared: boolean) => {
     if (cleared) {
-      resetHistory();
+      resetHistory(!erasing.current);
       return;
     }
     // The writer only knows which results need replay after the lock
     // settles. Until then keep the on-screen completions intact.
-    if (!pending.current) syncLatest();
+    if (!pending.current) {
+      syncLatest();
+      setRoman(saveState());
+    }
   });
   const trackMaintenance = useEffectEvent((write: Promise<boolean>) => {
     maintenance.current++;
@@ -458,10 +501,11 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       setRoman(saveState());
     });
   });
-  useEffect(() => listenForProgress(room?.member.id, onStorage, writer.history, trackMaintenance), [room?.member.id, writer]);
+  useEffect(() => listenForProgress(room?.member.id, onStorage, writer.history, trackMaintenance, !initial),
+    [room?.member.id, writer, initial]);
   useEffect(() => {
-    if (!session) startButton.current?.focus({ preventScroll: true });
-  }, [session]);
+    if (!session && !readError) startButton.current?.focus({ preventScroll: true });
+  }, [session, readError]);
 
   const active = session && !session.done;
   const exam = session && !!lessons[session.id].exam;
@@ -470,23 +514,32 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
 
   function store(change: ProgressChange) {
     setProgress(prev => applyChange(prev, change));
-    watchSave(writer.update(room?.member, change));
+    watchSave(writer.update(room?.member, change, () => canFinishWrite(room)), "resume" in change);
   }
 
-  function watchSave(result: Promise<boolean>) {
+  const positionWarning = "進捗を保存できませんでした。今回の開始位置は記録されていません。";
+  function watchSave(result: Promise<boolean>, position = false, checking = false) {
     pending.current++;
-    setRoman("saving");
+    setRoman(checking ? "checking" : "saving");
     void result.then(saved => {
       pending.current--;
-      if (pending.current) return;
+      if (pending.current) {
+        if (!saved && position) setWarning(positionWarning);
+        return;
+      }
       setRoman(saveState());
       syncLatest();
-      setWarning(saved ? "" : "このブラウザに進捗を保存できません。画面を離れると、未保存の変更は失われます。");
+      // A read-only check never failed to save a result. It may have
+      // ended the run after noticing the history was cleared.
+      if (checking) return;
+      setWarning(saved ? "" : position ? positionWarning :
+        "このブラウザに進捗を保存できません。画面を離れると、未保存の変更は失われます。");
     });
   }
 
   async function start(id: Lesson, guide?: boolean, entry?: Entry) {
-    if (!visible || starting.current || reload || !currentMember(room)) return;
+    if (!visible || readError || writer.history.conflict || starting.current || reload || !currentMember(room) ||
+        erasing.current || (session?.done && saveState() !== "saved")) return;
     // Unlock audio during the gesture, before awaiting the version check.
     void soundEngine.prepare();
     const ticket = Symbol();
@@ -495,10 +548,19 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     if (ticket !== starting.current) return;
     starting.current = null;
     if (!ready || outdated() || !currentMember(room)) return;
-    const cleared = writer.checkForClear();
-    const { progress: live, warning } = latest.current;
-    const canRead = !pending.current && !warning;
-    const current = cleared ? restoredProgress() : canRead ? syncHistory(live, writer.read(room?.member)) : live;
+    const before = writer.history.clears;
+    const saved = writer.inspect(currentRecord());
+    if (!currentMember(room) || before !== writer.history.clears) return;
+    if (!saved) {
+      setReadError(true);
+      exit();
+      return;
+    }
+    // A settings write may have exposed a read error during the
+    // version check. The fresh read above has confirmed the history.
+    setReadError(false);
+    const live = latest.current;
+    const current = pending.current ? live : syncHistory(live, saved);
     const choice = choose(progress, current, id, entry, session);
     setChanged(!choice);
     if (!choice) {
@@ -511,8 +573,9 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     // Retire the list in the same turn as the accepted start. A delayed
     // commit would leave its mode buttons active behind the new session.
     flushSync(() => {
-      if (choice.review) setProgress(current);
-      else store({ resume: id });
+      setInterrupted(false);
+      setProgress(current);
+      if (!choice.review) store({ resume: id });
       // A room retry without a guide does not change the preference.
       setSession({ id, review: choice.review, run: begin(id, guide ?? current.guide), done: false });
     });
@@ -524,74 +587,136 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setSession(null);
     window.scrollTo(0, 0);
   }
-  function restoredProgress() {
-    return readProgress(room && {
-      ...room.member, training: { ...room.member.training, passes: passes.savedPasses() },
-    });
+  function currentRecord() {
+    return room && { ...room.member, training: { ...room.member.training, passes: passes.savedPasses() } };
   }
-  function resetHistory() {
+  function resetHistory(external: boolean, cleared = false) {
+    setInterrupted(external);
     starting.current = null;
     player.stop();
     setSession(null);
     setChanged(false);
     writer.discard();
     setRoman(saveState());
-    passes.clearRetries();
-    setProgress(restoredProgress());
+    const member = currentRecord();
+    const restored = writer.inspect(member);
+    passes.clearRetries(cleared || !!restored);
+    setProgress(restored ?? readProgress(member, null));
+    setReadError(!restored && (cleared ? "cleared" : true));
     setWarning("");
   }
   async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
     if (erasing.current || !window.confirm(message + " 入力方式の選択は残ります。")) return;
-    const before = writer.history.clears;
     erasing.current = true;
     setRoman("clearing");
-    const cleared = await writer.update(room?.member, null);
+    const result = await writer.erase(room?.member, () => canFinishWrite(room));
     erasing.current = false;
     setRoman(saveState());
-    if (cleared) resetHistory();
-    else if (writer.history.clears !== before) {
+    if (result === "cleared") resetHistory(false, true);
+    else if (result === "unreadable") setReadError("kept");
+    else if (result === "changed") setWarning("練習履歴が変わったため、消去を中止しました。");
+    else if (result === "partial") {
       setWarning("履歴をリセットしましたが、端末からの削除は完了していません。保存できる状態でもう一度消去してください。");
     } else setWarning("保存済みの記録を消去できませんでした。");
   }
 
+  const retry = roman === "unsaved" && writer.canRetry() ? {
+    checkFirst,
+    refresh() {
+      if (currentMember(room) && saveState() === "unsaved") syncLatest();
+    },
+    run() {
+      if (!currentMember(room) || saveState() !== "unsaved") return;
+      const current = () => currentMember(room) && sameMember();
+      watchSave(checkFirst ? writer.verify(room?.member, current) : writer.retry(room?.member, current), false, checkFirst);
+    },
+  } : undefined;
+  function discardResult() {
+    // Checking for a clear must not itself queue a repair and turn
+    // the confirmation into a pending write.
+    const valid = () => {
+      if (saveState() !== "unsaved" || !currentMember(room)) return false;
+      // Refresh the options that will remain visible on cancellation.
+      syncLatest();
+      return saveState() === "unsaved";
+    };
+    if (!valid()) return;
+    if (!window.confirm("今回の未保存の結果を破棄して、練習一覧に戻りますか？")) {
+      retry?.refresh();
+      return;
+    }
+    if (!valid()) return;
+    writer.discard();
+    setRoman(saveState());
+    const restored = writer.inspect(currentRecord());
+    setProgress(restored ?? readProgress(currentRecord(), null));
+    setReadError(!restored);
+    setWarning("");
+    exit();
+  }
   function reloadAction(context: "roman" | "kana" | "load") {
     const current = () => currentMember(room) && saveState() === roman;
     return <CourseReload context={context} slot={slot} roman={roman} current={current}
-      sessionOnly={room?.member.sessionOnly} retry={roman === "unsaved" && writer.canRetry() ? () => {
-        if (current()) watchSave(writer.retry(room?.member, () => currentMember(room)));
-      } : undefined} />;
+      sessionOnly={room?.member.sessionOnly} retry={retry} />;
   }
   const update = reload && <ReloadCourse>{reloadAction("roman")}</ReloadCourse>;
+  const recovery = blockedResult && <ResultSave roman={roman} retry={retry} discard={discardResult} />;
 
   // Keep the actual buttons above the lazy page. Replacing them even with
   // focused copies loses a Space or pointer press spanning a download.
   const frame = "drill mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-9";
-  const inSession = kana ? kanaHeader?.inSession : !!session;
+  const inSession = kana ? kanaHeader?.inSession : !!session && !blockedResult;
   const heading = <header className="flex flex-wrap items-center justify-between gap-x-2">
     <h1 ref={title} tabIndex={kana ? -1 : undefined} className="mb-5 border-l-4 border-pine pl-3 text-xl font-bold sm:text-2xl">基礎練習</h1>
     {/* On narrow screens the arriving kana rank must not move the buttons. */}
     <div className={kana ? "order-last mb-4 empty:hidden sm:order-none sm:mb-5" : "mb-5 empty:hidden"}>
-      {kana ? kanaHeader?.rank : !active && <Rank exams={progress.exams} />}
+      {kana ? kanaHeader?.rank : !active && !readError && !blockedResult && <Rank exams={progress.exams} />}
     </div>
     {!inSession && <div className="w-full" {...modeKeys}
       onPointerDownCapture={cancelStart} onFocusCapture={cancelStart} onClick={cancelStart}>
       {modes}
     </div>}
   </header>;
+  const interruption = interrupted && <p role="alert" className="mb-3 text-pretty text-sm text-shu">
+    英字・ローマ字の練習履歴が消去されました。英字・ローマ字の未保存の結果は残りません。
+    {readError && kana && "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"}
+    {!readError && !reload && !kana && "一覧から練習を始め直してください。"}
+  </p>;
   // A short error page must not clamp the scroll position and move a
   // pressed button before pointerup. Keep room until the list is ready.
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
     {heading}
+    {interruption}
     <kanaPage.Page reloadAction={reloadAction} slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
   </div>;
-  if (reload && !session) return <div className={frame}>{heading}{update}</div>;
+  const erase = <button className="drill-link" onClick={clearHistory} disabled={roman === "clearing"}>
+    {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}
+  </button>;
+  if (!session && readError) return <div className={frame}>
+    {heading}{interruption}
+    <section className="drill-sheet text-center">
+      <p role="alert" className="mb-4 text-pretty text-shu">
+        {readError === "cleared" ? "履歴を消去しましたが、進捗を読み込めませんでした。"
+          : readError === "kept" ? "進捗を読み込めなかったため、履歴は消去していません。"
+          : "進捗を読み込めませんでした。"}
+        {reload ? "練習を始めるには、進捗の確認と教材の更新が必要です。" : "進捗を確認できたら、一覧から練習を始められます。"}
+      </p>
+      <button className={primary} type="button" onClick={reread} disabled={roman === "saving" || roman === "clearing"}>
+        進捗を読み直す
+      </button>
+    </section>
+    {update}
+  </div>;
+  if (reload && !session) return <div className={frame}>{heading}{interruption}{update}</div>;
 
   return (
     <div className={frame}>
       {heading}
-      {warning && !(reload && session?.done) && <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
+      {interruption}
+      {warning && ((!blockedResult && !(reload && session?.done)) || (roman === "saving" && warning === positionWarning)) &&
+        <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
       {!session && !room && <p id="drill-personal-info" className="mb-4 text-sm leading-6 text-ink-muted">
         <strong className="text-pine">個人練習</strong>　{warning ? "チームには通知されません。" : "記録はこのブラウザだけに残り、チームには通知されません。"}
@@ -604,7 +729,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
-        reload={update} receipt={passes.status(session.id)} /> :
+        recovery={update || recovery} saved={!blockedResult} receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} reload={reload} checkVersion={check}
           storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
@@ -618,7 +743,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
           onStart={() => usage("start", session.id)}
           onDone={run => {
             usage("finish", session.id);
-            if (writer.checkForClear()) return;
+            if (!currentMember(room) || writer.checkForClear()) return;
             const { passed } = result(session.id, run);
             if (passed && !session.review) passes.report(session.id, run);
             const change: ProgressChange = {
@@ -631,7 +756,8 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
             const cheer = progress.cheer ? cheers.finish(run.misses, previousMisses(progress, session.id), progress.cheerStyle) : undefined;
             player.play(cheer && voice?.clips.get(cheer.id), { kind: "result" });
             store(change);
-            setSession({ ...session, run, done: true, opened, cheer });
+            // A synchronous write can discover a clear and end this run.
+            setSession(current => current === session ? { ...session, run, done: true, opened, cheer } : current);
             window.scrollTo(0, 0);
           }} />
         : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room}
@@ -651,9 +777,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
           {room ? "練習履歴を消してもルームの合格記録は残ります。番付への登録はありません。"
             : warning ? "番付への登録や自動通知はありません。" : "練習の記録はこのブラウザだけに保存します。番付への登録や自動通知はありません。"}
           共有端末ではほかの人にも見えます。{" "}
-          <button className="drill-link" onClick={clearHistory}>
-            {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}
-          </button>
+          {erase}
         </div>}
       </>}
     </div>

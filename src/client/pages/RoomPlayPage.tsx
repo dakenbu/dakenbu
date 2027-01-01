@@ -81,12 +81,14 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       window.removeEventListener("pagehide", cancel);
       pendingJoin.current?.abort();
       pendingJoin.current = null;
-      lifetime.current?.abort();
+      // A local write already queued for this admission can finish
+      // after navigation if its participant is still the same.
+      lifetime.current?.abort("left-room");
       lifetime.current = null;
     };
   }, [slug]);
 
-  const rejoin = useCallback(() => {
+  const rejoin = useCallback((interrupted = false) => {
     entryRequest.current = null;
     pendingJoin.current?.abort();
     pendingJoin.current = null;
@@ -100,7 +102,8 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     entryToken.current = saved?.anonymousToken;
     setNickname(saved?.nickname ?? "");
     resetForm();
-    setError("参加者を確認するため、もう一度入室してください。");
+    setError((interrupted ? "前の入室情報が使えなくなりました。未保存の結果は引き継ぎません。" : "") +
+      "参加者を確認するため、もう一度入室してください。");
   }, [slug]);
 
   // Start observing synchronously with the successful join, before any
@@ -108,7 +111,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const admit = useCallback((visit: Admission, participant: RoomMemberInfo) => {
     lifetime.current?.abort();
     lifetime.current = visit.end;
-    const watch = watchStoredMember(slug, participant.id, visit, rejoin, name => {
+    const watch = watchStoredMember(slug, participant.id, visit, () => rejoin(true), name => {
       setNickname(name);
       resetForm(); // Reset an ordinary entry form, but preserve explicit rename edits.
       setMember(current => current && current.id === participant.id ? { ...current, nickname: name } : current);

@@ -34,12 +34,12 @@ export function forgetRetry(memberId: string, examId: string) {
   } catch { /* Storage is optional. */ }
 }
 
-function readRetry(memberId: string, examId: string, guided: boolean): TrainingPass | undefined {
+function readRetry(memberId: string, examId: string, guided: boolean, observed?: ProgressHistory): TrainingPass | undefined {
   try {
     const raw = window.sessionStorage.getItem(retryKey(memberId, examId));
     if (!raw) return;
     const saved = JSON.parse(raw);
-    const { generation, historyId } = retryHistory(memberId);
+    const { generation, historyId } = retryHistory(memberId, observed);
     if (saved.generation !== generation || saved.historyId !== historyId) return;
     const exam = lessons[examId].exam!;
     if (saved.guided !== guided || !passesExam(exam, saved.correctKeys, saved.missKeys, guided)) return;
@@ -54,7 +54,7 @@ export interface UnsavedPass {
   retry?: TrainingPass;
 }
 
-export function unsavedPasses(member: RoomMemberInfo, progress: Progress) {
+export function unsavedPasses(member: RoomMemberInfo, progress: Progress, observed?: ProgressHistory) {
   const records: Record<string, UnsavedPass> = {};
   for (const examId of examIds) {
     const marks = progress.exams[examId];
@@ -63,7 +63,7 @@ export function unsavedPasses(member: RoomMemberInfo, progress: Progress) {
     const saved = member.training.passes.find(p => p.examId === examId);
     if (coversPass(saved?.guided, guided)) continue;
     // Old browser history stores only the pass flag. Do not invent a score for it.
-    records[examId] = { status: "error", retry: readRetry(member.id, examId, guided) };
+    records[examId] = { status: "error", retry: readRetry(member.id, examId, guided, observed) };
   }
   return records;
 }

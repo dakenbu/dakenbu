@@ -416,7 +416,7 @@ async function roman({ page, origin }, phase) {
     observe(step, {
       ...(await page.evaluate(() => window.check())),
       initial: await initial.isVisible(),
-      exam: await exam.isEnabled(),
+      exam: (await exam.isVisible()) && (await exam.isEnabled()),
       text: await visibleText(page.locator(".drill [role=alert],.drill [role=status]")),
       note: await visibleText(page.locator("#drill-personal-info")),
     });
@@ -424,23 +424,29 @@ async function roman({ page, origin }, phase) {
   await initial.click();
   await page.locator(".drill-spelling input:focus").waitFor();
   await page.keyboard.type("fjjffjfj");
-  await button(page, "練習一覧へ").click();
-  if (phase === "read") await page.waitForFunction(() => window.check().stored);
-  else await page.getByText(/進捗を保存できません/).waitFor();
+  const save = button(page, "今回の結果を保存し直す");
+  if (phase === "read") {
+    await button(page, "練習一覧へ").click();
+    await page.waitForFunction(() => window.check().stored);
+  } else {
+    await save.waitFor();
+    assert.equal(await page.locator("button[aria-describedby=training-result]").count(), 0);
+  }
   await report("after-trial");
   if (phase === "read") {
     await page.evaluate(() => sessionStorage.setItem("fail", "read"));
     await page.reload();
-    await exam.waitFor();
+    const reread = button(page, "進捗を読み直す");
+    await reread.waitFor();
     await report("first-read");
-    await page.reload();
+    await reread.click();
     await exam.waitFor();
     await report("recovered");
   } else if (phase === "update") {
     await page.route(origin + "/api/training/version", (r) => r.fulfill({ json: { version: "0".repeat(64) } }), {
       times: 1,
     });
-    await exam.click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const reload = button(page, "ページを再読み込み");
     const retry = button(page, "英字・ローマ字の結果を再保存");
     await retry.waitFor();
@@ -460,6 +466,8 @@ async function roman({ page, origin }, phase) {
     assert.equal(await exam.isEnabled(), true);
   } else {
     await page.evaluate(() => window.setFailure(""));
+    await save.click();
+    await button(page, "練習一覧へ").click();
     await exam.click();
     await page.locator(".drill-spelling input:focus").waitFor();
     await page.waitForFunction(() => window.check().stored);

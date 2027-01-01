@@ -687,6 +687,13 @@ it.each(["開く前", "開いた後", "v2 と v1 のうち v1 が遅延", "v1 �
     }
     const quota = failStorageWrite(key);
     await click("初段の力だめし");
+    if (when === "v1 単独で遅延") {
+      // This is the first time the page can detect the previous clear.
+      expect(host.textContent).toContain("練習履歴が消去されました");
+      expect(host.querySelector(".drill-practice")).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      await click("初段の力だめし");
+    }
     await finish();
     quota.mockRestore();
     expect(host.textContent).toContain("もう一度保存する");
@@ -1220,4 +1227,171 @@ it.each(["閉じた", "完了した"])("第2版を%s後は第3版を案内し、
     expect(Object.keys(localStorage).filter(k => k.startsWith("dakenbu_training_")).sort())
       .toEqual(["dakenbu_training_v1", key]);
   } finally { ru.revision = original; }
+});
+
+it.each(["start", "legacy"])("ルームの英字で進捗を確認できないときは以前の通知先を使わない %s", async mode => {
+  const r = room("test2");
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  expect(saveProgress({ ...fresh(), notifyTarget: "target" }, r.member.id)).toBe(true);
+  const key = "dakenbu_training_v2:" + r.member.id;
+  const old = "dakenbu_training_v1:" + r.member.id;
+  if (mode === "legacy") localStorage.setItem(old, JSON.stringify({
+    ...JSON.parse(localStorage.getItem(old)!), completed: [null],
+  }));
+  const get = Storage.prototype.getItem;
+  let blocked = false;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name: string) {
+    if (blocked && name === key) throw new Error("offline");
+    return get.call(this, name);
+  });
+  await mount(r);
+  expect(optIn("各級").checked).toBe(mode === "start");
+  blocked = mode === "start";
+  await click("1級の力だめし");
+  if (blocked) {
+    expect(host.querySelector(".drill-practice")).toBeNull();
+    expect(host.textContent).toContain("進捗を読み直す");
+    expect(save).not.toHaveBeenCalled();
+    return;
+  }
+  expect(optIn("各級").checked).toBe(false);
+  await finish();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1].notifyTarget).toBeUndefined();
+  expect(JSON.parse(get.call(localStorage, key)!).exams.test1).toBeNull();
+});
+
+it("ルームで初回の読み取りに失敗しても、再確認後に参加者が変われば新しい本人の表示を守る", async () => {
+  const first = room("test2");
+  const other = room("test1");
+  other.member = { ...other.member, id: "next", nickname: "別の部員" };
+  const key = "dakenbu_training_v2:" + first.member.id;
+  expect(saveProgress({ ...fresh(), completed: ["intro"] }, first.member.id)).toBe(true);
+  const get = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name: string) {
+    if (name === key) throw new Error("blocked");
+    return get.call(this, name);
+  });
+  await mount(first);
+  await click("進捗を読み直す");
+  await mount(other);
+  expect(host.textContent).toContain("別の部員");
+  expect(host.textContent).not.toContain("進捗を読み直す");
+  expect(host.querySelector("#stage-intro [aria-label=練習済み]")).toBeNull();
+  expect(get.call(localStorage, "dakenbu_training_v2:next")).toBeNull();
+});
+
+it.each(["旧形式", "現行"])("%sの成績が壊れた場合は段の通知の連携を書き戻さない", async version => {
+  const r = room();
+  const key = "dakenbu_training_v1:" + r.member.id;
+  expect(saveProgress({ ...fresh(), danNotifyTarget: "target" }, r.member.id)).toBe(true);
+  const current = "dakenbu_training_v2:" + r.member.id;
+  if (version === "現行") localStorage.setItem(current, JSON.stringify({
+    ...JSON.parse(localStorage.getItem(current)!), completed: [null],
+  }));
+  await mount(r);
+  const old = localStorage.getItem(key);
+  expect(JSON.parse(old!).v2Linked).toBe(true);
+  const next = JSON.stringify({ ...fresh(), completed: version === "現行" ? [] : [null] });
+  localStorage.setItem(key, next);
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  await notify(key, old, next);
+  expect(write.mock.calls.some(([name]) => name === key)).toBe(false);
+  expect(localStorage.getItem(key)).toBe(next);
+  if (version === "現行") expect(host.textContent).toContain("進捗を読み直す");
+  else expect(optIn("各段").checked).toBe(false);
+});
+
+it.each(["照合時の読み取り失敗", "消去通知と記録の矛盾", "消去待ちの矛盾", "消去印と前の記録の矛盾"])("進捗を確かめる間に再送用の打数を捨てない %s", async reason => {
+  const r = room();
+  const key = "dakenbu_training_v2:member";
+  const oldKey = "dakenbu_training_v1:member";
+  const retry = "dakenbu_training_retry:member:dan1";
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  const attempt = sessionStorage.getItem(retry);
+  expect(JSON.parse(attempt!).historyId).toBeTruthy();
+  const get = Storage.prototype.getItem;
+  let checking = false;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name: string) {
+    if (reason === "照合時の読み取り失敗") {
+      if (name === retry) checking = true;
+      if (checking && name === key) throw Error("unavailable");
+    }
+    return get.call(this, name);
+  });
+  const save = vi.spyOn(api, "saveTrainingPass");
+  await mount(r);
+  if (reason !== "照合時の読み取り失敗") {
+    let release: (() => void) | undefined;
+    if (reason === "消去待ちの矛盾") {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      vi.stubGlobal("navigator", { locks: { request: (_: string, write: () => boolean) =>
+        new Promise<boolean>(resolve => { release = () => resolve(write()); }) } });
+      await click("このブラウザの練習履歴を消す");
+      expect(release).toBeDefined();
+    }
+    const old = localStorage.getItem(oldKey);
+    localStorage.removeItem(oldKey);
+    localStorage.setItem(oldKey, old!);
+    await notify(oldKey, old, null);
+    if (reason === "消去印と前の記録の矛盾") {
+      const before = localStorage.getItem(key);
+      const write = vi.spyOn(Storage.prototype, "setItem");
+      await notify(key, before, cleared);
+      expect(sessionStorage.getItem(retry)).toBe(attempt);
+      expect(localStorage.getItem(key)).toBe(before);
+      expect(write).not.toHaveBeenCalled();
+    }
+    await act(async () => { release?.(); });
+    expect(host.textContent).toContain("進捗を読み直す");
+    expect(host.textContent).not.toContain("もう一度保存する");
+  }
+  expect(get.call(sessionStorage, retry)).toBe(attempt);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(["削除", "履歴ID欠落", "世代欠落", "履歴ID欠落と消去印", "世代欠落と消去印"])("新旧の履歴が矛盾している間は通知の連携を書き戻さない %s", async reason => {
+  const r = room();
+  const oldKey = "dakenbu_training_v1:member";
+  const retry = "dakenbu_training_retry:member:dan1";
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  p.danNotifyTarget = "target";
+  if (reason.startsWith("世代欠落")) expect(saveProgress(null, r.member.id)).toBe(true);
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  const attempt = sessionStorage.getItem(retry);
+  const old = localStorage.getItem(oldKey)!;
+  expect(JSON.parse(old).v2Linked).toBe(true);
+  await mount(r);
+  if (reason === "削除") {
+    localStorage.removeItem(oldKey);
+    localStorage.setItem(oldKey, old);
+    await notify(oldKey, old, null);
+    expect(host.textContent).toContain("進捗を読み直す");
+  } else {
+    const key = "dakenbu_training_v2:member";
+    const previous = localStorage.getItem(key)!;
+    const record = JSON.parse(previous);
+    delete record[reason.startsWith("履歴ID欠落") ? "historyId" : "generation"];
+    localStorage.setItem(key, JSON.stringify(record));
+    if (reason.endsWith("と消去印")) {
+      const generation = reason.startsWith("世代欠落") ? "000000000002" : "000000000001";
+      await notify(key, previous, JSON.stringify({ state: "cleared", generation }));
+      expect(host.textContent).toContain("練習履歴が消去されました");
+      expect(sessionStorage.getItem(retry)).toBe(attempt);
+    } else await notify(key, previous, JSON.stringify(record));
+    expect(host.textContent).toContain("進捗を読み直す");
+  }
+  // A v1 settings edit writes only fields the old page knows.
+  const next = JSON.stringify({ guide: false, completed: [], resume: null, exams: {} });
+  localStorage.setItem(oldKey, next);
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  await notify(oldKey, old, next);
+  expect(localStorage.getItem(oldKey)).toBe(next);
+  expect(write.mock.calls.some(([key]) => key === oldKey)).toBe(false);
+  expect(sessionStorage.getItem(retry)).toBe(attempt);
 });

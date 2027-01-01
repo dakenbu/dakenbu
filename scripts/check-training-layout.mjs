@@ -861,7 +861,11 @@ test("初段から五段の44課題を打ち、反復直後の下線・次のお
         await page.waitForFunction(id => JSON.parse(localStorage.getItem("dakenbu_training_v2")).resumeLesson === id, items[1].id);
         await page.reload();
         await resume.click();
-      } else if (i + 1 < items.length) await page.keyboard.press("Space");
+      } else if (i + 1 < items.length) {
+        // The score is visible before the progress write has finished.
+        await page.locator("button[aria-describedby=training-result]:focus").waitFor();
+        await page.keyboard.press("Space");
+      }
     }
     await page.waitForFunction(ids => {
       const p = JSON.parse(localStorage.getItem("dakenbu_training_v2"));

@@ -105,10 +105,10 @@ export function passMessage(record: RecordState) {
 }
 
 export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress,
-  start: ((examId: string, guide?: boolean) => void) | undefined, history: ProgressHistory) {
+  start: ((examId: string, guide?: boolean) => void) | undefined, history: ProgressHistory, ready = true) {
   const targetFor = (id: string) => lessons[id].exam?.dan ? progress.danNotifyTarget : progress.notifyTarget;
   const known = useRef(new Map(room?.member.training.passes.map(p => [p.examId, p.guided])));
-  const [records, setRecords] = useState<Record<string, RecordState>>(() => room ? unsavedPasses(room.member, progress) : {});
+  const [records, setRecords] = useState<Record<string, RecordState>>(() => room && ready ? unsavedPasses(room.member, progress, history) : {});
   const [retried, setRetried] = useState<string>();
   const pending = useRef(new Map<string, TrainingPass>());
   // Returning from the pack list creates a new retry queue, even if the
@@ -120,13 +120,19 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   }, []);
 
   // A keepalive request may have reached the server just as the page reloaded.
+  const initialized = useRef(false);
+  const waiting = useRef(!ready);
   useEffect(() => {
-    if (!room) return;
+    if (!room || !ready || initialized.current) return;
+    initialized.current = true;
+    // Never clean up retries using a progress list we couldn't read.
+    const restored = waiting.current ? unsavedPasses(room.member, progress, history) : records;
+    if (waiting.current) setRecords(restored);
     for (const id of examIds) {
-      const record = records[id];
+      const record = restored[id];
       if (record?.status !== "error" || !record.retry) forgetRetry(room.member.id, id);
     }
-  }, []);
+  }, [ready]);
 
   function willNotify(pass: TrainingPass) {
     const target = targetFor(pass.examId);
@@ -231,11 +237,18 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   function savedPasses() {
     return [...known.current].map(([examId, guided]) => ({ examId, guided }));
   }
-  function clearRetries() {
+  function clearRetries(confirmed: boolean) {
     if (!room) return;
     // Ignore responses belonging to the cleared history, including late notifications.
     pending.current = new Map();
-    for (const id of examIds) forgetRetry(room.member.id, id);
+    // Hide the old buttons immediately. Only delete data when we can
+    // distinguish an actual clear from conflicting records.
+    if (confirmed) {
+      for (const id of examIds) forgetRetry(room.member.id, id);
+    } else {
+      initialized.current = false;
+      waiting.current = true;
+    }
     setRetried(undefined);
     setRecords({});
   }
