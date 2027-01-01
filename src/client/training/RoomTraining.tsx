@@ -46,7 +46,8 @@ export function TrainingOptIn({ room, target, change, dan }: NoticeProps & { dan
   </label>;
 }
 
-export function RoomNotice({ room, target, change, danTarget, changeDan, storageRestored }: NoticeProps & {
+export function RoomNotice({ room, target, change, danTarget, changeDan, storageRestored, gradePending, danPending }: NoticeProps & {
+  gradePending?: boolean; danPending?: boolean;
   storageRestored?: boolean; danTarget?: string; changeDan: (target?: string) => void;
 }) {
   const { member, name } = room;
@@ -56,8 +57,8 @@ export function RoomNotice({ room, target, change, danTarget, changeDan, storage
       <strong>　{member.nickname} さん</strong>　{member.training.unavailable && !storageRestored
         ? "ルームへの保存を一時休止しています。練習は続けられます。今回の合格は同じタブから保存し直せます。以前の合格は、再開後に同じタブでルームに入り直すと確認できます。"
         : "合格した級・段位とガイドの有無をこのルームに記録します。段位の力だめしはガイドなしで受けます。"}
-      <span className="sr-only">各級の初合格の通知は{notification && target === notification.target ? "オン" : "オフ"}です。
-        各段の初合格の通知は{notification && danTarget === notification.target ? "オン" : "オフ"}です。
+      <span className="sr-only">各級の初合格の通知は{!gradePending && notification && target === notification.target ? "オン" : "オフ"}です。
+        各段の初合格の通知は{!danPending && notification && danTarget === notification.target ? "オン" : "オフ"}です。
         Shift と Tab で{notification ? "通知の選択や" : ""}ルームへのリンクに戻れます。</span></p>
     {notification ? <div className="mt-2">
       <div className="flex flex-wrap gap-x-6 gap-y-2">
@@ -65,7 +66,7 @@ export function RoomNotice({ room, target, change, danTarget, changeDan, storage
         <TrainingOptIn room={room} target={danTarget} change={changeDan} dan />
       </div>
       <p className="ml-6 mt-1 text-xs text-ink-muted">
-        ルーム名、ニックネーム、合格した級・段位と練習へのリンクを送ります。選択はこのブラウザに保存します。
+        ルーム名、ニックネーム、合格した級・段位と練習へのリンクを送ります。通知の設定はブラウザごとに保存します。
       </p>
     </div> : <p className="mt-1 text-xs text-ink-muted">{member.training.unavailable
       ? "初合格は通知しません。保存の再開後にルームに入り直すと、通知設定を確認できます。"

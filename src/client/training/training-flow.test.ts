@@ -1487,6 +1487,52 @@ it("再送ボタンの表示後に選択が外れた通知を、復元済みの�
   expect(save.mock.calls[0][1].notifyTarget).toBeUndefined();
 });
 
+it.each(["各級", "各段"])("%sの通知をオフにできなかったとき、別の選択を保存しても勝手に送らず、同じ選択を保存し直せる", async label => {
+  const r = room("test2");
+  const key = label === "各級" ? "notifyTarget" : "danNotifyTarget";
+  const other = label === "各級" ? "各段" : "各級";
+  expect(saveProgress({ ...fresh(), [key]: "target" }, r.member.id)).toBe(true);
+  await mount(r);
+  expect(optIn(label).checked).toBe(true);
+  const set = Storage.prototype.setItem;
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+    if (this === localStorage && k.startsWith("dakenbu_training_v")) throw Error("quota");
+    set.call(this, k, v);
+  });
+  await act(async () => optIn(label).click());
+  blocked.mockRestore();
+  expect(optIn(label).checked).toBe(false);
+  expect(host.textContent).toContain("この画面ではオフ");
+  expect(readProgress(r.member)[key]).toBe("target");
+  await act(async () => optIn(other).click());
+  expect(optIn(other).checked).toBe(true);
+  expect(optIn(label).checked).toBe(false);
+  expect(host.textContent).toContain("以前の設定に戻る");
+  expect(host.textContent).not.toContain("進捗を保存できません");
+  await click(label + "の通知をオフで保存し直す");
+  expect(host.textContent).not.toContain("以前の設定に戻る");
+  expect(readProgress(r.member)[key]).toBeUndefined();
+  expect(optIn(label).checked).toBe(false);
+  expect(optIn(other).checked).toBe(true);
+});
+
+it.each([true, false])("通知の選択を送るのは保存を確認したときだけ。確認後のやり直し %s", async retry => {
+  const r = room();
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  await mount(r);
+  await click("初段の力だめし");
+  const failed = failStorageWrite("dakenbu_training_v2:member");
+  await act(async () => optIn("各段").click());
+  expect(host.textContent).toContain("この画面ではオフ");
+  expect(optIn("各段").checked).toBe(false);
+  failed.mockRestore();
+  if (retry) await click("各段の通知をオンで保存し直す");
+  await finish();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1].notifyTarget).toBe(retry ? "target" : undefined);
+  expect(host.textContent?.includes("以前の設定に戻る")).toBe(!retry);
+});
+
 it("合格の再送中に一覧を開き直して同じ合格を保存しても、送信結果を一度だけ受け取る", async () => {
   const r = room();
   const p = fresh();
@@ -1560,4 +1606,66 @@ it("合格を送信中に一覧を開き直し、応答後にルームへ反映�
   await act(async () => finish());
   expect(save).toHaveBeenCalledTimes(1);
   expect(host.textContent).not.toContain("もう一度保存する");
+});
+
+it.each([false, true])("各段の初合格通知を保存中に合格しても、保存を待たずに合格だけを送り、後から通知しない。最初の選択 %s", async initial => {
+  const r = room();
+  if (initial) expect(saveProgress({ ...fresh(), danNotifyTarget: "target" }, r.member.id)).toBe(true);
+  const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ status: "saved" });
+  await mount(r);
+  await click("初段の力だめし");
+  const release: (() => void)[] = [];
+  vi.stubGlobal("navigator", { locks: { request: (_: string, write: () => boolean) =>
+    new Promise<boolean>(resolve => release.push(() => resolve(write()))) } });
+  await act(async () => optIn("各段").click());
+  expect(host.textContent).toContain("保存が済むまで通知はオフ");
+  await finish();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1].notifyTarget).toBeUndefined();
+  while (release.length) await act(async () => release.shift()!());
+  expect(host.textContent).not.toContain("保存が済むまで通知はオフ");
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save.mock.calls[1][1].notifyTarget).toBeUndefined();
+});
+
+it("初合格通知のオフが未確認なら以前の合格だけを再送し、履歴消去でやり直しも消す", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  p.danNotifyTarget = "target";
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0, notifyTarget: "target" });
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  await mount(r);
+  const failed = failStorageWrite("dakenbu_training_v2:member");
+  await act(async () => optIn("各段").click());
+  failed.mockRestore();
+  expect(host.textContent).toContain("各段の通知をオフで保存し直す");
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1].notifyTarget).toBeUndefined();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await click("このブラウザの練習履歴を消す");
+  expect(host.textContent).not.toContain("以前の設定に戻る");
+  expect(optIn("各段").checked).toBe(false);
+});
+
+it("初合格通知の保存中に試験を始めても、合格前に確定した本人の選択を反映する", async () => {
+  const r = room("test2");
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  await mount(r);
+  const release: (() => void)[] = [];
+  vi.stubGlobal("navigator", { locks: { request: (_: string, write: () => boolean) =>
+    new Promise<boolean>(resolve => release.push(() => resolve(write()))) } });
+  await act(async () => optIn("各級").click());
+  await click("1級の力だめし");
+  expect(host.textContent).toContain("保存が済むまで通知はオフ");
+  while (release.length) await act(async () => release.shift()!());
+  expect(readProgress(r.member).notifyTarget).toBe("target");
+  expect(optIn("各級").checked).toBe(true);
+  await finish();
+  expect(save.mock.calls[0][1].notifyTarget).toBe("target");
+  while (release.length) await act(async () => release.shift()!());
 });

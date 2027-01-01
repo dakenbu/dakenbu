@@ -1973,3 +1973,53 @@ for (const retrying of [false, true]) test("合格の再送用の打数と違い
   assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_member_lab")), "{");
   assert.equal(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length, 1);
 });
+
+for (const retryChoice of [true, false]) test("初合格通知をオフにできないまま配列を変更し、もう一度保存する " + retryChoice, async t => {
+  const notices = [];
+  const page = await visit(t, { width: 390, height: 844, init: blockWrites, room(route, path) {
+    if (path.endsWith("/join")) return route.fulfill({ json: {
+      anonymousToken: "test-only-participant", member: {
+        id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+        training: { bestGrade: null, passes: [], notification: { provider: "slack", target: "local-only" } },
+      },
+    } });
+    if (path.endsWith("/training/passes")) {
+      notices.push(!!route.request().postDataJSON().notifyTarget);
+      return route.fulfill({ json: { status: "saved" } });
+    }
+    return room(route, path);
+  } });
+  await page.locator('input[name="nickname"]').fill("部員");
+  await page.locator('button[value="training"]').click();
+  const opt = page.getByRole("checkbox", { name: /各級の初合格を/ });
+  const stored = () => page.evaluate(() => ["dakenbu_training_v1:A", "dakenbu_training_v2:A"]
+    .every(k => !!JSON.parse(localStorage.getItem(k) ?? "{}").notifyTarget));
+  const settle = () => page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+  const retryOff = button(page, "各級の通知をオフで保存し直す");
+  await opt.check();
+  await settle();
+  assert.equal(await stored(), true);
+  await page.evaluate(() => { window.block = true; });
+  await opt.uncheck();
+  await retryOff.waitFor();
+  await page.evaluate(() => { window.block = false; });
+  await page.keyboard.press("Shift+Digit2");
+  await settle();
+  assert.equal(await retryOff.isVisible(), true);
+  assert.equal(await opt.isChecked(), false);
+  assert.equal(await stored(), true);
+  await finishTrial(page);
+  await passFifth(page, true);
+  assert.deepEqual(notices, [false]);
+  assert.equal(await retryOff.isVisible(), true);
+  if (retryChoice) {
+    await retryOff.click();
+    await settle();
+    assert.equal(await stored(), false);
+    assert.equal(await retryOff.count(), 0);
+  }
+  await page.reload();
+  await checkList(page, "roman");
+  assert.equal(await opt.isChecked(), !retryChoice);
+  assert.deepEqual(notices, [false]);
+});

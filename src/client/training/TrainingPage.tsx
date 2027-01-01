@@ -35,6 +35,10 @@ import "./training.css";
 
 export { GuideCheers } from "./GuideCheers";
 
+type NoticeKey = "notifyTarget" | "danNotifyTarget";
+type NoticeChange = { target?: string; pending: boolean };
+const noticeKeys = ["notifyTarget", "danNotifyTarget"] as const;
+
 type Session = Selection & {
   run: Run; done: boolean; cheer?: Cheer; opened?: string[];
 };
@@ -395,7 +399,14 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const starting = useRef<symbol | null>(null);
   const [writer] = useState(createProgressWriter);
   const [initial] = useState(() => writer.inspect(room?.member));
-  const [progress, setProgress] = useState(() => initial ?? readProgress(room?.member, null));
+  const [stored, setProgress] = useState(() => initial ?? readProgress(room?.member, null));
+  const [noticeChanges, setNoticeChanges] = useState<Partial<Record<NoticeKey, NoticeChange>>>({});
+  // A refresh may bring back a previous opt-in when saving the opt-out failed.
+  // Keep it off here, including retries and the first pass of a new lesson.
+  const progress = room ? { ...stored,
+    notifyTarget: noticeChanges.notifyTarget ? undefined : stored.notifyTarget,
+    danNotifyTarget: noticeChanges.danNotifyTarget ? undefined : stored.danNotifyTarget,
+  } : stored;
   const [readError, setReadError] = useState<boolean | "cleared" | "kept">(!initial && typeof document !== "undefined");
   const [cheers] = useState(() => createCheers());
   const [player] = useState(createCheerPlayer);
@@ -403,8 +414,10 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const [changed, setChanged] = useState(false);
   const [warning, setWarning] = useState("");
   // Keep the clicked choice, but use settings changed while checking the course.
-  const latest = useRef(progress);
-  useLayoutEffect(() => { latest.current = progress; }, [progress]);
+  // Starting a lesson must not replace a pending opt-in with the
+  // temporary off state used when reporting a pass.
+  const latest = useRef(stored);
+  useLayoutEffect(() => { latest.current = stored; }, [stored]);
   const [session, setSession] = useState<Session | null>(null);
   const [interrupted, setInterrupted] = useState(false);
   const startButton = useRef<HTMLButtonElement>(null);
@@ -514,11 +527,32 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
 
   function store(change: ProgressChange) {
     setProgress(prev => applyChange(prev, change));
-    watchSave(writer.update(room?.member, change, () => canFinishWrite(room)), "resume" in change);
+    watchSave(writer.update(room?.member, change, () => canFinishWrite(room)), "resume" in change ? "position" : "result");
   }
 
   const positionWarning = "進捗を保存できませんでした。今回の開始位置は記録されていません。";
-  function watchSave(result: Promise<boolean>, position = false, checking = false) {
+  function requested(key: NoticeKey) {
+    const change = noticeChanges[key];
+    return change?.pending ? change.target : progress[key];
+  }
+
+  function changeNotice(key: NoticeKey, target?: string) {
+    if (!room || !currentMember(room) || erasing.current || blockedResult || readError || reload) return;
+    if (target && target !== room.member.training.notification?.target) return;
+    const choice = { target, pending: true };
+    setNoticeChanges(prev => ({ ...prev, [key]: choice }));
+    setProgress(prev => ({ ...prev, [key]: target }));
+    const result = writer.update(room.member, { [key]: target }, () => canFinishWrite(room));
+    watchSave(result, "setting");
+    void result.then(saved => {
+      setNoticeChanges(prev => prev[key] === choice
+        ? { ...prev, [key]: saved ? undefined : { target, pending: false } } : prev);
+    });
+  }
+
+  function watchSave(result: Promise<boolean>, kind: "position" | "result" | "check" | "setting") {
+    const checking = kind === "check";
+    const position = kind === "position";
     pending.current++;
     setRoman(checking ? "checking" : "saving");
     void result.then(saved => {
@@ -531,7 +565,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       syncLatest();
       // A read-only check never failed to save a result. It may have
       // ended the run after noticing the history was cleared.
-      if (checking) return;
+      if (checking || kind === "setting") return;
       setWarning(saved ? "" : position ? positionWarning :
         "このブラウザに進捗を保存できません。画面を離れると、未保存の変更は失われます。");
     });
@@ -602,6 +636,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   }
   function resetHistory(external: boolean, cleared = false) {
     setInterrupted(external);
+    setNoticeChanges({});
     starting.current = null;
     player.stop();
     setSession(null);
@@ -640,7 +675,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     run() {
       if (!currentMember(room) || saveState() !== "unsaved") return;
       const current = () => currentMember(room) && sameMember();
-      watchSave(checkFirst ? writer.verify(room?.member, current) : writer.retry(room?.member, current), false, checkFirst);
+      watchSave(checkFirst ? writer.verify(room?.member, current) : writer.retry(room?.member, current), checkFirst ? "check" : "result");
     },
   } : undefined;
   function discardResult() {
@@ -689,6 +724,25 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       {modes}
     </div>}
   </header>;
+  const notifications = room && noticeKeys.map(key => {
+    const choice = noticeChanges[key];
+    if (!choice) return null;
+    const label = key === "notifyTarget" ? "各級" : "各段";
+    const value = choice.target ? "オン" : "オフ";
+    if (choice.pending) return <p key={key} role="status" className="mb-3 text-sm">
+      {label}の初合格通知を保存しています。保存が済むまで通知はオフです。
+    </p>;
+    return <p key={key} role="alert" className="mb-3 text-pretty text-sm text-shu">
+      {label}の初合格通知を{value}で保存できたか確認できませんでした。
+      この画面ではオフです。入り直すと、以前の設定に戻る場合があります。{" "}
+      {kana || reload || readError || blockedResult
+        ? "英字・ローマ字の一覧に戻ったら、通知の設定を確認してください。"
+        : <button type="button" className="drill-link" disabled={erasing.current}
+        onMouseDown={e => e.preventDefault()} onClick={() => changeNotice(key, choice.target)}>
+        {label}の通知を{value}で保存し直す
+      </button>}
+    </p>;
+  });
   const interruption = interrupted && <p role="alert" className="mb-3 text-pretty text-sm text-shu">
     英字・ローマ字の練習履歴が消去されました。英字・ローマ字の未保存の結果は残りません。
     {readError && kana && "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"}
@@ -705,6 +759,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
     {heading}
     {interruption}
+    {notifications}
     {passReminder && <p role="alert" className="mb-3 text-pretty text-sm text-shu">{passReminder}</p>}
     <kanaPage.Page reloadAction={reloadAction} slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
   </div>;
@@ -712,7 +767,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}
   </button>;
   if (!session && readError) return <div className={frame}>
-    {heading}{interruption}
+    {heading}{interruption}{notifications}
     <section className="drill-sheet text-center">
       <p role="alert" className="mb-4 text-pretty text-shu">
         {readError === "cleared" ? "履歴を消去しましたが、進捗を読み込めませんでした。"
@@ -726,12 +781,13 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     </section>
     {update}
   </div>;
-  if (reload && !session) return <div className={frame}>{heading}{interruption}{update}</div>;
+  if (reload && !session) return <div className={frame}>{heading}{interruption}{notifications}{update}</div>;
 
   return (
     <div className={frame}>
       {heading}
       {interruption}
+      {notifications}
       {warning && ((!blockedResult && !(reload && session?.done)) || (roman === "saving" && warning === positionWarning)) &&
         <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}
@@ -740,9 +796,10 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
         {returnTo && <> <Link className="drill-link" to={returnTo}>ルームに入室する</Link></>}
       </p>}
       {!session && room && <>
-        <RoomNotice room={room} storageRestored={passes.storageRestored} target={progress.notifyTarget}
-          danTarget={progress.danNotifyTarget} changeDan={danNotifyTarget => store({ danNotifyTarget })}
-          change={notifyTarget => store({ notifyTarget })} />
+        <RoomNotice room={room} storageRestored={passes.storageRestored} target={requested("notifyTarget")}
+          gradePending={noticeChanges.notifyTarget?.pending} danPending={noticeChanges.danNotifyTarget?.pending}
+          danTarget={requested("danNotifyTarget")} changeDan={target => changeNotice("danNotifyTarget", target)}
+          change={target => changeNotice("notifyTarget", target)} />
         {passes.status()}
       </>}
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
@@ -751,8 +808,8 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
           storageError={!!warning} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             (lessons[session.id].exam?.dan
-              ? <TrainingOptIn room={room} dan target={progress.danNotifyTarget} change={danNotifyTarget => store({ danNotifyTarget })} />
-              : <TrainingOptIn room={room} target={progress.notifyTarget} change={notifyTarget => store({ notifyTarget })} />)}
+              ? <TrainingOptIn room={room} dan target={requested("danNotifyTarget")} change={target => changeNotice("danNotifyTarget", target)} />
+              : <TrainingOptIn room={room} target={requested("notifyTarget")} change={target => changeNotice("notifyTarget", target)} />)}
           cheers={cheers} cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
           onGuide={guide => store({ guide })}
           onLayout={layout => store({ layout })}
