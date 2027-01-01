@@ -754,7 +754,7 @@ async function keyReload(f) {
   const snapshot = async () => ({
     calls,
     alerts: await visibleText(page.locator("[role=alert]")),
-    copy: await visibleText(page.locator("section [role=status]").filter({ hasText: /最新の設定/ })),
+    copy: await visibleText(page.locator("section [role=status]").filter({ hasText: /番付APIの変更結果|設定を再取得|新しいキーが有効/ })),
     kept: (await field.inputValue()) === "変更中",
     matchesInitial: (await field.inputValue()) === initial,
     storedUnchanged: (await storedName()) === initial,
@@ -766,10 +766,10 @@ async function keyReload(f) {
   await read;
   await retry.waitFor({ state: "detached" });
   await page.waitForFunction(() => !document.querySelector("form input[required]")?.closest("[inert]"));
+  await page.getByText(/再取得しました。番付APIは無効/).waitFor();
   observe("after-get", await snapshot());
-  await page.reload();
-  await field.waitFor();
-  observe("after-reload", await snapshot());
+  assert.equal((await snapshot()).kept, true);
+  assert.equal(calls, 1);
 }
 
 async function importCsv(f) {

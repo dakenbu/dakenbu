@@ -499,6 +499,7 @@ test("保存後の再取得に失敗したら古い画面を止め、書き込�
   await button(page, "基本設定を保存").click();
   await page.getByRole("alert").filter({ hasText: "最新の設定を取得できません" }).waitFor();
   assert.ok(await key.evaluate(input => !!input.closest("[inert]")));
+  assert.equal(await unknownKeyInAccessibilityTree(page), false);
   await page.unroute(origin + detail, denied);
   await retry(page).click();
   await page.getByText("新しいルーム名", { exact: true }).first().waitFor();
@@ -634,3 +635,50 @@ test("一括取込で読めないCSVを選んでも下書きが残り、確認�
   assert.equal(after[3].reading, "かみ");
   assert.equal(after[3].hint, "資料");
 });
+
+async function unknownKeyInAccessibilityTree(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    return nodes.some(node => !node.ignored && node.role?.value === "StaticText" &&
+      node.name?.value.includes("番付APIの変更結果が分かりません"));
+  } finally { await session.detach(); }
+}
+
+for (const action of ["有効にしてキーを発行", "キーを再発行", "無効にする"]) {
+  test("番付APIの応答を失った後は下書きを残して設定だけを取得する　" + action, async t => {
+    const { page, origin, db } = await fixture(t, { narrow: true });
+    await page.goto(origin + "/dashboard/rooms/room?tab=settings");
+    const form = page.locator("form input[required]").first();
+    const issue = "有効にしてキーを発行";
+    if (action !== issue) {
+      await button(page, issue).click();
+      await page.getByLabel("番付APIキー").waitFor();
+      page.once("dialog", dialog => void dialog.accept());
+    }
+    await form.fill("変更中");
+    const passcode = page.getByPlaceholder("変更する場合のみ入力");
+    await passcode.fill("編集中");
+    const writes = await loseResponse(page, origin + detail + "/ranking-key", 200);
+    await page.route(origin + detail, unavailable, { times: 1 });
+    await button(page, action).click();
+    await retry(page).waitFor();
+    await page.getByRole("heading", { name: /番付API 未確認/ }).waitFor();
+    assert.equal(await unknownKeyInAccessibilityTree(page), true);
+    assert.ok(await page.getByRole("alert").evaluate(el => document.activeElement?.contains(el) && !el.closest("[inert]")));
+    assert.equal(await page.getByLabel("番付APIキー").count(), 0);
+    assert.equal(await form.evaluate(el => !!el.closest("[inert]")), true);
+    await retry(page).click();
+    const active = action !== "無効にする";
+    await page.getByText(active ? /新しいキーが有効/ : /再取得しました。番付APIは無効/).waitFor();
+    assert.equal(await page.getByLabel("番付APIキー").count(), 0);
+    assert.equal(await page.getByText(/未確認|画面を再読み込み/).count(), 0);
+    assert.equal(await unknownKeyInAccessibilityTree(page), false);
+    assert.equal(await form.inputValue(), "変更中");
+    assert.equal(await passcode.inputValue(), "編集中");
+    assert.equal(await form.evaluate(el => !!el.closest("[inert]")), false);
+    assert.equal(writes(), 1);
+    assert.equal(await db.prepare("SELECT ranking_api_key_hash IS NOT NULL AS active FROM rooms").first("active"),
+      Number(active));
+  });
+}

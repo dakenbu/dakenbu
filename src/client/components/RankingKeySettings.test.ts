@@ -8,7 +8,7 @@ function settings(hasPasscode: boolean, rankingApiEnabled: boolean) {
   return renderToStaticMarkup(createElement(RankingKeySettings, {
     room: { id: "room1", slug: "sample", hasPasscode, rankingApiEnabled, rankingKeyVersion: rankingApiEnabled ? "v1" : null },
     onChange() {},
-    busy: false,
+    busy: false, blocked: false,
     setBusy() {},
     async onRefresh() { return { rankingApiEnabled: false, rankingKeyVersion: null }; },
   }));

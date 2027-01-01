@@ -385,12 +385,65 @@ it.each([new TypeError("offline"), new ApiError("unknown", 500)])("resyncs after
   expect(host.textContent).toContain("キーを保存できなかった場合は再発行");
 });
 
-it("explains when the latest state cannot be retrieved", async () => {
-  vi.mocked(api.changeRankingKey).mockRejectedValueOnce(new TypeError("offline"));
-  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new TypeError("offline"));
-  await click("有効にしてキーを発行");
-  expect(host.textContent).toContain("画面を再読み込み");
+it.each([
+  ["有効にしてキーを発行", null, "無効です"],
+  ["有効にしてキーを発行", "v1", "キーを保存できなかった場合は再発行"],
+  ["キーを再発行", "v2", "キーを保存できなかった場合は再発行"],
+  ["キーを再発行", "v1", "有効です"],
+  ["無効にする", null, "無効です"],
+] as const)("番付APIの変更結果を設定だけの再取得で確認する %s %s", async (action, version, result) => {
+  if (action !== "有効にしてキーを発行") await click("有効にしてキーを発行");
+  type(nameField(), "変更中");
+  type(passField(), "編集中");
+  vi.mocked(api.changeRankingKey).mockClear().mockRejectedValueOnce(new TypeError("offline"));
+  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new TypeError("offline"))
+    .mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(detail(version));
+  await click(action);
+  for (let i = 0; i < 2; i++) {
+    expect(host.textContent).toContain("未確認");
+    expect(document.activeElement?.querySelector('[role="alert"]')?.textContent).toContain("番付APIの変更結果が分かりません");
+    expect(host.textContent).not.toContain("画面を再読み込み");
+    expect(nameField().closest("[inert]")).not.toBeNull();
+    expect(keyField()).toBeNull();
+    await click("もう一度試す");
+  }
+  expect(nameField().closest("[inert]")).toBeNull();
+  expect(nameField().value).toBe("変更中");
+  expect(passField().value).toBe("編集中");
+  expect(keyField()).toBeNull();
+  expect(host.textContent).toContain(result);
+  expect(host.textContent).not.toContain("未確認");
+  expect(host.textContent).not.toContain("もう一度試す");
   expect(api.changeRankingKey).toHaveBeenCalledTimes(1);
+});
+
+it("番付APIの競合理由は設定を取得できない間も残す", async () => {
+  vi.mocked(api.changeRankingKey).mockRejectedValueOnce(new ApiError("設定が変更されました", 409));
+  vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new TypeError("offline")).mockResolvedValueOnce(detail("v2"));
+  await click("有効にしてキーを発行");
+  expect(host.textContent).toContain("設定が変更されました");
+  await click("もう一度試す");
+  expect(host.textContent).toContain("設定が変更されました");
+  expect(button("キーを再発行")).toBeDefined();
+  expect(api.changeRankingKey).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["操作", 401], ["操作", 403], ["操作", 404],
+  ["自動取得", 401], ["自動取得", 403], ["自動取得", 404],
+  ["再取得", 401], ["再取得", 403], ["再取得", 404],
+] as const)("番付APIの%sでアクセスが失われたら設定を閉じる %i", async (step, status) => {
+  await click("有効にしてキーを発行");
+  const denied = new ApiError("利用できません", status);
+  vi.mocked(api.changeRankingKey).mockRejectedValueOnce(step === "操作" ? denied : new TypeError("offline"));
+  if (step === "再取得") vi.mocked(api.getRoomDetail).mockRejectedValueOnce(new TypeError("offline"));
+  if (step !== "操作") vi.mocked(api.getRoomDetail).mockRejectedValueOnce(denied);
+  await click("無効にする");
+  if (step === "再取得") await click("もう一度試す");
+  expect(nameField()).toBeNull();
+  expect(keyField()).toBeNull();
+  expect(button("もう一度試す")).toBeUndefined();
+  expect(host.querySelector("a")?.getAttribute("href")).toBe(status === 401 ? "/login" : "/dashboard");
 });
 
 it("opens the room guide separately while editing settings", () => {
