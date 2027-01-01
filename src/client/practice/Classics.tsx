@@ -6,10 +6,10 @@ import { keepTypingFocus } from "../components/TypingGame";
 import { Link } from "../lib/router";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
-import { OguraAnswer, OguraTyping } from "./OguraTyping";
+import { OguraAnswer, OguraPaper, OguraTyping } from "./OguraTyping";
 import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
 import { PracticeMethod, romanReady, type PersonalMethod } from "../components/PracticeMethod";
-import { authorReadings, modes, type Action, promptFor, start, update, type Mode, type Round } from "./classics.ts";
+import { modes, type Action, start, update, type Mode, type Round } from "./classics.ts";
 import "./classics.css";
 
 function title(item: OguraPoem, mode: Mode, visible: boolean) {
@@ -24,7 +24,6 @@ function Exercise({ round, completed, dispatch, next, close }: {
   const [vertical, setVertical] = useState(false);
   const startedByClick = useRef(false);
   const { item, mode, status, usedModel } = round;
-  const { segments } = promptFor(round);
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
   const visible = usedModel || done;
@@ -56,16 +55,8 @@ function Exercise({ round, completed, dispatch, next, close }: {
     </div>
     {mode === "kimari" && <p className="text-sm">{kimariNote}</p>}
     {mode === "hundred" && <p>{completed} / 100首 完了</p>}
-    <div className="classic-paper" data-vertical={vertical}>
-      <div className="classic-lines">
-        {visible && mode === "author" && <p><span>{item.author}</span>
-          <span className="classic-reading">{authorReadings(item).join("／")}</span></p>}
-        {segments.map(({ text, reading }, i) => <p key={i}>
-          <span>{text}</span><span className="classic-reading">{reading}</span>
-        </p>)}
-      </div>
-    </div>
     {done ? <>
+      <OguraPaper round={round} vertical={vertical} />
       {round.answer && <OguraAnswer answer={round.answer} />}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
       {finished && <p>百首通しを完走しました</p>}

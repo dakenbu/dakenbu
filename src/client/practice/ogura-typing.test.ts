@@ -1,8 +1,99 @@
 // 教材部分は data/classics/SOURCES.md と OGURA.md に従い CC BY-SA 4.0。
 import { expect, test } from "vitest";
 import { ogura } from "../../shared/ogura";
+import { JapaneseTypingEngine } from "../../shared/typing-engine";
 import { start } from "./classics";
-import { createOguraTyping, oguraGuide } from "./ogura-typing";
+import { createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
+
+function play(number: number, mode: "full" | "hundred" = "full") {
+  const item = ogura[number - 1];
+  const { engine } = createOguraTyping(start(item, mode));
+  const guide = createPhraseGuide(item.segments);
+  let phrase = guide(engine.getDisplayState());
+  return {
+    engine,
+    type(keys = "") {
+      for (const key of keys) {
+        const result = engine.inputKey(key);
+        expect(result.accepted).toBe(key !== "!");
+        if (result.accepted) phrase = guide(engine.getDisplayState());
+      }
+      return phrase;
+    },
+  };
+}
+
+for (const mode of ["full", "hundred"] as const) {
+  test(mode + " 全100首の各打鍵で、現在句だけを案内し、最後の正打で完了する", () => {
+    for (const item of ogura) {
+      const { engine, type } = play(item.number, mode);
+      let rest = engine.getDisplayState().remainingRomaji;
+      for (const [index, { reading }] of item.segments.entries()) {
+        // Compare against the individual phrase, allowing the joined ん and んう spellings.
+        let keys = new JapaneseTypingEngine(reading).getDisplayState().remainingRomaji;
+        if (keys.endsWith("nn") && !rest.startsWith(keys)) keys = keys.slice(0, -1);
+        if (reading.startsWith("う") && rest.startsWith("wu")) keys = "w" + keys;
+        expect(rest.startsWith(keys), item.id).toBe(true);
+        for (let i = 0; i < keys.length; i++) {
+          expect(type(), item.id).toEqual({ index, typed: keys.slice(0, i), remaining: keys.slice(i) });
+          expect(engine.getDisplayState().remainingRomaji[0]).toBe(keys[i]);
+          type(keys[i]);
+        }
+        rest = rest.slice(keys.length);
+      }
+      expect(rest).toBe("");
+      expect(engine.isCompleted()).toBe(true);
+      expect(type()).toBeUndefined();
+    }
+  });
+}
+
+for (const spelling of ["n", "nn", "n'", "xn"]) {
+  test("第56番の句末 " + spelling + " と次句の子音を区別する", () => {
+    const { type, engine } = play(56);
+    expect(type("arazara")).toEqual({ index: 0, typed: "arazara", remaining: "n" });
+    if (spelling === "xn") expect(type("x")).toEqual({ index: 0, typed: "arazarax", remaining: "n" });
+    const next = { index: 1, typed: "", remaining: "konoyonohokano" };
+    expect(type("n")).toEqual(next);
+    expect(type("!")).toEqual(next);
+    if (spelling.startsWith("n")) expect(type(spelling.slice(1))).toEqual(next);
+    if (spelling === "n") expect(engine.getDisplayState().kanaIndex).toBe(4);
+    expect(type("k")).toEqual({ ...next, typed: "k", remaining: "onoyonohokano" });
+    if (spelling === "n") expect(engine.getDisplayState().kanaIndex).toBe(4);
+    expect(type("o")).toEqual({ ...next, typed: "ko", remaining: "noyonohokano" });
+  });
+}
+
+test("第65番のん＋なは二つ目の n で次句へ移る", () => {
+  const { type } = play(65, "hundred");
+  expect(type("uramiwabihosanusodedaniarumonowokoinikutinan")).toEqual({
+    index: 3, typed: "koinikutinan", remaining: "n",
+  });
+  expect(type("n")).toEqual({ index: 4, typed: "", remaining: "nakosooshikere" });
+  expect(type("n")).toEqual({ index: 4, typed: "n", remaining: "akosooshikere" });
+});
+
+test("第84番のん＋うは n の後に wu、明示したんの後に u を案内する", () => {
+  const before = "nagaraebamatakonogoroyashinobare";
+  const { type } = play(84);
+  expect(type(before + "n")).toEqual({ index: 3, typed: "", remaining: "wushitomishiyozo" });
+  expect(type("w")).toEqual({ index: 3, typed: "w", remaining: "ushitomishiyozo" });
+  expect(type("hu")).toEqual({ index: 3, typed: "whu", remaining: "shitomishiyozo" });
+  for (const first of ["n", "x"]) {
+    const other = play(84);
+    if (first === "x") expect(other.type(before + first)?.remaining).toBe("n");
+    else other.type(before + first);
+    expect(other.type("n")).toEqual({ index: 3, typed: "", remaining: "ushitomishiyozo" });
+  }
+});
+
+test("別綴りの長さや途中の誤打にかかわらず、句をまたぐ入力から次句分だけを示す", () => {
+  const { type } = play(17);
+  expect(type("t")).toEqual({ index: 0, typed: "t", remaining: "ihayaburu" });
+  expect(type("ihayabur!uc")).toEqual({ index: 1, typed: "c", remaining: "amiyomokikazu" });
+  expect(type("amiyomokikazutatu")).toEqual({ index: 2, typed: "tatu", remaining: "tagawa" });
+  expect(type("tagawakara")).toEqual({ index: 3, typed: "kara", remaining: "kurenaini" });
+});
 
 for (const mode of ["lower", "kimari"] as const) {
   test(mode + " 第17番で子音・母音・誤打を区別し、開示しても打鍵位置を保つ", () => {

@@ -1,10 +1,53 @@
-import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TypingDisplayState } from "../../shared/typing-engine";
 import { RomajiGuide, TypingInput } from "../components/TypingInput";
 import { useTypingInput } from "../components/useTypingInput";
-import { memoryMode, type Round } from "./classics";
-import { createOguraTyping, oguraGuide } from "./ogura-typing";
+import { authorReadings, memoryMode, promptFor, type Round } from "./classics";
+import { createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
+
+export const OguraPaper = memo(function OguraPaper({ round, vertical, current, currentId }: {
+  round: Round; vertical: boolean; current?: number; currentId?: string;
+}) {
+  const paper = useRef<HTMLDivElement>(null);
+  const { segments } = promptFor(round);
+  const showAuthor = round.mode === "author" && (round.usedModel || round.status === "done");
+
+  useLayoutEffect(() => {
+    const box = paper.current;
+    if (!vertical || current === undefined || !box) return;
+    const phrase = box.querySelector('[aria-current="step"]')!;
+    // Only scroll the paper. Moving the page here would displace the input.
+    const follow = () => {
+      if (box.scrollWidth <= box.clientWidth) return;
+      const left = box.getBoundingClientRect().left + box.clientLeft;
+      const right = left + box.clientWidth;
+      const inset = parseFloat(getComputedStyle(box).paddingLeft);
+      const rect = phrase.getBoundingClientRect();
+      if (rect.left < left + inset) box.scrollLeft += Math.floor(rect.left - left - inset);
+      else if (rect.right > right - inset) box.scrollLeft += Math.ceil(rect.right - right + inset);
+    };
+    follow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(follow);
+    observer.observe(box);
+    observer.observe(phrase);
+    return () => observer.disconnect();
+  }, [current, vertical]);
+
+  return <div ref={paper} className="classic-paper" data-vertical={vertical}>
+    <div className="classic-lines">
+      {showAuthor && <p><span>{round.item.author}</span>
+        <span className="classic-reading">{authorReadings(round.item).join("／")}</span></p>}
+      {segments.map(({ text, reading }, i) => <p key={i}
+        id={i === current ? currentId : undefined}
+        aria-current={i === current ? "step" : undefined}
+        className={current !== undefined && i < current ? "text-ink-muted" : undefined}>
+        <span>{text}</span><span className="classic-reading">{reading}</span>
+      </p>)}
+    </div>
+  </div>;
+});
 
 function Guide({ state, showModel }: { state: TypingDisplayState; showModel: boolean }) {
   const { typed, confirmed, remaining, reading } = oguraGuide(state, showModel);
@@ -32,15 +75,51 @@ function lastLine(board: HTMLElement, selector: string) {
 
 type Placement = { checkOnKey: boolean; notice?: { center: number; height: number; scrollY: number } };
 
+function fitPaperHeight(paper: HTMLElement, current: HTMLElement, lower: HTMLElement, height: number) {
+  const frame = paper.getBoundingClientRect();
+  const phrase = current.getBoundingClientRect();
+  // Reserve the whole guide and any wrapped notice, including the gap below the paper.
+  const room = height - (lower.getBoundingClientRect().bottom - frame.bottom);
+  // Compare in the unscrolled poem's coordinates. scrollHeight rounds to whole pixels.
+  const start = phrase.top - frame.top + paper.scrollTop;
+  if (paper.scrollHeight > Math.round(start + room)) {
+    const limit = Math.max(Math.ceil(phrase.height), Math.floor(room));
+    paper.style.maxHeight = `${limit}px`;
+    if (start < paper.scrollTop) paper.scrollTop = Math.floor(start);
+    else if (start + phrase.height > paper.scrollTop + limit) paper.scrollTop = Math.ceil(start + phrase.height - limit);
+    return;
+  }
+  if (paper.style.maxHeight) {
+    paper.style.maxHeight = "";
+    paper.scrollTop = 0;
+  }
+}
+
 // A wrapped guide can be taller than the space above the keyboard.
-function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Placement): Placement {
+function revealInput(board: HTMLElement, input: HTMLInputElement, current: HTMLElement | null | undefined,
+  fitPaper: boolean, previous?: Placement): Placement {
   const view = window.visualViewport;
+  const height = view?.height ?? window.innerHeight;
+  const paper = current?.closest<HTMLElement>(".classic-paper");
+  // Decide stickiness from the viewport alone, then measure the space below the header.
+  const compactHeight = 280;
+  const releaseHeader = !!paper && height < compactHeight;
+  if (releaseHeader) paper.dataset.compact = "viewport";
+  else if (paper?.dataset.compact === "viewport") paper.dataset.compact = "";
   const scrollY = window.scrollY;
   const offset = view ? Math.max(0, view.pageTop - scrollY) : 0;
-  const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
-  const bottom = offset + (view?.height ?? window.innerHeight);
-  const box = input.getBoundingClientRect();
+  const headerBottom = releaseHeader ? 0 : board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0;
+  const top = Math.max(offset, headerBottom);
+  const bottom = offset + height;
   const status = board.querySelector('[role="status"]');
+  // The keyboard may resize only the visual viewport. Fit the poem before measuring either row.
+  if (paper && current) {
+    paper.toggleAttribute("data-compact", bottom - top < compactHeight);
+    paper.style.setProperty("--ogura-height", `${bottom - top}px`);
+    if (fitPaper) fitPaperHeight(paper, current, status?.textContent ? board : input, bottom - top);
+  }
+  const phrase = current?.getBoundingClientRect();
+  const box = input.getBoundingClientRect();
   let notice: DOMRect | undefined;
   if (status?.textContent) {
     // The text can fit even when the paragraph's line box does not.
@@ -59,7 +138,7 @@ function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Pla
     if (scrollY !== last.scrollY && Math.abs(center - last.center) > Math.abs(notice.height - last.height) + 2) return previous;
     if (notice.top >= top && notice.bottom <= bottom) return { ...previous, notice: noticeAt(0) };
   }
-  if (!box.height || bottom <= top || (box.top >= top && (notice ?? box).bottom <= bottom)) {
+  if (!box.height || bottom <= top || ((phrase ?? box).top >= top && Math.max(box.bottom, notice?.bottom ?? 0) <= bottom)) {
     return { checkOnKey: false, notice: noticeAt(0) };
   }
 
@@ -68,7 +147,8 @@ function revealInput(board: HTMLElement, input: HTMLInputElement, previous?: Pla
   const kana = lastLine(board, ".ogura-reading > span");
   let { top: first, bottom: last } = cursor ?? typed ?? notice ?? box;
   // While recalling the answer, keep the notice with the last correct letters before adding kana.
-  const parts = !cursor && notice ? [notice, kana] : [typed, kana, notice, !cursor && box];
+  // Include the current phrase when it fits above the whole input.
+  const parts = !cursor && notice ? [notice, kana] : [typed, kana, notice, (!cursor || phrase) && box, phrase];
   for (const part of parts) {
     if (!part) continue;
     const start = Math.min(first, part.top);
@@ -97,32 +177,42 @@ export function OguraTyping({ round, vertical, complete, close }: {
   close: () => void;
 }) {
   const [{ word, engine }] = useState(() => createOguraTyping(round));
-  const [state, setState] = useState(() => engine.getDisplayState());
+  const [phraseGuide] = useState(() => memoryMode(round.mode) ? undefined : createPhraseGuide(round.item.segments));
+  function snapshot() {
+    const state = engine.getDisplayState();
+    return { state, phrase: phraseGuide?.(state) };
+  }
+  const [{ state, phrase }, setView] = useState(snapshot);
   const [notice, setNotice] = useState("");
-  const instruction = useId();
+  const prompt = useId();
   const guide = useId();
-  const target = round.mode === "author" ? "肩書を含む作者名"
-    : round.mode === "lower" || round.mode === "kimari" ? "下の句" : "全文";
+  const target = round.mode === "author" ? "肩書を含む作者名" : "下の句";
 
   function judge(letters: string) {
     if (document.hidden || document.activeElement !== field.current || engine.isCompleted()) return;
     let missed = false;
+    let view;
     for (const key of letters) {
       const result = engine.inputKey(key);
-      if (!result.accepted) missed = true;
+      if (!result.accepted) {
+        missed = true;
+        continue;
+      }
       if (result.wordCompleted) {
         const answer = engine.getDisplayState();
         complete(missed ? { ...answer, missedOnFinish: true } : answer);
         return;
       }
+      // A single IME update can cross a phrase boundary.
+      view = snapshot();
     }
     setNotice(missed ? "ミス！ もう一度" : "");
-    setState(engine.getDisplayState());
+    if (view) setView(view);
   }
 
   // Use the same composition and held-key handling as overtime, without
   // starting a timed game. Only the focused input receives keystrokes.
-  const { exercise, field, inputProps, compact } = useTypingInput({
+  const { exercise, field, inputProps, focused, compact } = useTypingInput({
     phase: "playing", mode: "ordered", word, onStart: () => {}, onAbort: close,
     onIme: () => setNotice("半角英字に切り替えてください"),
     onType(key, _code, _time, source) {
@@ -138,11 +228,13 @@ export function OguraTyping({ round, vertical, complete, close }: {
   }, [field, round.usedModel, vertical]);
 
   const placement = useRef<Placement>({ checkOnKey: false });
-  const position = useEffectEvent((noticeResize = false) => {
-    if (noticeResize && !notice) return;
+  const position = useEffectEvent((reason?: "paper" | "noticeResize") => {
+    if (reason === "noticeResize" && !notice) return;
     const input = field.current;
     if (!input || !exercise.current || document.hidden || document.activeElement !== input) return;
-    placement.current = revealInput(exercise.current, input, noticeResize ? placement.current : undefined);
+    const current = phrase && document.getElementById(prompt);
+    placement.current = revealInput(exercise.current, input, current, reason === "paper",
+      reason === "noticeResize" ? placement.current : undefined);
   });
 
   // Observe wrapping instead of measuring on every correct key. Scrolling
@@ -152,8 +244,10 @@ export function OguraTyping({ round, vertical, complete, close }: {
     const status = exercise.current.querySelector('[role="status"]')!;
     const input = field.current!;
     const observer = new ResizeObserver(entries => {
+      // An alternate spelling can wrap the guide within the same phrase.
+      if (entries.some(entry => entry.target === input)) return position("paper");
       // A wrapping notice can resize its parent without changing the input itself.
-      position(entries.some(entry => entry.target === status) && !entries.some(entry => entry.target === input));
+      position(entries.some(entry => entry.target === status) ? "noticeResize" : undefined);
     });
     observer.observe(exercise.current);
     observer.observe(input);
@@ -169,7 +263,7 @@ export function OguraTyping({ round, vertical, complete, close }: {
     let frame = 0;
     const resized = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => position()); // after useTypingInput positions the field
+      frame = requestAnimationFrame(() => position("paper")); // after useTypingInput positions the field
     };
     viewport.addEventListener("resize", resized);
     view?.addEventListener("scroll", moved);
@@ -182,21 +276,39 @@ export function OguraTyping({ round, vertical, complete, close }: {
       window.removeEventListener("scroll", moved);
     };
   }, [exercise, field]);
-  const wasCompact = useRef(compact);
-  useLayoutEffect(() => {
-    // The shared layout effect may have just centered the input over the keyboard.
-    if (wasCompact.current !== compact || notice || placement.current.checkOnKey) position();
-    wasCompact.current = compact;
-  }, [state, notice, compact]);
 
-  return <section ref={exercise} className="ogura-typing">
-    <p id={instruction} className="text-sm font-bold">
-      {target}をローマ字で打ちます。<span className="inline-block">空白・句読点は不要です。</span>
-    </p>
-    <div className="typing-line prompt-roman" data-miss={!!notice}>
-      <div id={guide}><Guide state={state} showModel={round.usedModel} /></div>
-      <TypingInput {...inputProps} aria-describedby={instruction + " " + guide} />
-    </div>
-    <p role="status" style={{ width: "fit-content", lineHeight: "normal" }} className="min-h-7 font-bold text-shu">{notice}</p>
-  </section>;
+  // Forget the placed phrase on blur so refocusing also handles a missed resize.
+  const index = focused ? phrase?.index : undefined;
+  const paperVertical = phrase && vertical;
+  const paperNotice = phrase && notice;
+  const lastLayout = useRef<{
+    index?: number; paperVertical?: boolean; paperNotice?: string; compact: boolean;
+  }>({ compact });
+  useLayoutEffect(() => {
+    const last = lastLayout.current;
+    // The shared layout effect may have just centered the input over the keyboard.
+    if (index !== undefined &&
+        (last.index !== index || last.paperVertical !== paperVertical || last.paperNotice !== paperNotice)) {
+      position("paper");
+    } else if (last.compact !== compact || (notice && !paperNotice) || placement.current.checkOnKey) {
+      position();
+    }
+    lastLayout.current = { index, paperVertical, paperNotice, compact };
+  }, [state, notice, compact, index, paperVertical, paperNotice]);
+
+  return <>
+    <OguraPaper round={round} vertical={vertical} current={phrase?.index} currentId={prompt} />
+    <section ref={exercise} className="ogura-typing">
+      {!phrase && <p id={prompt} className="text-sm font-bold">
+        {target}をローマ字で打ちます。<span className="inline-block">空白・句読点は不要です。</span>
+      </p>}
+      <div className="typing-line prompt-roman" data-miss={!!notice}>
+        <div id={guide}>{phrase
+          ? <RomajiGuide typed={phrase.typed} remaining={phrase.remaining} />
+          : <Guide state={state} showModel={round.usedModel} />}</div>
+        <TypingInput {...inputProps} aria-describedby={prompt + " " + guide} />
+      </div>
+      <p role="status" style={{ width: "fit-content", lineHeight: "normal" }} className="min-h-7 font-bold text-shu">{notice}</p>
+    </section>
+  </>;
 }

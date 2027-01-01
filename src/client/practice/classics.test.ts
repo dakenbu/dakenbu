@@ -371,12 +371,24 @@ function enterExample(host: HTMLElement, round: Round) {
   typeKeys(host, example(round));
 }
 
+function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
+  if (round.mode === "full" || round.mode === "hundred") {
+    const fifth = new JapaneseTypingEngine(round.item.segments[4].reading).getDisplayState().remainingRomaji;
+    expect(host.querySelector(".classic-lines > p:nth-child(5)")?.getAttribute("aria-current")).toBe("step");
+    expect(typed(host)).toBe(fifth.slice(0, -1));
+    expect(host.querySelector(".prompt-cursor")?.textContent).toBe(keys.slice(-1));
+    expect(host.querySelector(".prompt-guide")?.textContent).toBe(fifth);
+  } else {
+    expect(typed(host)).toBe(keys.slice(0, -1));
+  }
+}
+
 // Give the other tab (or a storage failure) the same opportunity to intervene
 // as before, immediately before the key that records the answer.
 function beforeLastKey(host: HTMLElement, round: Round) {
   const keys = example(round);
   typeKeys(host, keys.slice(0, -1));
-  expect(typed(host)).toBe(keys.slice(0, -1));
+  expectBeforeLastKey(host, round, keys);
   expect(typingField(host)).not.toBeNull();
   return () => typeKeys(host, keys.slice(-1));
 }
@@ -854,14 +866,15 @@ test("長い手本では未入力の末尾を追わず、ミス案内が入り�
   vi.stubGlobal("scrollBy", scroll);
   const rect = (selector: string, y: number, height = 20) =>
     vi.spyOn(host.querySelector(selector)!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, y, 100, height));
-  rect(".ogura-typing input", 10, 390);
+  const phrase = rect('.classic-lines > p[aria-current="step"]', 50, 36);
+  rect(".ogura-typing input", 90, 310);
   rect('[role="status"]', 405);
   const cursor = rect(".prompt-cursor", 220);
-  for (const [selector, y] of [[".ogura-reading > span", 110], [".prompt-done", 220]] as const) {
-    const lines = [new DOMRect(0, 10, 100, 20), new DOMRect(0, y, 100, 20)];
-    vi.spyOn(host.querySelector(selector)!, "getClientRects").mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
-  }
+  const lines = [new DOMRect(0, 90, 100, 20), new DOMRect(0, 150, 100, 20)];
+  vi.spyOn(host.querySelector(".prompt-done")!, "getClientRects").mockReturnValue(Object.assign(lines, { item: (i: number) => lines[i] }));
   typeKeys(host, "1");
+  expect(phrase).toHaveBeenCalled();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("ミス");
   expect(scroll).not.toHaveBeenCalled();
   cursor.mockReturnValue(new DOMRect(0, 276, 100, 20));
   typeKeys(host, "h");
@@ -983,7 +996,7 @@ for (const physical of [false, true]) {
       const write = vi.spyOn(Storage.prototype, "setItem");
       // Some keyboards omit compositionstart, including on the first key.
       for (let i = 1; i < keys.length; i++) preedit(field, keys.slice(0, i), physical);
-      expect(typed(host)).toBe(keys.slice(0, -1));
+      expectBeforeLastKey(host, round, keys);
       expect(write).not.toHaveBeenCalled();
       preedit(field, keys, physical);
       expect(typingField(host)).toBeNull();
@@ -1207,13 +1220,14 @@ for (const left of ["n", "N"]) {
     click(modes.full);
     act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[2].click());
     const field = typingField(host);
-    const keys = example(start(ogura[2], "full"));
+    const round = start(ogura[2], "full");
+    const keys = example(round);
     typeKeys(host, keys.slice(0, -3));
     const write = vi.spyOn(Storage.prototype, "setItem");
     compose(field, "compositionstart");
     for (const value of ["e", "en", left]) preedit(field, value);
     compose(field, "compositionend", left);
-    expect(typed(host)).toBe(keys.slice(0, -1));
+    expectBeforeLastKey(host, round, keys);
     expect(write).not.toHaveBeenCalled();
     typeKeys(host, "n");
     expect(typed(host)).toBe(keys);

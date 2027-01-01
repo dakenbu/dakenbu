@@ -29,6 +29,16 @@ button.classic-choice {
 .classic-lines p { display: flex; flex-direction: column }
 .classic-reading { font-size: .75em; color: var(--color-ink-muted) }
 
+/* Keep the same line boxes as the highlight moves, in either writing mode. */
+.classic-lines:has([aria-current="step"]) .classic-reading { color: inherit }
+.classic-lines p[aria-current="step"] {
+  background: var(--color-pine-tint);
+  box-shadow: 0 0 0 .2em var(--color-pine-tint);
+  color: var(--color-pine);
+  font-weight: 700;
+  & > span { text-decoration: underline; text-underline-offset: .2em }
+}
+
 /* Use the exercise guide's palette and typeface outside the timed board.
    The two horizontal lines grow with the accepted text, never the answer length. */
 .ogura-typing {
@@ -60,8 +70,36 @@ button.classic-choice {
     width: max-content;
     gap: .6em;
     font-size: clamp(1rem, 4vw, 1.25rem);
+    @media (max-width: 336px) {
+      &:has([aria-current="step"]) { gap: .3em }
+    }
   }
   & p { flex: none; white-space: nowrap; flex-direction: column-reverse }
+}
+
+header:has(+ main .classic-paper[data-compact="viewport"]) { position: static; min-height: calc(20 * var(--spacing) + 1px) }
+
+.classic-paper[data-compact] {
+  padding-block: 4px;
+  margin-bottom: 0;
+  &[data-vertical="false"] .classic-lines { font-size: 1rem; line-height: 1.4; gap: .25rem .5rem }
+  /* Reserve 56px below eight vertical characters for the gap, guide and a wrapped notice. */
+  &[data-vertical="true"] {
+    padding-bottom: 2px;
+    & .classic-lines { margin-inline: 0; letter-spacing: 0; align-items: flex-start }
+    & p { font-size: clamp(13px, (var(--ogura-height) - 56px) / 8, 1em) }
+    & + .ogura-typing [role="status"] { font-size: 14px }
+  }
+  & .classic-reading { font-size: max(12px, .75em) }
+  & + .ogura-typing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: .5rem;
+    & .prompt-roman { flex: auto; margin: 0; padding-block: 2px }
+    & .prompt-guide { min-height: 0; font-size: 18px; line-height: 1.4 }
+    & [role="status"] { min-height: 0 }
+  }
 }
 
 .classic-sources {
