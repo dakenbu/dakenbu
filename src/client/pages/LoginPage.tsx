@@ -28,6 +28,17 @@ function authErrorMessage(code: string | null): string | null {
   }
 }
 
+function registrationError(error: unknown, resend: boolean) {
+  if (error instanceof ApiError && error.message.trim()) {
+    // The registration endpoint replaces the previous link before issuing a new one.
+    if (error.status === 502) return error.message + "以前の確認メールのリンクは使えません。";
+    if ((error.status >= 400 && error.status < 500) || error.status === 503) return error.message;
+  }
+  return resend
+    ? "確認メールを再送できたか分かりません。もう一度送る前に、受信箱や迷惑メールフォルダで最新のメールを確認してください。"
+    : "確認メールを送れたか分かりません。もう一度申し込む前に、受信箱や迷惑メールフォルダで最新の確認メールを探してください。";
+}
+
 export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest, retryOptions, onAuthSuccess }: LoginPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
@@ -62,6 +73,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
     setResentNotice(false);
     // Enter in the name field needs a notification because focus won't change.
@@ -75,12 +87,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
     try {
       if (mode === "register") {
         const res = await api.register({ email, name, password });
-        if ("pendingVerification" in res) {
-          setPendingEmail(res.email);
-          return;
-        }
-        onAuthSuccess(res.user);
-        window.location.assign(nextTarget);
+        setPendingEmail(res.email);
         return;
       }
 
@@ -89,47 +96,50 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
       // Full navigation helps Safari / macOS Passwords.app detect credential submission reliably
       window.location.assign(nextTarget);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "認証に失敗しました");
+      setError(mode === "register" ? registrationError(err, false)
+        : err instanceof ApiError ? err.message : "認証に失敗しました");
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleResend = async () => {
+    if (submitting) return;
     setError(null);
     setResentNotice(false);
     setSubmitting(true);
     try {
       const res = await api.register({ email, name, password });
-      if ("pendingVerification" in res) {
-        setPendingEmail(res.email);
-        setResentNotice(true);
-      }
+      setPendingEmail(res.email);
+      setResentNotice(true);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "確認メールの再送に失敗しました");
+      setError(registrationError(err, true));
     } finally {
       setSubmitting(false);
     }
   };
 
   if (pendingEmail) {
+    const sent = !error && !submitting;
     return (
       <div className="mx-auto max-w-md px-5 py-14">
         <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
-          <div className="text-xs font-bold text-[#176448]">仮登録を受け付けました</div>
-          <h1 className="mt-1 text-xl font-bold text-[#202622]">確認メールを送信しました</h1>
+          <div className="text-xs font-bold text-[#176448]">アカウント登録</div>
+          <h1 className="mt-1 text-xl font-bold text-[#202622]">
+            {sent ? "確認メールを送信しました" : "確認メールについて"}
+          </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
             <strong className="font-mono wrap-anywhere text-[#202622]">{pendingEmail}</strong>{" "}
-            宛に確認リンクを送りました。メール内のリンクを開いて登録を完了してください。
+            {sent && "宛に届いた最新のメールのリンクから登録を完了してください。"}
           </p>
-          <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+          {(tournament || sent) && <p className="mt-3 text-xs leading-relaxed text-ink-muted">
             {tournament && "このブラウザで登録を完了したら、元の大会のタブに戻ってください。"}
-            リンクの有効期限は 30 分です。届かない場合は迷惑メールフォルダもご確認ください。
-          </p>
+            {sent && "リンクの有効期限は 30 分です。届かない場合は迷惑メールフォルダもご確認ください。"}
+          </p>}
 
           {resentNotice && (
             <div role="status" className="mt-4 border-l-2 border-[#176448] bg-[#E7F0EC] px-3.5 py-2.5 text-xs font-medium text-[#176448]">
-              確認メールを再送しました。最新のメール内のリンクを開いてください。
+              確認メールを再送しました。
             </div>
           )}
 
@@ -150,6 +160,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
             </button>
             <button
               type="button"
+              disabled={submitting}
               onClick={() => {
                 setPendingEmail(null);
                 setError(null);
@@ -173,6 +184,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
           className="flex flex-wrap items-end gap-x-[min(1.5rem,4vw)] border-b border-[#D6D3C7] text-sm">
           <button
             type="button"
+            disabled={mode === "register" && submitting}
             aria-pressed={mode === "register"}
             onClick={() => {
               setMode("register");
@@ -189,6 +201,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
           </button>
           <button
             type="button"
+            disabled={mode === "register" && submitting}
             aria-pressed={mode === "login"}
             onClick={() => {
               setMode("login");
@@ -247,6 +260,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
               <input
                 ref={nameInput}
                 id="auth-name"
+                readOnly={submitting}
                 aria-invalid={nameError || undefined}
                 aria-describedby={nameError ? "auth-name-error" : undefined}
                 name="name"
@@ -272,6 +286,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
             </label>
             <input
               id="auth-email"
+              readOnly={mode === "register" && submitting}
               name="username"
               type="email"
               autoComplete="username"
@@ -289,6 +304,7 @@ export function LoginPage({ googleEnabled, passwordResetEnabled, onResetRequest,
             </label>
             <input
               id="auth-password"
+              readOnly={mode === "register" && submitting}
               name="password"
               type="password"
               autoComplete={mode === "register" ? "new-password" : "current-password"}

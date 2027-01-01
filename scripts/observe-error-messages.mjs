@@ -578,6 +578,8 @@ async function registration({ db, origin, page }) {
     emailKept: (await page.locator("#auth-email").inputValue()) === email,
     nameKept: (await page.locator("#auth-name").inputValue()) === "練習生",
   });
+  assert.equal(calls, 1);
+  assert.match(await warning.innerText(), /受信箱/);
   // Deliberately use the still-available actions only against the fake mail binding.
   await submit.click();
   const resend = button(page, "確認メールを再送する");
@@ -590,6 +592,9 @@ async function registration({ db, origin, page }) {
   await warning.waitFor();
   observe("resent", { ...(await counts()), text: await visibleText(warning) });
   assert.equal(accepted, 2);
+  assert.equal(calls, 3);
+  assert.match(await warning.innerText(), /受信箱/);
+  assert.doesNotMatch(await page.locator("main").innerText(), /再送しました|送信しました/);
   await button(page, "入力画面に戻る").click();
   observe("back", {
     ...(await counts()),
