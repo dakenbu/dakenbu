@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import catalog from "virtual:practice-index";
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
 import { fixedPages } from "../../shared/page-routes";
+import { publicPaths } from "../../shared/seo";
 import worker from "../index";
 import type { AppBindings } from "./env";
 
@@ -17,6 +18,13 @@ const paths = [
   ...CHALLENGE_IDS.map(id => CHALLENGES[id].path),
   ...catalog.passage.map(({ id }) => "/practice/long-text/" + id),
 ];
+
+it("lists published long-text paths in manuscript filename order", () => {
+  const prefix = "/practice/long-text/";
+  const files = Object.keys(import.meta.glob("../../../data/practice/*.json"));
+  expect([...publicPaths].filter(path => path.startsWith(prefix)))
+    .toEqual(files.map(file => prefix + file.slice(file.lastIndexOf("/") + 1, -5)));
+});
 
 function request(path: string, method = "GET", APP_URL = "", fetch = async () => new Response(shell)) {
   return worker.fetch(new Request(origin + path + "?token=private-value", { method }),
