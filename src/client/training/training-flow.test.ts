@@ -1724,3 +1724,225 @@ it("消去の確認中に別タブの消去と新しい練習を検知したら�
   expect(host.textContent).not.toContain("もう一度消去");
   expect(host.textContent).not.toContain("新しい記録も消えます");
 });
+
+it.each(["ガイド", "応援", "配列"])("%sの保存失敗を進捗と分けて表示し、選択済みの設定だけを保存し直す", async name => {
+  const r = room();
+  expect(saveProgress({ ...fresh(), notifyTarget: "target" }, r.member.id)).toBe(true);
+  await mount(r);
+  const write = failStorageWrite("dakenbu_training_v2:member");
+  if (name === "配列") {
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "@", code: "Digit2", shiftKey: true }));
+    });
+    expect(host.textContent).toContain("共通の配列は保存しました");
+  } else {
+    await click(name === "ガイド" ? "キーと指のガイド" : "応援");
+    expect(host.textContent).toContain(name + "を保存できません");
+  }
+  await click("練習設定を保存し直す");
+  expect(host.textContent).toContain("練習設定を保存し直す");
+  write.mockRestore();
+  await act(async () => optIn("各級").click());
+  expect(host.textContent).toContain("練習設定を保存し直す");
+  expect(host.textContent).not.toContain("進捗を保存できません");
+  await click("練習設定を保存し直す");
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+  const saved = readProgress(r.member);
+  expect(saved.notifyTarget).toBeUndefined();
+  expect(saved.guide).toBe(name !== "ガイド");
+  expect(saved.cheer).toBe(name === "応援");
+  expect(saved.layout).toBe(name === "配列" ? "us" : "jis");
+});
+
+it("保存できなかった項目だけを残し、選び直しと消去で解除する", async () => {
+  expect(saveProgress(fresh())).toBe(true);
+  await mount();
+  const blocked = failStorageWrite("dakenbu_training_v2");
+  await click("キーと指のガイド");
+  await click("応援");
+  blocked.mockRestore();
+  await click("キーと指のガイド");
+  expect(host.textContent).not.toContain("ガイドを保存できません");
+  expect(host.textContent).toContain("応援を保存できません");
+  expect(readProgress().guide).toBe(true);
+  expect(readProgress().cheer).toBe(false);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  await click("基礎練習の記録を消す");
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+  expect(readProgress().cheer).toBe(false);
+});
+
+it("交代後の参加者には、前の人が保存できなかった設定を引き継がない", async () => {
+  const r = room();
+  await mount(r);
+  const blocked = failStorageWrite("dakenbu_training_v2:member");
+  await click("応援");
+  blocked.mockRestore();
+  expect(host.textContent).toContain("練習設定を保存し直す");
+  await mount({ ...r, member: { ...r.member, id: "other" } });
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+  expect(localStorage.getItem("dakenbu_training_v2:other")).toBeNull();
+});
+
+it("履歴の配列だけを保存し直すときは、後から変わった共通配列を上書きしない", async () => {
+  expect(saveProgress(fresh())).toBe(true);
+  await mount();
+  const blocked = failStorageWrite("dakenbu_training_v2");
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "@", code: "Digit2", shiftKey: true }));
+  });
+  blocked.mockRestore();
+  expect(host.textContent).toContain("共通の配列は保存しました");
+  localStorage.setItem("dakenbu_training_layout", "jis");
+  await click("練習設定を保存し直す");
+  expect(localStorage.getItem("dakenbu_training_layout")).toBe("jis");
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2")!).layout).toBe("us");
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+});
+
+it("共通配列とガイドを保存し直してガイドだけ失敗したら、配列の案内を消す", async () => {
+  expect(saveProgress(fresh())).toBe(true);
+  await mount();
+  const set = Storage.prototype.setItem;
+  let key = "dakenbu_training_layout";
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+    if (this === localStorage && k === key) throw Error("unavailable");
+    set.call(this, k, v);
+  });
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "@", code: "Digit2", shiftKey: true }));
+  });
+  expect(host.textContent).toContain("練習履歴にだけ保存");
+  key = "dakenbu_training_v2";
+  await click("キーと指のガイド");
+  await click("練習設定を保存し直す");
+  expect(localStorage.getItem("dakenbu_training_layout")).toBe("us");
+  expect(JSON.parse(localStorage.getItem(key)!).layout).toBe("us");
+  expect(host.textContent).toContain("ガイドを保存できません");
+  expect(host.textContent).not.toContain("共通の配列は保存しました");
+  expect(host.textContent).not.toContain("練習履歴にだけ保存");
+  blocked.mockRestore();
+  await click("練習設定を保存し直す");
+  expect(readProgress().guide).toBe(false);
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+});
+
+it.each(["保存拒否", "旧履歴の破損", "ロック拒否"])("保存できない間にガイドを保存済みの値に戻したら、保存し直す案内を消す %s", async cause => {
+  expect(saveProgress(fresh())).toBe(true);
+  if (cause === "旧履歴の破損") localStorage.setItem("dakenbu_training_v1", "{");
+  await mount();
+  if (cause === "保存拒否") failStorageWrite("dakenbu_training_v2");
+  if (cause === "ロック拒否") vi.stubGlobal("navigator", { locks: { request: () => Promise.reject(Error("blocked")) } });
+  await click("キーと指のガイド");
+  expect(host.textContent).toContain("ガイドを保存できません");
+  await click("キーと指のガイド");
+  expect(readProgress().guide).toBe(true);
+  if (cause === "旧履歴の破損") expect(localStorage.getItem("dakenbu_training_v1")).toBe("{");
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+});
+
+it("ガイドの再保存で、保存先にある別の通知先を消さず、この画面でも同意扱いにしない", async () => {
+  const r = room();
+  expect(saveProgress(fresh(), r.member.id)).toBe(true);
+  await mount(r);
+  const blocked = failStorageWrite("dakenbu_training_v2:member");
+  await click("キーと指のガイド");
+  blocked.mockRestore();
+  const choices = { notifyTarget: "changed", danNotifyTarget: "changed" };
+  expect(saveProgress({ ...fresh(), ...choices }, r.member.id)).toBe(true);
+  await click("練習設定を保存し直す");
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2:member")!)).toMatchObject({ ...choices, guide: false });
+  expect(optIn("各級").checked).toBe(false);
+  expect(optIn("各段").checked).toBe(false);
+});
+
+it("履歴がないときも既定のJISを履歴に保存してから保存済みと示す", async () => {
+  localStorage.setItem("dakenbu_training_layout", "us");
+  await mount();
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+    if (k === "dakenbu_training_layout") throw Error("unavailable");
+    set.call(this, k, v);
+  });
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: '"', code: "Digit2", shiftKey: true }));
+  });
+  expect(host.textContent).toContain("練習履歴にだけ保存");
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2")!)?.layout).toBe("jis");
+});
+
+it.each(["jis", "us"])("ほかの保存で配列が履歴に残ったら、そのときだけ案内を解除する %s", async layout => {
+  const jis = layout === "jis";
+  localStorage.setItem("dakenbu_training_layout", jis ? "us" : "jis");
+  await mount();
+  const blocked = failStorageWrite("dakenbu_training_v2");
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: jis ? '"' : "@", code: "Digit2", shiftKey: true }));
+  });
+  expect(host.textContent).toContain("共通の配列は保存しました");
+  blocked.mockRestore();
+  await click("Space仮入部を始める");
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2")!).layout).toBe("jis");
+  expect(host.textContent?.includes("練習設定を保存し直す")).toBe(!jis);
+});
+
+it("旧履歴で書き込みが止まっても、共通と現行履歴に残る配列を確認する", async () => {
+  expect(saveProgress(fresh())).toBe(true);
+  localStorage.setItem("dakenbu_training_layout", "jis");
+  localStorage.setItem("dakenbu_training_v1", "{");
+  await mount();
+  const select = (key: string) => act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, code: "Digit2", shiftKey: true }));
+  });
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+  await select("@");
+  expect(host.textContent).toContain("配列を保存できません");
+  await select('"');
+  expect(writes).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("練習設定を保存し直す");
+});
+
+it("共通配列を読めないままルームを開き直すと、履歴だけに保存した配列が残る", async () => {
+  const r = room();
+  const read = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name: string) {
+    if (name === "dakenbu_training_layout") throw new Error("共通配列を読み取れない");
+    return read.call(this, name);
+  });
+  await mount(r);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "@", code: "Digit2", shiftKey: true }));
+  });
+  const message = host.textContent;
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2:member")!).layout).toBe("us");
+  await act(async () => { root.render(null); });
+  await mount(r);
+  expect(host.querySelector('[aria-label="キーボード配列"]')?.getAttribute("aria-valuetext")).toBe("英語 US");
+  expect(message).toContain("練習履歴にだけ保存");
+  expect(message).toContain("共通の配列が読み取れれば、そちらを使います");
+  expect(message).toContain("読み取りに失敗したらこのルームの履歴を使います");
+});
+
+it.each([undefined, "jis", "us"] as const)("共通配列が未設定ならルームを開き直すと個人練習の配列を使う %s", async layout => {
+  if (layout) expect(saveProgress({ ...fresh(), layout })).toBe(true);
+  const r = room();
+  await mount(r);
+  const set = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === "dakenbu_training_layout") throw new DOMException("quota", "QuotaExceededError");
+    set.call(this, key, value);
+  });
+  const us = layout === "us";
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: us ? '"' : "@", code: "Digit2", shiftKey: true }));
+  });
+  const message = host.textContent;
+  expect(localStorage.getItem("dakenbu_training_layout")).toBeNull();
+  expect(JSON.parse(localStorage.getItem("dakenbu_training_v2:member")!).layout).toBe(us ? "jis" : "us");
+  await act(async () => { root.render(null); });
+  await mount(r);
+  expect(host.querySelector('[aria-label="キーボード配列"]')?.getAttribute("aria-valuetext")).toBe(us ? "英語 US" : "日本語 JIS");
+  expect(message).toContain("練習履歴にだけ保存");
+  expect(message).toContain("共通の設定がなければ個人練習の配列（初期値はJIS）");
+});

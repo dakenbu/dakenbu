@@ -17,7 +17,7 @@ import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson, type Lesson, type Run } from "./lessons";
 import { examSize, stageLabel as label, type Stage } from "./plan";
 import {
-  achieved, applyChange, bestPass, checkErasure, createProgressWriter, listenForProgress, lockedBy,
+  achieved, applyChange, bestPass, checkErasure, checkSettings, createProgressWriter, listenForProgress, lockedBy,
   previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
 import { CourseReload, ResultSave, type SaveState } from "./CourseReload";
@@ -34,6 +34,13 @@ import { RoomNotice, TrainingOptIn, useRoomPasses, type TrainingRoom } from "./R
 import "./training.css";
 
 export { GuideCheers } from "./GuideCheers";
+
+const settingLabels = {
+  guide: "ガイド", layout: "配列", cheer: "応援", cheerStyle: "応援のスタイル", cheerVoice: "応援の声",
+};
+type Setting = keyof typeof settingLabels;
+const settingKeys = Object.keys(settingLabels) as Setting[];
+type SettingIssue = "failed" | "sharedOnly" | "historyOnly";
 
 type NoticeKey = "notifyTarget" | "danNotifyTarget";
 type NoticeChange = { target?: string; pending: boolean };
@@ -413,6 +420,9 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const voice = voices.find(item => item.id === progress.cheerVoice);
   const [changed, setChanged] = useState(false);
   const [warning, setWarning] = useState("");
+  const [issues, setIssues] = useState<Partial<Record<Setting, SettingIssue>>>({});
+  const unsavedSettings = settingKeys.filter(key => issues[key]);
+  const selected = Object.fromEntries(unsavedSettings.map(key => [key, stored[key]]));
   const [erasure, setErasure] = useState<ReturnType<typeof checkErasure> | "changed" | null>(null);
   // Keep the clicked choice, but use settings changed while checking the course.
   // Starting a lesson must not replace a pending opt-in with the
@@ -478,6 +488,27 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   function sameMember() {
     return !room || room.member.sessionOnly === true || readStoredMember(room.slug)?.anonymousToken === room.anonymousToken;
   }
+  useLayoutEffect(() => {
+    if (readError || roman !== "saved" || !Object.keys(issues).length) return;
+    // Compare the selected values after the write settles. A later save
+    // can resolve an issue even when the original request never ran.
+    const { history, shared } = checkSettings(room?.member.id);
+    const next = { ...issues };
+    for (const key of settingKeys) {
+      const issue = issues[key];
+      if (!issue) continue;
+      const recorded = issue === "historyOnly" || history?.[key] === stored[key];
+      if (key === "layout") {
+        const common = issue === "sharedOnly" || shared === stored.layout;
+        if (!common || !recorded) {
+          next.layout = common ? "sharedOnly" : recorded ? "historyOnly" : "failed";
+          continue;
+        }
+      }
+      if (recorded) delete next[key];
+    }
+    if (settingKeys.some(key => issues[key] !== next[key])) setIssues(next);
+  }, [issues, stored, readError, roman, room?.member.id]);
   function syncLatest() {
     const retained = writer.canRetry();
     const saved = writer.inspect(currentRecord(), retained);
@@ -492,9 +523,10 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   function reread() {
     if (pending.current || erasing.current || !currentMember(room)) return;
     starting.current = null;
+    const before = writer.history.clears;
     const saved = writer.inspect(currentRecord());
     if (!saved || !currentMember(room)) return;
-    setProgress(saved);
+    setProgress(before === writer.history.clears ? { ...saved, ...selected } : saved);
     setReadError(false);
     setChanged(false);
   }
@@ -529,9 +561,31 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const usage = useUsage(!session ? null : room ? (exam ? "roomExam" : "roomLesson") : (exam ? "exam" : "lesson"),
     session?.id, !!active);
 
-  function store(change: ProgressChange) {
+  function store(change: ProgressChange, retrySettings = false) {
     setProgress(prev => applyChange(prev, change));
-    watchSave(writer.update(room?.member, change, () => canFinishWrite(room)), "resume" in change ? "position" : "result");
+    const keys = settingKeys.filter(key => key in change);
+    const before = writer.history.clears;
+    const settings = {
+      shared: retrySettings && issues.layout === "sharedOnly",
+      history: retrySettings && issues.layout === "historyOnly",
+    };
+    const result = writer.update(room?.member, change, () => canFinishWrite(room), keys.length ? settings : undefined);
+    watchSave(result, keys.length ? "setting" : "resume" in change ? "position" : "result");
+    if (!keys.length) return;
+    void result.then(saved => {
+      if (before !== writer.history.clears) return;
+      setIssues(prev => {
+        const next = { ...prev };
+        for (const key of keys) {
+          const recorded = saved || (key === "layout" && settings.history);
+          if (key === "layout" && settings.shared !== recorded) {
+            next.layout = settings.shared ? "sharedOnly" : "historyOnly";
+          } else if (recorded) delete next[key];
+          else next[key] = "failed";
+        }
+        return next;
+      });
+    });
   }
 
   const positionWarning = "進捗を保存できませんでした。今回の開始位置は記録されていません。";
@@ -645,6 +699,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setInterrupted(external && !partial);
     setErasure(partial ? "partial" : cleared ? "done" : null);
     setNoticeChanges({});
+    setIssues({});
     starting.current = null;
     player.stop();
     setSession(null);
@@ -712,8 +767,10 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     if (!valid()) return;
     writer.discard();
     setRoman(saveState());
+    const before = writer.history.clears;
     const restored = writer.inspect(currentRecord());
-    setProgress(restored ?? readProgress(currentRecord(), null));
+    const remaining = restored ?? readProgress(currentRecord(), null);
+    setProgress(before === writer.history.clears ? { ...remaining, ...selected } : remaining);
     setReadError(!restored);
     setWarning("");
     exit();
@@ -795,7 +852,23 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       再び「{eraseLabel}」を選んで消去すると、新しい記録も消えます。
     </>}
   </p>;
-  const header = <>{heading}{interruption}{notifications}{eraseNotice}{receipt}</>;
+  const labels = unsavedSettings.filter(key => issues[key] === "failed").map(key => settingLabels[key]).join("・");
+  const settingsError = unsavedSettings.length > 0 && <div role="alert" className="mb-3 text-pretty text-sm text-shu">
+    {labels && <p>{labels}を保存できませんでした。この画面では選んだ設定で練習できます。</p>}
+    {issues.layout === "sharedOnly" && <p>共通の配列は保存しました。練習履歴には保存できませんでした。次回は共通の配列を使います。</p>}
+    {issues.layout === "historyOnly" && <p>配列は練習履歴にだけ保存しました。次回は共通の配列が読み取れれば、そちらを使います。
+      {room ? "共通の設定がなければ個人練習の配列（初期値はJIS）、読み取りに失敗したらこのルームの履歴を使います。"
+        : "共通の設定がないか、読み取れなければ練習履歴の配列を使います。"}
+    </p>}
+    {kana ? <p>「英字・ローマ字」に戻って、未保存の設定を確認してください。</p>
+      : readError ? <p>進捗を確認できたら、設定を保存し直せます。</p>
+      : blockedResult ? <p>先に今回の練習結果を確認してください。</p>
+      : <button type="button" className="drill-link" disabled={roman !== "saved"}
+        onMouseDown={e => e.preventDefault()} onClick={() => {
+          if (currentMember(room) && saveState() === "saved") store(selected, true);
+        }}>練習設定を保存し直す</button>}
+  </div>;
+  const header = <>{heading}{interruption}{notifications}{eraseNotice}{receipt}{settingsError}</>;
   // A short error page must not clamp the scroll position and move a
   // pressed button before pointerup. Keep room until the list is ready.
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
@@ -843,7 +916,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
         recovery={update || recovery} saved={!blockedResult} receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} reload={reload} checkVersion={check}
-          storageError={!!warning} layout={progress.layout}
+          storageError={!!settingsError} layout={progress.layout}
           examNotice={room?.member.training.notification && !passes.isSaved(session.id) &&
             (lessons[session.id].exam?.dan
               ? <TrainingOptIn room={room} dan target={requested("danNotifyTarget")} change={target => changeNotice("danNotifyTarget", target)} />
@@ -873,7 +946,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
             window.scrollTo(0, 0);
           }} />
         : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room}
-            settings={<TrainingSettings storageError={!!warning} guide={progress.guide} layout={progress.layout}
+            settings={<TrainingSettings storageError={!!settingsError} guide={progress.guide} layout={progress.layout}
               cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
               onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />} />}
       <UsageNotice page="practice" />

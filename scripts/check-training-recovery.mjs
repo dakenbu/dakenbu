@@ -1283,6 +1283,13 @@ for (const phase of ["方式を戻す", "配列を選ぶ"]) test("英字一覧�
   assert.equal(await page.evaluate(() => window.writes), 0);
   await page.evaluate(() => { window.blocked = false; });
   await reread(page).click();
+  await checkList(page, "roman");
+  assert.equal(await page.evaluate(() => window.writes), 0);
+  if (phase === "配列を選ぶ") {
+    assert.equal(await page.getByRole("slider", { name: "キーボード配列" }).getAttribute("aria-valuetext"), "英語 US");
+    await button(page, "練習設定を保存し直す").click();
+    await page.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.layout === "us", romanKey);
+  }
   await finishTrial(page);
   assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
 });
@@ -2337,4 +2344,60 @@ test("英字の履歴を消去する前に参加者が交代したら入口に�
   assert.doesNotMatch(await page.locator("body").innerText(), /新しい記録も消えます/);
   assert.deepEqual(await saved(page, key), before);
   assert.equal(await saved(page, romanKey + ":B"), null);
+});
+
+for (const part of ["共通の配列", "練習履歴", "ガイド"]) test("練習設定を保存できなかった部分を示し、選択を変えずに保存し直す " + part, async t => {
+  const page = await visit(t, { width: 390, height: 844, init: () => {
+    const layout = "dakenbu_training_layout";
+    if (!localStorage.getItem(layout)) localStorage.setItem(layout, "jis");
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (window.deny === "共通の配列" ? key === layout :
+          window.deny && key.startsWith("dakenbu_training_v")) throw Error("unavailable");
+      return set.call(this, key, value);
+    };
+  } });
+  await checkList(page, "roman");
+  await page.evaluate(part => { window.deny = part; }, part);
+  const guide = page.getByRole("switch", { name: "キーと指のガイド" });
+  if (part === "ガイド") {
+    await button(page, "練習設定").click();
+    await guide.click();
+    await page.locator("dialog footer [role=status]").waitFor();
+    await page.keyboard.press("Escape");
+  } else await page.keyboard.press("Shift+Digit2");
+  const again = button(page, "練習設定を保存し直す");
+  await again.waitFor({ timeout: 3500 });
+  assert.match(await page.locator(".drill").innerText(), part === "共通の配列" ? /練習履歴にだけ保存/
+    : part === "練習履歴" ? /共通の配列は保存/ : /ガイドを保存できません/);
+  const layout = () => page.evaluate(() => localStorage.getItem("dakenbu_training_layout"));
+  assert.equal(await layout(), part === "練習履歴" ? "us" : "jis");
+  await page.evaluate(() => { window.deny = ""; });
+  await finishTrial(page);
+  await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).completed.includes("intro"), romanKey);
+  assert.ok(await again.isEnabled());
+  const history = await saved(page, romanKey);
+  if (part === "共通の配列") assert.equal(history.layout, "us");
+  if (part === "練習履歴") assert.equal(history.layout, "jis");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    window.written = [];
+    Storage.prototype.setItem = function (k, v) {
+      window.written.push(k);
+      return set.call(this, k, v);
+    };
+  });
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  const written = await page.evaluate(() => window.written);
+  assert.equal(written.includes("dakenbu_training_layout"), part === "共通の配列");
+  assert.equal(written.includes(romanKey), part !== "共通の配列");
+  assert.equal(await layout(), part === "ガイド" ? "jis" : "us");
+  assert.equal((await saved(page, romanKey)).guide, part !== "ガイド");
+  await page.reload();
+  await checkList(page, "roman");
+  await button(page, "練習設定").click();
+  assert.equal(await guide.getAttribute("aria-checked"), String(part !== "ガイド"));
+  assert.equal(await page.locator('dialog [aria-label="キーボード配列"]').getAttribute("aria-valuetext"),
+    part === "ガイド" ? "日本語 JIS" : "英語 US");
 });

@@ -245,8 +245,10 @@ export function retryHistory(memberId: string, observed?: ProgressHistory) {
 
 export function saveLayout(layout: Layout) {
   try {
-    window.localStorage.setItem(layoutKey, layout);
-  } catch { /* The current screen still uses the selected layout. */ }
+    const storage = window.localStorage;
+    if (storage.getItem(layoutKey) !== layout) storage.setItem(layoutKey, layout);
+    return true;
+  } catch { return false; }
 }
 
 async function withProgressLock(memberId: string | undefined, write: () => boolean, requireLock = false) {
@@ -730,6 +732,23 @@ function canResave(p: Stored | undefined) {
   });
 }
 
+// The two layout destinations can succeed independently.
+type SettingsSave = { shared: boolean; history: boolean };
+function recordedSettings(source: Snapshot) {
+  return source.state === "active" ? source.saved : source.state === "legacy" ? source.old : undefined;
+}
+
+// Check each destination without applying defaults or trying to repair
+// the history. Even an unsuccessful lock request can leave both intact.
+export function checkSettings(memberId?: string) {
+  let shared: string | null = null;
+  try { shared = window.localStorage.getItem(layoutKey); } catch { /* Cannot confirm the shared value. */ }
+  try {
+    const source = snapshot(memberId);
+    return { shared, history: source.malformed ? undefined : recordedSettings(source) };
+  } catch { return { shared, history: undefined }; }
+}
+
 // One instance per mounted practice page. If storage is temporarily unavailable,
 // retry just the results of this tab, never old preferences or notification consent.
 export function createProgressWriter() {
@@ -754,8 +773,10 @@ export function createProgressWriter() {
       // Keep its settings on disk even if this view cannot use them.
       progress.notifyTarget = stored.notifyTarget;
       progress.danNotifyTarget = stored.danNotifyTarget;
-      progress.layout = stored.layout;
     }
+    // The shared layout is a display preference. Saving another item
+    // must not replace the layout recorded in this history.
+    progress.layout = stored.layout;
     return replayResults(progress, unsaved);
   }
   function replayResults(progress: Progress, results: LessonResult[]) {
@@ -838,7 +859,8 @@ export function createProgressWriter() {
     if (clears !== history.clears) return "changed";
     return "failed";
   }
-  async function commit(member: RoomMemberInfo | undefined, change: ProgressChange, currentMember?: () => boolean, retry = false) {
+  async function commit(member: RoomMemberInfo | undefined, change: ProgressChange, currentMember?: () => boolean,
+    retry = false, settings?: SettingsSave) {
     const clears = history.clears;
     const listening = !!history.check;
     const pendingId = member && startingIds.get(member.id);
@@ -857,12 +879,21 @@ export function createProgressWriter() {
       // A queued write can outlive the page and its storage listener.
       if (listening && !history.check && wasCleared(history, source)) return true;
       if ((unsaved.length || "lesson" in change) && !canResave(source.state === "legacy" ? source.old : source.saved)) return false;
-      const current = replay(member, source, !!retry);
+      // A settings write, like an explicit result retry, must leave
+      // preferences for a different notification target untouched.
+      const current = replay(member, source, retry || !!settings);
       if (!current) return false;
       const next = applyChange(current, change);
       if ("lesson" in change && next === current) return false;
       checked = true;
-      if ("layout" in change && change.layout) saveLayout(change.layout);
+      if ("layout" in change && change.layout && !settings?.shared) {
+        const shared = saveLayout(change.layout);
+        if (settings) settings.shared = shared;
+      }
+      if (settings?.history) {
+        if (!unsaved.length && Object.keys(change).length === 1) return true;
+        next.layout = current.layout;
+      }
       // A later read or a failed notification preference mirror cannot
       // turn a committed result into an attempt that needs replay.
       let committed = false;
@@ -871,7 +902,7 @@ export function createProgressWriter() {
         history.companion = true;
         history.historyId = historyId;
       });
-      if (committed) return saved || retry || "lesson" in change;
+      if (committed) return saved || retry || !!settings || "lesson" in change;
       // This tab receives no event for its own writes. Even a failed v2
       // save can have created v1, so its next removal is a new clear.
       const latest = snapshot(member?.id);
@@ -887,8 +918,9 @@ export function createProgressWriter() {
     else if ("lesson" in change) unsaved.push(change);
     return saved;
   }
-  function update(member: RoomMemberInfo | undefined, change: ProgressChange | null, currentMember?: () => boolean) {
-    return change ? commit(member, change, currentMember) : erase(member, currentMember).then(result => result === "cleared");
+  function update(member: RoomMemberInfo | undefined, change: ProgressChange | null, currentMember?: () => boolean,
+    settings?: SettingsSave) {
+    return change ? commit(member, change, currentMember, false, settings) : erase(member, currentMember).then(result => result === "cleared");
   }
   function retry(member: RoomMemberInfo | undefined, current: () => boolean) {
     // An empty patch replays just the results, with no old preference changes.
