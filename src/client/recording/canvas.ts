@@ -3,6 +3,8 @@ import type { CropReply, CropRequest } from "./crop-worker";
 import { recordingMarker, type RecordingTarget } from "./frame";
 
 const RECORDING_SCALE = 2;
+const OUTPUT_WIDTH = 1720;
+const OUTPUT_HEIGHT = 1140;
 
 export function captureDimension(inner: number, outer = 0) {
   return Math.max(inner, outer) * RECORDING_SCALE;
@@ -74,8 +76,8 @@ export class RecordingCanvas {
       // 古い応答では描画面の寸法も変えない。
       if (this.closed || !accept()) return false;
       if (!out) throw new Error();
-      const { width, height } = bitmap;
       if (preview) {
+        const { width, height } = bitmap;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         out.globalCompositeOperation = "copy";
@@ -84,37 +86,47 @@ export class RecordingCanvas {
         return true;
       }
 
+      const image = this.fit(bitmap);
       if (!canvas.width) {
-        // 初回だけ符号化用の偶数寸法を決める。以降、縦横比が変わっても全体を収める。
-        canvas.width = width - width % 2;
-        canvas.height = height - height % 2;
+        if (this.closed || !accept()) return false;
+        canvas.width = OUTPUT_WIDTH;
+        canvas.height = OUTPUT_HEIGHT;
       }
-      const { width: w, height: h } = canvas;
-      const image = width * h === height * w ? bitmap : this.withMargins(bitmap, w, h);
       out.globalCompositeOperation = "copy";
       // 合成中に失効しても録画面には直前の一枚を残す。照合後は転写だけを行う。
       if (this.closed || !accept()) return false;
-      out.drawImage(image, 0, 0, w, h);
+      out.drawImage(image, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
       return true;
     } finally {
       cleanup(() => bitmap.close());
     }
   }
 
-  private withMargins(bitmap: ImageBitmap, width: number, height: number) {
+  private fit(bitmap: ImageBitmap) {
+    const { width, height } = bitmap;
+    // 先に録画面に届く辺で倍率を決める。整数同士を掛けてから割り、中央が1画素ずれるのを防ぐ。
+    const byWidth = OUTPUT_WIDTH / width <= OUTPUT_HEIGHT / height;
+    const side = byWidth ? width : height;
+    const limit = byWidth ? OUTPUT_WIDTH : OUTPUT_HEIGHT;
+    const k = limit / side;
+    const scaled = k >= 1 && k < 1.05 ? side : Math.min(RECORDING_SCALE * side, limit);
+    const dw = width * scaled / side;
+    const dh = height * scaled / side;
+    if (dw === OUTPUT_WIDTH && dh === OUTPUT_HEIGHT) return bitmap;
+    const x = Math.floor((OUTPUT_WIDTH - dw) / 2);
+    const y = Math.floor((OUTPUT_HEIGHT - dh) / 2);
+
     if (!this.composition) {
       this.composition = document.createElement("canvas");
-      this.composition.width = width;
-      this.composition.height = height;
+      this.composition.width = OUTPUT_WIDTH;
+      this.composition.height = OUTPUT_HEIGHT;
     }
     const work = this.composition.getContext("2d");
     if (!work) throw new Error();
-    const scale = Math.min(width / bitmap.width, height / bitmap.height);
-    const dw = bitmap.width * scale;
-    const dh = bitmap.height * scale;
     work.fillStyle = recordingMarker.light;
-    work.fillRect(0, 0, width, height);
-    work.drawImage(bitmap, (width - dw) / 2, (height - dh) / 2, dw, dh);
+    work.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+    if (scaled === side) work.drawImage(bitmap, x, y);
+    else work.drawImage(bitmap, x, y, dw, dh);
     return this.composition;
   }
 
