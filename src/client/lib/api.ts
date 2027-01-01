@@ -158,12 +158,11 @@ export const api = {
   confirmPasswordReset: (payload: { email: string; token: string; password: string }, signal: AbortSignal) =>
     resetPost("confirm", payload, signal),
   register: (payload: { email: string; name: string; password: string }) =>
-    request<{ pendingVerification: true; email: string } | { user: AuthUser }>(
-      "/api/auth/register",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
+    requestChecked<{ pendingVerification: true; email: string }>(
+      "/api/auth/register", { method: "POST", body: JSON.stringify(payload) },
+      data => data.pendingVerification === true && typeof data.email === "string" &&
+        !!data.email.trim() && data.email.trim().toLowerCase() === payload.email.trim().toLowerCase(),
+      undefined, 202,
     ),
   verifyEmail: (payload: { token: string; password: string }) =>
     request<{ user: AuthUser }>("/api/auth/verify-email", {
@@ -308,9 +307,23 @@ export const api = {
         data?.pack?.id === packId && typeof data.pack.title === "string" && Array.isArray(data.words) &&
         data.words.every(word => !!word?.id && typeof word.reading === "string" && typeof word.display === "string"),
     ),
+  checkTrainingPass: async (slug: string, query: { anonymousToken: string; memberId: string; examId: string }, signal?: AbortSignal) => {
+    const result = await requestChecked<{ memberId: string; examId: string; guided: boolean | null }>(
+      `/api/r/${slug}/training/passes/check`,
+      { method: "POST", body: JSON.stringify(query), signal, cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" },
+      record => record.memberId === query.memberId && record.examId === query.examId &&
+        (record.guided === null || typeof record.guided === "boolean"), undefined, 200);
+    return result.guided;
+  },
+  // Check the receipt without cancelling the keepalive request on navigation.
   saveTrainingPass: (slug: string, payload: TrainingPass & { anonymousToken: string }) =>
     request<{ status: TrainingReceipt }>(`/api/r/${slug}/training/passes`, {
       method: "POST", keepalive: true, body: JSON.stringify(payload),
+    }, undefined, 200).then(receipt => {
+      if (!["saved", "known", "upgraded", "sent", "skipped", "failed"].includes(receipt.status)) {
+        throw new Error("unconfirmed");
+      }
+      return receipt;
     }),
   startSession: (slug: string, payload: { anonymousToken: string; packId: string; firstWordId?: string }) =>
     request<{ sessionId: string; startedAt: number }>(`/api/r/${slug}/sessions`, {

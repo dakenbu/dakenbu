@@ -234,12 +234,208 @@ for (const [mode, status] of [["確定後に応答を失う", 200], ["保存が�
   });
 }
 
+for (const lost of ["未着", "応答喪失", "失効", "別の管理者"]) {
+  test("作成の確認期限後は下書きを保って一覧だけを更新する　" + lost, async t => {
+    const { db, page, origin } = await fixture(t, { room: false, narrow: true });
+    const startedAt = Date.now();
+    await page.clock.setFixedTime(startedAt);
+    await page.goto(origin + "/dashboard");
+    const fields = page.locator("form input");
+    await fields.first().fill("下書き");
+    await fields.nth(1).fill("仮の合言葉");
+    const create = button(page, "作成してメンバーを招待");
+    const url = origin + "/api/rooms";
+    let writes = 0;
+    await page.route(url, async route => {
+      if (route.request().method() === "GET") return route.fallback();
+      writes++;
+      if (lost === "応答喪失" && writes === 1) assert.equal((await localResponse(route)).status(), 201);
+      await route.abort();
+    });
+    await create.click();
+    await page.getByRole("alert").filter({ hasText: /作成結果を確認/ }).waitFor();
+    await page.clock.setFixedTime(startedAt + 86_400_000);
+    await create.click();
+    await page.getByText(/確認期限が過ぎました/).waitFor();
+    const refresh = button(page, "ルーム一覧を更新");
+    if (lost === "失効") await page.context().clearCookies();
+    if (lost === "別の管理者") await page.route(origin + "/api/auth/me", route => route.fulfill({
+      json: { user: { id: "other", name: "別の管理者", email: "other@example.invalid" } },
+    }));
+    if (lost === "失効" || lost === "別の管理者") {
+      await refresh.click();
+      await page.getByRole("link", { name: "ログインし直す" }).waitFor();
+      assert.equal(await fields.count(), 0);
+      assert.equal(writes, 1);
+      return;
+    }
+    await page.route(url, unavailable, { times: 1 });
+    await refresh.click();
+    await page.getByText(/一覧を更新できません/).waitFor();
+    assert.equal(await page.getByText("まだルームがありません").count(), 0);
+    assert.equal(await fields.first().inputValue(), "下書き");
+    assert.equal(await fields.nth(1).inputValue(), "仮の合言葉");
+    await refresh.click();
+    await page.getByText(/一覧を更新しました/).waitFor();
+    await page.getByText(lost === "未着" ? "まだルームがありません" : "下書き", { exact: true }).first().waitFor();
+    assert.equal(await fields.first().inputValue(), "下書き");
+    assert.equal(await fields.nth(1).inputValue(), "仮の合言葉");
+    assert.equal(await create.isDisabled(), true);
+    assert.equal(await button(page, "＋ 新しいルームを作る").count(), 0);
+    await fields.first().fill("別のルーム");
+    let confirmations = 0;
+    page.on("dialog", d => ++confirmations === 1 ? void d.dismiss() : void d.accept());
+    await create.click();
+    assert.equal(confirmations, 1);
+    assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM rooms").first("n"), Number(lost === "応答喪失"));
+    assert.equal(writes, 1);
+    await create.click();
+    await page.getByRole("alert").filter({ hasText: /作成結果を確認/ }).waitFor();
+    assert.equal(confirmations, 2);
+    assert.equal(writes, 2);
+  });
+}
+
+for (const lost of ["未着", "応答喪失", "401の本文が読めない", "失効", "別の管理者"]) {
+  test("アカウント削除後はログイン状態だけを調べる　" + lost, async t => {
+    const { page, origin, db } = await fixture(t, { room: false, narrow: true });
+    await page.goto(origin + "/dashboard");
+    const draft = page.locator('form input[type="text"]');
+    await draft.first().fill("下書き");
+    await draft.nth(1).fill("仮の合言葉");
+    await button(page, "アカウントを削除").click();
+    const password = page.locator('input[type="password"]');
+    await password.fill("入力中");
+    let writes = 0;
+    await page.route(origin + "/api/auth/account", async route => {
+      writes++;
+      if (lost === "401の本文が読めない") return route.fulfill({ status: 401, body: "{" });
+      if (lost === "応答喪失") assert.equal((await localResponse(route)).status(), 200);
+      await route.abort();
+    });
+    const remove = button(page, "完全に削除する");
+    page.once("dialog", d => void d.dismiss());
+    await remove.click();
+    assert.equal(writes, 0);
+    page.once("dialog", d => void d.accept());
+    await remove.click();
+    const check = button(page, "ログイン状態を確認");
+    assert.match(await page.getByRole("alert").innerText(), /削除できたか分かりません/);
+    await check.waitFor();
+    assert.equal(await password.count(), 0);
+    assert.equal(await remove.count(), 0);
+    assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), true);
+    const me = origin + "/api/auth/me";
+    let reads = 0;
+    page.on("request", req => {
+      if (req.url() === me) {
+        assert.equal(req.method(), "GET");
+        reads++;
+      }
+    });
+    await page.route(me, unavailable, { times: 1 });
+    await check.click();
+    await page.getByText(/ログイン状態を確認できません/).waitFor();
+    assert.equal(await draft.first().inputValue(), "下書き");
+    assert.equal(await draft.nth(1).inputValue(), "仮の合言葉");
+    assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), true);
+    if (lost === "失効") await page.context().clearCookies();
+    if (lost === "別の管理者") await page.route(me, route => route.fulfill({
+      json: { user: { id: "other", name: "別の管理者", email: "other@example.invalid" } },
+    }));
+    await check.click();
+    if (lost === "未着" || lost === "401の本文が読めない") {
+      await page.getByText(/同じアカウントでログイン中/).waitFor();
+      assert.equal(await draft.first().inputValue(), "下書き");
+      assert.equal(await draft.nth(1).inputValue(), "仮の合言葉");
+      assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), false);
+      await button(page, "アカウントを削除").click();
+      assert.equal(await password.inputValue(), "");
+      page.once("dialog", d => void d.dismiss());
+      await remove.click();
+    } else {
+      await page.getByRole("link", { name: "ログインし直す" }).waitFor();
+      assert.equal(await draft.count(), 0);
+      assert.match(await page.getByRole("alert").innerText(), /削除の結果は確認できません/);
+    }
+    assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM users").first("n"), Number(lost !== "応答喪失"));
+    assert.equal(reads, 2);
+    assert.equal(writes, 1);
+  });
+}
+
+test("招待URLのコピーが成功したルームだけ手動の案内を消す", async t => {
+  const { page, db, origin } = await fixture(t, { narrow: true });
+  await db.prepare("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('room2','host','lab2','別室','{}',1)").run();
+  await page.addInitScript(() => {
+    let count = 0;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {
+      if (++count < 4) throw new Error("Denied");
+    } } });
+    document.execCommand = () => false;
+  });
+  await page.goto(origin + "/dashboard");
+  const row = name => page.getByRole("heading", { name, exact: true }).locator("../../..");
+  const first = row("確認用ルーム"), second = row("別室");
+  await button(page, "＋ 新しいルームを作る").click();
+  const name = page.locator("form input").first();
+  await name.fill("下書き");
+  await page.route(origin + "/api/rooms", r => r.abort(), { times: 1 });
+  await button(page, "作成してメンバーを招待").click();
+  const creation = page.getByRole("alert").filter({ hasText: /作成結果を確認/ });
+  await creation.waitFor();
+  for (const room of [first, second, first]) {
+    await button(room, "招待URLをコピー").click();
+    await room.getByRole("alert").waitFor();
+    const url = room.getByRole("alert").locator("span");
+    assert.match(await url.innerText(), room === first ? /\/r\/lab$/ : /\/r\/lab2$/);
+    await url.click();
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString()), await url.innerText());
+    assert.equal(await button(room, "URLをコピー済み").count(), 0);
+  }
+  await button(first, "招待URLをコピー").click();
+  await button(first, "URLをコピー済み").waitFor();
+  assert.equal(await first.getByRole("alert").count(), 0);
+  assert.equal(await second.getByRole("alert").count(), 1);
+  assert.equal(await creation.count(), 1);
+  assert.equal(await name.inputValue(), "下書き");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+});
+
+test("アカウント削除の完了を確認したらログアウトしてトップに戻る", async t => {
+  const { page, origin, db } = await fixture(t, { room: false });
+  await page.goto(origin + "/dashboard");
+  await button(page, "アカウントを削除").click();
+  page.once("dialog", d => void d.accept());
+  await button(page, "完全に削除する").click();
+  await page.waitForURL(origin + "/");
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM users").first("n"), 0);
+  assert.equal((await page.context().cookies()).some(c => c.name === "dakenbu_session"), false);
+});
+
+test("明示的にキャンセルすれば作成欄を開き直して新しいルームを作れる", async t => {
+  const { db, page, origin } = await fixture(t, { room: false });
+  await page.goto(origin + "/dashboard");
+  const form = page.locator("form input");
+  const open = button(page, "＋ 新しいルームを作る");
+  await form.first().fill("入力中");
+  await button(page, "キャンセル").click();
+  await open.click();
+  assert.equal(await form.first().inputValue(), "");
+  await form.first().fill("確認用の部屋");
+  await button(page, "作成してメンバーを招待").click();
+  await page.waitForURL(/\/dashboard\/rooms\/[^/]+\?setup=invite/);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM rooms").first("n"), 1);
+});
+
 test("ルーム作成の応答が失われても同じ1室に戻れる", async t => {
   const { db, page, origin } = await fixture(t, { room: false });
   await page.goto(origin + "/dashboard");
   const form = page.locator("form input");
   await form.first().fill("確認用の部屋");
   await form.nth(1).fill("確認用");
+  const startedAt = Date.now();
+  await page.clock.setFixedTime(startedAt);
   const create = button(page, "作成してメンバーを招待");
   const writes = await loseResponse(page, origin + "/api/rooms", 201);
   await create.click();
@@ -257,6 +453,7 @@ test("ルーム作成の応答が失われても同じ1室に戻れる", async t
   const me = page.waitForResponse(origin + "/api/auth/me");
   await page.evaluate(() => window.dispatchEvent(new Event("dakenbu-session-changed")));
   await me;
+  await page.clock.setFixedTime(startedAt + 86_399_999);
   await create.click();
   await page.waitForURL(origin + "/dashboard/rooms/" + id + "?setup=invite");
   assert.equal(writes(), 2);
@@ -419,6 +616,7 @@ test("保存後の再取得に失敗したら古い画面を止め、書き込�
   await button(page, "基本設定を保存").click();
   await page.getByRole("alert").filter({ hasText: "最新の設定を取得できません" }).waitFor();
   assert.ok(await key.evaluate(input => !!input.closest("[inert]")));
+  assert.equal(await unknownKeyInAccessibilityTree(page), false);
   await page.unroute(origin + detail, denied);
   await retry(page).click();
   await page.getByText("新しいルーム名", { exact: true }).first().waitFor();
@@ -441,7 +639,163 @@ test("トップのデモは15秒で待機を終え、再試行して練習に戻
     await page.goto(origin + "/");
     await request;
     await page.clock.fastForward(15001);
-    await button(page.locator(".home-demo"), "再読み込み").click();
+    await button(page.locator(".home-demo"), "お題を再読み込み").click();
     await button(page, "日常のことばで試す").waitFor();
   } finally { release(); }
 });
+
+test("一括取込で読めないCSVを選んでも下書きが残り、確認した問題だけを追加する", async t => {
+  const { page, origin, db } = await fixture(t, { narrow: true });
+  await db.batch([
+    db.prepare("INSERT INTO word_packs(id,room_id,title,created_at) VALUES ('words','room','旧演習',0)"),
+    db.prepare(`INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES
+      ('w1','words','論文','ろんぶん',0),('w2','words','理論','りろん',1),('w3','words','実験','じっけん',2)`),
+  ]);
+  const words = async () => (await db.prepare("SELECT * FROM words ORDER BY sort_order").all()).results;
+  const before = await words();
+  await page.goto(origin + adminPage);
+  await button(page, "編集").click();
+  const title = page.getByPlaceholder(/例：機械学習研究室/);
+  await title.fill("新しい演習");
+  await button(page, "CSV / AI出力から一括取込").click();
+  const draft = "下書き,したがき,メモ\n問題,もんだい";
+  const field = page.getByLabel("CSV・TSV・Markdown 表を貼り付け");
+  const file = page.locator("input[type=file]");
+  const useDraft = button(page, "元の入力を使う");
+  const useFile = button(page, "CSVに置き換えて編集");
+  const confirm = page.getByRole("button", { name: /有効な .*問を取り込む/ });
+  const choose = (buffer, name = "test.csv") => file.setInputFiles({ name, mimeType: "text/csv", buffer });
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name === "io.csv") return Promise.reject(new DOMException("unavailable", "NotReadableError"));
+      if (this.name === "slow.csv") return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+      return read.call(this);
+    };
+  });
+  const failures = [
+    [Buffer.alloc(256 * 1024 + 1), "256 KB"],
+    [Buffer.of(0xff), "UTF-8"],
+    [Buffer.from("紙,かみ"), "ファイルを読み込めません", false, "io.csv"],
+    [Buffer.from(" \n"), "問題の行がありません"],
+    [Buffer.from("表示,よみ\n"), "問題の行がありません"],
+    [Buffer.from("本,ほん," + "あ".repeat(81)), "解説は80文字以内", "invalid"],
+    [Buffer.from("読みなし"), "よみがなが空です", "invalid"],
+    [Buffer.from("本,ほん\n".repeat(198)), "あと 197 問", "overflow"],
+  ];
+  for (const [bytes, reason, editable, name] of failures) {
+    await field.fill("");
+    await choose(bytes, name);
+    if (editable === "invalid") {
+      await page.getByText(reason, { exact: false }).waitFor();
+    } else {
+      await page.getByRole("alert").filter({ hasText: reason }).waitFor();
+    }
+    assert.equal(await field.inputValue(), editable ? bytes.toString() : "");
+    assert.equal(await useDraft.count(), 0);
+    assert.equal(await confirm.isDisabled(), true);
+
+    await field.fill(draft);
+    await choose(bytes, name);
+    await useDraft.waitFor();
+    assert.ok((await page.getByRole("alert").innerText()).includes(reason), reason);
+    assert.equal(await field.inputValue(), draft);
+    assert.equal(await title.inputValue(), "新しい演習");
+    assert.equal(await confirm.isDisabled(), true);
+    assert.equal(await useFile.count(), editable ? 1 : 0);
+    await useDraft.click();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(await confirm.isEnabled(), true);
+  }
+  await choose(Buffer.from("本,ほん\n".repeat(198)));
+  await useFile.click();
+  assert.equal(await field.inputValue(), "本,ほん\n".repeat(198));
+  assert.equal(await confirm.isDisabled(), true);
+  await field.fill("本,ほん");
+  assert.equal(await confirm.isEnabled(), true);
+  await choose(Buffer.of(0xff));
+  await useDraft.waitFor();
+  const atLimit = Buffer.alloc(256 * 1024, " ");
+  atLimit.write("本,ほん\n".repeat(197));
+  await choose(atLimit);
+  await button(page, "有効な 197 問を取り込む").waitFor();
+  assert.equal(await confirm.isEnabled(), true);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await field.fill(draft);
+  await choose(Buffer.from("誤り"));
+  await useDraft.waitFor();
+  await field.fill("本,ほん");
+  assert.equal(await useDraft.count(), 0);
+  assert.equal(await confirm.isEnabled(), true);
+  await choose(Buffer.from("誤り"));
+  await useFile.click();
+  assert.equal(await field.inputValue(), "誤り");
+  assert.equal(await confirm.isDisabled(), true);
+  await field.fill(draft);
+  await choose(Buffer.from("紙,かみ,資料\n読みなし"), "slow.csv");
+  await page.waitForFunction(() => window.finishRead);
+  for (const item of [file, field, confirm, button(page, "サンプルを挿入")]) assert.equal(await item.isDisabled(), true);
+  await page.evaluate(() => window.finishRead());
+  await button(page, "有効な 1 問を取り込む").waitFor();
+  await page.getByText(/エラー 1 行/).waitFor();
+  await confirm.click();
+  await field.waitFor({ state: "detached" });
+  assert.equal(await page.getByPlaceholder(/^表示（/).count(), 4);
+  assert.equal(await page.getByPlaceholder(/^表示（/).last().inputValue(), "紙");
+  assert.equal(await title.inputValue(), "新しい演習");
+  assert.deepEqual(await words(), before);
+  const saved = page.waitForResponse(r => r.request().method() === "PUT" && r.url() === origin + detail + "/packs/words");
+  await button(page, "問題集を保存").click();
+  assert.equal((await saved).status(), 200);
+  const after = await words();
+  assert.deepEqual(after.map(row => row.display), ["論文", "理論", "実験", "紙"]);
+  assert.equal(after[3].reading, "かみ");
+  assert.equal(after[3].hint, "資料");
+});
+
+async function unknownKeyInAccessibilityTree(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await session.send("Accessibility.getFullAXTree");
+    return nodes.some(node => !node.ignored && node.role?.value === "StaticText" &&
+      node.name?.value.includes("番付APIの変更結果が分かりません"));
+  } finally { await session.detach(); }
+}
+
+for (const action of ["有効にしてキーを発行", "キーを再発行", "無効にする"]) {
+  test("番付APIの応答を失った後は下書きを残して設定だけを取得する　" + action, async t => {
+    const { page, origin, db } = await fixture(t, { narrow: true });
+    await page.goto(origin + "/dashboard/rooms/room?tab=settings");
+    const form = page.locator("form input[required]").first();
+    const issue = "有効にしてキーを発行";
+    if (action !== issue) {
+      await button(page, issue).click();
+      await page.getByLabel("番付APIキー").waitFor();
+      page.once("dialog", dialog => void dialog.accept());
+    }
+    await form.fill("変更中");
+    const passcode = page.getByPlaceholder("変更する場合のみ入力");
+    await passcode.fill("編集中");
+    const writes = await loseResponse(page, origin + detail + "/ranking-key", 200);
+    await page.route(origin + detail, unavailable, { times: 1 });
+    await button(page, action).click();
+    await retry(page).waitFor();
+    await page.getByRole("heading", { name: /番付API 未確認/ }).waitFor();
+    assert.equal(await unknownKeyInAccessibilityTree(page), true);
+    assert.ok(await page.getByRole("alert").evaluate(el => document.activeElement?.contains(el) && !el.closest("[inert]")));
+    assert.equal(await page.getByLabel("番付APIキー").count(), 0);
+    assert.equal(await form.evaluate(el => !!el.closest("[inert]")), true);
+    await retry(page).click();
+    const active = action !== "無効にする";
+    await page.getByText(active ? /新しいキーが有効/ : /再取得しました。番付APIは無効/).waitFor();
+    assert.equal(await page.getByLabel("番付APIキー").count(), 0);
+    assert.equal(await page.getByText(/未確認|画面を再読み込み/).count(), 0);
+    assert.equal(await unknownKeyInAccessibilityTree(page), false);
+    assert.equal(await form.inputValue(), "変更中");
+    assert.equal(await passcode.inputValue(), "編集中");
+    assert.equal(await form.evaluate(el => !!el.closest("[inert]")), false);
+    assert.equal(writes(), 1);
+    assert.equal(await db.prepare("SELECT ranking_api_key_hash IS NOT NULL AS active FROM rooms").first("active"),
+      Number(active));
+  });
+}

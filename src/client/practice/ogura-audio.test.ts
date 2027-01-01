@@ -372,7 +372,7 @@ test("声を保存できないと伝え、一覧復帰・ページ再訪でも�
   });
   const dialog = settings();
   click("女性D");
-  expect(dialog.querySelector('[role="status"]')?.textContent).toBe("設定を保存できませんでした。");
+  expect(dialog.querySelector('[role="status"]')?.textContent).toBe("練習設定を保存できませんでした。");
   click("完了");
   click("自動読み上げ");
   first();

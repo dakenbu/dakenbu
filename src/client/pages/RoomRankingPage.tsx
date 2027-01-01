@@ -164,7 +164,7 @@ function RoomRanking({ slug, search }: { slug: string; search: string }) {
               <button type="button" className="ml-2 font-bold text-[#176448] underline" onClick={() => {
                 setDirectory(null);
                 select(request.id);
-              }}>再読み込み</button>
+              }}>番付を再読み込み</button>
             </div>
           ) : !ranking ? (
             <div className="py-12 text-center text-sm text-ink-muted">集計中…</div>

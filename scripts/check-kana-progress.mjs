@@ -595,6 +595,12 @@ test("入力方式の復元は英字の通知先・未送信の合格・かな�
         reply.member.training.notification = { provider: "slack", target: "test-team" };
         return route.fulfill({ json: reply });
       }
+      if (path.endsWith("/training/passes/check")) {
+        // The first write was interrupted before it reached the room.
+        const { memberId, examId, anonymousToken } = route.request().postDataJSON();
+        assert.deepEqual([memberId, examId, anonymousToken], ["lab-A", "test5", "test-only-lab-A"]);
+        return route.fulfill({ json: { memberId, examId, guided: null } });
+      }
       if (path.endsWith("/training/passes")) {
         reports.push(route.request().postDataJSON());
         return reports.length === 1 ? route.abort() : route.fulfill({ json: { status: "sent" } });
@@ -2458,7 +2464,7 @@ test("従来の仮入部は開始要求を取り消し、保存エラー中の�
   const page = await visit(t, { init: () => {
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (k, value) {
-      if (/^dakenbu_training_v[12]$/.test(k)) throw new Error("保存できない");
+      if (!window.recovered && /^dakenbu_training_v[12]$/.test(k)) throw new Error("保存できない");
       return write.call(this, k, value);
     };
   } });
@@ -2482,17 +2488,29 @@ test("従来の仮入部は開始要求を取り消し、保存エラー中の�
   await startRoman.click();
   await page.locator(".drill-spelling input:focus").waitFor();
   await page.keyboard.type("fjjffjfj");
-  await button(page, "練習一覧へ").click();
-  await page.getByText(/進捗を保存できません/).waitFor();
+  const retry = button(page, "今回の結果を保存し直す");
+  const back = button(page, "練習一覧へ");
   const exam = button(page, "5級の力だめし");
-  assert.ok(await exam.isEnabled());
+  const waiting = async () => {
+    await retry.waitFor();
+    assert.match(await page.locator("#training-result").innerText(), /8文字打てました/);
+    assert.equal(await page.locator("button[aria-describedby=training-result]").count(), 0);
+    assert.equal(await exam.count() + await back.count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_training_v2")), null);
+  };
+  await waiting();
   await switchKana(page);
   assert.ok(await task(page, "jk-g5-exam").isDisabled());
   assert.ok(await button(page, "かな入力（JIS）").evaluate(el => el === document.activeElement));
   await button(page, "英字・ローマ字").click();
   assert.ok(await button(page, "英字・ローマ字").evaluate(el => el === document.activeElement));
+  await waiting();
+  await page.evaluate(() => { window.recovered = true; });
+  await waiting();
+  await retry.click();
+  await back.click();
   assert.ok(await exam.isEnabled());
-  await page.getByText(/進捗を保存できません/).waitFor();
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("dakenbu_training_v2")).completed), ["intro"]);
 });
 
 test("英字の合格保存の遅い401は同じ入室だけを失効させ、遅い成功で再入室後の再送を消さない", async t => {

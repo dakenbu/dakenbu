@@ -308,9 +308,10 @@ it.each(["new peer", "old peer", "partial peer", "observed peer", "no clear", "l
     if (action !== "no clear") {
       window.dispatchEvent(Object.assign(new Event("storage"), { key: null, newValue: null }));
     }
-    const erased = action.endsWith("peer");
-    expect(sync.mock.calls).toEqual(erased ? [[true]] : []);
-    expect(tab.read().completed).toEqual(erased ? [] : ["intro"]);
+    // Report the clear even if an exercise has since been saved locally.
+    // A completed save is still visible after the list updates.
+    expect(sync.mock.calls).toEqual(action === "no clear" ? [] : [[true]]);
+    expect(tab.read().completed).toEqual(action.endsWith("peer") ? [] : ["intro"]);
     off();
   },
 );
@@ -410,5 +411,190 @@ it.each(["absent", "cleared"])("preserves the old import rule if the browser sto
   data.delete(oldKey);
   expect(tab.checkForClear()).toBe(true);
   expect(tab.checkForClear()).toBe(false);
+  off();
+});
+
+it.each(["saved", "cleared", "left", "read failed", "new settings", "no locks"])("手動の再保存は履歴と本人を再確認して結果だけを適用する %s", async outcome => {
+  const data = new Map<string, string>();
+  let blocked = false;
+  let failRead = false;
+  const locks = outcome === "no locks" ? undefined : { request: async (_key: string, write: () => boolean) => write() };
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { navigator: { locks }, localStorage: {
+    getItem(k: string) {
+      if (failRead) { failRead = false; throw Error("unavailable"); }
+      return data.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      if (blocked) throw Error("full");
+      data.set(k, v);
+    },
+    removeItem(k: string) { data.delete(k); },
+  } }));
+  const member = { id: "learner", nickname: "部員", linkedUserId: null,
+    training: { passes: [], bestGrade: null, notification: { target: "lab", provider: "slack" as const } } };
+  expect(saveProgress({ ...fresh(), notifyTarget: "lab" }, member.id)).toBe(true);
+  const writer = createProgressWriter();
+  const off = listenForProgress(member.id, cleared => { if (cleared) writer.discard(); }, writer.history);
+  blocked = true;
+  expect(await writer.update(member, { lesson: "intro", pass: null, misses: 2 })).toBe(false);
+  expect(writer.canRetry()).toBe(outcome !== "no locks");
+  expect(await writer.retry(member, () => true)).toBe(false);
+  blocked = false;
+  const target = outcome === "new settings" ? "new" : undefined;
+  expect(saveProgress(outcome === "cleared" ? null : {
+    ...fresh(), guide: false, notifyTarget: target, danNotifyTarget: target,
+  }, member.id)).toBe(true);
+  failRead = outcome === "read failed";
+  await writer.retry(member, () => outcome !== "left");
+  if (target) member.training.notification.target = target;
+  const after = readProgress(member);
+  expect(after.completed).toEqual(outcome === "saved" || target ? ["intro"] : []);
+  expect(after.notifyTarget).toBe(target);
+  expect(after.danNotifyTarget).toBe(target);
+  if (outcome !== "cleared") expect(after.guide).toBe(false);
+  expect(writer.history.hasUnsaved?.()).toBe(["left", "read failed", "no locks"].includes(outcome));
+  off();
+});
+
+it.each([
+  { completed: ["intro", "nextEdition"] },
+  { revisions: { intro: { revision: 999 } } },
+  { revisions: { intro: { revision: 1, dismissed: 999 } } },
+  { resumeLesson: "nextEdition" },
+  { lastMisses: { nextEdition: 1 } },
+  { exams: { futureExam: ["guided"] } },
+  { generation: "broken" },
+  { historyId: null },
+  { state: "absent" }, { state: "cleared" }, { state: "linked" }, { state: "legacy" },
+  { exams: { test5: ["guided", "broken"] } },
+  { legacyHistory: { local: [null], exams: [] } },
+  { legacyHistory: { local: [], exams: ["unknown"] } },
+  { lastMisses: { intro: -1 } },
+  { completed: ["intro", null] },
+  { revisions: { intro: { revision: 0 } } },
+])("旧画面からの再保存で内容や世代を確かめられない記録を上書きしない %j", async newer => {
+  const data = new Map<string, string>();
+  let blocked = false;
+  vi.stubGlobal("window", Object.assign(new EventTarget(), {
+    navigator: { locks: { request: async (_key: string, write: () => boolean) => write() } },
+    localStorage: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (blocked) throw Error("full");
+        data.set(key, value);
+      },
+    },
+  }));
+  const member = { id: "learner", nickname: "部員", linkedUserId: null,
+    training: { passes: [], bestGrade: null, notification: null } };
+  const key = "dakenbu_training_v2:learner";
+  expect(saveProgress({ ...fresh(), completed: ["intro"] }, member.id)).toBe(true);
+  const original = data.get(key)!;
+  const writer = createProgressWriter();
+  const off = listenForProgress(member.id, cleared => { if (cleared) writer.discard(); }, writer.history);
+  blocked = true;
+  expect(await writer.update(member, { lesson: "intro", pass: null, misses: 2 })).toBe(false);
+  blocked = false;
+  const changed = JSON.stringify({ ...JSON.parse(original), ...newer });
+  data.set(key, changed);
+  expect(await writer.retry(member, () => true)).toBe(false);
+  expect(data.get(key)).toBe(changed);
+  expect(writer.history.hasUnsaved?.()).toBe(true);
+  data.set(key, original);
+  expect(await writer.retry(member, () => true)).toBe(true);
+  expect(readProgress(member).lastMisses.intro).toBe(2);
+  expect(writer.history.hasUnsaved?.()).toBe(false);
+  off();
+});
+
+it.each(["v1", "v2", "empty", "missing companion", "legacy broken"])("読取に失敗した後も元の記録を変えずに一覧を再確認できる %s", async kind => {
+  const old = "dakenbu_training_v1";
+  const key = "dakenbu_training_v2";
+  const data = new Map<string, string>();
+  let blocked = true;
+  const write = vi.fn((k: string, value: string) => data.set(k, value));
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: {
+    getItem: (k: string) => {
+      if (blocked && k === (kind === "v2" ? old : key)) throw new Error("unavailable");
+      return data.get(k) ?? null;
+    },
+    setItem: write,
+  } }));
+  const previous = { ...fresh(), completed: ["intro"] };
+  if (kind === "v1") data.set(old, JSON.stringify(previous));
+  if (kind === "legacy broken") data.set(old, "{broken");
+  if (kind === "v2" || kind === "missing companion") {
+    data.set(key, JSON.stringify({ ...previous, generation: "000000000000" }));
+    data.set(old, kind === "v2" ? "{broken" : JSON.stringify(fresh()));
+    if (kind === "missing companion") data.delete(old);
+  }
+  const tab = createProgressWriter();
+  expect(tab.inspect()).toBeUndefined();
+  const off = listenForProgress(undefined, vi.fn(), tab.history);
+  blocked = false;
+  if (kind === "legacy broken") {
+    expect(tab.inspect()).toBeUndefined();
+    data.set(old, JSON.stringify(previous));
+  }
+  const before = new Map(data);
+  expect(tab.inspect()?.completed).toEqual(["empty", "missing companion"].includes(kind) ? [] : ["intro"]);
+  expect(data).toEqual(before);
+  expect(write).not.toHaveBeenCalled();
+  off();
+});
+
+it("消去済みの印と壊れた旧形式が並ぶときに補修せず、復旧したら保存できる", async () => {
+  const key = "dakenbu_training_v2";
+  const old = "dakenbu_training_v1";
+  const erased = JSON.stringify({ generation: "000000000001", state: "cleared" });
+  const data = new Map([[key, erased], [old, "{broken"]]);
+  const write = vi.fn((k: string, v: string) => data.set(k, v));
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: {
+    getItem: (k: string) => data.get(k) ?? null, setItem: write,
+  } }));
+  const tab = createProgressWriter();
+  const off = listenForProgress(undefined, vi.fn(), tab.history);
+  expect(tab.inspect()?.completed).toEqual([]);
+  expect(await tab.update(undefined, { lesson: "intro", pass: null, misses: 0 })).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+  expect(data.get(key)).toBe(erased);
+  data.set(old, JSON.stringify(fresh()));
+  expect(await tab.update(undefined, { guide: true })).toBe(true);
+  expect(readProgress().completed).toEqual(["intro"]);
+  off();
+});
+
+it.each(["打鍵中", "未保存"])("Web Locksがなくても旧形式を消した通知で破損した現行の記録は上書きしない %s", async phase => {
+  const key = "dakenbu_training_v2";
+  const old = "dakenbu_training_v1";
+  const data = new Map<string, string>();
+  let blocked = false;
+  const write = vi.fn((k: string, v: string) => {
+    if (blocked) throw Error("quota");
+    data.set(k, v);
+  });
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: {
+    getItem: (k: string) => data.get(k) ?? null, setItem: write,
+  } }));
+  expect(saveProgress(fresh())).toBe(true);
+  const tab = createProgressWriter();
+  const sync = vi.fn((cleared: boolean) => { if (cleared) tab.discard(); });
+  const off = listenForProgress(undefined, sync, tab.history);
+  if (phase === "未保存") {
+    blocked = true;
+    expect(await tab.update(undefined, { lesson: "intro", pass: null, misses: 0 })).toBe(false);
+    blocked = false;
+    expect(tab.history.hasUnsaved?.()).toBe(true);
+  }
+  const oldValue = data.get(old);
+  data.delete(old);
+  data.set(key, "{broken");
+  write.mockClear();
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: old, oldValue, newValue: null }));
+  expect(sync.mock.calls).toEqual([[true]]);
+  expect(tab.history.hasUnsaved?.()).toBe(false);
+  expect(write).not.toHaveBeenCalled();
+  expect(tab.inspect()).toBeUndefined();
+  expect(data.get(key)).toBe("{broken");
   off();
 });

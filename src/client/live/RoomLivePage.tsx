@@ -365,9 +365,12 @@ export default function RoomLivePage({ slug, ownerName, temporary = false, signe
         <Link to="/live" className="btn-keycap mt-6 px-5 py-3 text-sm font-bold">全体練習に戻る</Link>
       </section>
       <Registration signedIn={signedIn} onRegister={() => clicked("ended")} />
-    </> : gone || signedOut ? <p role="alert" className="text-sm text-shu">
-      {status === "deleted" ? "このルームは削除されました。" : status === "missing" ? "ルームが見つかりません。" :
-        "ログインが終了したため、全体練習の接続を閉じました。右上に「ログアウト」が表示されている場合は、もう一度ログアウトしてください。"}
+    </> : signedOut ? <p role="alert" className="text-sm text-shu">
+      ログインが終了したため、全体練習の接続を閉じました。
+      {signedIn ? "右上の「ログアウト」を押し、トップからログインし直してください。" :
+        <a href="/login" className="ml-2 inline-flex min-h-11 items-center font-bold text-pine underline">ログインし直す</a>}
+    </p> : gone ? <p role="alert" className="text-sm text-shu">
+      {status === "deleted" ? "このルームは削除されました。" : "ルームが見つかりません。"}
       {status !== "deleted" && retry}
     </p> : <div className={temporary && staged ? "live-board-area" : undefined}>
       {roomError && <p role="alert" className="text-sm text-shu">{roomError}{retry}</p>}

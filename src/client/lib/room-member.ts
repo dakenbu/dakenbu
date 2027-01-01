@@ -215,7 +215,7 @@ export function beginMemberJoin(slug: string, previous?: ActiveAdmission) {
     return !previous || (!previous.end.signal.aborted && !previous.expiry.expired(previous.memberId) &&
       (raw === undefined || previous.matches(raw)));
   }
-  return { saved: before.member, accepts, cancel, confirm };
+  return { saved: before.member, unreadable: before.raw !== null && !before.member, accepts, cancel, confirm };
 }
 
 // Serialize explicit renames of one member across tabs. A name alone
@@ -267,7 +267,12 @@ export function watchStoredMember(
     if (signal.aborted) return false;
     const record = readMemberRecord(slug);
     const { raw } = record;
-    if (admission.expiry.expired(id) || (raw !== undefined && !admission.matches(raw))) {
+    // A saved participant that can't be read isn't evidence of a switch,
+    // and cannot authorize a score from a previous visit. A removal (null)
+    // or a different participant still ends the admission as usual.
+    const expired = admission.expiry.expired(id);
+    if (remembered && raw !== null && !record.member && !expired && notification === undefined) return;
+    if (expired || (raw !== undefined && !admission.matches(raw))) {
       replaced();
       return false;
     }
@@ -314,10 +319,15 @@ export function watchStoredMember(
     }
     return true;
   }
-  const check = () => verify();
+  const check = () => verify() !== false;
+  const checkRetry = () => verify();
   const recover = () => verify(undefined, true);
   observeMember(slug, signal, (raw, old) => {
     const next = decode(raw);
+    if (raw !== null && !next) {
+      verify();
+      return;
+    }
     if (next?.anonymousToken !== admission.token) replaced();
     else {
       admission.matches(raw);
@@ -334,7 +344,7 @@ export function watchStoredMember(
     replaced();
   }
   return {
-    check, expire, acceptName, currentNickname: () => nickname,
+    check, checkRetry, expire, acceptName, currentNickname: () => nickname,
     lastSaved: () => savedRaw, remembered: () => remembered,
     name: () => ({ nickname, nicknameRevision }),
   };

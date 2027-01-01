@@ -42,7 +42,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const room = detail?.room;
   const detailRequest = useRef<AbortController | null>(null);
   const active = useRef(false);
-  const [loadError, setLoadError] = useState<number>();
+  const [loadError, setLoadError] = useState<{ status: number; context?: string }>();
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"packs" | "webhook" | "settings">(initialTab);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -115,12 +115,12 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     setDetail(undefined);
     setNotificationDraft(undefined);
     setPasscode("");
-    setLoadError(err.status);
+    setLoadError({ status: err.status });
     setLoading(false);
     return true;
   }, []);
 
-  const loadDetail = useCallback(async () => {
+  const loadDetail = useCallback(async (context?: string) => {
     if (!active.current) return;
     detailRequest.current?.abort();
     const request = new AbortController();
@@ -134,7 +134,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
       return latest;
     } catch (err) {
       if (request.signal.aborted || rejectAccess(err)) return;
-      setLoadError(err instanceof ApiError ? err.status : 0);
+      setLoadError({ status: err instanceof ApiError ? err.status : 0, context });
     } finally {
       if (!request.signal.aborted) setLoading(false);
     }
@@ -200,6 +200,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     if (!room || !notifications || staleDraft || blocked || savingWebhook || (notificationDraft && (modal || change.remove))) return;
     setSavingWebhook(true);
     setNotificationError("");
+    let resultNotice: string | undefined;
     try {
       await api.saveNotifications(room.id, { version: notifications.version, ...change });
       if (change.url || change.remove) resetDelivery();
@@ -213,14 +214,20 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         setNotificationError(err.message);
         return;
       }
-      setNotificationError(err instanceof ApiError && err.status === 409
-        ? "通知設定が変更されていたため保存しませんでした。最新の設定を確認してください。"
-        : "通知設定の保存結果を確認できませんでした。再取得した通知先と通知条件を確認してください。");
+      const conflict = err instanceof ApiError && err.status === 409;
+      const result = conflict ? "通知設定が変更されていたため保存しませんでした。" : "通知設定の保存結果を確認できませんでした。";
+      if (change.url) {
+        resultNotice = result + "URLの入力欄は空になりました。";
+        const settings = setup ? "連携状況" : "連携状況と通知条件";
+        setNotificationError(resultNotice + `再取得後に${settings}を確認し、通知先を変更する場合だけURLをもう一度入力してください。`);
+      } else {
+        setNotificationError(result + (conflict ? "最新の設定を確認してください。" : "再取得した通知先と通知条件を確認してください。"));
+      }
     } finally {
       setSavingWebhook(false);
     }
     setNotificationDraft(undefined);
-    await loadDetail();
+    await loadDetail(resultNotice);
     if (active.current) window.scrollTo({ top: 0 });
   };
 
@@ -278,9 +285,9 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     }
   };
 
-  const refreshBasicSettings = async (err: unknown) => {
+  const refreshBasicSettings = async (err: unknown, context: string) => {
     if (rejectAccess(err)) throw err;
-    const latest = await loadDetail();
+    const latest = await loadDetail(context);
     if (!latest) throw new Error("unconfirmed");
     return latest.room;
   };
@@ -288,6 +295,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   const saveBasicSettings = async (clearPasscode = false) => {
     if (!room || settingsBusy || blocked) return;
     const nextPasscode = clearPasscode ? null : passcode.trim() || undefined;
+    let resultNotice: string | undefined;
     setSettingsBusy(true);
     setSettingsError("");
     try {
@@ -304,12 +312,16 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         setSettingsError(err.message);
         return;
       }
-      setSettingsError(err instanceof ApiError && err.status === 409
-        ? err.message : "保存結果を確認できませんでした。ルーム名と合言葉の設定を確認してください。");
+      if (err instanceof ApiError && err.status === 409) {
+        setSettingsError(err.message);
+      } else {
+        resultNotice = "保存結果を確認できませんでした。入力内容は残っています。";
+        setSettingsError(resultNotice + "設定を再取得したら、ページ上部のルーム名と合言葉欄の「現在」（設定の有無）をご確認ください。");
+      }
     } finally {
       setSettingsBusy(false);
     }
-    await loadDetail();
+    await loadDetail(resultNotice);
   };
 
   const handleDeleteRoom = async () => {
@@ -462,9 +474,11 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
   };
 
   const loadNotice = loadError !== undefined
-    ? <AdminLoadError status={loadError} retry={() => void loadDetail()} message={detail
-      ? "最新の設定を取得できませんでした。再取得するまで操作を停止しています。"
-      : "ルーム設定を読み込めませんでした。"} />
+    ? <AdminLoadError status={loadError.status} retry={() => void loadDetail(loadError.context)}
+        message={loadError.context
+          ? loadError.context + "最新の設定を取得できませんでした。「もう一度試す」で設定だけを再取得します。"
+          : detail ? "最新の設定を取得できませんでした。再取得するまで操作を停止しています。"
+            : "ルーム設定を読み込めませんでした。"} />
     : loading && <p role="status" className="mx-auto max-w-5xl px-5 py-12 text-center text-sm text-ink-muted">
       ルーム設定を読み込み中…
     </p>;
@@ -1234,7 +1248,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
           </div>
 
           <RankingKeySettings key={room.id} room={room}
-            busy={settingsBusy} setBusy={setSettingsBusy} onRefresh={refreshBasicSettings}
+            busy={settingsBusy} blocked={blocked} setBusy={setSettingsBusy} onRefresh={refreshBasicSettings}
             onChange={rankingKeyVersion => setDetail(prev => prev && { ...prev, room: {
               ...prev.room, rankingKeyVersion, rankingApiEnabled: Boolean(rankingKeyVersion),
             } })} />

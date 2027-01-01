@@ -37,6 +37,7 @@ interface Snapshot {
   progress: Progress;
   stopped: boolean;
   unknown: boolean;
+  unsaved: boolean;
   identity: object;
   erasure?: "pending" | "failed";
 }
@@ -78,12 +79,17 @@ export class KanaHistory {
       unknown = true;
     }
     if (unknown || !env.lock) this.memory.stopped = true;
-    this.view = { progress, unknown, stopped: this.memory.stopped, identity: {} };
+    this.view = { progress, unknown, unsaved: false, stopped: this.memory.stopped, identity: {} };
   }
 
   get attempts() { return this.memory.attempts; }
   isCurrent(identity: object) { return this.active && this.view.identity === identity; }
   get snapshot() { return this.view; }
+  get reloadState() {
+    if (this.view.erasure === "pending") return "clearing";
+    if (this.pending.length) return "saving";
+    return this.view.unsaved ? "unsaved" : "saved";
+  }
   getSnapshot = () => this.view;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -146,8 +152,9 @@ export class KanaHistory {
 
   private stop() {
     this.memory.stopped = true;
+    const unsaved = this.view.unsaved || this.pending.some(op => op.type === "finish");
     this.pending = [];
-    if (!this.view.stopped) this.show({ ...this.view, stopped: true });
+    if (!this.view.stopped) this.show({ ...this.view, stopped: true, unsaved });
   }
 
   private reset(record: Progress) {
@@ -155,17 +162,19 @@ export class KanaHistory {
     this.memory.attempts.clear();
     this.memory.generation = record.generation;
     const progress = this.view.stopped ? initialProgress(record.generation) : record;
-    this.show({ ...this.view, identity: {}, unknown: false, progress, erasure: undefined });
+    this.show({ ...this.view, identity: {}, unknown: false, progress, unsaved: false, erasure: undefined });
   }
 
   private withPending(record: Progress) {
     return this.pending.reduce((p, op) => applyChange(this.course, p, op), record);
   }
 
-  private merge(record: Progress) {
+  private merge(record: Progress, settled = false) {
     if (this.view.stopped) return;
     const progress = this.withPending(record);
-    if (JSON.stringify(progress) !== JSON.stringify(this.view.progress)) this.show({ ...this.view, progress });
+    // The final write also releases the reload guard when the optimistic
+    // progress was identical to what was committed.
+    if (settled || JSON.stringify(progress) !== JSON.stringify(this.view.progress)) this.show({ ...this.view, progress });
   }
 
   private current(record: Progress) {
@@ -204,7 +213,7 @@ export class KanaHistory {
         if (!change) this.reset(next);
         else {
           this.pending.shift();
-          this.merge(next);
+          this.merge(next, !this.pending.length);
         }
       } catch {
         // A synchronous exception escaping a Web Locks callback can also
@@ -230,7 +239,8 @@ export class KanaHistory {
     const pending = !this.view.stopped;
     if (pending) this.pending.push(op);
     const result = pending ? this.enqueue(op) : Promise.resolve(false);
-    this.show({ ...this.view, progress: applyChange(this.course, this.view.progress, op) });
+    const unsaved = this.view.unsaved || (!pending && op.type === "finish");
+    this.show({ ...this.view, unsaved, progress: applyChange(this.course, this.view.progress, op) });
     return result;
   }
 

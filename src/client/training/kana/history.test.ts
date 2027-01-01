@@ -62,6 +62,29 @@ describe("かな入力の排他保存と一時記録", () => {
     expect(f.env.lock).toHaveBeenCalledTimes(6);
   });
 
+  it("保存待ち、未保存の結果、停止中だが未保存結果なしを区別する", async () => {
+    const f = fake(), a = f.visit();
+    const states: string[] = [];
+    a.subscribe(() => states.push(a.reloadState));
+    await a.change(trial);
+    expect(states).toEqual(["saving", "saved"]);
+    f.writeError();
+    const settings = a.change(setting);
+    const result = a.change(five);
+    expect(a.reloadState).toBe("saving");
+    await Promise.all([settings, result]);
+    expect(a.reloadState).toBe("unsaved");
+    f.writeError(false);
+    expect(await a.clear(a.snapshot.identity)).toBe(true);
+    expect(a.reloadState).toBe("saved");
+    expect(a.snapshot.stopped).toBe(true);
+    await a.change(trial);
+    expect(a.reloadState).toBe("unsaved");
+    expect(f.get().completed).toEqual({});
+    a.leave();
+    expect(f.visit().reloadState).toBe("saved");
+  });
+
   it("保存中も画面は次の操作を受け、失敗と後続の操作を画面にだけ反映する", async () => {
     const f = fake(), a = f.visit();
     await a.change(trial);

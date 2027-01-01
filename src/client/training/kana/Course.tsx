@@ -20,6 +20,7 @@ const useVersion = courseVersion("kanaVersion", kanaVersion);
 export type KanaHeader = { inSession: boolean; rank: ReactNode; cancel: () => void };
 interface Props {
   slot: KanaSlot;
+  reloadAction: (context: "kana" | "load") => ReactNode;
   member?: { id: string; nickname: string; sessionOnly?: boolean };
   returnTo?: string | null;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -109,7 +110,7 @@ function useStartRequest(history: KanaHistory, onError: (error: string) => void,
   return { pending, cancel };
 }
 
-function Visit({ slot, member, returnTo, heading, setHeader, history, view }: VisitProps) {
+function Visit({ slot, member, returnTo, heading, setHeader, history, view, reloadAction }: VisitProps) {
   const { progress, stopped, unknown, identity } = view;
   const [session, setSession] = useState<Session>();
   const [preview, setPreview] = useState<Plan>();
@@ -259,23 +260,23 @@ function Visit({ slot, member, returnTo, heading, setHeader, history, view }: Vi
 
   return <div {...activation}>
     {reload && <p ref={update} role="alert" className="mb-3 text-sm">
-      かな入力のお題が更新されました。次の練習を始める前に
-      <button type="button" className="drill-link" onClick={() => location.reload()}>ページを再読み込み</button>してください。
+      かな入力のお題が更新されました。{session && !session.finished ? "今の課題は最後まで打てます。" : reloadAction("kana")}
     </p>}
     <p id="kana-storage" className={session ? "sr-only" : "mb-4 text-sm leading-6 text-ink-muted"}>
-      {member ? <><strong className="text-pine">{member.nickname} さん　</strong>
-        かな入力の記録はこのブラウザーにだけ残ります。ルームへの保存や通知はありません。</>
-        : <><strong className="text-pine">個人練習　</strong>かな入力の記録はこのブラウザーにだけ残ります。</>}
-      {member?.sessionOnly && <strong role="status" className="mt-1 block text-shu">
+      <strong className="text-pine">{member ? member.nickname + " さん" : "個人練習"}　</strong>
+      {!stopped && "かな入力の記録はこのブラウザーにだけ残ります。"}
+      {member && "ルームへの保存や通知はありません。"}
+      {member?.sessionOnly && (!reload || (session && !session.finished)) && <strong role="status" className="mt-1 block text-shu">
         入室情報を保存できません。ページを開き直すと、同じ参加者の練習記録を引き継げない場合があります。
       </strong>}
     </p>
-    {stopped && <p role="alert" className="mb-3 text-sm text-shu">
-      この画面では新しい記録を保存できません。練習は続けられます。
-      {unknown && "前の記録を開けません。読み直しても開けないときは、この画面だけでの練習になります。"}
+    {stopped && (!reload || !view.unsaved || unknown || (session && !session.finished)) && <p role="alert" className="mb-3 text-sm text-shu">
+      この画面では新しい記録を保存できません。
+      {unknown && "前の記録を開けません。"}
+      {!reload && "練習は続けられますが、ページを離れると未保存の結果は消えます。"}
     </p>}
     {error && <p ref={failure} role="alert" className="mb-3 text-sm text-shu">{error.text}</p>}
-    {!session && clearing && <p role="status" className="mb-3 text-sm">履歴を消しています。</p>}
+    {!session && clearing && !reload && <p role="status" className="mb-3 text-sm">履歴を消しています。</p>}
     {!session && view.erasure === "failed" && <p ref={eraseFailure} role="alert" className="mb-3 text-sm text-shu">
       履歴を消せませんでした。今の記録はそのままです。
     </p>}

@@ -1766,7 +1766,7 @@ async function checkReadingSettings(page, area, voice) {
     await choice.press("Space");
     assert.ok(await choice.evaluate(el => document.activeElement === el));
     assert.deepEqual(await selected(), [voice.name]);
-    if (failSave) assert.equal(await dialog.getByRole("status").innerText(), "設定を保存できませんでした。");
+    if (failSave) assert.equal(await dialog.getByRole("status").innerText(), "練習設定を保存できませんでした。");
     await button(dialog, "完了").click();
     assert.deepEqual(await stored(), failSave ? before : { ...before, [voiceKey]: voice.name });
     assert.equal(await sound.getAttribute("aria-pressed"), enabled);

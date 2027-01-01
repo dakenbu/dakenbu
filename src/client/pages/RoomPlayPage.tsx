@@ -81,12 +81,14 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       window.removeEventListener("pagehide", cancel);
       pendingJoin.current?.abort();
       pendingJoin.current = null;
-      lifetime.current?.abort();
+      // A local write already queued for this admission can finish
+      // after navigation if its participant is still the same.
+      lifetime.current?.abort("left-room");
       lifetime.current = null;
     };
   }, [slug]);
 
-  const rejoin = useCallback(() => {
+  const rejoin = useCallback((interrupted = false) => {
     entryRequest.current = null;
     pendingJoin.current?.abort();
     pendingJoin.current = null;
@@ -100,7 +102,8 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     entryToken.current = saved?.anonymousToken;
     setNickname(saved?.nickname ?? "");
     resetForm();
-    setError("参加者を確認するため、もう一度入室してください。");
+    setError((interrupted ? "前の入室情報が使えなくなりました。未保存の結果は引き継ぎません。" : "") +
+      "参加者を確認するため、もう一度入室してください。");
   }, [slug]);
 
   // Start observing synchronously with the successful join, before any
@@ -108,7 +111,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   const admit = useCallback((visit: Admission, participant: RoomMemberInfo) => {
     lifetime.current?.abort();
     lifetime.current = visit.end;
-    const watch = watchStoredMember(slug, participant.id, visit, rejoin, name => {
+    const watch = watchStoredMember(slug, participant.id, visit, () => rejoin(true), name => {
       setNickname(name);
       resetForm(); // Reset an ordinary entry form, but preserve explicit rename edits.
       setMember(current => current && current.id === participant.id ? { ...current, nickname: name } : current);
@@ -129,7 +132,9 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     const totalsWeek = getJstWeekKey();
     const data = await api.getRoomPublic(slug).catch(err => {
       if (request === refreshId.current) {
-        setRoomError(err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました");
+        setRoomError(err instanceof ApiError && err.status === 404
+          ? "ルームが見つかりません。招待元にルームのURLを確認してください。"
+          : err instanceof ApiError ? err.message : "ルームの読み込みに失敗しました。");
       }
     });
     if (!data) return;
@@ -170,6 +175,8 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     return () => window.clearTimeout(timer);
   }, [room, expectedWeek, refreshRoom]);
 
+  const reentryError = "入室結果と基礎練習の合格記録を確認できませんでした。同じタブで名前を確認し、もう一度入室してください。合格を確認するには「基礎練習をする」を選びます。";
+
   // Restore once for the first usable list, regardless of which read won.
   const loadedSlug = room?.slug;
   useLayoutEffect(() => {
@@ -177,6 +184,9 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     const request = beginMemberJoin(loadedSlug);
     const saved = request.saved;
     if (!saved) {
+      if (request.unreadable) {
+        setError("入室情報を読み込めず、合格記録を確認できませんでした。このまま入室すると別の参加者になることがあります。入力前なら、同じタブでページを再読み込みすると確認し直せます。");
+      }
       request.cancel();
       setRestoring(false);
       return;
@@ -192,7 +202,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       if (!visit) return rejoin();
       admit(visit, joined.member);
     }).catch(() => {
-      // Fall back to the same entry form on either route.
+      if (!cancelled) setError(reentryError);
     }).finally(() => {
       request.cancel();
       if (!cancelled) setRestoring(false);
@@ -210,6 +220,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
     pendingJoin.current = pending;
     setJoining(destination);
     if (destination === "training") void trainingPage.preload();
+    let checkingPasses = false;
     const submit = async () => {
       // Read the name and identity after any queued rename has completed.
       if (pending.signal.aborted || window.location.href !== entryUrl || (admission && !admission.watch.check())) return;
@@ -237,6 +248,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       const returning = admission
         ? (renaming || requestedName === nickname) && admission.token
         : request.saved?.nickname === requestedName && request.saved.anonymousToken;
+      checkingPasses = !!returning && !renaming;
       const expectedNickname = returning ? admission?.watch.currentNickname() ?? nickname : undefined;
       // Play and basic training are two destinations for the same admission.
       // Keep only the unresolved first entry, never a restore or rename.
@@ -288,7 +300,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
       if (pendingJoin.current === pending) {
         if (err instanceof ApiError && err.status === 409) entryRequest.current = null;
         setError(err instanceof ApiError && err.status < 500 ? err.message :
-          "参加結果を確認できませんでした。参加者を確認するため、同じ名前でもう一度入室してください。");
+          checkingPasses ? reentryError : "参加結果を確認できませんでした。参加者を確認するため、同じ名前でもう一度入室してください。");
       }
     } finally {
       pending.abort();
@@ -307,7 +319,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
         <button type="button" className="mt-3 text-sm font-bold text-pine underline" onClick={() => {
           setRoomError(null);
           void refreshRoom();
-        }}>再読み込み</button>
+        }}>ルームを再読み込み</button>
       </div>
     );
   }
@@ -329,7 +341,7 @@ export function RoomPlayPage({ slug, training = false }: RoomPlayPageProps) {
   if (training) {
     return <trainingPage.Page key={member.id} room={{
       slug, name: room.name, member, anonymousToken, kanaSlot: admission.kanaSlot, returnTo: links.play,
-      admissionSignal: admission.end.signal,
+      admissionSignal: admission.end.signal, checkRetryMember: admission.watch.checkRetry,
       onRejoin: admission.watch.expire,
       onPassSaved: (rank, pass) => setMember(current => !admission.end.signal.aborted && current?.id === member.id ? {
         ...current, training: withSavedPass(current.training, rank, pass),
@@ -541,7 +553,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
       void refreshRoom(result.serverWeekKey ?? result.weekKey);
     } catch (err) {
       setCanRetry(canRetryScore(err));
-      setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
+      setError(err instanceof ApiError && err.code !== "response_unreadable" ? err.message : null);
     } finally {
       setSubmittingScore(false);
     }
@@ -618,6 +630,9 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
             </Link>
           </div>
         </div>
+        {member.training.unavailable && <p role="status" className="mt-3 text-sm text-shu">
+          入室時に基礎練習の合格記録を確認できませんでした。時間をおいて同じタブでルームに入り直すと、もう一度確認できます。
+        </p>}
       </div>
 
       {error && !pending && (
@@ -674,7 +689,9 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
               rankingHref={!pending && selectedPack ? packLinks(`/r/${slug}`, selectedPackId).ranking : undefined}
               rankingPanel={pending && (
                 <div role="alert" className="mt-4 text-sm text-[#B83B2A]">
-                  <p>{error}</p>
+                  {error && <p>{error}</p>}
+                  <p>{canRetry ? "スコアの登録を確認できませんでした。期限内なら同じ内容で再送できます。"
+                    : "この記録票からは、スコアの登録結果をこれ以上確認できません。"}</p>
                   <p>この記録票は端末で計算したものです。{canRetry && "画面を離れると再送できません。"}</p>
                 </div>
               )}

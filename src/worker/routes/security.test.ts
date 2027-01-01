@@ -1823,6 +1823,30 @@ describe("room training milestones", () => {
     return { send, path, headers, admin, member, anonymousToken, join, pass, payload, install, records };
   }
 
+  it("reads only the member's own exam result without writing or notifying", async () => {
+    const { member, anonymousToken, path, pass, records, send, join } = await trainingRoom();
+    const other = await join(undefined, "別の部員");
+    const lookup = (changes: Record<string, unknown> = {}) => apiFetch(path + "/check", {
+      method: "POST", body: JSON.stringify({ anonymousToken, memberId: member.id, examId: first.id, ...changes }),
+    });
+    const missing = await lookup();
+    expect(missing.status).toBe(200);
+    expect(missing.headers.get("Cache-Control")).toBe("no-store");
+    expect(await missing.json()).toEqual({ memberId: member.id, examId: first.id, guided: null });
+    expect((await lookup({ memberId: other.member.id })).status).toBe(401);
+    expect((await lookup({ anonymousToken: other.anonymousToken })).status).toBe(401);
+    expect((await lookup({ guided: false })).status).toBe(400);
+    expect(records()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    await pass();
+    expect(await (await lookup()).json()).toEqual({ memberId: member.id, examId: first.id, guided: true });
+    expect(await (await lookup({ examId: second.id })).json()).toMatchObject({ guided: null });
+    await pass({ guided: false });
+    expect(await (await lookup()).json()).toEqual({ memberId: member.id, examId: first.id, guided: false });
+    expect(records()).toEqual([{ member_id: member.id, exam_id: first.id, guided: 0 }]);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("keeps room entry available before 0011 without accepting or announcing unsaved passes", async () => {
     db.sqlite.exec("DROP TABLE room_training_passes");
     const { member, anonymousToken, join, pass, records, send } = await trainingRoom();

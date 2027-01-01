@@ -1,10 +1,9 @@
 import { Search, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BASE_KANA_MAP, DIGRAPH_KANA_MAP } from "../../shared/typing-engine";
-import { useSoundSettings } from "../components/PracticeSettings";
+import { soundStorageMessage, useSoundSettings } from "../components/PracticeSettings";
 import { RomajiSoundToggle, RomajiTrial } from "../components/RomajiTrial";
 import { Link, navigatedWithinSite, navigationFocus, restoreArticleHistory } from "../lib/router";
-import { soundEngine } from "../lib/sound";
 import { groups, lookupRomaji, spellings, type Trial, words } from "./romaji-guide";
 import "./romaji-guide.css";
 
@@ -15,6 +14,7 @@ function TrialDialog({ kana, example, onClose }: Trial & { onClose: () => void }
   const examples = spellings[kana] ?? words[kana];
   const split = example && !examples.includes(example) ? example : undefined;
   const { enabled } = useSoundSettings();
+  const warning = soundStorageMessage();
   useLayoutEffect(() => {
     dialog.current!.showModal();
     if (window.matchMedia?.("(pointer: fine)").matches) input.current?.focus();
@@ -41,9 +41,8 @@ function TrialDialog({ kana, example, onClose }: Trial & { onClose: () => void }
           {DIGRAPH_KANA_MAP[kana] && <p className="mt-2 text-ink-muted">
             「{kana[0]}」と「{kana[1]}」に分けて <code>{split ?? BASE_KANA_MAP[kana[0]][0] + BASE_KANA_MAP[kana[1]][0]}</code> とも打てます。
           </p>}
-          {soundEngine.hasStorageError()
-            ? <span role="alert" className="text-shu">打鍵音の設定を保存できませんでした。</span>
-            : <p className="mt-2 text-xs text-ink-muted">試し打ちは成績に残りません。打鍵音の設定は全練習で共通です。</p>}
+          <p className="mt-2 text-xs text-ink-muted">試し打ちは成績に残りません。打鍵音の設定は全練習で共通です。</p>
+          {warning && <p role="alert" className="mt-2 text-sm text-shu">{warning}</p>}
           <RomajiTrial kana={kana} spellings={examples} example={example} input={input} typed={typed} setTyped={setTyped} />
         </div>
       </div>

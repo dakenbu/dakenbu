@@ -8,7 +8,7 @@ import type { RoomTraining, TrainingReceipt } from "../../shared/types";
 import * as schema from "../db/schema";
 import { parseNotifyConfig } from "../lib/digest";
 import { type AppBindings, getAppUrl, getTeamsBotCredentials, getWebhookEncryptionKey } from "../lib/env";
-import { checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
+import { checkRateLimit, checkSharedRateLimit, getClientIp } from "../lib/rate-limit";
 import { dispatchRoomWebhook, trainingNotification } from "../lib/webhook";
 
 type DB = DrizzleD1Database<typeof schema>;
@@ -54,6 +54,28 @@ export const trainingRoutes = new Hono<{ Bindings: AppBindings }>();
 trainingRoutes.get("/training/version", c => {
   c.header("Cache-Control", "no-store");
   return c.json({ version: trainingVersion, kanaVersion });
+});
+
+// A lost reply must not trigger a second write, a new admission or a notification.
+// Keep the participant token out of URLs and use only the matching room and member.
+trainingRoutes.post("/r/:slug/training/passes/check", async c => {
+  c.header("Cache-Control", "no-store");
+  const limit = checkRateLimit({ key: `training-check:${getClientIp(c)}`, windowMs: 60_000, limit: 120 });
+  if (!limit.allowed) return c.json({ error: "しばらく待ってからもう一度確認してください。" }, 429);
+  const query = submission.pick({ anonymousToken: true, examId: true }).extend({ memberId: z.string().min(1).max(128) });
+  const input = query.safeParse(await c.req.json().catch(() => null));
+  if (!input.success || !exams.some(e => e.id === input.data.examId)) {
+    return c.json({ error: "確認する力だめしを選び直してください。" }, 400);
+  }
+  const { memberId, anonymousToken, examId } = input.data;
+  const { roomMembers: members, rooms, roomTrainingPasses: passes } = schema;
+  const record = await drizzle(c.env.DB).select({ guided: passes.guided })
+    .from(members).innerJoin(rooms, eq(rooms.id, members.roomId))
+    .leftJoin(passes, and(eq(passes.memberId, members.id), eq(passes.examId, examId)))
+    .where(and(eq(rooms.slug, c.req.param("slug")), eq(members.id, memberId), eq(members.anonymousToken, anonymousToken)))
+    .get();
+  if (!record) return c.json({ error: "もう一度ルームに入室してください。" }, 401);
+  return c.json({ memberId, examId, guided: record.guided });
 });
 
 trainingRoutes.post("/r/:slug/training/passes", async c => {

@@ -180,7 +180,7 @@ export function HomeDemo({ user, focused, onFocusModeChange, resetDemo }: DemoPr
           <button type="button" className="min-h-11 cursor-pointer font-bold text-pine underline" onClick={() => {
             setPacks(null);
             setAttempt(value => value + 1);
-          }}>再読み込み</button>
+          }}>お題を再読み込み</button>
         </div>
       ) : (
         <TypingGame

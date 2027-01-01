@@ -70,3 +70,49 @@ it("requires a usable room, member, or explicit acknowledgement before accepting
   await expect(api.deletePack("lab", "z", "", 0)).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(4);
 });
+
+const trainingPass = { examId: "test5", guided: false, correctKeys: 40, missKeys: 0, anonymousToken: "test" };
+
+it.each(["saved", "known", "upgraded", "sent", "skipped", "failed"])("合格保存の正規応答 %s を通知結果とともに返す", async status => {
+  const send = vi.fn(async () => Response.json({ status }));
+  vi.stubGlobal("fetch", send);
+  await expect(api.saveTrainingPass("lab", trainingPass)).resolves.toEqual({ status });
+  expect(send).toHaveBeenCalledExactlyOnceWith("/api/r/lab/training/passes",
+    expect.objectContaining({ method: "POST", keepalive: true, body: JSON.stringify(trainingPass) }));
+});
+
+it.each([{}, { status: "saving" }, { status: ["known"] }, { status: "other" }, { status: null }])(
+  "合格保存の応答が不明なら記録済みとせず、一度だけ送る %#", async body => {
+    const send = vi.fn(async () => Response.json(body));
+    vi.stubGlobal("fetch", send);
+    await expect(api.saveTrainingPass("lab", trainingPass)).rejects.toThrow("unconfirmed");
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
+it("合格保存で処理待ちと本人確認の失敗を区別し、自動では送らない", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ status: "saved" }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ error: "入室し直してください。" }, { status: 401 }));
+  vi.stubGlobal("fetch", send);
+  await expect(api.saveTrainingPass("lab", trainingPass)).rejects.toThrow("unconfirmed");
+  await expect(api.saveTrainingPass("lab", trainingPass)).rejects.toMatchObject({ status: 401 });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("ルームの本人の同じ力だめしだけを照会し、別人や不確かな結果を採用しない", async () => {
+  const query = { memberId: "member", anonymousToken: "test", examId: "test5" };
+  const found = { memberId: "member", examId: "test5", guided: false };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(found))
+    .mockResolvedValueOnce(Response.json({ ...found, guided: null }))
+    .mockResolvedValueOnce(Response.json({ ...found, examId: "test4" }))
+    .mockResolvedValueOnce(Response.json({ ...found, memberId: "other" }))
+    .mockResolvedValueOnce(Response.json({ ...found, guided: "false" }))
+    .mockResolvedValueOnce(Response.json(found, { status: 202 }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await api.checkTrainingPass("lab", query)).toBe(false);
+  expect(await api.checkTrainingPass("lab", query)).toBeNull();
+  for (let i = 0; i < 4; i++) await expect(api.checkTrainingPass("lab", query)).rejects.toThrow("unconfirmed");
+  expect(fetch).toHaveBeenCalledTimes(6);
+  expect(fetch.mock.calls.every(([path, options]) => path === "/api/r/lab/training/passes/check" &&
+    options.body === JSON.stringify(query) && options.cache === "no-store" && options.redirect === "error")).toBe(true);
+});

@@ -12,7 +12,7 @@ export function VerifyEmailPage({ onAuthSuccess }: VerifyEmailPageProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(
-    token ? null : "確認トークンが見つかりません。メール内のリンクをもう一度開いてください。",
+    token ? null : "この画面ではメールアドレスを確認できません。最新の確認メールのリンクを開いてください。",
   );
 
   useEffect(() => {
@@ -42,12 +42,12 @@ export function VerifyEmailPage({ onAuthSuccess }: VerifyEmailPageProps) {
       <div className="border-y-2 border-[#202622] bg-[#FCFBF7] px-6 py-8 sm:px-8">
         <div className="text-xs font-bold text-[#176448]">アカウント登録</div>
         <h1 className="mt-1 text-xl font-bold text-[#202622]">メールアドレスの確認</h1>
-        <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
+        {token && <p className="mt-3 text-sm leading-relaxed text-[#58605A]">
           本人確認のため、仮登録時に設定したパスワードを入力して登録を完了してください。
-        </p>
+        </p>}
 
         {error && (
-          <div className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
+          <div role="alert" className="mt-4 border-l-2 border-[#B83B2A] bg-[#FBECE9] px-3.5 py-2.5 text-xs font-medium text-[#B83B2A]">
             {error}
           </div>
         )}

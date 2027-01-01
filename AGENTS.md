@@ -57,6 +57,7 @@ npm run deploy            # Build + deploy to Cloudflare Workers (dakenbu.com)
 
 ## Design & UX Guardrails
 - For changes to the UI or share cards, follow the [design guide](docs/ui-design.md).
+- For operations whose outcome can be uncertain, apply the [outcome verification rules](docs/specification-flow.md#結果が分からないときは先に確認する) when defining behavior, implementing it, and reviewing the evidence. Include the applicable [recovery checks](docs/specification-flow.md#実装と監査で確かめること) in the test plan.
 
 ## Slack and X link previews
 

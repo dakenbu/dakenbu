@@ -5,7 +5,7 @@ import { OrganizerSettings } from "../tournament/OrganizerSettings";
 import { RoomLinks } from "../components/RoomLinks";
 import { AdminLoadError } from "../components/AdminLoadError";
 import { ApiError, api } from "../lib/api";
-import { copyToClipboard } from "../lib/clipboard";
+import { useInviteCopy } from "../lib/clipboard";
 import { randomRequestId } from "../lib/request-id";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
@@ -17,6 +17,26 @@ interface DashboardPageProps {
   onAccountDeleted: () => void;
 }
 
+function InviteCopy({ slug }: { slug: string }) {
+  const url = `${siteOrigin()}/r/${slug}`;
+  const { copied, copy } = useInviteCopy();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="min-w-0">
+      <button type="button" className="action-link" disabled={busy} onClick={async () => {
+        setBusy(true);
+        try { await copy(url); } finally { setBusy(false); }
+      }}>
+        <span>{copied ? "URLをコピー済み" : "招待URLをコピー"}</span>
+      </button>
+      {copied === false && <p role="alert" className="mt-2 text-sm text-shu wrap-anywhere">
+        コピーできませんでした。次のURLを手動でコピーしてください。<br />
+        <span className="select-all">{url}</span>
+      </p>}
+    </div>
+  );
+}
+
 export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
@@ -26,22 +46,26 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const [rooms, setRooms] = useState<RoomSummary[]>();
   const [loadError, setLoadError] = useState<number>();
+  const [loginNotice, setLoginNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [passcode, setPasscode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [expired, setExpired] = useState<{ name: string; passcode: string; checked: boolean }>();
+  const sameExpired = expired && name.trim() === expired.name && passcode.trim() === expired.passcode;
   const creation = useRef<AbortController | null>(null);
   // Only the submitted values identify a retry. A user may clear and retype
   // either field while recovering a lost response. Keep these in memory only.
   const receipt = useRef<{ key: string; started: number; name: string; passcode: string } | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [checkDelete, setCheckDelete] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState("");
 
   useLayoutEffect(() => {
     const request = new AbortController();
@@ -68,6 +92,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   }, [wantsWebhook, attempt, showOrganizer]);
 
   const cancelCreate = () => {
+    if (expired && !expired.checked) setAttempt(n => n + 1);
+    setExpired(undefined);
     receipt.current = null;
     setName("");
     setPasscode("");
@@ -75,19 +101,50 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     setShowCreate(false);
   };
 
+  const refreshRooms = async () => {
+    if (!expired || creation.current) return;
+    const request = new AbortController();
+    creation.current = request;
+    setCreating(true);
+    setError(null);
+    setExpired({ ...expired, checked: false });
+    try {
+      const { rooms } = await api.listRooms(request.signal);
+      const { user: current } = await api.getMe(request.signal);
+      if (request.signal.aborted) return;
+      if (current?.id !== user.id) {
+        setLoginNotice("作成時のアカウントでログインしていません。別のアカウントでログイン中なら、いったんログアウトしてからログインし直してください。");
+        return;
+      }
+      setRooms(rooms);
+      setExpired({ ...expired, checked: true });
+    } catch (err) {
+      if (request.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 401) setLoadError(401);
+      else setError("ルーム一覧を更新できませんでした。入力は残っています。もう一度一覧を更新してください。");
+    } finally {
+      if (creation.current === request) {
+        creation.current = null;
+        setCreating(false);
+      }
+    }
+  };
+
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (creation.current || !rooms) return;
+    if (creation.current || !rooms || sameExpired) return;
     const values = { name: name.trim(), passcode: passcode.trim() };
     const previous = receipt.current;
     if (previous && (previous.name !== values.name || previous.passcode !== values.passcode)) {
       if (!window.confirm("前回の作成結果を確認できていません。変更した内容で別のルームを作成しますか？")) return;
       receipt.current = null;
+      setExpired(undefined);
     }
     const retrying = receipt.current !== null;
     const operation = receipt.current ??= { ...values, key: randomRequestId(), started: Date.now() };
     if (Date.now() - operation.started >= ROOM_CREATE_RECOVERY_MS) {
-      setError("作成結果の確認期限が過ぎました。ページを再読み込みして、ルーム一覧を確認してください。");
+      setError(null);
+      setExpired({ ...values, checked: false });
       return;
     }
     const request = new AbortController();
@@ -114,7 +171,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
         if (!retrying && err.status !== 409) receipt.current = null;
         setError(err.message);
       } else {
-        setError("ルームの作成結果を確認できませんでした。同じ内容でもう一度お試しください。");
+        setError("ルームの作成結果を確認できませんでした。最初の操作から24時間たつまでは、この画面で同じ内容をもう一度送れます。");
       }
     } finally {
       if (creation.current === request) {
@@ -124,20 +181,9 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     }
   };
 
-  const copyInviteUrl = async (room: RoomSummary) => {
-    const url = `${siteOrigin()}/r/${room.slug}`;
-    const ok = await copyToClipboard(url);
-    if (ok) {
-      setCopiedId(room.id);
-      window.setTimeout(() => setCopiedId(null), 2000);
-    } else {
-      setError(`自動コピーできなかったため、こちらのURLを手動でコピーしてください： ${url}`);
-    }
-  };
-
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault();
-    if (deletingAccount) return;
+    if (deletingAccount || checkDelete || creation.current) return;
     if (!window.confirm("アカウントと管理している全ルーム・スコア履歴・大会を削除し、開催中の試合も終了します。よろしいですか？")) {
       return;
     }
@@ -148,37 +194,74 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       onAccountDeleted();
       navigate("/");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.code !== "incorrect_password") {
-        setDeletePassword("");
-        setLoadError(401);
+      // A 401 can mean either an incorrect password or an expired login.
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 &&
+          err.status !== 408 && err.code !== "response_unreadable") {
+        if (err.status === 401 && err.code !== "incorrect_password") {
+          setDeletePassword("");
+          setLoadError(401);
+        } else {
+          setDeleteError(err.message);
+        }
         return;
       }
-      setDeleteError(err instanceof ApiError ? err.message : "アカウントを削除できたか確認できませんでした。画面を更新してください。");
+      setDeletePassword("");
+      setCheckDelete(true);
+      setDeleteError("アカウントを削除できたか分かりません。ログイン状態を確認してください。削除の要求は送り直しません。");
     } finally {
       setDeletingAccount(false);
     }
   };
 
+  const checkAccount = async () => {
+    if (!checkDelete || deletingAccount) return;
+    const unavailable = "元のアカウントでログインしていません。削除の結果は確認できません。";
+    setDeletingAccount(true);
+    try {
+      const { user: current } = await api.getMe();
+      if (current?.id !== user.id) {
+        setLoginNotice(current
+          ? unavailable + "いったんログアウトしてから、元のアカウントでログインし直してください。"
+          : unavailable);
+        return;
+      }
+      setCheckDelete(false);
+      setShowDeleteAccount(false);
+      setDeleteError("");
+      setDeleteNotice("同じアカウントでログイン中です。削除する場合は、改めて「アカウントを削除」を選んでください。");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setLoginNotice(unavailable);
+      else setDeleteError("ログイン状態を確認できませんでした。削除の結果はまだ分かりません。もう一度確認してください。");
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  if (loginNotice) return <section className="mx-auto max-w-lg px-5 py-8 text-center text-sm">
+    <p role="alert" className="mb-4 text-shu">{loginNotice}</p>
+    <a className="font-bold text-pine underline" href="/login">ログインし直す</a>
+  </section>;
   if (loadError !== undefined) return <AdminLoadError message="ルーム一覧を読み込めませんでした。"
     status={loadError === 401 ? loadError : undefined} retry={() => setAttempt(n => n + 1)} />;
   if (!rooms) return <p role="status" className="py-12 text-center text-sm text-ink-muted">ルーム一覧を読み込み中…</p>;
 
-  return (
-    <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
+  const roomControls = (
+    <div inert={deletingAccount || checkDelete}>
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div className="min-w-0 wrap-anywhere">
           <h1 className="text-2xl font-bold text-[#202622]">{user.name} の管理ルーム</h1>
           <p className="mt-1 text-xs text-[#58605A]">{user.email}</p>
         </div>
 
-        <button
-          type="button"
-          disabled={creating}
-          onClick={() => showCreate ? cancelCreate() : setShowCreate(true)}
-          className="btn-keycap px-4 py-2 text-sm font-bold"
-        >
-          ＋ 新しいルームを作る
-        </button>
+        {!showCreate && (
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="btn-keycap px-4 py-2 text-sm font-bold"
+          >
+            ＋ 新しいルームを作る
+          </button>
+        )}
       </div>
 
       <OrganizerSettings key={user.id} userId={user.id} expanded={showOrganizer} />
@@ -239,6 +322,16 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <p id="room-ranking-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
             番付は入室前でも閲覧できます。
           </p>
+          {expired && (
+            <div className="mt-4 space-y-2 text-sm">
+              {!error && (expired.checked
+                ? <p role="status">ルーム一覧を更新しました。前回のルームがあるか、下の一覧で確認してください。</p>
+                : <p role="alert">作成結果の確認期限が過ぎました。再送していません。入力を残したまま一覧を更新して、ルームがあるか確認できます。</p>)}
+              <button type="button" className="action-link" disabled={creating} onClick={() => void refreshRooms()}>
+                {creating ? "一覧を更新中…" : "ルーム一覧を更新"}
+              </button>
+            </div>
+          )}
           <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
@@ -250,16 +343,16 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             </button>
             <button
               type="submit"
-              disabled={creating}
+              disabled={creating || !!sameExpired}
               className="btn-keycap px-5 py-2 text-xs font-bold"
             >
-              {creating ? "作成中…" : "作成してメンバーを招待"}
+              {creating && !expired ? "作成中…" : "作成してメンバーを招待"}
             </button>
           </div>
         </form>
       )}
 
-      <div className="mt-6">
+      {(!expired || expired.checked) && <div className="mt-6">
         {rooms.length === 0 ? (
           <div className="border-b border-[#D6D3C7] py-14 text-center">
             <p className="text-base font-bold text-[#202622]">まだルームがありません</p>
@@ -299,13 +392,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-                  <button
-                    type="button"
-                    onClick={() => void copyInviteUrl(room)}
-                    className="action-link"
-                  >
-                    <span>{copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}</span>
-                  </button>
+                  <InviteCopy key={room.slug} slug={room.slug} />
                   <RoomLinks slug={room.slug} rankingLabel="番付" inBody />
                   <Link
                     {...roomAdminPage.intent}
@@ -319,7 +406,13 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             ))}
           </div>
         )}
-      </div>
+      </div>}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
+      {roomControls}
 
       {/* Account Deletion Section */}
       <section className="mt-14 border-t border-[#D6D3C7] pt-6">
@@ -335,7 +428,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               type="button"
               onClick={() => {
                 setShowDeleteAccount(true);
-                setError(null);
+                setDeleteNotice("");
               }}
               className="rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-3.5 py-1.5 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] cursor-pointer"
             >
@@ -344,7 +437,17 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           )}
         </div>
 
-        {showDeleteAccount && (
+        {deleteNotice && <p role="status" className="mt-3 text-sm">{deleteNotice}</p>}
+        {checkDelete && (
+          <div className="mt-4 space-y-3 text-sm">
+            <p role="alert" className="text-shu">{deleteError}</p>
+            <button type="button" disabled={deletingAccount} className="btn-keycap px-4 py-2 font-bold"
+              onClick={() => void checkAccount()}>
+              {deletingAccount ? "確認中…" : "ログイン状態を確認"}
+            </button>
+          </div>
+        )}
+        {showDeleteAccount && !checkDelete && (
           <form
             onSubmit={(e) => void handleDeleteAccount(e)}
             className="mt-4 max-w-md border border-[#B83B2A]/40 bg-[#FBECE9]/60 p-4"
@@ -355,6 +458,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <input
               type="password"
               autoComplete="current-password"
+              disabled={deletingAccount}
               value={deletePassword}
               onChange={(e) => setDeletePassword(e.target.value)}
               placeholder="現在のパスワード"
@@ -364,7 +468,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="submit"
-                disabled={deletingAccount}
+                disabled={deletingAccount || creating}
                 className="rounded-sm bg-[#B83B2A] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#992f21] disabled:opacity-50 cursor-pointer"
               >
                 {deletingAccount ? "削除中…" : "完全に削除する"}

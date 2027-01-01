@@ -77,13 +77,16 @@ export type ProgressHistory = {
   generation?: string;
   historyId?: string;
   companion?: boolean;
+  legacyOnly?: boolean;
+  conflict?: boolean;
   clears?: number;
-  check?: () => boolean;
+  check?: (current?: Snapshot, readOnly?: boolean) => boolean;
   hasUnsaved?: () => boolean;
 };
 
 // Invalidate writes queued before a reset, including a browser-wide clear.
-function noteClear(history: ProgressHistory) {
+function noteClear(history: ProgressHistory, conflict = false) {
+  history.conflict = conflict;
   history.clears = (history.clears ?? 0) + 1;
 }
 
@@ -108,10 +111,36 @@ function legacyHistory(p: Progress) {
 
 type Stored = Progress & { resumeLesson?: Lesson; legacyHistory?: ReturnType<typeof legacyHistory>; v2Linked?: boolean };
 
+// Reading an old record for display is deliberately forgiving. Deciding
+// that work was deleted, or writing a replacement, needs lossless data.
+function validResults(p: Stored) {
+  const legacy = p.legacyHistory;
+  if (legacy !== undefined && !(Array.isArray(legacy?.local) && Array.isArray(legacy.exams) &&
+      legacy.local.every(id => legacyIds.includes(id)) &&
+      legacy.exams.every(id => legacyIds.includes(id) && lessons[id]?.exam))) return false;
+  if (!p.completed.every(id => typeof id === "string" && lessons[id]?.practice)) return false;
+  if (p.resumeLesson !== undefined && !(typeof p.resumeLesson === "string" &&
+      lessons[p.resumeLesson]?.practice?.resumeFallback === p.resume)) return false;
+
+  if (!Object.entries(p.exams).every(([id, marks]) => {
+    const exam = lessons[id]?.exam;
+    return exam && (marks === null || (Array.isArray(marks) &&
+      marks.every(mark => mark === "solo" || (!exam.dan && mark === "guided"))));
+  })) return false;
+  if (p.lastMisses !== undefined && (!p.lastMisses || typeof p.lastMisses !== "object" ||
+      Array.isArray(p.lastMisses) || !Object.entries(p.lastMisses).every(([id, count]) =>
+        Object.hasOwn(lessons, id) && Number.isSafeInteger(count) && count! >= 0))) return false;
+  if (p.revisions === undefined) return true;
+  return p.revisions && typeof p.revisions === "object" && !Array.isArray(p.revisions) &&
+    Object.entries(p.revisions).every(([id, entry]) =>
+      p.completed.includes(id) && entry && Number.isSafeInteger(entry.revision) && entry.revision > 0 &&
+      (entry.dismissed === undefined || (Number.isSafeInteger(entry.dismissed) && entry.dismissed > entry.revision)));
+}
+
 // A v1 tab may have cleared and then re-created its key while v2 was closed.
 function legacyCleared(saved: Stored | undefined, old: Stored | undefined) {
   const previous = saved?.legacyHistory;
-  if (!previous || !old || !Array.isArray(previous.local) || !Array.isArray(previous.exams)) return false;
+  if (!previous || !old || !validResults(old)) return false;
   const current = legacyHistory(old);
   return previous.local.some(id => !current.local.includes(id)) ||
     previous.exams.some(id => !current.exams.includes(id));
@@ -134,28 +163,56 @@ function snapshot(memberId?: string) {
   const companion = storage.getItem(legacyKey(memberId));
   const record = parseRecord(raw);
   const saved = validProgress(record);
-  let generation = typeof record?.generation === "string" && /^\d{12}$/.test(record.generation)
-    ? record.generation : initialGeneration;
+  const numbered = typeof record?.generation === "string" && /^\d{12}$/.test(record.generation);
+  let generation: string = numbered ? record.generation : initialGeneration;
   const stored: Marker | "active" | "absent" = raw == null || record?.state === "absent" ? "absent" :
     record?.state === "legacy" || record?.state === "linked" || record?.state === "cleared"
       ? record.state : "active";
-  // Another tab may see the new companion before either v2 write succeeds.
-  // Rolling back that placeholder is not a deletion of a saved history.
-  const legacy = (stored === "absent" || stored === "cleared") && companion === placeholder ? null : companion;
+  // Only a well-formed deletion marker or a comparison of intact
+  // histories can establish that a v1 exercise disappeared.
+  const malformed = (raw == null && companion === placeholder) ||
+    (stored === "active" && (!saved || !validResults(saved))) ||
+    (record?.state !== undefined && (stored === "active" || !numbered ||
+      Object.keys(record).some(key => !["state", "generation", "historyId"].includes(key)))) ||
+    (record?.generation !== undefined && !numbered) ||
+    (record?.historyId !== undefined && (typeof record.historyId !== "string" || !record.historyId));
+  // Ignore the temporary companion only during a valid reservation.
+  // A damaged v2 with a stray marker does not prove v1 was removed.
+  const reserved = !malformed && (stored === "absent" || stored === "cleared") && companion === placeholder;
+  const legacy = reserved ? null : companion;
   const old = decodeRecord(legacy);
   let state: typeof stored = stored;
   if (stored === "absent" || stored === "cleared") {
     if (legacy != null) state = stored === "absent" ? "legacy" : "linked";
-  } else if (legacy == null || (stored === "active" && legacyCleared(saved, old))) {
+  } else if (legacy == null || (stored === "active" && !malformed && legacyCleared(saved, old))) {
     generation = nextGeneration(generation);
     state = legacy == null ? "cleared" : "linked";
   }
-  const repair = state !== stored && state !== "active" && state !== "absent" ? marker(generation, state) : undefined;
+  const repair = state !== stored && state !== "active" && state !== "absent" &&
+    (!malformed || companion == null) ? marker(generation, state) : undefined;
   const historyId = legacy != null && state === stored && typeof record?.historyId === "string" ? record.historyId : undefined;
-  return { raw, legacy, old, saved, state, generation, historyId, repair };
+  return { raw, legacy, old, saved, state, generation, historyId, repair, malformed, numbered };
 }
 
 type Snapshot = ReturnType<typeof snapshot>;
+
+// A broken record can also lack an ID. Keep the last observation until
+// the history can be identified, or we see an actual removal of v1.
+function identifiable(history: ProgressHistory, current: Snapshot) {
+  if (current.malformed) return history.companion === true && current.legacy == null;
+  if ((current.state === "active" || current.state === "legacy") && history.companion) {
+    if (history.historyId && !current.historyId) return false;
+    if (history.generation !== initialGeneration && !current.numbered) return false;
+  }
+  return true;
+}
+
+function remember(history: ProgressHistory, current: Snapshot) {
+  history.generation = current.generation;
+  history.historyId = current.historyId;
+  history.companion = current.legacy != null;
+  history.legacyOnly = current.raw == null && history.companion;
+}
 
 function wasCleared(history: ProgressHistory, current: Snapshot) {
   // A migrated v1 history has a companion but no ID. A new ID replaces it.
@@ -183,80 +240,115 @@ export function retryHistory(memberId: string, observed?: ProgressHistory) {
     const unbound = "legacy" in current ? current.legacy == null : current.companion === false;
     const historyId = unbound ? startingId(memberId) : current.historyId;
     return { generation: retryGeneration(generation), historyId };
-  } catch { return {}; }
+  } catch { return undefined; }
 }
 
 export function saveLayout(layout: Layout) {
   try {
-    window.localStorage.setItem(layoutKey, layout);
-  } catch { /* The current screen still uses the selected layout. */ }
-}
-
-async function withProgressLock(memberId: string | undefined, write: () => boolean) {
-  try {
-    return window.navigator?.locks ? await window.navigator.locks.request(legacyKey(memberId), write) : write();
+    const storage = window.localStorage;
+    if (storage.getItem(layoutKey) !== layout) storage.setItem(layoutKey, layout);
+    return true;
   } catch { return false; }
 }
 
-export function listenForProgress(memberId: string | undefined, sync: (cleared: boolean) => void, history: ProgressHistory = {}) {
+async function withProgressLock(memberId: string | undefined, write: () => boolean, requireLock = false) {
+  try {
+    const locks = window.navigator?.locks;
+    return locks ? await locks.request(legacyKey(memberId), write) : !requireLock && write();
+  } catch { return false; }
+}
+
+export function listenForProgress(memberId: string | undefined, sync: (cleared: boolean) => void,
+  history: ProgressHistory = {}, track?: (write: Promise<boolean>) => void, initiallyUnreadable = false) {
   const key = keyFor(memberId);
   const oldKey = legacyKey(memberId);
   let revision = 0;
   let listening = true;
   // A browser-wide clear leaves no durable generation. A synchronous
   // check can see the empty store before its storage event is delivered.
-  let removalObserved = false;
-
-  function cleared() {
+  let removalObserved: "all" | "legacy" | "either" | undefined;
+  // Stop on a detected removal. Its companion marker is part of the
+  // same operation, even if the storage read temporarily failed.
+  let awaitingMarker = false;
+  let erasedRecord: string | null = null;
+  let area: Storage | undefined;
+  try { area = window.localStorage; } catch { /* The first read is blocked. */ }
+  function cleared(conflict = false) {
     if (memberId) startingIds.delete(memberId);
-    noteClear(history);
+    noteClear(history, conflict);
     sync(true);
   }
 
-  function observe(current: Snapshot, removal = false) {
-    if (!listening) return false;
-    const { generation, historyId, legacy, repair } = current;
+  // These repairs can be queued from inside a write. Track them without
+  // awaiting a second acquisition of the lock we already hold.
+  function maintain(write: () => boolean) {
+    const result = withProgressLock(memberId, () => !history.conflict && write());
+    track?.(result);
+    return result;
+  }
+
+  function needsRepair(current: Snapshot) {
+    return !current.malformed && current.repair && (current.legacy == null || (current.old && validResults(current.old)));
+  }
+
+  function observe(current: Snapshot, removal = false, readOnly = false) {
+    if (!listening || !identifiable(history, current)) return false;
+    const { generation } = current;
+    // A removal observed while reads failed can be resolved by an
+    // empty store. An old v1 page need not send a separate marker.
+    if (history.conflict && !current.malformed && current.legacy == null &&
+        (current.state === "absent" || current.state === "cleared")) {
+      history.conflict = false;
+      awaitingMarker = false;
+    }
     // Record v1's presence even before the first full v2 save. Re-read
     // under the shared lock so we cannot clobber a newer exercise.
-    if (repair) void withProgressLock(memberId, () => {
+    if (!history.conflict && !readOnly && needsRepair(current)) void maintain(() => {
       const latest = snapshot(memberId);
-      if (latest.repair) window.localStorage.setItem(key, latest.repair);
+      if (needsRepair(latest) && identifiable(history, latest)) window.localStorage.setItem(key, latest.repair!);
       return true;
     });
     // If even a small marker could not be written, an open tab still
     // observes a real removal. Consume it once, also on localStorage.clear().
-    const reset = wasCleared(history, current);
-    history.generation = generation;
-    history.historyId = historyId;
-    history.companion = legacy != null;
-    if (reset) {
-      if (generation === initialGeneration && !removal) removalObserved = true;
-      cleared();
+    if (current.raw !== erasedRecord) erasedRecord = null;
+    if (current.state === "cleared" && current.repair) erasedRecord = current.raw;
+    const conflict = current.state === "active" && erasedRecord !== null;
+    const reset = wasCleared(history, current) || (conflict && !history.conflict);
+    if (reset && !removal) {
+      removalObserved = generation === initialGeneration ? history.legacyOnly ? "either" : "all"
+        : history.companion ? "legacy" : undefined;
     }
+    remember(history, current);
+    if (reset) cleared(conflict);
     return reset;
   }
 
-  function check() {
-    try { return observe(snapshot(memberId)); } catch { return false; }
+  function check(current?: Snapshot, readOnly = false) {
+    try { return observe(current ?? snapshot(memberId), false, readOnly); } catch { return false; }
   }
 
-  function legacyChanged(event: StorageEvent, { raw, legacy, state }: Snapshot) {
-    if (state !== "legacy" && state !== "active") return;
-    if (event.newValue === null || (state === "active" && !memberId)) return;
+  function legacyChanged(event: StorageEvent, current: Snapshot) {
+    const { raw, legacy, state } = current;
+    if (history.conflict || current.malformed || !identifiable(history, current) ||
+        (state !== "legacy" && state !== "active")) return;
+    // Personal practice reads v2, but saving a retained result also needs v1.
+    if (event.newValue === null || (state === "active" && !memberId && !history.hasUnsaved?.())) return;
 
     // v1 drops the link on every write. Only renew it for an observed
     // direct edit of the linked record, never a deletion or a re-creation.
     const next = decodeRecord(legacy);
-    if (!memberId || legacy !== event.newValue || !next || next.v2Linked ||
-        !decodeRecord(event.oldValue)?.v2Linked || !decodeRecord(raw)?.danNotifyTarget) {
+    const before = decodeRecord(event.oldValue);
+    if (!memberId || legacy !== event.newValue || !next || !validResults(next) || next.v2Linked ||
+        !before?.v2Linked || !validResults(before) || !decodeRecord(raw)?.danNotifyTarget) {
       sync(false);
       return;
     }
     // A deletion followed by an identical value also invalidates this edit.
     const observed = revision;
-    void withProgressLock(memberId, () => {
+    void maintain(() => {
       const storage = window.localStorage;
-      if (observed === revision && storage.getItem(key) === raw && storage.getItem(oldKey) === legacy) {
+      if (observed === revision && identifiable(history, current) &&
+          storage.getItem(key) === raw && storage.getItem(oldKey) === legacy) {
         storage.setItem(oldKey, JSON.stringify({ ...next, v2Linked: true }));
       }
       return true;
@@ -264,27 +356,76 @@ export function listenForProgress(memberId: string | undefined, sync: (cleared: 
   }
 
   const changed = (event: StorageEvent) => {
-    if (event.storageArea && event.storageArea !== window.localStorage) return;
     if (event.key !== null && event.key !== key && event.key !== oldKey) return;
+    if (area && event.storageArea && event.storageArea !== area) return;
     revision++;
+    const removed = event.key === oldKey && event.newValue === null && event.oldValue != null;
+    const acknowledged = removalObserved === "either" ? event.key === null || removed
+      : event.key === null ? removalObserved === "all" : removed && removalObserved === "legacy";
+    if (acknowledged) removalObserved = undefined;
+    const record = event.key === key && parseRecord(event.newValue);
+    const previous = event.key === key && parseRecord(event.oldValue);
+    const marker = record?.state === "cleared" && typeof record.generation === "string" &&
+      /^\d{12}$/.test(record.generation) && Object.keys(record).length === 2 &&
+      record.generation !== previous?.generation;
+    const paired = marker && event.oldValue != null && previous?.state !== "cleared" &&
+      previous?.state !== "absent" && record.generation === nextGeneration(previous?.generation ?? initialGeneration);
+    // Both the creation and the removal may arrive after v1 has gone.
+    // Only an uncommitted reservation can disappear without a real clear.
+    const lostCompanion = removed && !acknowledged && (history.companion || event.oldValue !== placeholder);
     let current;
-    try { current = snapshot(memberId); } catch { return; }
-    const rollback = event.key === key && event.newValue == null && parseRecord(event.oldValue)?.state === "absent";
+    try { current = snapshot(memberId); } catch { /* Use the deletion signal below. */ }
+    if (paired && awaitingMarker) {
+      awaitingMarker = false;
+      // The removal already stopped the exercise. A second notice
+      // cannot resolve a conflict with the record still on disk.
+      if (!current || current.malformed || current.generation !== record.generation || !identifiable(history, current)) return;
+      history.generation = record.generation;
+      history.conflict = false;
+    }
+    // A valid clear is authoritative even if the latest record cannot
+    // be read or identified. Damage by itself never proves a deletion.
+    if (!current || !identifiable(history, current)) {
+      if (acknowledged) return;
+      if (event.key === null || lostCompanion || (marker && record.generation !== history.generation)) {
+        awaitingMarker = !!lostCompanion;
+        removalObserved = paired ? "legacy" : undefined;
+        // Stop now but retain the last confirmed identity. Forgetting
+        // it would let the next inspection accept a damaged record.
+        if (current || history.companion) return cleared(true);
+        history.generation = marker ? record.generation : event.key === null ? initialGeneration : history.generation;
+        history.historyId = undefined;
+        history.companion = false;
+        cleared(!!lostCompanion);
+      } else sync(false);
+      return;
+    }
+    const rollback = event.key === key && event.newValue == null && previous?.state === "absent";
     const removal = event.newValue == null && !rollback;
-    const acknowledged = removal && removalObserved;
-    if (acknowledged) removalObserved = false;
-    // A peer can finish its first save before the clear event arrives.
-    // Remember whether we were still carrying uncommitted work. A new
-    // local save already has a companion and must survive the late event.
-    const unbound = history.companion === false || history.hasUnsaved?.();
-    if (observe(current, removal)) return;
+    // With no prior v1 even an empty-store clear is observable. For a
+    // known record, an unrelated older marker cannot invalidate it.
+    const signalled = marker && (!history.companion || paired);
+    if (observe(current, removal, !!signalled)) {
+      if (paired && record.generation === current.generation) removalObserved = "legacy";
+      awaitingMarker = false;
+      return;
+    }
+    // A subsequent browser-wide reset can leave generation zero again,
+    // with or without new records. Never replay past the clear we saw.
+    if (signalled && record.generation !== history.generation) return cleared(current.legacy != null);
+    if (lostCompanion) {
+      // A deleted and recreated v1 with the same generation cannot
+      // validate old marks. Wait for a readable replacement.
+      awaitingMarker = true;
+      return cleared(current.state === "active" || current.state === "legacy");
+    }
     if (event.key === oldKey) return legacyChanged(event, current);
     if (rollback || acknowledged) return;
     if (removal) {
-      if (current.state === "absent" || (event.key === null && unbound)) cleared();
-    } else if (current.state === "active") sync(false);
+      if (event.key === null || current.state === "absent") cleared();
+    } else if (current.state === "active" || marker) sync(false);
   };
-  check();
+  if (!initiallyUnreadable) check();
   history.check = check;
   window.addEventListener("storage", changed);
   return () => {
@@ -372,14 +513,15 @@ function parseProgress(p: Stored | undefined, memberId?: string): Progress {
 
 // Read v1 only until the first v2 save. A cleared v2 record also counts as a
 // save, so a late write from an old tab cannot resurrect deleted history.
-function storedProgress(memberId?: string) {
-  const { old, saved, state } = snapshot(memberId);
+function storedProgress(memberId?: string, source = snapshot(memberId)) {
+  const { old, saved, state } = source;
   if (state !== "legacy" && state !== "active") return fresh();
   const p = parseProgress(state === "legacy" ? old : saved, memberId);
-  if (p.notifyTarget !== old?.notifyTarget) delete p.notifyTarget;
+  const trusted = old && validResults(old);
+  if (!trusted || p.notifyTarget !== old.notifyTarget) delete p.notifyTarget;
   // Even identical grades and exercises may have been restored after deletion.
   // An unobserved v1 rewrite requires fresh consent.
-  if (!saved || old?.v2Linked !== true) delete p.danNotifyTarget;
+  if (!saved || !trusted || old.v2Linked !== true) delete p.danNotifyTarget;
   return p;
 }
 
@@ -425,24 +567,50 @@ function saveGradeChoice(memberId: string, target?: string) {
   window.localStorage.setItem(key, JSON.stringify({ ...legacy, notifyTarget: target }));
 }
 
-export function saveProgress(p: Progress | null, memberId?: string, gradeChoice = true, pendingId?: string) {
+// Return the generation actually written. Reading it back could fail
+// independently, after both the removal and its marker have succeeded.
+// A failed clear can still have removed the companion. Check whether
+// the queued maintenance write has since removed the remaining data.
+export function checkErasure(memberId?: string, resetGeneration?: string) {
+  try {
+    const current = snapshot(memberId);
+    if (current.malformed) return "unknown";
+    // A new numbered record in the reset generation has replaced
+    // the old data, even if we never saw the intermediate marker.
+    if (current.numbered && current.generation === resetGeneration &&
+        !current.repair && (current.state === "active" || current.state === "linked")) return "done";
+    if (current.state !== "cleared") return "failed";
+    return current.repair ? "partial" : "done";
+  } catch { return "unknown"; }
+}
+
+function eraseProgress(source: Snapshot, memberId?: string) {
+  const storage = window.localStorage;
+  const key = keyFor(memberId);
+  if (source.legacy != null) {
+    // Check write access and track v1 before its removal. If removal
+    // fails, the old data and all retry numbers are still valid.
+    storage.setItem(key, source.repair ?? source.raw!);
+    storage.removeItem(legacyKey(memberId));
+  }
+  const generation = nextGeneration(source.generation);
+  storage.setItem(key, marker(generation, "cleared"));
+  if (memberId) startingIds.delete(memberId);
+  return generation;
+}
+
+export function saveProgress(p: Progress | null, memberId?: string, gradeChoice = true, pendingId?: string,
+  onCommit?: (historyId?: string) => void) {
   try {
     const storage = window.localStorage;
     const key = keyFor(memberId);
     const oldKey = legacyKey(memberId);
-    const { raw, legacy: companion, generation, repair, state, historyId: previousId } = snapshot(memberId);
+    const source = snapshot(memberId);
     if (!p) {
-      if (companion != null) {
-        // Check write access and make sure v1 is tracked. This never
-        // replaces live progress with a tentative deletion. If removal
-        // fails, the old data and all retry numbers are still valid.
-        storage.setItem(key, repair ?? raw!);
-        storage.removeItem(oldKey);
-      }
-      storage.setItem(key, marker(nextGeneration(generation), "cleared"));
-      if (memberId) startingIds.delete(memberId);
+      eraseProgress(source, memberId);
       return true;
     }
+    const { raw, legacy: companion, generation, repair, state, historyId: previousId } = source;
     // Publish an earlier v1 deletion before re-creating its key. Otherwise
     // a suspended tab could miss the intervening clear on its next read.
     if (repair) storage.setItem(key, repair);
@@ -500,6 +668,7 @@ export function saveProgress(p: Progress | null, memberId?: string, gradeChoice 
     }
     // The results are durable now, even if mirroring a notification choice
     // to v1 fails. The retry must follow the ID actually stored with them.
+    onCommit?.(historyId);
     if (memberId && pendingId) bindPendingRetries(memberId, pendingId, retryGeneration(generation), historyId);
     if (memberId && p.danNotifyTarget && !legacy?.v2Linked) {
       // v1 drops unknown fields on its next write. This flag contains no
@@ -553,47 +722,187 @@ export function applyChange(p: Progress, change: ProgressChange): Progress {
   return { ...next, lastMisses: { ...p.lastMisses, [lesson]: misses } };
 }
 
+// An older page can display the parts of a newer curriculum it knows,
+// but must not drop the other tab's new lessons or roll back an edition.
+function canResave(p: Stored | undefined) {
+  if (!p) return true;
+  return Object.entries(p.revisions ?? {}).every(([id, entry]) => {
+    const edition = lessons[id]?.practice?.revision;
+    return edition && entry && entry.revision <= edition && (entry.dismissed ?? 0) <= edition;
+  });
+}
+
+// The two layout destinations can succeed independently.
+type SettingsSave = { shared: boolean; history: boolean };
+function recordedSettings(source: Snapshot) {
+  return source.state === "active" ? source.saved : source.state === "legacy" ? source.old : undefined;
+}
+
+// Check each destination without applying defaults or trying to repair
+// the history. Even an unsuccessful lock request can leave both intact.
+export function checkSettings(memberId?: string) {
+  let shared: string | null = null;
+  try { shared = window.localStorage.getItem(layoutKey); } catch { /* Cannot confirm the shared value. */ }
+  try {
+    const source = snapshot(memberId);
+    return { shared, history: source.malformed ? undefined : recordedSettings(source) };
+  } catch { return { shared, history: undefined }; }
+}
+
 // One instance per mounted practice page. If storage is temporarily unavailable,
 // retry just the results of this tab, never old preferences or notification consent.
 export function createProgressWriter() {
   const unsaved: LessonResult[] = [];
+  let verified = false;
   const history: ProgressHistory = { hasUnsaved: () => unsaved.length > 0 };
-  function checkForClear() {
-    return history.check?.() ?? false;
+  function checkForClear(current?: Snapshot) {
+    return history.check?.(current) ?? false;
   }
   function discard() {
     unsaved.length = 0;
   }
-  function read(member?: RoomMemberInfo) {
-    return unsaved.reduce(applyChange, readProgress(member));
+  function replay(member: RoomMemberInfo | undefined, source: Snapshot, retry = false) {
+    // Even an unreadable v1 must be tracked for a later deletion, but
+    // never use it as a source of empty progress or consent.
+    if (!identifiable(history, source) ||
+        (source.legacy != null && (!source.old || !validResults(source.old)))) return;
+    const stored = storedProgress(member?.id, source);
+    let progress = restoreProgress({ ...stored }, member);
+    if (retry) {
+      // Another tab may have chosen a new destination since this visit.
+      // Keep its settings on disk even if this view cannot use them.
+      progress.notifyTarget = stored.notifyTarget;
+      progress.danNotifyTarget = stored.danNotifyTarget;
+    }
+    // The shared layout is a display preference. Saving another item
+    // must not replace the layout recorded in this history.
+    progress.layout = stored.layout;
+    return replayResults(progress, unsaved);
   }
-  async function update(member: RoomMemberInfo | undefined, change: ProgressChange | null) {
+  function replayResults(progress: Progress, results: LessonResult[]) {
+    for (const result of results) {
+      const next = applyChange(progress, result);
+      // Missing prerequisites or an ineligible review must not turn a
+      // successful storage write into the loss of a completed lesson.
+      if (next === progress) return;
+      progress = next;
+    }
+    return progress;
+  }
+  // The list, an explicit refresh and the start button all use this
+  // read-only view. A damaged v1 cannot invalidate a readable v2.
+  function inspect(member?: RoomMemberInfo, forRetry = false) {
+    try {
+      const source = snapshot(member?.id);
+      if (!identifiable(history, source)) return;
+      if (history.check) history.check(source, true);
+      if (history.conflict || source.malformed || (source.state === "legacy" && (!source.old || !validResults(source.old)))) return;
+      if (!history.check) remember(history, source);
+      if (forRetry) {
+        if (!canResave(source.state === "legacy" ? source.old : source.saved)) return;
+        return replay(member, source, true);
+      }
+      const stored = restoreProgress(storedProgress(member?.id, source), member);
+      return replayResults(stored, unsaved);
+    } catch { return undefined; }
+  }
+  function read(member?: RoomMemberInfo) {
+    return inspect(member) ?? unsaved.reduce(applyChange, readProgress(member));
+  }
+  function canRetry() {
+    try { return !!unsaved.length && !!history.check && history.generation != null && !!window.navigator?.locks?.request; }
+    catch { return false; }
+  }
+  async function erase(member: RoomMemberInfo | undefined, currentMember?: () => boolean) {
+    const clears = history.clears;
+    let unreadable = false;
+    let partial = false;
+    let unknown = false;
+    const saved = await withProgressLock(member?.id, () => {
+      if ((currentMember && !currentMember()) || clears !== history.clears) return false;
+      let source: Snapshot;
+      try { source = snapshot(member?.id); }
+      catch { unreadable = true; return false; }
+      if (source.malformed || !identifiable(history, source) ||
+          (source.state === "legacy" && (!source.old || !validResults(source.old)))) {
+        unreadable = true;
+        return false;
+      }
+      if (history.check?.(source, true)) return false;
+      if (history.conflict) { unreadable = true; return false; }
+      try {
+        history.generation = eraseProgress(source, member?.id);
+      } catch {
+        // A v1 removal can commit before its marker. This tab receives
+        // no event for its own removal.
+        try {
+          const current = snapshot(member?.id);
+          unknown = current.malformed;
+          // A repeated clear may find the same unremoved record, with
+          // no further change to the history generation.
+          partial = current.state === "cleared" && !!current.repair;
+          checkForClear(current);
+        } catch { unknown = true; }
+        return false;
+      }
+      noteClear(history);
+      history.historyId = undefined;
+      history.companion = false;
+      history.legacyOnly = false;
+      discard();
+      return true;
+    });
+    if (saved) return "cleared";
+    if (unreadable) return "unreadable";
+    if (unknown) return "unknown";
+    if (partial) return "partial";
+    if (clears !== history.clears) return "changed";
+    return "failed";
+  }
+  async function commit(member: RoomMemberInfo | undefined, change: ProgressChange, currentMember?: () => boolean,
+    retry = false, settings?: SettingsSave) {
     const clears = history.clears;
     const listening = !!history.check;
     const pendingId = member && startingIds.get(member.id);
+    let checked = false;
     function write() {
-      if (!change) {
-        const saved = saveProgress(null, member?.id);
-        if (saved) {
-          noteClear(history);
-          history.generation = snapshot(member?.id).generation;
-          history.historyId = undefined;
-          history.companion = false;
-        } else {
-          // v1 removal may already have committed before compaction failed.
-          // This tab gets no storage event for its own removal.
-          checkForClear();
-        }
-        return saved;
-      }
+      if (currentMember && !currentMember()) return false;
+      if (clears !== history.clears) return false;
+      if (history.conflict) return false;
       // Do not replay private attempts from before an unseen peer clear.
-      if (checkForClear() || clears !== history.clears) return true;
+      // On explicit retry, revalidate the visit and require a successful
+      // generation check inside the lock, even after a transient read failure.
+      if (retry && (!history.check || !unsaved.length || history.generation == null)) return false;
+      const source = snapshot(member?.id);
+      if (!identifiable(history, source)) return false;
+      if (checkForClear(source) || clears !== history.clears) return true;
       // A queued write can outlive the page and its storage listener.
-      if (listening && !history.check && wasCleared(history, snapshot(member?.id))) return true;
-      // A failed read must not be mistaken for an empty history.
-      const current = unsaved.reduce(applyChange, restoreProgress(storedProgress(member?.id), member));
-      if ("layout" in change && change.layout) saveLayout(change.layout);
-      const saved = saveProgress(applyChange(current, change), member?.id, "notifyTarget" in change, pendingId);
+      if (listening && !history.check && wasCleared(history, source)) return true;
+      if ((unsaved.length || "lesson" in change) && !canResave(source.state === "legacy" ? source.old : source.saved)) return false;
+      // A settings write, like an explicit result retry, must leave
+      // preferences for a different notification target untouched.
+      const current = replay(member, source, retry || !!settings);
+      if (!current) return false;
+      const next = applyChange(current, change);
+      if ("lesson" in change && next === current) return false;
+      checked = true;
+      if ("layout" in change && change.layout && !settings?.shared) {
+        const shared = saveLayout(change.layout);
+        if (settings) settings.shared = shared;
+      }
+      if (settings?.history) {
+        if (!unsaved.length && Object.keys(change).length === 1) return true;
+        next.layout = current.layout;
+      }
+      // A later read or a failed notification preference mirror cannot
+      // turn a committed result into an attempt that needs replay.
+      let committed = false;
+      const saved = saveProgress(next, member?.id, "notifyTarget" in change, pendingId, historyId => {
+        committed = true;
+        history.companion = true;
+        history.historyId = historyId;
+      });
+      if (committed) return saved || retry || !!settings || "lesson" in change;
       // This tab receives no event for its own writes. Even a failed v2
       // save can have created v1, so its next removal is a new clear.
       const latest = snapshot(member?.id);
@@ -602,11 +911,28 @@ export function createProgressWriter() {
       return saved;
     }
     // Only the storage read/modify/write needs to be serialized across tabs.
-    const saved = await withProgressLock(member?.id, write);
-    if (change && clears !== history.clears) return true;
+    const saved = await withProgressLock(member?.id, write, !!retry);
+    if (clears !== history.clears) return true;
+    if ("lesson" in change || retry) verified = checked;
     if (saved) discard();
-    else if (change && "lesson" in change) unsaved.push(change);
+    else if ("lesson" in change) unsaved.push(change);
     return saved;
   }
-  return { read, update, discard, history, checkForClear };
+  function update(member: RoomMemberInfo | undefined, change: ProgressChange | null, currentMember?: () => boolean,
+    settings?: SettingsSave) {
+    return change ? commit(member, change, currentMember, false, settings) : erase(member, currentMember).then(result => result === "cleared");
+  }
+  function retry(member: RoomMemberInfo | undefined, current: () => boolean) {
+    // An empty patch replays just the results, with no old preference changes.
+    return commit(member, {}, current, true);
+  }
+  // A failed check (including a refused lock) is not a failed write.
+  // Verify access separately, without committing the retained result.
+  async function verify(member: RoomMemberInfo | undefined, current: () => boolean) {
+    verified = await withProgressLock(member?.id, () =>
+      current() && canRetry() && !!inspect(member, true) && !!unsaved.length, true);
+    return verified;
+  }
+  return { read, inspect, update, erase, retry, canRetry, verify, verified: () => verified,
+    discard, history, checkForClear };
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import mechanicalKeys from "../audio/mechanical-keys.wav?inline";
 
-async function setup(enabled = true, keyboard?: string, storageBlocked = false, miss?: string) {
+async function setup(enabled = true, keyboard?: string, storageBlocked = false, miss?: string, blockedRead?: string) {
   vi.resetModules();
   vi.useFakeTimers();
   const taps: { rate: number; level: number; when: number; offset: number; duration: number; path?: string }[] = [];
@@ -61,7 +61,13 @@ async function setup(enabled = true, keyboard?: string, storageBlocked = false, 
     AudioContext: TestContext,
     get localStorage() {
       if (storageBlocked) throw new Error("Storage disabled");
-      return { getItem: stored.get.bind(stored), setItem: stored.set.bind(stored) };
+      return {
+        getItem(key: string) {
+          if (key === blockedRead) throw new Error("Unavailable");
+          return stored.get(key);
+        },
+        setItem: stored.set.bind(stored),
+      };
     },
     setTimeout, clearTimeout,
   });
@@ -76,6 +82,42 @@ afterEach(() => {
 });
 
 describe("打鍵音の種類と試聴", () => {
+  it.each(["enabled", "keyboard", "miss"] as const)("読み込めない %s だけ初期設定にし、同じ設定の保存で解消する", async key => {
+    const { sound, stored } = await setup(false, "pantograph", false, "pop", "dakenbu_sound_" + key);
+    expect(sound.getSettings()).toEqual({
+      enabled: key === "enabled",
+      keyboard: key === "keyboard" ? "mechanical" : "pantograph",
+      miss: key === "miss" ? "buzz" : "pop",
+    });
+    expect([...stored.values()]).toEqual(["false", "pantograph", "pop"]);
+    expect(sound.storageIssue(key)).toBe("read");
+    if (key === "enabled") await sound.selectMissSound("silent");
+    else sound.setEnabled(false);
+    expect(sound.storageIssue(key)).toBe("read");
+    if (key === "keyboard") await sound.selectKeyboard("pantograph");
+    else if (key === "miss") await sound.selectMissSound("pop");
+    else sound.setEnabled(false);
+    expect(sound.hasStorageError()).toBe(false);
+  });
+
+  it("読み取り失敗と二つの保存失敗を個別に解消する", async () => {
+    const { sound, stored } = await setup(true, undefined, false, undefined, "dakenbu_sound_enabled");
+    const write = vi.spyOn(stored, "set").mockImplementation(() => { throw new Error("full"); });
+    await sound.selectMissSound("silent");
+    await sound.selectKeyboard("pantograph");
+    expect(sound.storageIssue("enabled")).toBe("read");
+    expect(sound.storageIssue("keyboard")).toBe("write");
+    expect(sound.storageIssue("miss")).toBe("write");
+    write.mockRestore();
+    sound.setEnabled(false);
+    expect(sound.storageIssue("enabled")).toBeUndefined();
+    await sound.selectKeyboard("pantograph");
+    expect(sound.storageIssue("keyboard")).toBeUndefined();
+    expect(sound.storageIssue("miss")).toBe("write");
+    await sound.selectMissSound("silent");
+    expect(sound.hasStorageError()).toBe(false);
+  });
+
   it("同時に開いている練習と使い方に同じ設定を通知し、閉じた方への通知を止める", async () => {
     const { sound } = await setup();
     const board = vi.fn(() => sound.getSettings());
