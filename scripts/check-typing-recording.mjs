@@ -2,16 +2,16 @@
 // 延長戦のローマ字入力を、一時プロファイルとループバックの Worker・一時 D1 で試す。
 // 1. URL 指定なし、通常開始、共有拒否、共有非対応で、録画せずに打てることを確かめる。
 // 2. 同意後、試験ページの練習枠と四隅だけを撮った PNG から無音の共有映像を作る。
-//    見本を確認して開始し、枠を移動。クリックと Shift+Enter の両方で録画だけを止め、打鍵を続けて途中終了する。
+//    見本を再確認して開始し、目印を一つ隠してから枠を移動。録画だけを止め、打鍵を続けて途中終了する。
 // 3. 記録票から直接ダウンロードし、破棄後に一時 URL が無効になることを確かめる。
 //    別の空タブで保存ファイルを最後まで復号し、
-//    移動前後の枠内の色、枠外の紫と四隅の目印の混入を調べる。試験不能も失敗とする。
+//    寸法、余白、細線、移動前後の枠内の色、枠外の紫と四隅の目印の混入を調べる。試験不能も失敗とする。
 // 上の操作と通常の表示、製品ページ内の MediaRecorder.start と共有トラック・ストリームの
 // clone を調べる。録画停止後は残り時間が1秒分ずつ2回減る間に入力し、表示も確認する。
 // 新規タブと製品ページの例外は各試験の後片付け直前まで監視する。
 // 検査点の間だけの表示、別 API や Worker 内での録画・複製、意図的なすり抜け、
 // 後片付け開始後の例外は検査対象外。
-// 実画面・実音声・権限ダイアログは使わない。100% 等倍の合成映像に限り、他の画面・
+// 実画面・実音声・権限ダイアログは使わない。ページ倍率100%、密度1倍・2倍の合成映像に限り、他の画面・
 // 入力方式・ブラウザ、完走、上限、滑らかさ、音ずれ、遅延、通常ビルドは対象外。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -45,7 +45,38 @@ const discard = "動画を破棄";
 
 function installSource(mode) {
   localStorage.setItem("dakenbu_sound_enabled", "false");
-  const source = window.testSource = { requests: [], devices: 0, starts: 0, tracks: new Set() };
+  const source = window.testSource = {
+    requests: [], devices: 0, starts: 0, tracks: new Set(), times: [], sizes: new Set(), missed: 0,
+  };
+  // 本番の Worker 往復時間と切り抜き寸法、目印の欠落時の不採用を記録する。
+  const bitmapSizes = new WeakMap();
+  window.Worker = class extends Worker {
+    constructor(...args) {
+      super(...args);
+      // 製品の onmessage より先に登録し、解放前の寸法だけを控える。
+      this.addEventListener("message", ({ data }) => {
+        if (data?.bitmap) bitmapSizes.set(data.bitmap, `${data.bitmap.width}×${data.bitmap.height}`);
+      });
+    }
+  };
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (message, ...args) {
+    if (message?.frame instanceof VideoFrame && message.target?.phase === "live") {
+      const start = performance.now();
+      const missing = source.missing;
+      this.addEventListener("message", ({ data }) => {
+        if (data.id !== message.id) throw new Error("切り抜きの応答が一致しません");
+        if (data.bitmap) {
+          source.times.push(performance.now() - start);
+          const size = bitmapSizes.get(data.bitmap);
+          if (!size) throw new Error("切り抜きの寸法を取得できません");
+          source.sizes.add(size);
+        }
+        if (missing && data.bitmap === null) source.missed++;
+      }, { once: true });
+    }
+    return post.call(this, message, ...args);
+  };
   if (mode === "noRecorder") {
     delete window.MediaRecorder;
   } else {
@@ -79,11 +110,11 @@ function installSource(mode) {
     throw new Error("カメラ・マイクは使用禁止");
   };
   MediaDevices.prototype.getDisplayMedia = mode === "unsupported" ? undefined : async options => {
-    source.requests.push({ video: options?.video, audio: options?.audio });
+    source.requests.push(options);
     if (mode !== "record" || source.requests.length !== 1) throw new DOMException("", "NotAllowedError");
     const canvas = document.createElement("canvas");
-    canvas.width = innerWidth;
-    canvas.height = innerHeight;
+    canvas.width = innerWidth * devicePixelRatio;
+    canvas.height = innerHeight * devicePixelRatio;
     source.context = canvas.getContext("2d");
     const stream = canvas.captureStream(12);
     [source.track] = stream.getVideoTracks();
@@ -92,9 +123,9 @@ function installSource(mode) {
   };
 }
 
-async function open(t, mode) {
+async function open(t, mode, density = 1) {
   const context = await browser.newContext({
-    viewport, deviceScaleFactor: 1, locale: "ja-JP", reducedMotion: "reduce",
+    viewport, deviceScaleFactor: density, locale: "ja-JP", reducedMotion: "reduce",
     serviceWorkers: "block", acceptDownloads: true, permissions: [],
   });
   const errors = [], downloads = [], extraPages = new Set();
@@ -133,10 +164,15 @@ async function open(t, mode) {
   async function check(requests, { starts = 0, files = 0 } = {}) {
     const observed = await page.evaluate(() => {
       const { requests, devices, starts } = window.testSource;
-      return { requests, devices, starts };
+      return { requests, devices, starts, outerWidth: window.outerWidth, outerHeight: window.outerHeight };
     });
-    assert.deepEqual(observed.requests,
-      Array.from({ length: requests }, () => ({ video: true, audio: false })));
+    assert.deepEqual(observed.requests, Array.from({ length: requests }, () => ({
+      video: {
+        width: { ideal: Math.max(viewport.width, observed.outerWidth ?? 0) * 2 },
+        height: { ideal: Math.max(viewport.height, observed.outerHeight ?? 0) * 2 },
+      },
+      audio: false, selfBrowserSurface: "include",
+    })));
     assert.equal(observed.devices, 0);
     assert.equal(observed.starts, starts, `MediaRecorder の開始は ${starts} 回のはずです`);
     assert.equal(downloads.length, files);
@@ -145,7 +181,7 @@ async function open(t, mode) {
   async function decode(file) {
     const decoder = await context.newPage();
     extraPages.delete(decoder);
-    return decoder.evaluate(inspect, file.toString("base64"));
+    return decoder.evaluate(inspect, { file: file.toString("base64"), density });
   }
   await check(0);
   return { page, check, decode };
@@ -204,14 +240,35 @@ for (const [mode, title] of [
 async function showFrame(page, stage) {
   const frame = page.locator(".recording-frame");
   assert.equal(await frame.locator("svg[data-corner]").count(), 4);
-  const png = await frame.screenshot();
-  await page.evaluate(async ({ png, stage }) => {
-    const image = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)], { type: "image/png" }));
+  const box = await frame.boundingBox();
+  assert.ok(box, "試験用の練習枠が見えません");
+  assert.equal(box.width, 944);
+  assert.equal(box.height, 654);
+  const png = await frame.screenshot({ scale: "device" });
+  await page.evaluate(async ({ png, stage, box }) => {
+    let image = await createImageBitmap(new Blob([Uint8Array.fromBase64(png)], { type: "image/png" }));
+    // スクリーンショットは両端を CSS px 単位で外側に丸めてから倍率を掛ける。
+    const clipWidth = Math.ceil(box.x + box.width) - Math.floor(box.x);
+    const clipHeight = Math.ceil(box.y + box.height) - Math.floor(box.y);
+    if (image.width !== clipWidth * devicePixelRatio || image.height !== clipHeight * devicePixelRatio) {
+      throw new Error(`試験用の練習枠が想定と異なります（${image.width}×${image.height}）`);
+    }
+    if (stage === "moved" && devicePixelRatio === 2) {
+      // 移動後だけ右と下の帯を1画素内にずらす。印や枠内の画素は拡縮しない。
+      const { width, height } = image;
+      const band = 39 * devicePixelRatio;
+      const work = new OffscreenCanvas(width, height).getContext("2d");
+      work.drawImage(image, 0, 0);
+      image.close();
+      work.putImageData(work.getImageData(width - band, 0, band, height), width - band - 1, 0);
+      work.putImageData(work.getImageData(0, height - band, width, band), 0, height - band - 1);
+      image = await createImageBitmap(work.canvas, 0, 0, width - 1, height - 1);
+    }
     const source = window.testSource;
     const ctx = source.context;
-    const { width: w, height: h } = image;
-    const [x, y] = stage === "moved" ? [192, 144] : [24, 24];
-    if (x + w > ctx.canvas.width || y + h > ctx.canvas.height) throw new Error("試験映像に四隅が収まりません");
+    const w = image.width / devicePixelRatio, h = image.height / devicePixelRatio;
+    if (192 + w > innerWidth || 144 + h > innerHeight) throw new Error("試験映像に四隅が収まりません");
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
     clearInterval(source.timer);
     source.image?.close();
     source.image = image;
@@ -222,24 +279,44 @@ async function showFrame(page, stage) {
         image.close();
         return;
       }
+      // 移動直前の3枚は左上の印がなく、内側の識別色も異なる。
+      source.missing = source.hideCorner || (stage === "moved" && source.frames < 3);
+      const [x, y] = stage === "moved" && !source.missing ? [192, 144] : [24, 24];
       ctx.fillStyle = "#ff00ff";
-      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-      ctx.drawImage(image, x, y);
+      ctx.fillRect(0, 0, innerWidth, innerHeight);
+      ctx.drawImage(image, x, y, w, h);
       // 33px の目印と周囲 3px は保ち、四辺の内縁まで紫にする。
       for (const left of [x, x + w - 39]) ctx.fillRect(left, y + 39, 39, h - 78);
       for (const top of [y, y + h - 39]) ctx.fillRect(x + 39, top, w - 78, 39);
-      ctx.fillStyle = { preview: "#00e0e0", countdown: "#0040ff", moved: "#ff8000" }[stage];
+      if (source.missing) ctx.fillRect(x, y, 39, 39);
+      ctx.fillStyle = source.missing ? "#00ff00" : { preview: "#00e0e0", countdown: "#0040ff", moved: "#ff8000" }[stage];
       ctx.fillRect(x + 60, y + 60, 20, 20);
       ctx.fillRect(x + 60, y + 84, 2 + source.frames++ % 18, 4);
+      // 原画の1画素ごとに白黒を交互に置く。幅・高さが1画素変わると中央でぼけやすい。
+      function stripes(left, top, horizontal = false) {
+        ctx.save();
+        ctx.translate(x + left, y + top);
+        if (horizontal) ctx.transform(0, 1, 1, 0, 0, 0);
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, 56, 20);
+        ctx.fillStyle = "black";
+        const pixel = 1 / devicePixelRatio;
+        for (let dx = 0; dx < 56; dx += 2 * pixel) ctx.fillRect(dx, 0, pixel, 20);
+        ctx.restore();
+      }
+      stripes(96, 60);
+      stripes(472 - 28, 327 - 10);
+      stripes(60, 327 - 28, true);
     }
     draw();
     source.timer = setInterval(draw, 100);
-  }, { png: png.toString("base64"), stage });
+  }, { png: png.toString("base64"), stage, box });
 }
 
 // 見本はその Canvas、動画はダウンロードしたバイト列を独立に検査する。
-async function inspect(file) {
+async function inspect({ file, density }) {
   const canvas = file ? document.createElement("canvas") : document.querySelector(".recording-sample canvas");
+  const scale = file ? 2 : density;
   if (!file) {
     const { left, right, top, bottom } = canvas.getBoundingClientRect();
     const points = [
@@ -254,8 +331,19 @@ async function inspect(file) {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   function readFrame() {
     const { width, height } = canvas;
-    if (width < 400 || height < 200) throw new Error("練習枠が小さすぎます");
+    // 944×654 CSS px の延長戦。見本は原寸、動画は共有の密度によらず同じ寸法。
+    const [expectedWidth, expectedHeight] = file || density === 2 ? [1720, 1140] : [854, 564];
+    if (width !== expectedWidth || height !== expectedHeight) {
+      throw new Error(`練習枠の寸法が目標から外れています（${width}×${height}）`);
+    }
     const { data } = ctx.getImageData(0, 0, width, height);
+    // 1倍の共有では854×564を2倍で (6, 6) に置く。2倍の移動後は右と下だけ1画素余る。
+    const padding = file && density === 1 ? 6 : 0;
+    const sample = padding + 24 * scale;
+    const color = 4 * (sample * width + sample);
+    const [r, g, b] = data.subarray(color, color + 3);
+    const moved = r > 180 && g > 70 && g < 180 && b < 70;
+    const trailing = file && density === 2 && moved ? 1 : padding;
     // 目印の外周は 33px 角、太さ 3px の墨色。圧縮後も残る四辺の内側を調べる。
     const dark = (x, y) => data[4 * (y * width + x) + 1] < 110;
     // 四辺に墨色がないか調べる。映像の外に出る部分は除く。
@@ -266,28 +354,55 @@ async function inspect(file) {
       }
       return true;
     }
+    const side = 30 * scale, cell = 3 * scale;
     function marker(x, y) {
-      for (let i = 0; i <= 30; i += 3) {
-        if (!dark(x + i, y) || !dark(x + i, y + 30) || !dark(x, y + i) || !dark(x + 30, y + i)) return false;
+      for (let i = 0; i <= side; i += cell) {
+        if (!dark(x + i, y) || !dark(x + i, y + side) || !dark(x, y + i) || !dark(x + side, y + i)) return false;
       }
       // 目印の内外にある幅 3px の余白も確かめ、「口」や「見」と区別する。
-      return blank(x + 3, y + 3, 24) && blank(x - 3, y - 3, 36);
+      return blank(x + cell, y + cell, side - 2 * cell) && blank(x - cell, y - cell, side + 2 * cell);
     }
     let ink = 0;
     for (let y = 0, p = 0; y < height; y++) {
       for (let x = 0; x < width; x++, p += 4) {
+        if (x < padding || y < padding || x >= width - trailing || y >= height - trailing) {
+          // 背景色 #F7F6F0 と比較し、動画圧縮による色のずれだけ許容する。
+          if (Math.abs(data[p] - 247) > 24 || Math.abs(data[p + 1] - 246) > 24 || Math.abs(data[p + 2] - 240) > 24) {
+            throw new Error(`動画の余白が背景色ではありません（${x}, ${y}）`);
+          }
+        }
         if (data[p + 1] >= 110) continue;
         if (data[p] > 165 && data[p + 2] > 165) throw new Error("枠外の紫が混入しました");
-        if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) throw new Error("枠の端に余白以外が映っています");
-        if (x + 30 < width && y + 30 < height && marker(x, y)) throw new Error("四隅の目印が混入しました");
-        if (x > width / 4 && x < width * 3 / 4) ink++;
+        if (Math.min(x - padding, y - padding, width - trailing - 1 - x, height - trailing - 1 - y) < 2 * scale) {
+          throw new Error("枠の端に余白以外が映っています");
+        }
+        if (x + side < width && y + side < height && marker(x, y)) throw new Error("四隅の目印が混入しました");
+        const centerStripes = Math.abs(x - width / 2) <= 30 * scale && Math.abs(y - height / 2) <= 12 * scale;
+        if (!centerStripes && Math.abs(x - width / 2) < (width - 2 * padding) / 4) ink++;
       }
     }
     if (ink < 100) throw new Error("練習枠の中身を確認できません");
-    const [r, g, b] = ctx.getImageData(24, 24, 1, 1).data;
+    // 同じ間隔の白黒16組の明度差を符号付きで平均する。線の位相は切り抜く位置による。
+    const step = scale / density;
+    function checkStripes(x, y, stride = 1) {
+      function contrast(offset) {
+        let sum = 0;
+        for (let i = 0; i < 16; i++) {
+          const p = 4 * (y * width + x + (offset + i * 2 * step) * stride);
+          sum += data[p + 1] - data[p + 4 * step * stride + 1];
+        }
+        return Math.abs(sum) / 16;
+      }
+      const delta = Math.max(contrast(0), contrast(1));
+      if (delta < 60) throw new Error(`原画の細線を区別できません（${x}, ${y}、明度差 ${delta}）`);
+    }
+    checkStripes(padding + 60 * scale, sample);
+    checkStripes(width / 2 - 16 * step, height / 2);
+    checkStripes(sample, height / 2 - 16 * step, width);
+    if (r < 70 && g > 180 && b < 70) throw new Error("目印が欠けた画像が混入しました");
     if (r < 70 && g > 160 && b > 160) return "preview";
     if (r < 70 && g < 125 && b > 180) return "countdown";
-    if (r > 180 && g > 70 && g < 180 && b < 70) return "moved";
+    if (moved) return "moved";
     throw new Error("枠内の識別色がありません");
   }
   if (!file) return readFrame();
@@ -304,8 +419,13 @@ async function inspect(file) {
       function frame(_, { presentedFrames }) {
         try {
           if (presentedFrames !== stages.length + 1) throw new Error("未検査のフレームがあります");
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
+          if (!stages.length) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            if (canvas.width % 2 || canvas.height % 2) throw new Error("動画の寸法が奇数です");
+          } else if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+            throw new Error("録画中に動画の寸法が変わりました");
+          }
           ctx.drawImage(video, 0, 0);
           stages.push(readFrame());
           video.requestVideoFrameCallback(frame);
@@ -317,7 +437,7 @@ async function inspect(file) {
     });
     const { droppedVideoFrames, totalVideoFrames } = video.getVideoPlaybackQuality();
     if (droppedVideoFrames || totalVideoFrames !== stages.length) throw new Error("復号した全コマを検査できませんでした");
-    return stages;
+    return { stages, width: canvas.width, height: canvas.height };
   } finally {
     video.pause();
     URL.revokeObjectURL(url);
@@ -371,13 +491,13 @@ async function checkActions(page, result) {
   assert.deepEqual(await result.getByRole("button").allInnerTexts(), ["もう一度", "問題集を変える", save, discard]);
 }
 
-for (const trigger of ["クリック", "Shift+Enter"]) {
-  test(`${trigger}で録画だけ止め、入力を継続。結果の画面で保存・破棄し、枠の移動前後を検査`,
-    { timeout: 30000 }, t => checkRecording(t, trigger));
+for (const [density, trigger] of [[1, "クリック"], [2, "Shift+Enter"]]) {
+  test(`${density}倍の共有を${trigger}で停止し、入力を継続。結果の画面で保存・破棄し、目印の欠落と枠の移動前後を検査`,
+    { timeout: 30000 }, t => checkRecording(t, trigger, density));
 }
 
-async function checkRecording(t, trigger) {
-  const { page, check, decode } = await open(t, "record");
+async function checkRecording(t, trigger, density) {
+  const { page, check, decode } = await open(t, "record", density);
   await consent(page, check);
   await page.getByText("共有中・まだ録画していません").waitFor();
   await page.getByText("ここにお題が出ます").waitFor();
@@ -388,11 +508,18 @@ async function checkRecording(t, trigger) {
   assert.ok(await start.isDisabled());
   await surface.uncheck();
   await showFrame(page, "preview");
-  await page.locator(".recording-sample canvas").waitFor();
-  assert.equal(await page.evaluate(inspect, null), "preview");
+  const sample = page.locator(".recording-sample canvas");
+  await sample.waitFor();
+  assert.equal(await page.evaluate(inspect, { density }), "preview");
   assert.equal(await page.locator(".prompt-guide, .start-countdown, video").count(), 0);
   assert.ok(await start.isDisabled());
   await surface.check();
+  await page.evaluate(() => { window.testSource.hideCorner = true; });
+  await sample.waitFor({ state: "detached" });
+  assert.ok(await start.isDisabled());
+  await page.evaluate(() => { window.testSource.hideCorner = false; });
+  await sample.waitFor();
+  assert.equal(await page.evaluate(inspect, { density }), "preview");
   await check(1);
   await start.click();
   await page.locator(".start-countdown").waitFor();
@@ -401,7 +528,18 @@ async function checkRecording(t, trigger) {
   await check(1, { starts: 1 });
   await typeCorrect(page, 1);
   await showFrame(page, "moved");
-  await page.waitForFunction(() => window.testSource.frames >= 9);
+  await page.waitForFunction(() => window.testSource.frames >= 12); // 欠落3枚に続き、従来どおり移動後9枚。
+  const { missed, times, sizes } = await page.evaluate(() => {
+    const { missed, times, sizes } = window.testSource;
+    return { missed, times, sizes: [...sizes] };
+  });
+  assert.ok(missed > 0, "目印を隠した映像の不採用を確認できません");
+  assert.deepEqual(sizes, density === 2 ? ["1720×1140", "1719×1139"] : ["854×564"]);
+  assert.ok(times.length > 0);
+  times.sort((a, b) => a - b);
+  const mid = Math.floor(times.length / 2);
+  const median = times.length % 2 ? times[mid] : (times[mid - 1] + times[mid]) / 2;
+  t.diagnostic(`${density}倍の切り抜き ${times.length}件、Worker 往復の中央値 ${median.toFixed(1)} ms、最大 ${times.at(-1).toFixed(1)} ms`);
   assert.equal(await page.evaluate(() => window.testSource.track.readyState), "live");
   const timer = page.getByRole("timer").locator("b");
   const beforeStop = Number(await timer.innerText());
@@ -460,9 +598,9 @@ async function checkRecording(t, trigger) {
   await checkNoPlayback(page);
   await check(1, { starts: 1, files: 1 });
 
-  const stages = await decode(file);
+  const { stages, width, height } = await decode(file);
   assert.deepEqual(stages.filter((stage, i) => stage !== stages[i - 1]), ["countdown", "moved"]);
-  t.diagnostic(`${download.suggestedFilename()} ${file.length} bytes、${stages.length} コマを検査`);
+  t.diagnostic(`${download.suggestedFilename()} ${width}×${height}、${file.length} bytes、${stages.length} コマを検査`);
   await checkNoPlayback(page);
   await check(1, { starts: 1, files: 1 });
 }

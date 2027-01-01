@@ -7,7 +7,7 @@ const rect = { x: 2, y: 1, width: 3, height: 2 };
 const pixels = { width: 7, height: 4, data: new Uint8ClampedArray(7 * 4 * 4) };
 const bitmap: ImageBitmap = { width: 3, height: 2, close: vi.fn() };
 const source = { drawImage: vi.fn(), getImageData: vi.fn(() => pixels) };
-const inside = { putImageData: vi.fn() };
+const inside = { putImageData: vi.fn(), drawImage: vi.fn() };
 const transfer = vi.fn((_surface: Surface) => bitmap);
 const close = vi.fn();
 class WorkerScope {
@@ -24,9 +24,9 @@ class Surface {
   transferToImageBitmap() { return transfer(this); }
 }
 
-function submit(displayWidth = 7, displayHeight = 4, innerWidth = 1000) {
+function submit(displayWidth = 7, displayHeight = 4) {
   const frame = { displayWidth, displayHeight, close } as unknown as VideoFrame;
-  scope.onmessage({ data: { id: 2, frame, target, innerWidth } });
+  scope.onmessage({ data: { id: 2, frame, target } });
   return frame;
 }
 
@@ -59,6 +59,7 @@ it("検出した画像の内側だけを等倍で別の面に移し、その面�
   expect(surfaces[0].width).toBe(0);
   expect(surfaces[1]).toMatchObject({ width: 3, height: 2 });
   expect(inside.putImageData).toHaveBeenCalledExactlyOnceWith(pixels, -2, -1, 2, 1, 3, 2);
+  expect(inside.drawImage).not.toHaveBeenCalled();
   const [data, dx, dy] = inside.putImageData.mock.calls[0];
   expect(data).toBe(vi.mocked(detection.findRecordingCrop).mock.calls[0][0]);
   const copied = [];
@@ -71,29 +72,57 @@ it("検出した画像の内側だけを等倍で別の面に移し、その面�
   expect(bitmap.close).not.toHaveBeenCalled();
 });
 
+it.each([[2000, 1500], [2000, 1501], [2400, 1801], [5120, 1500], [3840, 1500]])(
+  "共有 %i×%i を原寸で判定し、同じ画素から一度だけ切り抜く",
+  (width, height) => {
+    const work = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    source.getImageData.mockReturnValueOnce(work);
+    const detect = vi.mocked(detection.findRecordingCrop);
+    detect.mockReturnValueOnce({ x: 132, y: 132, width: 1720, height: 1136 });
+    const frame = submit(width, height);
+    expect(source.drawImage).toHaveBeenCalledExactlyOnceWith(frame, 0, 0, width, height);
+    expect(source.getImageData).toHaveBeenCalledExactlyOnceWith(0, 0, width, height);
+    expect(detect).toHaveBeenCalledExactlyOnceWith(work, target);
+    expect(close).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledBefore(detect);
+    expect(detect).toHaveBeenCalledBefore(inside.putImageData);
+    expect(surfaces).toHaveLength(2);
+    expect(surfaces[1]).toMatchObject({ width: 1720, height: 1136 });
+    expect(inside.drawImage).not.toHaveBeenCalled();
+    expect(inside.putImageData).toHaveBeenCalledExactlyOnceWith(work, -132, -132, 132, 132, 1720, 1136);
+    expect(inside.putImageData.mock.calls[0][0]).toBe(detect.mock.calls[0][0]);
+    expect(transfer).toHaveBeenCalledExactlyOnceWith(surfaces[1]);
+    expect(scope.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 2, bitmap }, { transfer: [bitmap] });
+  });
+
 it.each([
-  [2400, 1500, 1000, 1200, 750], [1200, 800, 1000, 1200, 800],
-  [801, 602, 1000, 801, 602], [1001, 603, 501, 601, 362],
-])("%i×%i を通知時の幅 %i の1.2倍以内に正規化し、不採用なら画像を渡さない", (w, h, inner, width, height) => {
+  [5120, 1500], [3840, 1500], [2400, 1500], [1200, 800], [2000, 1500],
+  [801, 602], [1001, 603], [1003, 603],
+])("%i×%i を原寸で読み、四隅を確認できなければ画像を渡さない", (width, height) => {
   vi.mocked(detection.findRecordingCrop).mockReturnValueOnce(null);
-  const frame = submit(w, h, inner);
+  const frame = submit(width, height);
   expect(source.drawImage).toHaveBeenCalledExactlyOnceWith(frame, 0, 0, width, height);
   expect(source.getImageData).toHaveBeenCalledExactlyOnceWith(0, 0, width, height);
+  expect(detection.findRecordingCrop).toHaveBeenCalledExactlyOnceWith(pixels, target);
   expect(close).toHaveBeenCalledOnce();
   expect(surfaces).toHaveLength(1);
+  expect(inside.drawImage).not.toHaveBeenCalled();
+  expect(inside.putImageData).not.toHaveBeenCalled();
   expect(transfer).not.toHaveBeenCalled();
   expect(scope.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 2, bitmap: null }, { transfer: [] });
 });
 
-it.each([[0, 400, 1000], [400, 0, 1000], [400, 300, 0]])("寸法が無効なら画像を読まず解放する（%i, %i, %i）", (w, h, inner) => {
-  submit(w, h, inner);
+it.each([
+  [0, 400], [400, 0], [-1, 400], [400, -1], [NaN, 400], [400, Infinity], [400.5, 300], [400, 300.5],
+])("寸法が無効なら画像を読まず解放する（%s, %s）", (w, h) => {
+  submit(w, h);
   expect(close).toHaveBeenCalledOnce();
   expect(surfaces).toHaveLength(0);
   expect(detection.findRecordingCrop).not.toHaveBeenCalled();
   expect(scope.postMessage).toHaveBeenCalledExactlyOnceWith({ id: 2, bitmap: null }, { transfer: [] });
 });
 
-it.each(["context", "draw", "read", "detect", "put", "bitmap", "send"])(
+it.each(["context", "draw", "read", "detect", "put", "crop", "bitmap", "send"])(
   "%s の例外では移譲できなかった資源を解放し、失敗だけを伝える", failure => {
     const fail = () => { throw new Error("非公開"); };
     if (failure === "context") vi.spyOn(Surface.prototype, "getContext").mockImplementationOnce(fail);
@@ -101,6 +130,7 @@ it.each(["context", "draw", "read", "detect", "put", "bitmap", "send"])(
     if (failure === "read") source.getImageData.mockImplementationOnce(fail);
     if (failure === "detect") vi.mocked(detection.findRecordingCrop).mockImplementationOnce(fail);
     if (failure === "put") inside.putImageData.mockImplementationOnce(fail);
+    if (failure === "crop") vi.spyOn(Surface.prototype, "getContext").mockReturnValueOnce(source).mockImplementationOnce(fail);
     if (failure === "bitmap") transfer.mockImplementationOnce(fail);
     if (failure === "send") scope.postMessage.mockImplementationOnce(fail);
     submit();
