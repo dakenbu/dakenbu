@@ -447,7 +447,7 @@ function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"
   expect(result?.textContent).toBe(status);
   expect(notice?.textContent).toBe(missed ? "最後の入力にミスがありました。" : undefined);
   expect(sheet.querySelector(".classic-paper")?.nextElementSibling).toBe(missed ? notice : result);
-  const buttons = ["横書き", "縦書き", mode === "hundred" ? "次へ" : "もう一度", "練習を閉じる"];
+  const buttons = ["横書き", "縦書き", ...(mode === "hundred" ? ["次へ"] : ["もう一度", "次の番へ", "ランダムに一首"]), "練習を閉じる"];
   if (recorded) buttons.push("一首を聴く");
   expect(Array.from(sheet.querySelectorAll("button"), b => b.textContent)).toEqual(buttons);
 }
@@ -619,6 +619,83 @@ test("百首通しの結果ではSpaceの長押し・変換・修飾と他のボ
   expect(space()).toBe(true);
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(host.querySelector("h3")?.textContent).toContain("第2番");
+});
+
+test.each([["full", ""], ["lower", "/shimonoku"], ["author", "/author"], ["kimari", "/kimariji"]] as const)(
+  "%s の結果からSpace・次の番・ランダムで移動し、戻っても答えを伏せて打てる", async (mode, suffix) => {
+    finishElsewhere(0);
+    const { host, click, cleanup } = await openSeventeen(mode);
+    onTestFinished(cleanup);
+    function check(number: number) {
+      const initial = start(ogura[number - 1], mode);
+      expect(location.pathname).toBe(hub + "/" + number + suffix);
+      expect(host.querySelector("h3")?.textContent).toContain(modes[mode]);
+      expect(document.activeElement).toBe(typingField(host));
+      expect(typed(host)).toBe("");
+      expect(Array.from(host.querySelectorAll(".classic-lines p > span:first-child"), el => el.textContent))
+        .toEqual(promptFor(initial).segments.map(s => s.text));
+      if (mode !== "full") expect(host.textContent).toContain("答えを見る");
+      if (mode === "author") expect(host.textContent).not.toContain(initial.item.author);
+      if (mode === "kimari") expect(host.textContent).not.toContain("第" + number + "番");
+      enterExample(host, initial);
+      expect(host.querySelector(".ogura-result h3")?.textContent).toContain("第" + number + "番");
+    }
+    if (mode !== "full") click("答えを見る");
+    enterExample(host, start(ogura[16], mode));
+    const retry = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "もう一度")!;
+    retry.focus();
+    expect(space()).toBe(false);
+    retry.blur();
+    expect(space()).toBe(true);
+    expect(space({ repeat: true })).toBe(true);
+    expect(entry(loadProgress().progress, ogura[16], mode)?.status).toBe("helped");
+    check(18);
+    await moveHistory(-1);
+    check(17);
+    click("次の番へ");
+    check(18);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.999999);
+    click("ランダムに一首");
+    check(100);
+    click("次の番へ");
+    check(1);
+    random.mockReturnValue(0);
+    click("ランダムに一首");
+    check(2);
+    click("ランダムに一首");
+    check(1);
+    expect(loadProgress().progress.completed).toBe(1);
+  });
+
+test("苦手な歌だけの一覧から始めても次の番へ進める", async () => {
+  revealElsewhere(0);
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  click("作者当て");
+  act(() => host.querySelector<HTMLInputElement>('.ogura-filters input[type="checkbox"]')!.click());
+  const choices = host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button");
+  expect(choices).toHaveLength(1);
+  act(() => choices[0].click());
+  enterExample(host, start(ogura[0], "author"));
+  click("次の番へ");
+  expect(location.pathname).toBe(hub + "/2/author");
+  expect(host.querySelector("h3")?.textContent).toContain("第2番");
+});
+
+test("今日の一首からSpaceで進むとかな入力を保ち、琴なしで次の第一句を読む", async () => {
+  const { host, click, requests } = await typingWithSlowAudio("kana");
+  click("今日の一首");
+  const today = todayPoem();
+  beforeLastKey(host, start(today, "full", "kana"))();
+  const count = requests().length;
+  expect(space()).toBe(true);
+  const next = ogura[today.number % ogura.length];
+  expect(location.pathname).toBe(hub + "/" + next.number);
+  expect(requests().slice(count)).toEqual([[next.number + "/1", false]]);
+  expect(document.activeElement).toBe(kanaBoard(host));
+  beforeLastKey(host, start(next, "full", "kana"))();
+  expectResult(host, next, "full", "手本使用", { recorded: true });
 });
 
 test("百首通しの直開き・履歴復帰は続きから一度だけ開始し、次へで履歴を増やさない", async () => {
@@ -1589,7 +1666,7 @@ test("再挑戦の2クリック目が出典に重なっても入力を保ち、�
     return event.defaultPrevented;
   };
   enterExample(host, start(ogura[16], "author"));
-  const retry = host.querySelector(".classic-sheet .btn-keycap")!;
+  const retry = Array.from(host.querySelectorAll(".classic-sheet button")).find(b => b.textContent === "もう一度")!;
   mouse(retry, "mousedown", 1);
   mouse(retry, "click", 1);
   const link = host.querySelector(".classic-sources a")!;

@@ -22,9 +22,10 @@ function title(item: OguraPoem, mode: Mode, visible: boolean) {
   return `小倉百人一首　第${item.number}番${author}`;
 }
 
-function Exercise({ round, progress, dispatch, next, onHundredSpace, close, audio, startedByClick }: {
+function Exercise({ round, progress, dispatch, next, onHundredSpace, move, close, audio, startedByClick }: {
   onHundredSpace: () => void;
   round: Round; progress: Progress; dispatch: (action: Action) => void; next: (restart?: Progress) => void; close: () => void;
+  move: (number: number, mode: Exclude<Mode, "hundred">) => void;
   audio?: OguraAudio;
   startedByClick: RefObject<boolean>;
 }) {
@@ -35,7 +36,7 @@ function Exercise({ round, progress, dispatch, next, onHundredSpace, close, audi
   const visible = usedModel || done;
 
   const nextButton = useRef<HTMLButtonElement>(null);
-  const canAdvance = mode === "hundred" && done && !finished;
+  const canAdvance = done && !finished;
   useLayoutEffect(() => {
     if (!canAdvance) return;
     const advance = (event: KeyboardEvent) => {
@@ -113,15 +114,28 @@ function Exercise({ round, progress, dispatch, next, onHundredSpace, close, audi
     </> : <OguraTyping key={item.id} round={round} vertical={vertical} close={close} player={audio?.player}
       complete={answer => dispatch({ type: "complete", answer })} />}
     <div className={`flex flex-wrap items-center gap-x-3 ${audio ? "ogura-actions" : "mb-3 gap-y-3"}`}>
-      {done && !finished &&
+      {done && mode !== "hundred" &&
+        <button type="button" className="btn-keycap-light min-h-11 px-4 py-2"
+          onClick={e => {
+            startedByClick.current = e.detail === 1;
+            dispatch({ type: "retry" });
+          }}>もう一度</button>}
+      {canAdvance &&
         <button ref={nextButton} type="button" className="btn-keycap min-h-11 px-4 py-2"
           onClick={e => {
             startedByClick.current = e.detail === 1;
             if (mode === "hundred") next();
-            else dispatch({ type: "retry" });
+            else move(item.number % ogura.length + 1, mode);
           }}>
-          {mode === "hundred" ? "次へ" : "もう一度"}
+          {mode === "hundred" ? "次へ" : "次の番へ"}
         </button>}
+      {done && mode !== "hundred" &&
+        <button type="button" className="btn-keycap-light min-h-11 px-4 py-2"
+          onClick={e => {
+            startedByClick.current = e.detail === 1;
+            const others = ogura.filter(poem => poem.number !== item.number);
+            move(others[Math.floor(Math.random() * others.length)].number, mode);
+          }}>ランダムに一首</button>}
       {!visible && <button type="button" className="action-link" onMouseDown={keepTypingFocus}
         onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
       <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
@@ -140,7 +154,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
   const opened = useRef<ReturnType<typeof openedProgress>>({ lap: null, recordId: undefined });
   const [open, setOpen] = useState(!!target);
   const active = useRef<OguraTarget | undefined>(undefined);
-  const menuStart = useRef<{ path: string; restart?: Progress } | undefined>(undefined);
+  const pendingStart = useRef<{ path: string; restart?: Progress; method?: Round["method"] } | undefined>(undefined);
   const provisional = useRef<Round | undefined>(undefined);
   const audio = useOguraAudio();
   const player = audio?.player;
@@ -218,9 +232,9 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     }
   }, [round, session]);
 
-  function startFromMenu(path: string, restart?: Progress) {
+  function openPractice(path: string, options: { restart?: Progress; method?: Round["method"] } = {}) {
     // Keep the gesture and the restart snapshot out of the history entry.
-    menuStart.current = { path, restart };
+    pendingStart.current = { path, ...options };
     navigate(path);
   }
 
@@ -232,7 +246,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
         return;
       }
     }
-    startFromMenu(oguraPracticePath(item.number, mode));
+    openPractice(oguraPracticePath(item.number, mode));
   }
 
   // A history jump can skip the menu and land on the same stable target.
@@ -241,7 +255,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     if (!target) return;
     const revisit = () => {
       player?.stop();
-      startedByClick.current = false;
+      if (!pendingStart.current) startedByClick.current = false;
       const route = matchPage(window.location.pathname);
       if (route?.page !== "ogura-practice" || route.target !== target) return;
       active.current = undefined;
@@ -270,8 +284,8 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     }
     if (active.current === target) return;
     active.current = target;
-    const opening = menuStart.current?.path === window.location.pathname ? menuStart.current : undefined;
-    menuStart.current = undefined;
+    const opening = pendingStart.current?.path === window.location.pathname ? pendingStart.current : undefined;
+    pendingStart.current = undefined;
     if (!target) {
       // The router can commit the menu and remove revisit before its turn
       // in the same popstate event. The player stays mounted on the menu.
@@ -281,10 +295,10 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
       return;
     }
     setOpen(true);
-    const reason = opening ? "menu" : "restore";
+    const reason = opening?.method ? "continue" : opening ? "menu" : "restore";
     if (target.mode === "hundred") beginHundred(opening?.restart, { reason });
     else {
-      const initial = start(ogura[target.number - 1], target.mode, choice.method);
+      const initial = start(ogura[target.number - 1], target.mode, opening?.method ?? choice.method);
       launch(initial, saveCurrent(refreshProgress(session), initial), reason);
     }
   });
@@ -356,7 +370,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
       <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!target} initialMode={target?.mode} audio={audio}
-        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={restart => startFromMenu(oguraAllPath, restart)}>
+        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={restart => openPractice(oguraAllPath, { restart })}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
       </OguraMenu>
@@ -386,6 +400,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
         }}>進捗を再読み込み</button>
     </article> : round && <Exercise key={round.mode === "hundred" ? "hundred" : round.item.id + round.mode}
       round={round} progress={progress} dispatch={dispatch} close={close} audio={audio}
+      move={(number, mode) => openPractice(oguraPracticePath(number, mode), { method: round.method })}
       onHundredSpace={() => {
         // Another tab may have finished before its storage event arrives.
         const current = refreshProgress(session);

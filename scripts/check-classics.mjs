@@ -221,7 +221,7 @@ async function checkResult(area, item, mode, status, missed = false) {
     if (item.number === 17) assert.ok(title.includes("ありわらのなりひらあそん"));
   }
   assert.equal(await sheet.locator(".classic-sources").getAttribute("data-edition"), item.id + "-v" + item.revision);
-  const buttons = ["横書き", "縦書き", mode === "百首通し" ? "次へ" : "もう一度", "練習を閉じる"];
+  const buttons = ["横書き", "縦書き", ...(mode === "百首通し" ? ["次へ"] : ["もう一度", "次の番へ", "ランダムに一首"]), "練習を閉じる"];
   if (recordedBuild) buttons.push("一首を聴く");
   assert.deepEqual(await sheet.getByRole("button").allTextContents(), buttons);
   assert.equal((await sheet.innerText()).includes("最後の入力にミスがありました。"), missed);
