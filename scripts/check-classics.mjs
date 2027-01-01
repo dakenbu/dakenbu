@@ -1199,8 +1199,16 @@ async function check(page, origin, width) {
     { ...localStorage }, { ...sessionStorage }, document.cookie, await indexedDB.databases(),
   ]);
   const before = await storage();
+  const builtFiles = readdirSync(assets + "/assets", { withFileTypes: true });
+  const soundUrls = [/^mechanical-keys-[\w-]+\.wav$/, /^desk-reflections-[\w-]+\.wav$/].map(pattern => {
+    const matches = builtFiles.filter(file => file.isFile() && pattern.test(file.name));
+    assert.equal(matches.length, 1, "Expected one built asset matching " + pattern);
+    return origin + "/assets/" + matches[0].name;
+  });
   const traffic = [];
   page.on("request", req => {
+    if (req.method() === "GET" && req.resourceType() === "fetch" &&
+      soundUrls.includes(req.url()) && req.postData() === null) return;
     if (req.method() !== "GET" || ["fetch", "xhr", "ping"].includes(req.resourceType())) traffic.push(req.url());
   });
   page.on("websocket", ws => traffic.push(ws.url()));

@@ -3,7 +3,9 @@ import { ogura, type OguraPoem } from "../../shared/ogura";
 import { karutaPath, oguraStoryPath } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { keepTypingFocus } from "../components/TypingGame";
+import { keyCodeForSound } from "../components/useTypingInput";
 import { Link } from "../lib/router";
+import { soundEngine } from "../lib/sound";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraAnswer, OguraPaper, OguraTyping } from "./OguraTyping";
@@ -27,6 +29,23 @@ function Exercise({ round, completed, dispatch, next, close }: {
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
   const visible = usedModel || done;
+
+  // The input unmounts on the final press. Keep its keyup through the result.
+  useEffect(() => {
+    const release = (event: KeyboardEvent) => {
+      if (event.code && event.code !== "Unidentified") soundEngine.release(event.code);
+      else if (/^[ -~]$/.test(event.key)) soundEngine.release(keyCodeForSound(event.key));
+    };
+    const cancel = () => soundEngine.cancelPending();
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", cancel);
+    return () => {
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", cancel);
+      cancel();
+    };
+  }, []);
+
   return <article className="classic-sheet" onMouseDownCapture={e => {
     // Retry/next can move text or a link under the second press. Keep
     // focus before the browser blurs the new input, then cancel the click.
@@ -155,6 +174,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   }
 
   function launch(initial: Round, current: typeof session) {
+    void soundEngine.prepare();
     setSession(current);
     opened.current = openedProgress(current);
     setRound(initial);
@@ -164,6 +184,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     if (!round || round.status === "stopped") return;
     const result = update(round, action);
     if (result !== round && action.type === "retry") {
+      void soundEngine.prepare();
       const current = saveCurrent(refreshProgress(session), result);
       opened.current = openedProgress(current);
       setSession(current);

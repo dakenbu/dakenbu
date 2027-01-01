@@ -5,6 +5,7 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import type { MatchView } from "../../shared/karuta";
 import { kimariji, ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
+import { soundEngine } from "../lib/sound";
 import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, selectPoems, todayPoem } from "./ogura-progress";
 import PracticePage from "./PracticePage.tsx";
 import { practiceRoute } from "./routes";
@@ -88,6 +89,7 @@ async function mount(path = "/practice/hyakunin-isshu", strict = false) {
 }
 
 test("かな入力を保って百人一首を開き、英字・ローマ字に切り替えたら練習できる", async ({ onTestFinished }) => {
+  const prepare = vi.spyOn(soundEngine, "prepare");
   const key = "dakenbu_training_method_v1";
   for (const store of [localStorage, sessionStorage]) {
     const previous = store.getItem(key);
@@ -122,7 +124,9 @@ test("かな入力を保って百人一首を開き、英字・ローマ字に�
   expect(localStorage.getItem(progressKey)).toBeNull();
   for (const store of [localStorage, sessionStorage]) expect(store.getItem(key)).toBe("kana");
   click("英字・ローマ字");
+  expect(prepare).not.toHaveBeenCalled();
   click("第1番から始める");
+  expect(prepare).toHaveBeenCalledTimes(1);
   expect(host.querySelector(".ogura-typing input")).not.toBeNull();
   expect(host.querySelector("textarea")).toBeNull();
   expect(host.querySelector(".practice-method")).toBeNull();
@@ -417,6 +421,175 @@ function preedit(field: HTMLInputElement, value: string, physical = false) {
   if (physical) act(() => { press(field, "Process", { code: "Key" + value.slice(-1).toUpperCase(), keyCode: 229 }); });
   edit(field, value, "insertCompositionText", true);
 }
+
+function keyUp(field: HTMLInputElement, key: string, code: string) {
+  field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, code }));
+}
+
+test("打鍵音は判定した実キーに一度だけ対応し、結果表示後も最後のキーを離せる", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const sound = vi.spyOn(soundEngine, "press");
+  const release = vi.spyOn(soundEngine, "release");
+  const cancel = vi.spyOn(soundEngine, "cancelPending");
+  const field = typingField(host);
+  act(() => { press(field, "k", { repeat: true }); });
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  typeKeys(host, "k");
+  hidden.mockRestore();
+  act(() => { field.blur(); });
+  typeKeys(host, "k");
+  expect(typed(host)).toBe("");
+  expect(sound).not.toHaveBeenCalled();
+
+  act(() => {
+    field.focus();
+    press(field, "k", { code: "KeyV" });
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "k", code: "KeyV" }));
+    press(field, "x");
+  });
+  expect(typed(host)).toBe("k");
+  expect(sound.mock.calls).toEqual([["KeyV", "k", "hit"], ["KeyX", "x", "miss"]]);
+  expect(release).toHaveBeenCalledExactlyOnceWith("KeyV");
+  const keys = example(start(ogura[16], "lower"));
+  typeKeys(host, keys.slice(1, -1));
+  sound.mockClear();
+  typeKeys(host, "aaa");
+  expect(typed(host)).toBe(keys);
+  expect(typingField(host)).toBeNull();
+  expect(sound).toHaveBeenCalledExactlyOnceWith("KeyA", "a", "clear");
+  expect(cancel).not.toHaveBeenCalled();
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyA" }));
+  expect(release.mock.calls).toEqual([["KeyV"], ["KeyA"]]);
+});
+
+test("IMEで未確定のaを消して打ち直すと、確定した一打だけをKeyQで鳴らして離せる", async ({ onTestFinished }) => {
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
+  const field = typingField(host);
+  const sound = vi.spyOn(soundEngine, "press");
+  const release = vi.spyOn(soundEngine, "release");
+  const down = () => act(() => { press(field, "a", { code: "KeyQ", keyCode: 229 }); });
+  down();
+  compose(field, "compositionstart");
+  preedit(field, "a");
+  keyUp(field, "a", "KeyQ");
+  edit(field, "", "deleteCompositionText", true);
+  expect(sound).not.toHaveBeenCalled();
+  down();
+  preedit(field, "a");
+  compose(field, "compositionend", "a");
+  keyUp(field, "a", "KeyQ");
+  expect(typed(host)).toBe("a");
+  expect(sound.mock.calls).toEqual([["KeyQ", "a", "hit"]]);
+  expect(release.mock.calls).toEqual([["KeyQ"], ["KeyQ"]]);
+});
+
+test("IMEでkからkaに伸びた後も、押下中の文字が分かるときだけ実キーで鳴らす", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const sound = vi.spyOn(soundEngine, "press");
+  const release = vi.spyOn(soundEngine, "release");
+  compose(field, "compositionstart");
+  for (const [key, code, value] of [
+    ["k", "KeyV", "k"], ["a", "KeyQ", "ka"], ["r", "KeyW", "kar"], ["Process", "KeyQ", "kara"],
+  ]) {
+    act(() => { press(field, key, { code, isComposing: true }); });
+    preedit(field, value);
+    keyUp(field, key, code);
+  }
+  expect(typed(host)).toBe("kara");
+  expect(sound.mock.calls).toEqual([
+    ["KeyK", "k", "hit"], ["KeyQ", "a", "hit"], ["KeyW", "r", "hit"], ["KeyA", "a", "hit"],
+  ]);
+  expect(release.mock.calls).toEqual([["KeyV"], ["KeyQ"], ["KeyW"], ["KeyQ"]]);
+});
+
+test("keyupのcodeが空かUnidentifiedのときだけ入力文字から押下時と同じコードを補う", async ({ onTestFinished }) => {
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const field = typingField(host);
+  const sound = vi.spyOn(soundEngine, "press");
+  const release = vi.spyOn(soundEngine, "release");
+  const up = (key: string, code: string) => window.dispatchEvent(new KeyboardEvent("keyup", { key, code }));
+  for (const [key, code] of [["k", ""], ["A", "Unidentified"]]) {
+    act(() => { press(field, key, { code }); });
+    edit(field, key);
+    up(key, code);
+  }
+  expect(sound.mock.calls).toEqual([["KeyK", "k", "hit"], ["KeyA", "a", "hit"]]);
+  up("q", "KeyN");
+  up("n", "KeyQ");
+  up("", "");
+  up("Unidentified", "Unidentified");
+  up("Process", "");
+  expect(release.mock.calls).toEqual([["KeyK"], ["KeyA"], ["KeyN"], ["KeyQ"]]);
+});
+
+test("打鍵音の保留はblurと離脱で取り消し、閉じた後や再訪時にリスナーを残さない", async ({ onTestFinished }) => {
+  const { host, click, show, cleanup } = await mount();
+  onTestFinished(cleanup);
+  const sound = vi.spyOn(soundEngine, "press");
+  const release = vi.spyOn(soundEngine, "release");
+  const cancel = vi.spyOn(soundEngine, "cancelPending");
+  const interrupt = () => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyK" }));
+    window.dispatchEvent(new Event("blur"));
+  };
+  click("一人練習　開く");
+  interrupt();
+  expect(release).not.toHaveBeenCalled();
+  expect(cancel).not.toHaveBeenCalled();
+  for (const leave of ["閉じる", "ページ移動"]) {
+    click("今日の一首");
+    const field = typingField(host);
+    preedit(field, "k", true);
+    preedit(field, "ka", true);
+    expect(sound.mock.calls.map(([code]) => code)).toEqual(["KeyK", "KeyA"]);
+    interrupt();
+    expect(release).toHaveBeenCalledExactlyOnceWith("KeyK");
+    expect(cancel).toHaveBeenCalledTimes(1);
+    if (leave === "閉じる") click("練習を閉じる");
+    else await show("/karuta");
+    interrupt();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    sound.mockClear();
+    release.mockClear();
+    cancel.mockClear();
+  }
+});
+
+test.each(["音OFF", "ミス音なし"])("%sでも共通設定に任せてミスを表示し、打ち直しと保存ができる", async setting => {
+  const { enabled, miss } = soundEngine.getSettings();
+  const off = setting === "音OFF";
+  const key = off ? "dakenbu_sound_enabled" : "dakenbu_sound_miss";
+  const previous = localStorage.getItem(key);
+  onTestFinished(() => {
+    if (off) soundEngine.setEnabled(enabled);
+    else void soundEngine.selectMissSound(miss);
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+  });
+  if (off) soundEngine.setEnabled(false);
+  else void soundEngine.selectMissSound("silent");
+  const audio = vi.fn(class { constructor() { throw new Error("音声出力なし"); } });
+  vi.stubGlobal("AudioContext", audio);
+  const { host, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  const sound = vi.spyOn(soundEngine, "press");
+  typeKeys(host, "x");
+  expect(sound).toHaveBeenCalledExactlyOnceWith("KeyX", "x", "miss");
+  expect(host.textContent).toContain("ミス！ もう一度");
+  enterExample(host, start(ogura[16], "lower"));
+  expect(host.textContent).toContain("自力で正解");
+  expect(entry(loadProgress().progress, ogura[16], "lower")?.status).toBe("solo");
+  if (off) expect(audio).not.toHaveBeenCalled();
+  else expect(audio).toHaveBeenCalled();
+});
 
 for (const mode of ["lower", "kimari"] as const) {
   test(mode + " 第17番で正打と確定したかなだけを表示し、ミスがあっても自力で正解できる", async ({ onTestFinished }) => {
@@ -983,14 +1156,18 @@ for (const physical of [false, true]) {
     test(mode + " 変換中の最終打で一度だけ完了し、次の回に持ち越さない code=" + physical, async ({ onTestFinished }) => {
       const { host, click, cleanup, send } = await mount();
       onTestFinished(cleanup);
+      const prepare = vi.spyOn(soundEngine, "prepare").mockReturnValue(new Promise<void>(() => {}));
+      const sound = vi.spyOn(soundEngine, "press").mockImplementation(() => {});
       click("一人練習　開く");
       click(modes[mode]);
+      expect(prepare).not.toHaveBeenCalled();
       if (mode === "hundred") click("第1番から始める");
       else {
         click("次の10首");
         act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[6].click());
       }
       const round = start(ogura[mode === "hundred" ? 0 : 16], mode);
+      expect(prepare).toHaveBeenCalledTimes(1);
       const keys = example(round);
       const field = typingField(host);
       const write = vi.spyOn(Storage.prototype, "setItem");
@@ -1006,11 +1183,19 @@ for (const physical of [false, true]) {
       compose(field, "compositionend", keys);
       edit(field, keys);
       expect(write).toHaveBeenCalledTimes(1);
+      expect(sound.mock.calls).toEqual([...keys].map((key, i) =>
+        ["Key" + key.toUpperCase(), key, i === keys.length - 1 ? "clear" : "hit"]));
       click(mode === "hundred" ? "次へ" : "もう一度");
+      expect(prepare).toHaveBeenCalledTimes(2);
       expect(typingField(host)).not.toBe(field);
       edit(field, keys.slice(-1));
       expect(typed(host)).toBe("");
       expect(host.querySelector('[role="status"]')?.textContent).toBe("");
+      expect(sound).toHaveBeenCalledTimes(keys.length);
+      const first = mode === "hundred" ? example(start(ogura[1], mode))[0] : keys[0];
+      typeKeys(host, first);
+      expect(sound).toHaveBeenLastCalledWith("Key" + first.toUpperCase(), first, "hit");
+      expect(sound).toHaveBeenCalledTimes(keys.length + 1);
       expect(send).not.toHaveBeenCalled();
     });
   }
@@ -1045,8 +1230,13 @@ test("同じ入力でミスの直後に打ち終えたら結果にも知らせ�
   const keys = example(start(ogura[16], "lower"));
   typeKeys(host, keys.slice(0, -1));
   const write = vi.spyOn(Storage.prototype, "setItem");
+  const sound = vi.spyOn(soundEngine, "press");
+  const cancel = vi.spyOn(soundEngine, "cancelPending");
   preedit(field, "k");
+  expect(sound).not.toHaveBeenCalled();
   preedit(field, "ka");
+  expect(sound.mock.calls).toEqual([["KeyK", "k", "miss"], ["KeyA", "a", "clear"]]);
+  expect(cancel).not.toHaveBeenCalled();
   expect(typed(host)).toBe(keys);
   expect(host.textContent).toContain("自力で正解");
   expect(host.textContent).toContain("ミス");

@@ -5,7 +5,7 @@ import { inFocusMode, type TypingBoardProps, type TypingSource } from "./TypingG
 
 // Match the existing sound engine's keyup codes when a physical keyboard
 // is used with the focused text field.
-function keyCodeForSound(key: string) {
+export function keyCodeForSound(key: string) {
   if (key === ",") return "Comma";
   if (key === ".") return "Period";
   if (key === "-") return "Minus";

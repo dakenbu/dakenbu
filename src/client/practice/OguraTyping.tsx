@@ -1,7 +1,8 @@
 import { memo, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TypingDisplayState } from "../../shared/typing-engine";
 import { RomajiGuide, TypingInput } from "../components/TypingInput";
-import { useTypingInput } from "../components/useTypingInput";
+import { keyCodeForSound, useTypingInput } from "../components/useTypingInput";
+import { soundEngine } from "../lib/sound";
 import { authorReadings, memoryMode, promptFor, type Round } from "./classics";
 import { createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
@@ -188,12 +189,35 @@ export function OguraTyping({ round, vertical, complete, close }: {
   const guide = useId();
   const target = round.mode === "author" ? "肩書を含む作者名" : "下の句";
 
-  function judge(letters: string) {
+  // An IME can deliver several letters together. Only a unique, still-held
+  // key can pair a letter's sound with the physical keyup in Classics.
+  const heldKeys = useRef(new Map<string, string>());
+  useLayoutEffect(() => {
+    const keys = heldKeys.current;
+    const forget = (event: KeyboardEvent) => keys.delete(event.code);
+    const clear = () => keys.clear();
+    window.addEventListener("keyup", forget);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("keyup", forget);
+      window.removeEventListener("blur", clear);
+      clear();
+    };
+  }, []);
+
+  function imeSoundCode(key: string) {
+    const matches = [...heldKeys.current].filter(([, letter]) => letter === key);
+    return matches.length === 1 ? matches[0][0] : keyCodeForSound(key);
+  }
+
+  function judge(letters: string, code?: string) {
     if (document.hidden || document.activeElement !== field.current || engine.isCompleted()) return;
     let missed = false;
     let view;
     for (const key of letters) {
       const result = engine.inputKey(key);
+      const sound = !result.accepted ? "miss" : result.wordCompleted ? "clear" : "hit";
+      soundEngine.press(code ?? imeSoundCode(key), key, sound);
       if (!result.accepted) {
         missed = true;
         continue;
@@ -215,8 +239,8 @@ export function OguraTyping({ round, vertical, complete, close }: {
   const { exercise, field, inputProps, focused, compact } = useTypingInput({
     phase: "playing", mode: "ordered", word, onStart: () => {}, onAbort: close,
     onIme: () => setNotice("半角英字に切り替えてください"),
-    onType(key, _code, _time, source) {
-      if (source !== "repeat") judge(key);
+    onType(key, code, _time, source) {
+      if (source !== "repeat") judge(key, source === "composition" ? undefined : code);
     },
   }, true, { liveComposition: { hidePreedit: memoryMode(round.mode), onLetters: judge } });
 
@@ -306,7 +330,13 @@ export function OguraTyping({ round, vertical, complete, close }: {
         <div id={guide}>{phrase
           ? <RomajiGuide typed={phrase.typed} remaining={phrase.remaining} />
           : <Guide state={state} showModel={round.usedModel} />}</div>
-        <TypingInput {...inputProps} aria-describedby={prompt + " " + guide} />
+        <TypingInput {...inputProps} aria-describedby={prompt + " " + guide}
+          onKeyDownCapture={({ code, key }) => {
+            if (!code || code === "Unidentified") return;
+            if (/^[ -~]$/.test(key)) heldKeys.current.set(code, key.toLowerCase());
+            else heldKeys.current.delete(code);
+          }}
+          onBlurCapture={() => heldKeys.current.clear()} />
       </div>
       <p role="status" style={{ width: "fit-content", lineHeight: "normal" }} className="min-h-7 font-bold text-shu">{notice}</p>
     </section>
