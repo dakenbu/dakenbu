@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
 import { karutaPath, matchPage, oguraAllPath, oguraPath, oguraPracticePath, oguraStoryPath, type OguraTarget } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -6,6 +6,8 @@ import { keepTypingFocus } from "../components/TypingGame";
 import { keyCodeForSound } from "../components/useTypingInput";
 import { Link, navigate } from "../lib/router";
 import { soundEngine } from "../lib/sound";
+import { Listen, useOguraAudio, type OguraAudio } from "./OguraAudio";
+import type { OguraStart } from "./ogura-audio";
 import { OguraSources } from "./OguraSources";
 import { HundredStart, OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraPaper, OguraTyping } from "./OguraTyping";
@@ -20,11 +22,12 @@ function title(item: OguraPoem, mode: Mode, visible: boolean) {
   return `小倉百人一首　第${item.number}番${author}`;
 }
 
-function Exercise({ round, progress, dispatch, next, close }: {
+function Exercise({ round, progress, dispatch, next, close, audio, startedByClick }: {
   round: Round; progress: Progress; dispatch: (action: Action) => void; next: (restart?: Progress) => void; close: () => void;
+  audio?: OguraAudio;
+  startedByClick: RefObject<boolean>;
 }) {
   const [vertical, setVertical] = useState(false);
-  const startedByClick = useRef(false);
   const { item, mode, status, usedModel, answer } = round;
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && progress.completed === ogura.length;
@@ -47,19 +50,22 @@ function Exercise({ round, progress, dispatch, next, close }: {
   }, []);
 
   return <article className={done ? "classic-sheet ogura-result" : "classic-sheet"} onMouseDownCapture={e => {
-    // Retry/next can move text or a link under the second press. Keep
+    // Start/retry/next can move a control or link under the second press. Keep
     // focus before the browser blurs the new input, then cancel the click.
     if (e.detail === 1) startedByClick.current = false;
     else if (e.detail > 1 && startedByClick.current) keepTypingFocus(e);
   }} onClickCapture={e => {
-    if (e.detail <= 1) return;
+    if (e.detail <= 1) {
+      startedByClick.current = false;
+      return;
+    }
     if (startedByClick.current) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
-    // Direction toggles remain available even on repeated clicks.
-    if (e.target instanceof Element && e.target.closest("button:not([aria-pressed])")) {
+    // A second click can change direction or stop a reading immediately.
+    if (e.target instanceof Element && e.target.closest("button:not([aria-pressed], [data-listening])")) {
       e.stopPropagation();
     }
   }}>
@@ -84,9 +90,9 @@ function Exercise({ round, progress, dispatch, next, close }: {
         <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
       {finished && <HundredStart progress={progress} disabled={false} beginHundred={next} />}
-    </> : <OguraTyping key={item.id} round={round} vertical={vertical} close={close}
+    </> : <OguraTyping key={item.id} round={round} vertical={vertical} close={close} player={audio?.player}
       complete={answer => dispatch({ type: "complete", answer })} />}
-    <div className="mb-3 flex flex-wrap items-center gap-3">
+    <div className={`flex flex-wrap items-center gap-x-3 ${audio ? "ogura-actions" : "mb-3 gap-y-3"}`}>
       {done && !finished &&
         <button type="button" className="btn-keycap min-h-11 px-4 py-2"
           onClick={e => {
@@ -100,6 +106,7 @@ function Exercise({ round, progress, dispatch, next, close }: {
         onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
       <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
         onClick={close}><span>練習を閉じる</span></button>
+      {audio && <Listen audio={audio} round={round} />}
       {mode === "full" && item.number === 17 &&
         <Link to={oguraStoryPath} className="action-link"><span>物語「二本の指」<PageLinkIcon /></span></Link>}
     </div>
@@ -113,8 +120,11 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
   const opened = useRef<ReturnType<typeof openedProgress>>({ lap: null, recordId: undefined });
   const [open, setOpen] = useState(!!target);
   const active = useRef<OguraTarget | undefined>(undefined);
-  const restartFrom = useRef<Progress | undefined>(undefined);
+  const menuStart = useRef<{ path: string; restart?: Progress } | undefined>(undefined);
   const provisional = useRef<Round | undefined>(undefined);
+  const audio = useOguraAudio();
+  const player = audio?.player;
+  const startedByClick = useRef(false);
   const { progress } = session;
 
   // Adopt the first identified record once, including after a failed
@@ -163,17 +173,20 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     return current.previous !== undefined || current.pausedAt !== undefined;
   }
 
-  function beginHundred(restart?: Progress, method = choice.method, current = refreshProgress(session)) {
+  function beginHundred(restart?: Progress, { method = choice.method, current = refreshProgress(session), reason = "continue" }: {
+    method?: Round["method"]; current?: typeof session; reason?: OguraStart;
+  } = {}) {
     const finished = current.progress.completed === ogura.length;
     // A stale start or next button must not reset a completed run.
     if (finished && (!restart || current.progress.lap !== restart.lap || current.progress.recordId !== restart.recordId)) {
+      player?.stop();
       setSession(current);
       setRound(undefined);
       return;
     }
     const initial = start(ogura[finished ? 0 : current.progress.completed], "hundred", method);
     provisional.current = !current.screenOnly && !hasReadProgress(current) ? initial : undefined;
-    launch(initial, saveCurrent(current, initial, finished));
+    launch(initial, saveCurrent(current, initial, finished), reason);
   }
 
   // Only the first successful refresh can move an untouched provisional question.
@@ -181,9 +194,15 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     if (!round || provisional.current !== round || !hasReadProgress(session)) return;
     provisional.current = undefined;
     if (round.item.number !== progress.completed + 1) {
-      beginHundred(undefined, round.method, session);
+      beginHundred(undefined, { method: round.method, current: session, reason: "correct" });
     }
   }, [round, session]);
+
+  function startFromMenu(path: string, restart?: Progress) {
+    // Keep the gesture and the restart snapshot out of the history entry.
+    menuStart.current = { path, restart };
+    navigate(path);
+  }
 
   function begin(item: OguraPoem, mode: Exclude<Mode, "hundred">, filters?: Filters) {
     if (filters?.weak || filters?.status) {
@@ -193,7 +212,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
         return;
       }
     }
-    navigate(oguraPracticePath(item.number, mode));
+    startFromMenu(oguraPracticePath(item.number, mode));
   }
 
   // A history jump can skip the menu and land on the same stable target.
@@ -201,6 +220,8 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
   useEffect(() => {
     if (!target) return;
     const revisit = () => {
+      player?.stop();
+      startedByClick.current = false;
       const route = matchPage(window.location.pathname);
       if (route?.page !== "ogura-practice" || route.target !== target) return;
       active.current = undefined;
@@ -208,7 +229,9 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     };
     // A back/forward cache restore can skip popstate.
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted && (target.mode !== "hundred" || round?.status !== "playing")) revisit();
+      if (!event.persisted) return;
+      if (target.mode === "hundred" && round?.status === "playing") player?.stop();
+      else revisit();
     };
     window.addEventListener("popstate", revisit);
     window.addEventListener("pageshow", onPageShow);
@@ -216,7 +239,7 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
       window.removeEventListener("popstate", revisit);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [target, round?.status]);
+  }, [target, round?.status, player]);
 
   // The router renders even for a jump between identical URLs. The active
   // target guards ordinary renders and StrictMode's repeated layout effect.
@@ -227,23 +250,28 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     }
     if (active.current === target) return;
     active.current = target;
-    const restart = restartFrom.current;
-    restartFrom.current = undefined;
+    const opening = menuStart.current?.path === window.location.pathname ? menuStart.current : undefined;
+    menuStart.current = undefined;
     if (!target) {
+      // The router can commit the menu and remove revisit before its turn
+      // in the same popstate event. The player stays mounted on the menu.
+      player?.stop();
       setSession(refreshProgress);
       setRound(undefined);
       return;
     }
     setOpen(true);
-    if (target.mode === "hundred") beginHundred(restart);
+    const reason = opening ? "menu" : "restore";
+    if (target.mode === "hundred") beginHundred(opening?.restart, { reason });
     else {
       const initial = start(ogura[target.number - 1], target.mode, choice.method);
-      launch(initial, saveCurrent(refreshProgress(session), initial));
+      launch(initial, saveCurrent(refreshProgress(session), initial), reason);
     }
   });
 
-  function launch(initial: Round, current: typeof session) {
+  function launch(initial: Round, current: typeof session, reason: OguraStart) {
     void soundEngine.prepare();
+    audio?.begin(initial, reason);
     setSession(current);
     opened.current = openedProgress(current);
     setRound(initial);
@@ -254,10 +282,12 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
     const result = update(round, action);
     if (result !== round && action.type === "retry") {
       void soundEngine.prepare();
+      audio?.begin(result, "continue");
       const current = saveCurrent(refreshProgress(session), result);
       opened.current = openedProgress(current);
       setSession(current);
     } else if (result !== round && (action.type === "show" || result.status === "done")) {
+      if (result.status === "done") player?.stop();
       const { stopped, ...saved } = saveProgress(session, result, false, opened.current);
       setSession(saved);
       if (stopped) {
@@ -280,6 +310,10 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
   }
 
   const solo = <section className="classics" aria-label="一人練習"
+    onClickCapture={e => {
+      // A menu click can mount Listen under the pointer before the next press.
+      if (!round) startedByClick.current = !!player?.hasVoice && e.detail === 1;
+    }}
     onKeyDown={e => { if (e.defaultPrevented && !e.repeat) keepQuestion(); }}
     onInput={keepQuestion} onCompositionEnd={keepQuestion}>
     {!target && <>
@@ -301,11 +335,8 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
         <p role="alert" className="text-shu">{session.pendingAfterReload
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
-      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!target} initialMode={target?.mode}
-        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={restart => {
-          restartFrom.current = restart;
-          navigate(oguraAllPath);
-        }}>
+      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!target} initialMode={target?.mode} audio={audio}
+        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={restart => startFromMenu(oguraAllPath, restart)}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
       </OguraMenu>
@@ -334,8 +365,8 @@ export default function Classics({ choice, target }: { choice: PersonalMethod; t
           close();
         }}>進捗を再読み込み</button>
     </article> : round && <Exercise key={round.mode === "hundred" ? "hundred" : round.item.id + round.mode}
-      round={round} progress={progress} dispatch={dispatch} close={close}
-      next={restart => beginHundred(restart, round.method)} />}
+      round={round} progress={progress} dispatch={dispatch} close={close} audio={audio}
+      startedByClick={startedByClick} next={restart => beginHundred(restart, { method: round.method })} />}
   </section>;
   return <>
     {solo}

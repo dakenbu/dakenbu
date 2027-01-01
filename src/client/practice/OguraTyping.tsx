@@ -7,6 +7,7 @@ import { hasOpenDialog } from "../lib/kana-input";
 import { strokeId } from "../lib/kana-keys";
 import { soundEngine } from "../lib/sound";
 import { authorReadings, memoryMode, promptFor, type Answer, type Round } from "./classics";
+import type { OguraPlayer } from "./ogura-audio";
 import { createOguraKana, createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
 
@@ -70,11 +71,30 @@ function lastLine(board: HTMLElement, selector: string) {
 
 type Placement = { checkOnKey: boolean; notice?: { center: number; height: number; scrollY: number } };
 
-function fitPaperHeight(paper: HTMLElement, current: HTMLElement, lower: HTMLElement, height: number) {
+// Keep the space made for loading through the first resize observation and
+// subsequent keystrokes, even after the message has disappeared.
+const loadingFit = new WeakMap<HTMLElement, { current: Element; height: number; width: number; vertical?: string }>();
+
+function fitPaperHeight(paper: HTMLElement, current: Element, height: number, lower: HTMLElement | { shrink: number }) {
   const frame = paper.getBoundingClientRect();
   const phrase = current.getBoundingClientRect();
+  const vertical = paper.dataset.vertical;
+  if ("shrink" in lower) {
+    const limit = frame.height - lower.shrink;
+    // Only borrow space below the current phrase. Never scroll it out of the paper.
+    if (phrase.top < frame.top || phrase.bottom > frame.top + limit) return false;
+    paper.style.maxHeight = `${limit}px`;
+    loadingFit.set(paper, { current, height, width: frame.width, vertical });
+    return true;
+  }
   // Reserve the whole guide and any wrapped notice, including the gap below the paper.
   const room = height - (lower.getBoundingClientRect().bottom - frame.bottom);
+  const fit = loadingFit.get(paper);
+  if (fit) {
+    if (fit.current === current && fit.height === height && fit.width === frame.width && fit.vertical === vertical &&
+        frame.bottom - phrase.top <= room) return;
+    loadingFit.delete(paper);
+  }
   // Compare in the unscrolled poem's coordinates. scrollHeight rounds to whole pixels.
   const start = phrase.top - frame.top + paper.scrollTop;
   if (paper.scrollHeight > Math.round(start + room)) {
@@ -88,6 +108,93 @@ function fitPaperHeight(paper: HTMLElement, current: HTMLElement, lower: HTMLEle
     paper.style.maxHeight = "";
     paper.scrollTop = 0;
   }
+}
+
+function loadingLine(element: Element) {
+  return element.closest(".classic-sheet")?.querySelector(".ogura-loading");
+}
+
+export function loadingArea(header: Element | null | undefined) {
+  const view = window.visualViewport;
+  const offset = view?.offsetTop ?? 0;
+  const top = Math.max(offset, header?.getBoundingClientRect().bottom ?? 0);
+  const bottom = offset + (view?.height ?? window.innerHeight);
+  return { top, bottom, width: view?.width ?? window.innerWidth };
+}
+
+// The sticky header may finish shrinking after the viewport resize. Its
+// height can change without resizing the input or its guide.
+function watchLoadingHeader(input: HTMLElement, observer: ResizeObserver, line = loadingLine(input)) {
+  const header = input.closest("main")?.previousElementSibling;
+  if (!line || !header) return;
+  let placed: { index: number; area: ReturnType<typeof loadingArea>; events: AbortController } | undefined;
+
+  function clear() {
+    placed?.events.abort();
+    placed = undefined;
+  }
+  // The sibling loading line can appear or disappear without a change of phrase.
+  const sync = (index: number | undefined) => {
+    const active = line.textContent ? index : undefined;
+    if (placed?.index === active) return;
+    clear();
+    if (active === undefined || document.hidden || document.activeElement !== input) return;
+    const events = new AbortController();
+    placed = { index: active, area: loadingArea(header), events };
+    observer.observe(header);
+    // As in watchLoading, a gesture takes precedence over automatic placement.
+    // Keep the aborted entry until this load or phrase ends.
+    const release = () => events.abort();
+    events.signal.addEventListener("abort", () => observer.unobserve(header));
+    const options = { capture: true, passive: true, signal: events.signal };
+    for (const event of ["wheel", "touchstart", "pointerdown", "blur", "pagehide", "visibilitychange"]) {
+      window.addEventListener(event, release, options);
+    }
+    window.addEventListener("keydown", event => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) release();
+    }, options);
+  };
+  const changed = () => {
+    if (!placed || placed.events.signal.aborted || !line.textContent ||
+        document.hidden || document.activeElement !== input) return false;
+    const { top, bottom } = loadingArea(header);
+    return placed.area.top !== top || placed.area.bottom !== bottom;
+  };
+  function remember() {
+    if (placed && !placed.events.signal.aborted) placed.area = loadingArea(header);
+  }
+  return { header, sync, changed, remember, clear };
+}
+
+export function revealLoading(first: Element, line = loadingLine(first)) {
+  if (!line?.textContent) return;
+  const { top, bottom } = loadingArea(line.closest("main")?.previousElementSibling);
+  // The notice follows the input but can sit on either side of Stop.
+  const anchor = first.getBoundingClientRect();
+  const notice = line.getBoundingClientRect();
+  let min = Math.ceil(Math.max(anchor.bottom, notice.bottom) - bottom);
+  let max = Math.floor(Math.min(anchor.top, notice.top) - top);
+  if (min > max && first instanceof HTMLButtonElement) {
+    // In a very short result, keep Stop operable even without the notice.
+    min = Math.ceil(anchor.bottom - bottom);
+    max = Math.floor(anchor.top - top);
+  } else if (min > 0 && min > max) {
+    // Keep the board's cursor placement if the whole input cannot fit.
+    const paper = first.closest<HTMLElement>(".classic-paper");
+    if (!paper || !fitPaperHeight(paper, first, bottom - top, { shrink: min - max })) return;
+    min = Math.ceil(line.getBoundingClientRect().bottom - bottom);
+    max = Math.floor(first.getBoundingClientRect().top - top);
+  }
+  if (min > max) return;
+  // Include Listen/Stop below the notice only when the current phrase
+  // and the input still fit. Never shorten the paper to fit the button.
+  const control = line.parentElement?.querySelector("[data-listening]");
+  if (control && first.matches('[aria-current="step"]')) {
+    const withControl = Math.ceil(control.getBoundingClientRect().bottom - bottom);
+    if (withControl <= max) min = Math.max(min, withControl);
+  }
+  const delta = Math.max(min, Math.min(0, max));
+  if (delta) window.scrollBy({ top: delta, behavior: "instant" });
 }
 
 // A wrapped guide can be taller than the space above the keyboard.
@@ -111,7 +218,7 @@ function revealInput(board: HTMLElement, input: HTMLElement, current: HTMLElemen
   if (paper && current) {
     paper.toggleAttribute("data-compact", bottom - top < compactHeight);
     paper.style.setProperty("--ogura-height", `${bottom - top}px`);
-    if (fitPaper) fitPaperHeight(paper, current, status?.textContent ? board : input, bottom - top);
+    if (fitPaper) fitPaperHeight(paper, current, bottom - top, status?.textContent ? board : input);
   }
   const phrase = current?.getBoundingClientRect();
   const box = input.getBoundingClientRect();
@@ -165,9 +272,16 @@ function revealInput(board: HTMLElement, input: HTMLElement, current: HTMLElemen
 
 interface TypingProps {
   round: Round;
+  player?: OguraPlayer;
   vertical: boolean;
   complete: (answer: Answer) => void;
   close: () => void;
+}
+
+function useOguraPhrase(player: OguraPlayer | undefined, index: number | undefined) {
+  useLayoutEffect(() => {
+    if (index !== undefined) player?.move(index);
+  }, [player, index]);
 }
 
 function playKey(code: string, key: string, result: KeyInputResult) {
@@ -181,19 +295,12 @@ export function OguraTyping(props: TypingProps) {
   return props.round.method === "kana" ? <KanaTyping {...props} /> : <RomanTyping {...props} />;
 }
 
-function kanaViewport(board: HTMLElement) {
-  const view = window.visualViewport;
-  const offset = view?.offsetTop ?? 0;
-  const top = Math.max(offset, board.closest("main")?.previousElementSibling?.getBoundingClientRect().bottom ?? 0);
-  return { top, bottom: offset + (view?.height ?? window.innerHeight) };
-}
-
 // Recall exercises have a clue on the paper but no current phrase.
 function revealKanaStart(board: HTMLElement) {
   const sheet = board.closest(".classic-sheet");
   const box = board.getBoundingClientRect();
   if (!sheet || !box.height) return false;
-  const { top, bottom } = kanaViewport(board);
+  const { top, bottom } = loadingArea(board.closest("main")?.previousElementSibling);
   for (const selector of ["h3", ".classic-paper"]) {
     const start = sheet.querySelector(selector)?.getBoundingClientRect().top;
     if (start === undefined || box.bottom - start > bottom - top) continue;
@@ -204,14 +311,16 @@ function revealKanaStart(board: HTMLElement) {
   return false;
 }
 
-function KanaTyping({ round, vertical, complete, close }: TypingProps) {
+function KanaTyping({ round, vertical, complete, close, player }: TypingProps) {
   const [{ engine, guide }] = useState(() => createOguraKana(round));
   const [state, setState] = useState(engine.display);
   const [notice, setNotice] = useState<"miss" | "ime">();
   const { index, typed, remaining, nextKey } = guide(state, round.usedModel);
+  useOguraPhrase(player, index);
   const prompt = useId();
   const initialPlacement = useRef(true);
   const checkOnKey = useRef(false);
+  const loading = useRef<ReturnType<typeof watchLoadingHeader>>(undefined);
 
   // Choosing a poem starts play on mount. Set the clock before useKanaBoard binds.
   useLayoutEffect(() => {
@@ -239,7 +348,7 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
   const followKey = useEffectEvent((resized = false) => {
     const node = ref.current;
     if ((!resized && !checkOnKey.current) || !node || document.hidden || document.activeElement !== node) return;
-    const { top, bottom } = kanaViewport(node);
+    const { top, bottom } = loadingArea(node.closest("main")?.previousElementSibling);
     const box = node.getBoundingClientRect();
     // Only a board taller than the viewport can advance out of view without resizing.
     checkOnKey.current = box.height > bottom - top;
@@ -267,38 +376,52 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
     const node = ref.current!;
     const position = () => {
       if (document.hidden || document.activeElement !== node) return;
+      const current = document.getElementById(prompt);
       if (initialPlacement.current) {
         initialPlacement.current = false;
-        if (revealKanaStart(node)) return;
+        if (revealKanaStart(node)) return current;
       }
-      const current = document.getElementById(prompt);
       if (!current) return followKey(true);
       checkOnKey.current = revealInput(node, node, current, true).checkOnKey;
+      return current;
     };
-    position();
+    const placePaper = () => {
+      const current = position();
+      if (current) {
+        loading.current?.remember();
+        revealLoading(current);
+      }
+    };
+    placePaper();
+    const hint = node.querySelector(".kana-hint")!;
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(entries => {
+      if (loading.current?.changed()) return placePaper();
       // The shared kana board can scroll to a resized key hint independently.
       if (entries.some(entry => entry.target === node)) position();
-      else followKey(true);
+      else if (entries.some(entry => entry.target === hint)) followKey(true);
     }) : undefined;
     observer?.observe(node);
-    observer?.observe(node.querySelector(".kana-hint")!);
+    observer?.observe(hint);
+    if (observer && index !== undefined) loading.current = watchLoadingHeader(node, observer);
     // Let the reader scroll freely until the next stroke.
     const moved = () => { checkOnKey.current = true; };
     const view = window.visualViewport;
     const viewport = view ?? window;
     window.addEventListener("scroll", moved);
     view?.addEventListener("scroll", moved);
-    viewport.addEventListener("resize", position);
+    viewport.addEventListener("resize", placePaper);
     node.addEventListener("focus", position);
     return () => {
+      loading.current?.clear();
+      loading.current = undefined;
       observer?.disconnect();
       window.removeEventListener("scroll", moved);
       view?.removeEventListener("scroll", moved);
-      viewport.removeEventListener("resize", position);
+      viewport.removeEventListener("resize", placePaper);
       node.removeEventListener("focus", position);
     };
   }, [ref, prompt, index, round.usedModel, vertical]);
+  useLayoutEffect(() => loading.current?.sync(index));
 
   return <>
     <OguraPaper round={round} vertical={vertical} current={index} currentId={prompt} />
@@ -319,7 +442,7 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
   </>;
 }
 
-function RomanTyping({ round, vertical, complete, close }: TypingProps) {
+function RomanTyping({ round, vertical, complete, close, player }: TypingProps) {
   const [{ word, engine }] = useState(() => createOguraTyping(round));
   const [phraseGuide] = useState(() => memoryMode(round.mode) ? undefined : createPhraseGuide(round.item.segments));
   function snapshot() {
@@ -327,6 +450,7 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
     return { state, phrase: phraseGuide?.(state) };
   }
   const [{ state, phrase }, setView] = useState(snapshot);
+  useOguraPhrase(player, phrase?.index);
   const [notice, setNotice] = useState("");
   const prompt = useId();
   const guide = useId();
@@ -394,13 +518,18 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
   }, [field, round.usedModel, vertical]);
 
   const placement = useRef<Placement>({ checkOnKey: false });
-  const position = useEffectEvent((reason?: "paper" | "noticeResize") => {
+  const loading = useRef<ReturnType<typeof watchLoadingHeader>>(undefined);
+  const position = useEffectEvent((reason?: "paper" | "guide" | "noticeResize") => {
     if (reason === "noticeResize" && !notice) return;
     const input = field.current;
     if (!input || !exercise.current || document.hidden || document.activeElement !== input) return;
     const current = phrase && document.getElementById(prompt);
-    placement.current = revealInput(exercise.current, input, current, reason === "paper",
+    placement.current = revealInput(exercise.current, input, current, reason === "paper" || reason === "guide",
       reason === "noticeResize" ? placement.current : undefined);
+    if (reason === "paper" && current) {
+      loading.current?.remember();
+      revealLoading(current);
+    }
   });
 
   // Observe wrapping instead of measuring on every correct key. Scrolling
@@ -409,9 +538,12 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
     if (!exercise.current || typeof ResizeObserver === "undefined") return;
     const status = exercise.current.querySelector('[role="status"]')!;
     const input = field.current!;
+    const line = phraseGuide && loadingLine(input);
     const observer = new ResizeObserver(entries => {
+      if (loading.current?.changed()) return position("paper");
+      if (entries.every(entry => entry.target === loading.current?.header)) return;
       // An alternate spelling can wrap the guide within the same phrase.
-      if (entries.some(entry => entry.target === input)) return position("paper");
+      if (entries.some(entry => entry.target === input)) return position("guide");
       // A wrapping notice can resize its parent without changing the input itself.
       position(entries.some(entry => entry.target === status) ? "noticeResize" : undefined);
     });
@@ -419,7 +551,11 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
     observer.observe(input);
     // fit-content tracks the font's width, normal line height tracks it when the width is capped.
     observer.observe(status);
+    if (line) loading.current = watchLoadingHeader(input, observer, line);
     const moved = () => {
+      // Let the reader scroll away during preparation without pulling them
+      // back on the next ordinary key. A tall guide still tracks its cursor.
+      if (line?.textContent) return;
       // Don't undo our own scroll when the next correct key clears the notice.
       const last = placement.current.notice;
       if (!last || window.scrollY !== last.scrollY) placement.current.checkOnKey = true;
@@ -435,32 +571,36 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
     view?.addEventListener("scroll", moved);
     window.addEventListener("scroll", moved);
     return () => {
+      loading.current?.clear();
+      loading.current = undefined;
       observer.disconnect();
       cancelAnimationFrame(frame);
       viewport.removeEventListener("resize", resized);
       view?.removeEventListener("scroll", moved);
       window.removeEventListener("scroll", moved);
     };
-  }, [exercise, field]);
+  }, [exercise, field, phraseGuide]);
 
-  // Forget the placed phrase on blur so refocusing also handles a missed resize.
-  const index = focused ? phrase?.index : undefined;
+  // Refit the input on refocus, but only a new phrase should bring the
+  // loading line back after the reader moved away.
+  const index = phrase?.index;
+  useLayoutEffect(() => loading.current?.sync(index));
   const paperVertical = phrase && vertical;
   const paperNotice = phrase && notice;
   const lastLayout = useRef<{
-    index?: number; paperVertical?: boolean; paperNotice?: string; compact: boolean;
-  }>({ compact });
+    index?: number; focused: boolean; paperVertical?: boolean; paperNotice?: string; compact: boolean;
+  }>({ compact, focused: false });
   useLayoutEffect(() => {
     const last = lastLayout.current;
     // The shared layout effect may have just centered the input over the keyboard.
-    if (index !== undefined &&
-        (last.index !== index || last.paperVertical !== paperVertical || last.paperNotice !== paperNotice)) {
-      position("paper");
+    if (focused && index !== undefined &&
+        (!last.focused || last.index !== index || last.paperVertical !== paperVertical || last.paperNotice !== paperNotice)) {
+      position(last.index !== index ? "paper" : "guide");
     } else if (last.compact !== compact || (notice && !paperNotice) || placement.current.checkOnKey) {
       position();
     }
-    lastLayout.current = { index, paperVertical, paperNotice, compact };
-  }, [state, notice, compact, index, paperVertical, paperNotice]);
+    lastLayout.current = { index: focused ? index : last.index, focused, paperVertical, paperNotice, compact };
+  }, [state, notice, compact, focused, index, paperVertical, paperNotice]);
 
   return <>
     <OguraPaper round={round} vertical={vertical} current={phrase?.index} currentId={prompt} />

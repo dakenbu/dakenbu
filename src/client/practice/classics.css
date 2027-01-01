@@ -168,6 +168,28 @@ header:has(+ main .classic-paper[data-compact="viewport"]) { position: static; m
     & li button span:last-child { grid-column: 2 }
   }
 }
+.ogura-auto .setting-switch { min-height: 44px }
+.ogura-menu .practice-tools { max-width: 100%; flex-wrap: wrap }
+.ogura-voices {
+  & .settings-choices button { min-height: 44px }
+  & button:disabled { opacity: .55; cursor: not-allowed }
+  & .settings-note { margin: 6px 0 0 }
+}
+
+/* Swap the live line and an empty row without moving the controls. */
+.ogura-actions {
+  container-type: inline-size;
+  &::after { content: "" }
+  &::after, & > .ogura-loading {
+    flex-basis: 100%;
+    min-height: 1rem;
+    @container (width < 11.75rem) { min-height: 2rem }
+  }
+  & > .ogura-loading:not([data-below]), &:has(> .ogura-loading[data-below])::after { order: -1 }
+  /* The story link follows Listen in the tab order. Keep it with the other actions. */
+  & > .ogura-loading[data-below] { order: 1 }
+}
+
 .ogura-filters {
   display: flex;
   flex-wrap: wrap;
