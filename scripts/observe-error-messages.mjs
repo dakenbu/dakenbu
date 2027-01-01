@@ -938,13 +938,27 @@ async function directory(f) {
 }
 
 async function missingLink({ page, origin }) {
-  await page.goto(origin + "/verify-email");
-  const back = page.getByText("ログイン・新規登録画面へ戻る");
-  await back.waitFor();
-  observe("verify-no-query", { text: await visibleText(page.locator("main")) });
-  await back.click();
-  await page.locator("#auth-email").waitFor();
-  observe("form", { ready: true });
+  for (const query of ["", "?token=", "?token=%20%20"]) {
+    await page.goto(origin + "/verify-email" + query);
+    const back = page.getByRole("link", { name: "ログイン・新規登録画面へ戻る" });
+    await back.waitFor();
+    const content = page.locator("main");
+    if (!query) observe("verify-no-query", { text: await visibleText(content) });
+    const message = await content.getByRole("alert").innerText();
+    assert.match(message, /メールアドレスを確認できません/);
+    assert.match(message, /最新の確認メール/);
+    assert.equal(await content.locator('input[type="password"]').count(), 0);
+    assert.doesNotMatch(await content.innerText(), /トークン|パスワードを入力/);
+    await back.click();
+    await page.locator("#auth-email").waitFor();
+    if (!query) observe("form", { ready: true });
+  }
+
+  // Check the ordinary prompt without submitting a password.
+  await page.goto(origin + "/verify-email?token=example");
+  await page.locator("#verify-password").waitFor();
+  await page.getByText(/仮登録時に設定したパスワードを入力/).waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
 }
 
 async function clipboard(f) {
