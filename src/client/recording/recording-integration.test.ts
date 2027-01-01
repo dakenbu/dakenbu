@@ -306,7 +306,13 @@ for (const page of ["quantum", "physics", "overtime"] as const) {
     const field = get(".prompt input");
     const first = page === "overtime" ? sample : CHALLENGE_WORDS[page][0];
     await startRecording();
-    expect(display).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ video: true, audio: false }));
+    expect(display).toHaveBeenCalledExactlyOnceWith({
+      video: {
+        width: { ideal: Math.max(window.innerWidth, window.outerWidth ?? 0) * 2 },
+        height: { ideal: Math.max(window.innerHeight, window.outerHeight ?? 0) * 2 },
+      },
+      audio: false, selfBrowserSurface: "include",
+    });
     expect(soundEngine.createRecordingSound).not.toHaveBeenCalled();
     expect(api.startOpenSession).toHaveBeenCalledTimes(page === "overtime" ? 0 : 1);
     expect(host.textContent).not.toContain(first.display);

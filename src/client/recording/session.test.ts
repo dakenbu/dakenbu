@@ -145,7 +145,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("DEV", true);
   vi.stubGlobal("window", Object.assign(new EventTarget(), {
-    innerWidth: 1000, location: { hostname: "localhost", search: "?recording=1" },
+    innerWidth: 1000, innerHeight: 750, location: { hostname: "localhost", search: "?recording=1" },
     isSecureContext: true, setTimeout, clearTimeout,
   }));
   vi.stubGlobal("document", Object.assign(new EventTarget(), {
@@ -285,7 +285,10 @@ describe("共有の所有権", () => {
     display.mockReturnValueOnce(grant.promise);
     expect(display).not.toHaveBeenCalled();
     expect(session.share()).toBe(true);
-    expect(display).toHaveBeenCalledExactlyOnceWith({ video: true, audio: false, selfBrowserSurface: "include" });
+    expect(display).toHaveBeenCalledExactlyOnceWith({
+      video: { width: { ideal: 2000 }, height: { ideal: 1500 } },
+      audio: false, selfBrowserSurface: "include",
+    });
     expect(session.share()).toBe(false);
     const old = session;
     window.dispatchEvent(new Event("pagehide"));
@@ -309,6 +312,7 @@ describe("共有の所有権", () => {
     await Promise.resolve();
     expect(session.state).toEqual({ phase: "stopped", reason: "denied", confirmed: false, soundInterrupted: false });
     expect(session.share()).toBe(false);
+    expect(display).toHaveBeenCalledOnce();
     session = new RecordingSession(changed);
     await preview();
     expect(session.confirm()).toBe(true);
@@ -392,17 +396,18 @@ describe("映像の固定と切り抜き", () => {
     expect(canvases[1]).toMatchObject({ width: 268, height: 108 });
   });
 
-  it("高密度なら幅を制限し、元映像を一度だけ読んで検出した同じ画素から見本を描く", async () => {
+  it("高密度でも一枚だけを固定し、原寸で判定した画素から見本を描く", async () => {
     await preview();
     const [sample, output] = canvases;
     const [work, inside] = surfaces;
     expect(frames).toHaveLength(1);
     expect(frames[0].video).toBe(videos[0]);
-    expect(work.context.drawImage).toHaveBeenCalledExactlyOnceWith(frames[0], 0, 0, 1200, 750);
+    expect(work.context.drawImage).toHaveBeenCalledExactlyOnceWith(frames[0], 0, 0, 2400, 1500);
     const [pixels, target] = detect.mock.calls[0];
     expect(pixels).toBe(work.context.getImageData.mock.results[0].value);
     expect(target).toEqual({ runId: expect.any(Number), phase: "preview" });
     expect(target.runId >>> 0).toBe(target.runId);
+    expect(inside.context.drawImage).not.toHaveBeenCalled();
     expect(inside.context.putImageData).toHaveBeenCalledExactlyOnceWith(pixels, -70, -60, 70, 60, 320, 160);
     expect(sample.context.drawImage).toHaveBeenCalledExactlyOnceWith(bitmaps[0], 0, 0);
     expect(work.width).toBe(0);
@@ -416,6 +421,7 @@ describe("映像の固定と切り抜き", () => {
     expect(detect).toHaveBeenCalledTimes(2);
     expect(frames).toHaveLength(2);
     expect(surfaces[2].context.drawImage).toHaveBeenCalledExactlyOnceWith(frames[1], 0, 0, 800, 450);
+    expect(surfaces[3].context.putImageData).toHaveBeenCalledExactlyOnceWith(detect.mock.calls[1][0], -70, -60, 70, 60, 320, 160);
     expect(changed).not.toHaveBeenCalled();
     detect.mockReturnValueOnce(null);
     await videos[0].send();
@@ -448,6 +454,7 @@ describe("映像の固定と切り抜き", () => {
     expect(output.context.drawImage).toHaveBeenCalledTimes(1);
     detect.mockReturnValueOnce({ x: 20, y: 15, width: 100, height: 200 });
     await videos[0].send();
+    expect(surfaces.at(-1)!.context.drawImage).not.toHaveBeenCalled();
     expect(surfaces.at(-1)!.context.putImageData).toHaveBeenCalledExactlyOnceWith(detect.mock.calls[4][0], -20, -15, 20, 15, 100, 200);
     const composed = canvases[2];
     expect(composed.context.fillStyle).toBe(frame.recordingMarker.light);

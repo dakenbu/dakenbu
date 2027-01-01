@@ -79,7 +79,7 @@ function installSource(mode) {
     throw new Error("カメラ・マイクは使用禁止");
   };
   MediaDevices.prototype.getDisplayMedia = mode === "unsupported" ? undefined : async options => {
-    source.requests.push({ video: options?.video, audio: options?.audio });
+    source.requests.push(options);
     if (mode !== "record" || source.requests.length !== 1) throw new DOMException("", "NotAllowedError");
     const canvas = document.createElement("canvas");
     canvas.width = innerWidth;
@@ -133,10 +133,15 @@ async function open(t, mode) {
   async function check(requests, { starts = 0, files = 0 } = {}) {
     const observed = await page.evaluate(() => {
       const { requests, devices, starts } = window.testSource;
-      return { requests, devices, starts };
+      return { requests, devices, starts, outerWidth: window.outerWidth, outerHeight: window.outerHeight };
     });
-    assert.deepEqual(observed.requests,
-      Array.from({ length: requests }, () => ({ video: true, audio: false })));
+    assert.deepEqual(observed.requests, Array.from({ length: requests }, () => ({
+      video: {
+        width: { ideal: Math.max(viewport.width, observed.outerWidth ?? 0) * 2 },
+        height: { ideal: Math.max(viewport.height, observed.outerHeight ?? 0) * 2 },
+      },
+      audio: false, selfBrowserSurface: "include",
+    })));
     assert.equal(observed.devices, 0);
     assert.equal(observed.starts, starts, `MediaRecorder の開始は ${starts} 回のはずです`);
     assert.equal(downloads.length, files);

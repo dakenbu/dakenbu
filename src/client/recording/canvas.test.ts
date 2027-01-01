@@ -15,14 +15,18 @@ class TestWorker {
 
 class Frame {
   close = vi.fn();
-  constructor(readonly source: HTMLVideoElement) { frames.push(this); }
+  readonly displayWidth: number;
+  constructor(readonly source: HTMLVideoElement) {
+    this.displayWidth = source.videoWidth;
+    frames.push(this);
+  }
 }
 
 function image(width = 321, height = 161): ImageBitmap {
   return { width, height, close: vi.fn() };
 }
 
-const video = {} as HTMLVideoElement;
+const video = { videoWidth: 2000 } as HTMLVideoElement;
 const preview = { runId: 7, phase: "preview" } as const;
 const live = { runId: 7, phase: "live" } as const;
 const frames: Frame[] = [];
@@ -51,7 +55,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("同じ配信元のモジュールを使い、通知時の幅と対象、移譲する一枚だけを送る", async () => {
+it("同じ配信元のモジュールに、窓幅にかかわらず識別番号と対象と移譲する一枚だけを送る", async () => {
   expect(worker.options).toEqual({ type: "module" });
   expect(worker.url.origin).toBe(new URL(import.meta.url).origin);
   expect(worker.url.protocol).toBe(new URL(import.meta.url).protocol);
@@ -63,7 +67,7 @@ it("同じ配信元のモジュールを使い、通知時の幅と対象、移�
   expect(frames).toHaveLength(1);
   expect(frames[0].source).toBe(video);
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith(
-    { id: expect.any(Number), frame: frames[0], innerWidth: 1000, target: preview }, [frames[0]]);
+    { id: expect.any(Number), frame: frames[0], target: preview }, [frames[0]]);
   expect(accept).not.toHaveBeenCalled();
   const bitmap = image();
   worker.reply(bitmap);

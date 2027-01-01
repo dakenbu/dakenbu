@@ -1,14 +1,13 @@
 import { findRecordingCrop, type RecordingTarget } from "./frame";
 
-export type CropRequest = { id: number; frame: VideoFrame; innerWidth: number; target: RecordingTarget };
+export type CropRequest = { id: number; frame: VideoFrame; target: RecordingTarget };
 export type CropReply = { id: number; bitmap: ImageBitmap | null } | { id?: number; error: true };
 
-function readFrame({ frame, innerWidth }: CropRequest) {
+function readFrame(frame: VideoFrame) {
   try {
-    const { displayWidth, displayHeight } = frame;
-    const width = Math.min(displayWidth, Math.floor(innerWidth * 1.2));
-    const height = Math.round(displayHeight * width / displayWidth);
-    if (!(width > 0 && height > 0)) return null;
+    // ウィンドウを縮めた直後も、届いた一枚の原寸で四隅を判定する。
+    const { displayWidth: width, displayHeight: height } = frame;
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return null;
     const work = new OffscreenCanvas(width, height);
     try {
       const source = work.getContext("2d", { willReadFrequently: true });
@@ -24,7 +23,7 @@ function readFrame({ frame, innerWidth }: CropRequest) {
 }
 
 function crop(request: CropRequest) {
-  const pixels = readFrame(request);
+  const pixels = readFrame(request.frame);
   if (!pixels) return null;
   const rect = findRecordingCrop(pixels, request.target);
   if (!rect) return null;

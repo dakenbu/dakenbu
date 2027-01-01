@@ -2,6 +2,12 @@ import { cleanup } from "./capture";
 import type { CropReply, CropRequest } from "./crop-worker";
 import { recordingMarker, type RecordingTarget } from "./frame";
 
+const RECORDING_SCALE = 2;
+
+export function captureDimension(inner: number, outer = 0) {
+  return Math.max(inner, outer) * RECORDING_SCALE;
+}
+
 function emptyCanvas() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 0;
@@ -44,12 +50,11 @@ export class RecordingCanvas {
   async draw(video: HTMLVideoElement, target: RecordingTarget, accept: () => boolean): Promise<boolean> {
     if (this.closed || this.pending) return false;
     const id = ++this.sequence;
-    const innerWidth = window.innerWidth;
     const frame = new VideoFrame(video);
     const reply = await new Promise<CropReply | null>(resolve => {
       this.pending = { id, resolve };
       try {
-        const request: CropRequest = { id, frame, innerWidth, target };
+        const request: CropRequest = { id, frame, target };
         this.worker.postMessage(request, [frame]);
       } catch (error) {
         this.pending = undefined;

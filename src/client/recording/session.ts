@@ -1,5 +1,5 @@
 import { recordingMimeType } from "./availability";
-import { RecordingCanvas } from "./canvas";
+import { captureDimension, RecordingCanvas } from "./canvas";
 import { cleanup, RecordingCapture, stopTracks, type CaptureFailure } from "./capture";
 import type { RecordingTarget } from "./frame";
 
@@ -108,7 +108,13 @@ export class RecordingSession {
       document.addEventListener("visibilitychange", this.check, { signal: this.page.signal });
       document.addEventListener("resume", this.check, { signal: this.page.signal });
       // 変数にして selfBrowserSurface のない DOM 型でも同じ要求を送る。
-      const options = { video: true, audio: false, selfBrowserSurface: "include" } as const;
+      const options = {
+        video: {
+          width: { ideal: captureDimension(window.innerWidth, window.outerWidth) },
+          height: { ideal: captureDimension(window.innerHeight, window.outerHeight) },
+        },
+        audio: false, selfBrowserSurface: "include",
+      } as const;
       void navigator.mediaDevices.getDisplayMedia(options).then(stream => {
         choosing = false;
         if (!this.active) return stopTracks(stream);
