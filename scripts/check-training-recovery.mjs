@@ -1991,7 +1991,7 @@ for (const retrying of [false, true]) test("合格の再送用の打数と違い
   assert.equal(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length, 1);
 });
 
-for (const retryChoice of [true, false]) test("初合格通知をオフにできないまま配列を変更し、もう一度保存する " + retryChoice, async t => {
+async function notificationRoom(t) {
   const notices = [];
   const page = await visit(t, { width: 390, height: 844, init: blockWrites, room(route, path) {
     if (path.endsWith("/join")) return route.fulfill({ json: {
@@ -2012,6 +2012,53 @@ for (const retryChoice of [true, false]) test("初合格通知をオフにでき
   const stored = () => page.evaluate(() => ["dakenbu_training_v1:A", "dakenbu_training_v2:A"]
     .every(k => !!JSON.parse(localStorage.getItem(k) ?? "{}").notifyTarget));
   const settle = () => page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+  return { page, notices, opt, stored, settle };
+}
+
+for (const target of [true, false]) for (const fail of [false, true]) {
+  test("初合格通知を保存中に中断して一覧へ戻る オン " + target + " 保存失敗 " + fail, async t => {
+    const { page, notices, opt, stored, settle } = await notificationRoom(t);
+    await finishTrial(page);
+    if (!target) {
+      await opt.check();
+      await settle();
+    }
+    assert.equal(await stored(), !target);
+    await button(page, "5級の力だめし").click();
+    await page.locator(".drill-spelling input:focus").waitFor();
+    await page.evaluate(() => new Promise(ready => {
+      navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => { window.release = release; ready(); }));
+    }));
+    await opt.setChecked(target);
+    await button(page, "中断して一覧へ").click();
+    await checkList(page, "roman");
+    const pending = page.getByText(/保存が済むまで通知はオフ/);
+    assert.ok(await pending.isVisible());
+    assert.equal(await stored(), !target);
+    await page.evaluate(block => { window.block = block; window.release(); }, fail);
+    await settle();
+    await pending.waitFor({ state: "hidden" });
+    if (fail) {
+      assert.equal(await opt.isChecked(), false);
+      assert.equal(await stored(), !target);
+      const retry = button(page, "各級の通知を" + (target ? "オン" : "オフ") + "で保存し直す");
+      await page.evaluate(() => { window.block = false; });
+      await retry.click();
+      await settle();
+      await retry.waitFor({ state: "hidden" });
+    }
+    assert.equal(await stored(), target);
+    assert.equal(await opt.isChecked(), target);
+    await passFifth(page, true);
+    assert.deepEqual(notices, [target]);
+    await page.reload();
+    await checkList(page, "roman");
+    assert.equal(await opt.isChecked(), target);
+  });
+}
+
+for (const retryChoice of [true, false]) test("初合格通知をオフにできないまま配列を変更し、もう一度保存する " + retryChoice, async t => {
+  const { page, notices, opt, stored, settle } = await notificationRoom(t);
   const retryOff = button(page, "各級の通知をオフで保存し直す");
   await opt.check();
   await settle();

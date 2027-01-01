@@ -471,7 +471,9 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   useLayoutEffect(() => {
     const wasVisible = listVisible.current;
     listVisible.current = visible && !session;
-    if (listVisible.current && !wasVisible && !readError) syncLatest();
+    // watchSave syncs after the last write. Reading earlier would
+    // compare an opt-in against the old value and cancel it on screen.
+    if (listVisible.current && !wasVisible && !readError && !pending.current) syncLatest();
   }, [visible, session, readError]);
   function sameMember() {
     return !room || room.member.sessionOnly === true || readStoredMember(room.slug)?.anonymousToken === room.anonymousToken;
