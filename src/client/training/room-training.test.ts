@@ -871,6 +871,39 @@ describe("room and private training", () => {
     return { room, progress, first, second };
   }
 
+
+  it("進捗の照合が例外なら、履歴の番号がない旧形式の打数も未確認とする", () => {
+    setup();
+    const { progress, first } = unsubmittedPasses();
+    const key = "dakenbu_training_retry:" + member.id + ":test5";
+    window.localStorage.setItem("dakenbu_training_v1:" + member.id, JSON.stringify(progress));
+    window.sessionStorage.setItem(key, JSON.stringify(first));
+    const blocked = vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw Error("blocked"); });
+    const pending = unsavedPasses(member, progress);
+    expect(pending.test5.retry).toBeUndefined();
+    expect(pending.test5.unreadable).toBe(true);
+    blocked.mockRestore();
+    expect(unsavedPasses(member, progress).test5.retry).toEqual(first);
+  });
+
+  it("打数だけ読めないときはガイドありで置き換えず、確認済みの進捗を読み直さない", () => {
+    setup();
+    const { progress, first } = unsubmittedPasses();
+    const solo = { ...first, guided: false };
+    progress.exams.test5 = ["solo"];
+    expect(saveProgress(progress, member.id)).toBe(true);
+    keepRetry(member.id, solo);
+    const tab = createProgressWriter();
+    const stored = tab.inspect(member)!;
+    const read = vi.spyOn(window.localStorage, "getItem");
+    const blocked = vi.spyOn(window.sessionStorage, "getItem").mockImplementation(() => { throw Error("blocked"); });
+    expect(unsavedPasses(member, stored, tab.history).test5.unreadable).toBe(true);
+    keepRetry(member.id, first, tab.history);
+    blocked.mockRestore();
+    expect(unsavedPasses(member, stored, tab.history).test5.retry).toEqual(solo);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("restores unsubmitted passes in course order and offers a retake when the score is missing", () => {
     const local = setup();
     vi.stubGlobal("document", undefined);
@@ -1275,9 +1308,14 @@ describe("room and private training", () => {
   it("requires a real, passing submission for the correct grade and guide mode", () => {
     setup();
     const progress = fresh();
-    progress.exams.test5 = ["guided", "solo"];
+    progress.exams.test5 = ["solo"];
     const pass = { examId: "test5", correctKeys: 40, missKeys: 1, guided: false };
-    for (const bad of [{ guided: true }, { correctKeys: 41 }, { missKeys: 5 }, { missKeys: -1 }, { missKeys: 0.5 }]) {
+    const guided = { ...pass, guided: true };
+    keepRetry(member.id, guided);
+    expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
+    progress.exams.test5 = ["guided", "solo"];
+    expect(unsavedPasses(member, progress).test5.retry).toEqual(guided);
+    for (const bad of [{ correctKeys: 41 }, { missKeys: 5 }, { missKeys: -1 }, { missKeys: 0.5 }]) {
       keepRetry(member.id, { ...pass, ...bad });
       expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
     }
@@ -1285,8 +1323,12 @@ describe("room and private training", () => {
     const earned = (guided: boolean) => ({ ...member, training: {
       ...member.training, passes: [{ examId: "test5", guided }], bestGrade: 5,
     } });
+    keepRetry(member.id, guided);
     expect(unsavedPasses(earned(true), progress).test5.retry).toEqual(pass);
     expect(unsavedPasses(earned(false), progress)).toEqual({});
+    forgetRetry(member.id, pass.examId);
+    keepRetry(member.id, guided);
+    expect(unsavedPasses(earned(true), progress).test5.retry).toBeUndefined();
     expect(readProgress(earned(false)).exams.test5).toEqual(["solo"]);
     window.sessionStorage.setItem("dakenbu_training_retry:member-a:test5", "{");
     expect(unsavedPasses(member, progress).test5.retry).toBeUndefined();
@@ -1329,6 +1371,8 @@ describe("room and private training", () => {
     keepRetry(earned.id, pass);
     expect(unsavedPasses(earned, progress).dan1.retry).toEqual(pass);
     for (const bad of [{ guided: true }, { correctKeys: 40 }, { missKeys: 50 }, { correctKeys: correctKeys + 0.5 }]) {
+      // Seed each invalid score on its own, without a stronger retry to preserve.
+      forgetRetry(earned.id, pass.examId);
       keepRetry(earned.id, { ...pass, ...bad });
       expect(unsavedPasses(earned, progress).dan1.retry).toBeUndefined();
     }

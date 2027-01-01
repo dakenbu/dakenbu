@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { providerDisplayName, type RoomMemberInfo, type TrainingPass, type TrainingReceipt } from "../../shared/types";
 import type { TrainingRank } from "../../shared/training-rank";
 import { api, ApiError } from "../lib/api";
@@ -7,7 +7,7 @@ import { Link } from "../lib/router";
 import { lessons, type Run } from "./lessons";
 import { stageLabel } from "./plan";
 import type { Progress, ProgressHistory } from "./progress";
-import { coversPass, examIds, forgetRetry, keepRetry, missingPrerequisite, unsavedPasses, type UnsavedPass } from "./room-pass-retry";
+import { coversPass, examIds, forgetRetry, keepRetry, missingPrerequisite, readRetry, unsavedPasses, type UnsavedPass } from "./room-pass-retry";
 
 export interface TrainingRoom {
   slug: string;
@@ -16,6 +16,7 @@ export interface TrainingRoom {
   anonymousToken: string;
   kanaSlot?: KanaSlot;
   admissionSignal?: AbortSignal;
+  checkRetryMember?: () => boolean | undefined;
   returnTo: string;
   onRejoin?: () => void;
   onPassSaved?: (rank: TrainingRank, pass: Pick<TrainingPass, "examId" | "guided">) => void;
@@ -53,7 +54,7 @@ export function RoomNotice({ room, target, change, danTarget, changeDan, storage
   return <section className="mb-4 border-t border-rule pt-3 text-sm">
     <p id="drill-room-info"><Link to={room.returnTo} className="font-bold text-pine hover:underline">← {name}</Link>
       <strong>　{member.nickname} さん</strong>　{member.training.unavailable && !storageRestored
-        ? "ルームへの保存を一時休止しています。練習は続けられます。合格後は同じタブから保存し直せます。"
+        ? "ルームへの保存を一時休止しています。練習は続けられます。今回の合格は同じタブから保存し直せます。以前の合格は、再開後に同じタブでルームに入り直すと確認できます。"
         : "合格した級・段位とガイドの有無をこのルームに記録します。段位の力だめしはガイドなしで受けます。"}
       <span className="sr-only">各級の初合格の通知は{notification && target === notification.target ? "オン" : "オフ"}です。
         各段の初合格の通知は{notification && danTarget === notification.target ? "オン" : "オフ"}です。
@@ -87,7 +88,11 @@ const firstNotice = {
   failed: "初合格の通知が届いたか確認できませんでした。",
 };
 type PassUpdate = { status: TrainingReceipt | "saving" } | UnsavedPass;
-type RecordState = PassUpdate & { notice?: keyof typeof firstNotice };
+type RecordState = PassUpdate & {
+  notice?: keyof typeof firstNotice;
+  // A guided attempt may finish while an older solo pass still needs checking.
+  guidedAttempt?: PassUpdate;
+};
 
 // The first pass owns the notification, while the best pass owns the record.
 // Their responses may arrive in either order.
@@ -104,11 +109,15 @@ export function passMessage(record: RecordState) {
   return record.notice && record.status !== record.notice ? message + firstNotice[record.notice] : message;
 }
 
+// Returning from the pack list can remount this view while a request is in flight.
+const sending = new Map<string, ReturnType<typeof api.saveTrainingPass>>();
+
 export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress,
-  start: ((examId: string, guide?: boolean) => void) | undefined, history: ProgressHistory, ready = true) {
+  start: ((examId: string, guide?: boolean) => void) | undefined, history: ProgressHistory,
+  ready: boolean, verify: (restored: boolean) => Progress | null | undefined) {
   const targetFor = (id: string) => lessons[id].exam?.dan ? progress.danNotifyTarget : progress.notifyTarget;
   const known = useRef(new Map(room?.member.training.passes.map(p => [p.examId, p.guided])));
-  const [records, setRecords] = useState<Record<string, RecordState>>(() => room && ready ? unsavedPasses(room.member, progress, history) : {});
+  const [records, setRecords] = useState<Record<string, RecordState>>(() => room && ready && !room.member.training.unavailable ? unsavedPasses(room.member, progress, history) : {});
   const [retried, setRetried] = useState<string>();
   const pending = useRef(new Map<string, TrainingPass>());
   // Returning from the pack list creates a new retry queue, even if the
@@ -122,17 +131,29 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
   // A keepalive request may have reached the server just as the page reloaded.
   const initialized = useRef(false);
   const waiting = useRef(!ready);
-  useEffect(() => {
-    if (!room || !ready || initialized.current) return;
+  useLayoutEffect(() => {
+    if (!room || !ready || room.member.training.unavailable || initialized.current) return;
     initialized.current = true;
     // Never clean up retries using a progress list we couldn't read.
     const restored = waiting.current ? unsavedPasses(room.member, progress, history) : records;
     if (waiting.current) setRecords(restored);
     for (const id of examIds) {
       const record = restored[id];
-      if (record?.status !== "error" || !record.retry) forgetRetry(room.member.id, id);
+      if (record?.status !== "error" || (!record.retry && !record.unreadable)) forgetRetry(room.member.id, id);
     }
   }, [ready]);
+
+  // A reply to the previous view can reach the parent after this view opened.
+  useLayoutEffect(() => {
+    if (!room) return;
+    for (const { examId, guided } of room.member.training.passes) {
+      if (coversPass(known.current.get(examId), guided)) continue;
+      known.current.set(examId, guided);
+      const record = records[examId];
+      if (record?.status !== "error" || !coversPass(guided, record.retry?.guided ?? !progress.exams[examId]?.includes("solo"))) continue;
+      setRecords(all => ({ ...all, [examId]: { status: "known" } }));
+    }
+  }, [room?.member.training.passes]);
 
   function willNotify(pass: TrainingPass) {
     const target = targetFor(pass.examId);
@@ -147,32 +168,43 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     if (records[previous] || pending.current.has(previous) || !progress.exams[previous]?.length) return previous;
   }
 
-  async function submit(pass: TrainingPass) {
+  async function submit(pass: TrainingPass, stored?: string, allowNotice = true) {
     if (!room) return;
     const { examId } = pass;
     if (coversPass(pending.current.get(examId)?.guided, pass.guided)) return;
     const update = (record: PassUpdate, superseded = false) => setRecords(prev => {
-      const merged = mergePassUpdate(prev[examId], record, superseded);
+      const previous = prev[examId];
+      // A late reply for a guided attempt cannot displace a recovered solo score.
+      const weaker = pass.guided && previous?.status === "error" &&
+        (previous.retry?.guided === false || previous.solo || previous.guidedAttempt !== undefined);
+      const merged = mergePassUpdate(previous, record, superseded || weaker);
+      if (!superseded && weaker && merged) merged.guidedAttempt = record;
       return merged ? { ...prev, [examId]: merged } : prev;
     });
     if (coversPass(known.current.get(examId), pass.guided)) {
       update({ status: "known" });
       return;
     }
-    keepRetry(room.member.id, pass, history);
+    const queued = stored ?? keepRetry(room.member.id, pass, history);
     if (blockingPrerequisite(examId)) {
-      update({ status: "error", retry: pass });
+      update({ status: "error", retry: pass, stored });
       return;
     }
     const requests = pending.current;
     requests.set(examId, pass);
     update({ status: "saving" });
+    const key = JSON.stringify([room.slug, room.member.id, examId, pass.guided, pass.correctKeys, pass.missKeys]);
+    let request = sending.get(key);
     try {
-      const { status } = await api.saveTrainingPass(room.slug, {
-        ...pass, anonymousToken: room.anonymousToken,
-        // A retry must never add a notification that was not originally requested.
-        notifyTarget: willNotify(pass) ? pass.notifyTarget : undefined,
-      });
+      if (!request) {
+        request = api.saveTrainingPass(room.slug, {
+          ...pass, anonymousToken: room.anonymousToken,
+          // A retry must never add a notification that was not originally requested.
+          notifyTarget: allowNotice && willNotify(pass) ? pass.notifyTarget : undefined,
+        });
+        sending.set(key, request);
+      }
+      const { status } = await request;
       // After a new admission even the same ID can have a new retry.
       if (requests !== pending.current || room.admissionSignal?.aborted) return;
       const superseded = requests.get(examId) !== pass;
@@ -180,14 +212,15 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         known.current.set(examId, pass.guided);
         room.onPassSaved?.(lessons[examId].stage, { examId, guided: pass.guided });
       }
-      if (!superseded && mounted.current) forgetRetry(room.member.id, examId);
+      if (!superseded && mounted.current && queued) forgetRetry(room.member.id, examId, queued);
       update({ status }, superseded);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) room.onRejoin?.();
       if (pending.current.get(examId) !== pass) return;
-      update({ status: "error", retry: pass,
+      update({ status: "error", retry: pass, stored,
         error: err instanceof ApiError ? err.message : "通信を確認してください。" });
     } finally {
+      if (sending.get(key) === request) sending.delete(key);
       if (pending.current.get(examId) === pass) pending.current.delete(examId);
     }
   }
@@ -197,8 +230,35 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     setRetried(undefined);
     const previous = records[examId];
     // A guided review cannot replace a pending unassisted result.
-    if (run.guided && previous?.status === "error" && progress.exams[examId]?.includes("solo")) return;
+    if (run.guided && previous?.status === "error" && previous.retry?.guided === false) return;
     void submit({ examId, guided: run.guided, correctKeys: run.correct, missKeys: run.misses, notifyTarget: targetFor(examId) });
+  }
+
+  function retryPass(examId: string, previous: UnsavedPass) {
+    if (!room || pending.current.has(examId)) return;
+    const current = verify(!previous.retry || !!previous.stored);
+    if (current === null) return; // The member or the history changed.
+    if (previous.retry && !previous.stored) {
+      // This attempt belongs to the open page, even without browser storage.
+      setRetried(examId);
+      void submit(previous.retry);
+      return;
+    }
+    const marks = current?.exams[examId];
+    const next: UnsavedPass = !current ? { status: "error", unreadable: true, solo: previous.solo ?? previous.retry?.guided === false }
+      : marks?.length ? readRetry(room.member.id, examId, marks, history, known.current.get(examId))
+      : { status: "error" };
+    if (!next.retry || next.stored !== previous.stored) {
+      // Checking never sends, including when the saved score changed.
+      if (previous.stored && next.retry) {
+        next.error = `再送用の記録が変わったため、送信していません。今の記録は正解${next.retry.correctKeys}回、ミス${next.retry.missKeys}回です。`;
+      }
+      setRecords(all => ({ ...all, [examId]: { ...next, notice: all[examId]?.notice, guidedAttempt: all[examId]?.guidedAttempt } }));
+      return;
+    }
+    setRetried(examId);
+    const target = lessons[examId].exam?.dan ? current?.danNotifyTarget : current?.notifyTarget;
+    void submit(next.retry, next.stored, target === next.retry.notifyTarget);
   }
 
   function status(id?: string) {
@@ -215,20 +275,30 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
         const { retry } = r;
         const required = blockingPrerequisite(examId);
         const rank = stageLabel(lessons[examId].stage);
-        const solo = progress.exams[examId]?.includes("solo");
+        const solo = retry ? !retry.guided : progress.exams[examId]?.includes("solo");
+        const attempt = r.guidedAttempt;
+        const guided = attempt && <span className="block">
+          {rank}（ガイドあり）　{attempt.status === "error" ? <>
+            ルームへの保存を確認できませんでした。{" "}
+            {required ? `先に${stageLabel(lessons[required].stage)}の合格を保存してください。` : <>
+              {attempt.retry && willNotify(attempt.retry) && "保存時に初合格を連携先に知らせます。"}
+              <button className="drill-link" onClick={() => retryPass(examId, attempt)}>ガイドありの合格を保存し直す</button>
+            </>}
+          </> : messages[attempt.status]}
+        </span>;
         return <p key={examId} className="my-3 text-shu">
-          {rank}{solo && "（ガイドなし）"}の合格をまだルームに保存できていません。{r.error}{passMessage(r)}
+          {guided}{rank}{solo ? "（ガイドなし）" : retry?.guided && "（ガイドあり）"}
+          {r.unreadable ? <>の進捗と打数を確認できませんでした。打数を確認するだけでは送信しません。{" "}
+            <button className="drill-link" onClick={() => retryPass(examId, r)}>打数を確認する</button>
+          </> : <>の合格をまだルームに保存できていません。{r.error}{!guided && passMessage(r)}
           {required ? `先に${stageLabel(lessons[required].stage)}の合格を保存してください。` : retry ? <>
             {willNotify(retry) && "保存時に初合格を連携先に知らせます。"}{" "}
-            <button className="drill-link" onClick={() => {
-              if (history.check?.()) return;
-              setRetried(examId);
-              void submit(retry);
-            }}>もう一度保存する</button>
-          </> : <>再送に必要な打数が残っていません。{" "}
+            <button className="drill-link" onClick={() => retryPass(examId, r)}>もう一度保存する</button>
+          </> : <>この合格に使える打数が見つかりません。{" "}
             {start && <button className="drill-link" onClick={() => start(examId, solo && !lessons[examId].exam?.dan ? false : progress.guide)}>
               {rank}の力だめしを{solo && "ガイドなしで"}受け直す
             </button>}
+          </>}
           </>}
         </p>;
       })}
@@ -253,5 +323,6 @@ export function useRoomPasses(room: TrainingRoom | undefined, progress: Progress
     setRecords({});
   }
   return { report, status, savedPasses, clearRetries, storageRestored: known.current.size > 0,
+    unreadable: Object.values(records).some(record => record.status === "error" && record.unreadable),
     isSaved: (id: string) => known.current.has(id) };
 }

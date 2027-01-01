@@ -1468,3 +1468,508 @@ for (const task of ["開始前", "打鍵中", "保存待ち", "再保存待ち"]
     }
   });
 }
+
+async function passFifth(page, roomPass = false) {
+  await button(page, "5級の力だめし").click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+  await page.getByRole("heading", { name: "5級に合格しました" }).waitFor();
+  if (roomPass) await page.getByText(/合格をルームに記録しました/).waitFor();
+  await button(page, "練習一覧へ").click();
+}
+
+async function roomWithRetry(t, phase, saved = true, solo = true) {
+  const reports = [];
+  const page = await visit(t, {
+    width: 390, height: 844,
+    room: (route, path) => {
+      if (!path.endsWith("/training/passes")) return room(route, path);
+      const { guided, correctKeys, missKeys, notifyTarget } = route.request().postDataJSON();
+      reports.push({ guided, correctKeys, missKeys, notifyTarget });
+      if (!saved && guided && reports.length === 1) return route.abort();
+      return route.fulfill({ json: { status: "saved" } });
+    },
+    init: () => {
+      localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+        guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+      }));
+      const score = "dakenbu_training_retry:A:test5";
+      sessionStorage.setItem(score, JSON.stringify({ correctKeys: 40, missKeys: 2, guided: false }));
+      const get = Storage.prototype.getItem;
+      window.score = () => JSON.parse(get.call(sessionStorage, score));
+      Storage.prototype.getItem = function (key) {
+        if ((window.block === "進捗" && key === "dakenbu_training_v2:A") ||
+            (window.block === "打数" && key === score)) throw new Error("blocked");
+        return get.call(this, key);
+      };
+    },
+  });
+  await page.evaluate(({ phase, solo }) => {
+    if (!solo) {
+      const key = "dakenbu_training_v1:A";
+      const p = JSON.parse(localStorage.getItem(key));
+      p.exams.test5 = ["guided"];
+      localStorage.setItem(key, JSON.stringify(p));
+      sessionStorage.setItem("dakenbu_training_retry:A:test5", JSON.stringify({ ...window.score(), guided: true }));
+    }
+    if (phase === "解析") sessionStorage.setItem("dakenbu_training_retry:A:test5", "{");
+    window.block = phase;
+  }, { phase, solo });
+  await page.locator('input[name="nickname"]').fill("部員");
+  await page.locator('button[value="training"]').click();
+  if (phase === "進捗") await reread(page).waitFor();
+  else await checkList(page, "roman");
+  return { page, reports };
+}
+
+const retryPass = page => button(page, "もう一度保存する");
+const readCount = page => button(page, "打数を確認する");
+const soloReport = { correctKeys: 40, missKeys: 2, guided: false, notifyTarget: undefined };
+
+for (const part of ["進捗", "打数"]) test("合格の再送は入室時と押下時の読み取り障害から手動で戻せる " + part, async t => {
+  const { page, reports } = await roomWithRetry(t, part);
+  const read = part === "進捗" ? reread(page) : readCount(page);
+  await read.click();
+  assert.equal(await retryPass(page).count(), 0);
+  assert.doesNotMatch(await page.locator("body").innerText(), /打数が残っていません/);
+  assert.equal(await page.evaluate(() => window.score().correctKeys), 40);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.evaluate(() => { window.block = ""; });
+  await read.click();
+  await retryPass(page).waitFor();
+  await page.evaluate(part => { window.block = part; }, part);
+  await retryPass(page).click();
+  await readCount(page).waitFor();
+  await page.evaluate(() => { window.block = ""; });
+  await readCount(page).click();
+  assert.equal(reports.length, 0);
+  await retryPass(page).click();
+  await page.getByText(/合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [soloReport]);
+  assert.equal(await page.evaluate(() => window.score()), null);
+});
+
+for (const saved of [true, false]) test("合格の再送で以前のガイドなしを残す。ガイドありの保存 " + saved, async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", saved);
+  await passFifth(page, saved);
+  await readCount(page).waitFor();
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].guided, true);
+  assert.equal(await page.evaluate(() => window.score().guided), false);
+  await page.evaluate(() => { window.block = ""; });
+  await readCount(page).click();
+  assert.equal(reports.length, 1);
+  await retryPass(page).click();
+  await page.getByText(/合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports.slice(1), [soloReport]);
+  assert.equal(await page.evaluate(() => window.score()), null);
+});
+
+test("合格の再送で前のガイドありの打数が読めなくても、新しい合格をルームに保存できる", async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", true, false);
+  await readCount(page).waitFor();
+  await passFifth(page, true);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].guided, true);
+  assert.equal(await readCount(page).count() + await retryPass(page).count(), 0);
+});
+
+for (const step of ["初回だけ", "進捗照合後だけ", "連続"]) test("合格の再送で入室情報を読めなければ送らず、打数を残す " + step, async t => {
+  const { page, reports } = await roomWithRetry(t, "");
+  await page.evaluate(step => {
+    const get = Storage.prototype.getItem;
+    let inspected = false;
+    window.denied = true;
+    Storage.prototype.getItem = function (key) {
+      if (key === "dakenbu_training_v2:A") inspected = true;
+      if (window.denied && key === "dakenbu_member_lab" && (step !== "進捗照合後だけ" || inspected)) {
+        if (step !== "連続") window.denied = false;
+        throw Error("blocked");
+      }
+      return get.call(this, key);
+    };
+  }, step);
+  await retryPass(page).click();
+  await readCount(page).or(page.getByText(/合格をルームに記録しました/)).first().waitFor();
+  assert.equal(reports.length, 0);
+  assert.equal(await readCount(page).count(), 1);
+  assert.equal(await page.evaluate(() => window.score().correctKeys), 40);
+  await page.evaluate(() => { window.denied = false; });
+  await readCount(page).click();
+  assert.equal(reports.length, 0);
+  await retryPass(page).click();
+  await page.getByText(/合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [soloReport]);
+});
+
+test("合格の再送を押す前に打数が変わったときは、送らずに変更を知らせる", async t => {
+  const { page, reports } = await roomWithRetry(t, "");
+  await retryPass(page).waitFor();
+  await page.evaluate(() => sessionStorage.setItem("dakenbu_training_retry:A:test5",
+    JSON.stringify({ ...window.score(), missKeys: 1 })));
+  await retryPass(page).click();
+  assert.equal(reports.length, 0);
+  assert.match(await page.locator(".drill").innerText(), /再送用の記録が変わったため、送信していません。.*ミス1回/);
+  await retryPass(page).click();
+  await page.getByText(/合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [{ ...soloReport, missKeys: 1 }]);
+});
+
+for (const member of [false, true]) test("合格の再送直前に消去や交代が判明したら理由を示して中断する。交代 " + member, async t => {
+  const { page, reports } = await roomWithRetry(t, "");
+  await retryPass(page).waitFor();
+  // Change the value without relying on a storage event before the click.
+  await page.evaluate(changed => {
+    if (changed) {
+      localStorage.setItem("dakenbu_member_lab", JSON.stringify({ nickname: "部員B", anonymousToken: "test-only-B" }));
+    } else {
+      localStorage.removeItem("dakenbu_training_v1:A");
+      localStorage.setItem("dakenbu_training_v2:A", JSON.stringify({ generation: "000000000001", state: "cleared" }));
+    }
+  }, member);
+  await retryPass(page).click();
+  await page.getByText(member ? /未保存の結果は引き継ぎません/ : /練習履歴が消去されました/).waitFor();
+  if (member) await page.locator('input[name="nickname"]').waitFor();
+  else await checkList(page, "roman");
+  assert.equal(reports.length, 0);
+  assert.equal(await retryPass(page).count(), 0);
+});
+
+for (const changed of [false, true]) test("合格の再送で打数を読めない間も今回のガイドありを保存し直せる。交代 " + changed, async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", false);
+  await passFifth(page, false);
+  await readCount(page).waitFor();
+  const again = button(page, "ガイドありの合格を保存し直す");
+  assert.equal(await again.count(), 1);
+  assert.equal(reports.length, 1);
+  if (changed) await page.evaluate(() =>
+    localStorage.setItem("dakenbu_member_lab", JSON.stringify({ nickname: "部員B", anonymousToken: "test-only-B" })));
+  await again.click();
+  if (changed) {
+    await page.getByText(/未保存の結果は引き継ぎません/).waitFor();
+    assert.equal(reports.length, 1);
+    return;
+  }
+  await page.getByText(/ガイドあり.*合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [reports[0], reports[0]]);
+  assert.equal(reports[1].guided, true);
+  assert.equal(await page.evaluate(() => window.score().guided), false);
+  await page.evaluate(() => { window.block = ""; });
+  await readCount(page).click();
+  await retryPass(page).click();
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports[2], soloReport);
+});
+
+for (const entry of [true, false]) test("合格の再送用の記録を解析できないときは消さずに確認を案内する。初回 " + entry, async t => {
+  const { page, reports } = await roomWithRetry(t, entry ? "解析" : "");
+  if (!entry) {
+    await page.evaluate(() => sessionStorage.setItem("dakenbu_training_retry:A:test5", "{"));
+    await retryPass(page).click();
+  }
+  assert.equal(await readCount(page).count(), 1);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test5")), "{");
+  assert.equal(reports.length, 0);
+  await page.evaluate(score => sessionStorage.setItem("dakenbu_training_retry:A:test5", JSON.stringify(score)), soloReport);
+  await readCount(page).click();
+  await retryPass(page).waitFor();
+  assert.equal(reports.length, 0);
+});
+
+test("合格の再送でルームの休止中に残したガイドありの打数を、以前のガイドなしの印があっても復元する", async t => {
+  let offline = true;
+  const reports = [];
+  const page = await visit(t, {
+    room: (route, path) => {
+      if (path.endsWith("/join") && offline) return route.fulfill({ json: {
+        anonymousToken: "test-only-participant", member: {
+          id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+          training: { bestGrade: null, passes: [], notification: null, unavailable: true },
+        },
+      } });
+      if (!path.endsWith("/training/passes")) return room(route, path);
+      const { guided, correctKeys, missKeys } = route.request().postDataJSON();
+      reports.push({ guided, correctKeys, missKeys });
+      if (offline) return route.fulfill({ status: 503, json: { error: "ルームへの保存を一時休止しています。" } });
+      return route.fulfill({ json: { status: "saved" } });
+    },
+  });
+  await page.evaluate(() => localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+    guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+  })));
+  await page.locator('input[name="nickname"]').fill("部員");
+  await page.locator('button[value="training"]').click();
+  await passFifth(page);
+  await retryPass(page).waitFor();
+  assert.equal(reports[0].guided, true);
+  const score = "dakenbu_training_retry:A:test5";
+  assert.equal((await page.evaluate(k => JSON.parse(sessionStorage.getItem(k)), score)).guided, true);
+  offline = false;
+  await page.reload();
+  await checkList(page, "roman");
+  assert.equal(reports.length, 1);
+  assert.equal(await retryPass(page).count(), 1);
+  assert.match(await retryPass(page).locator("..").innerText(), /ガイドあり/);
+  await retryPass(page).click();
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [reports[0], reports[0]]);
+});
+
+test("合格の再送直前の本人確認中に交代を検知したら今回の合格も送らない", async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", false, false);
+  await passFifth(page);
+  await retryPass(page).waitFor();
+  assert.equal(reports.length, 1);
+  await page.evaluate(() => {
+    const get = Storage.prototype.getItem;
+    let reads = 0;
+    Storage.prototype.getItem = function (key) {
+      if (key === "dakenbu_member_lab" && ++reads === 2)
+        localStorage.setItem(key, JSON.stringify({ nickname: "部員B", anonymousToken: "test-only-B" }));
+      return get.call(this, key);
+    };
+  });
+  await retryPass(page).click();
+  await page.locator('input[name="nickname"]').or(page.getByText(/合格をルームに記録しました/)).first().waitFor();
+  assert.equal(reports.length, 1);
+  await page.getByText(/未保存の結果は引き継ぎません/).waitFor();
+});
+
+async function prepareRoomRetry(page) {
+  await page.locator('input[name="nickname"]').waitFor();
+  await page.evaluate(score => {
+    localStorage.setItem("dakenbu_member_lab", JSON.stringify({ nickname: "部員", anonymousToken: "test-only-participant" }));
+    localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+      guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+    }));
+    sessionStorage.setItem("dakenbu_training_retry:A:test5", JSON.stringify(score));
+  }, soloReport);
+}
+
+for (const entrance of ["/r/lab", "/r/lab/training"]) {
+  for (const failures of [1, 2]) test("合格の再送前の入室で応答が届かないとき、同じタブで再入室を案内する。失敗 " + failures + " " + entrance, async t => {
+    let joins = 0;
+    const reports = [];
+    const page = await visit(t, {
+      room: (route, path) => {
+        if (path.endsWith("/join") && ++joins <= failures) return route.abort();
+        if (!path.endsWith("/training/passes")) return room(route, path);
+        const { correctKeys, missKeys, guided, notifyTarget } = route.request().postDataJSON();
+        reports.push({ correctKeys, missKeys, guided, notifyTarget });
+        return route.fulfill({ json: { status: "saved" } });
+      },
+    });
+    await prepareRoomRetry(page);
+    await page.goto(new URL(entrance, page.url()).href);
+    for (let i = 0; i < failures; i++) {
+      const entry = page.locator('button[value="training"]:enabled');
+      await entry.waitFor();
+      assert.match(await page.locator("body").innerText(), /合格.*確認できませんでした。.*同じタブ.*基礎練習をする/);
+      assert.equal(await page.locator('input[name="nickname"]').inputValue(), "部員");
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test5")).correctKeys), 40);
+      assert.equal(joins, i + 1);
+      await entry.click();
+    }
+    await retryPass(page).waitFor();
+    assert.equal(reports.length, 0);
+    assert.equal(joins, failures + 1);
+    await retryPass(page).click();
+    await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+    assert.deepEqual(reports, [soloReport]);
+  });
+
+  test("合格の再送前に入室情報を続けて読めなければ、初参加と区別して同じタブでの確認を案内する " + entrance, async t => {
+    const reports = [];
+    let joins = 0;
+    const page = await visit(t, { room: (route, path) => {
+      if (path.endsWith("/join")) joins++;
+      if (!path.endsWith("/training/passes")) return room(route, path);
+      const { correctKeys, missKeys, guided, notifyTarget } = route.request().postDataJSON();
+      reports.push({ correctKeys, missKeys, guided, notifyTarget });
+      return route.fulfill({ json: { status: "saved" } });
+    } });
+    const name = page.locator('input[name="nickname"]');
+    await name.waitFor();
+    assert.doesNotMatch(await page.locator("body").innerText(), /入室情報を読み込め/);
+    await page.evaluate(score => {
+      localStorage.setItem("dakenbu_member_lab", JSON.stringify({ nickname: "部員", anonymousToken: "test-only-participant" }));
+      localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+        guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+      }));
+      sessionStorage.setItem("dakenbu_training_retry:A:test5", JSON.stringify(score));
+      sessionStorage.setItem("block-read", "1");
+    }, soloReport);
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("block-read")) {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (this === localStorage) throw Error("read denied");
+          return get.call(this, key);
+        };
+      }
+    });
+    for (let i = 0; i < 2; i++) {
+      await page.goto(new URL(entrance, page.url()).href);
+      await name.waitFor();
+      assert.match(await page.locator("body").innerText(), /入室情報を読み込め.*合格.*確認できませんでした。.*別の参加者.*同じタブ.*再読み込み/);
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test5")).correctKeys), 40);
+      assert.equal(joins, 0);
+    }
+    await page.evaluate(() => sessionStorage.removeItem("block-read"));
+    await page.reload();
+    if (entrance === "/r/lab") await page.locator('a[href^="/r/lab/training"]').first().click();
+    await retryPass(page).waitFor();
+    assert.equal(joins, 1);
+    assert.equal(reports.length, 0);
+    await retryPass(page).click();
+    await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+    assert.deepEqual(reports, [soloReport]);
+  });
+}
+
+for (const failures of [1, 2]) test("合格の再送前に通常ルームで合格記録を確認できなかったときも再入室を案内する " + failures, async t => {
+  let joins = 0;
+  const reports = [];
+  const page = await visit(t, { room: (route, path) => {
+    if (path.endsWith("/join") && ++joins <= failures) return route.fulfill({ json: {
+      anonymousToken: "test-only-participant", member: {
+        id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+        training: { bestGrade: null, passes: [], notification: null, unavailable: true },
+      },
+    } });
+    if (!path.endsWith("/training/passes")) return room(route, path);
+    const { correctKeys, missKeys, guided, notifyTarget } = route.request().postDataJSON();
+    reports.push({ correctKeys, missKeys, guided, notifyTarget });
+    return route.fulfill({ json: { status: "saved" } });
+  } });
+  await prepareRoomRetry(page);
+  const training = page.locator('a[href^="/r/lab/training"]').first();
+  const message = /合格記録を確認できませんでした。.*同じタブ.*入り直/;
+  await page.goto(new URL("/r/lab", page.url()).href);
+  for (let i = 0; i < failures; i++) {
+    await training.waitFor();
+    assert.match(await page.locator("body").innerText(), message);
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test5")).correctKeys), 40);
+    assert.equal(reports.length, 0);
+    await page.reload();
+  }
+  await training.waitFor();
+  assert.doesNotMatch(await page.locator("body").innerText(), message);
+  await training.click();
+  await retryPass(page).waitFor();
+  assert.equal(reports.length, 0);
+  await retryPass(page).click();
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [soloReport]);
+});
+
+for (const failure of ["なし", "進捗", "進捗の連続", "打数", "ルーム"]) {
+  test("合格の再送をかな一覧から確認し直せる " + failure, async t => {
+    const reports = [];
+    let unavailable = failure === "ルーム";
+    const page = await visit(t, { room: (route, path) => {
+      if (path.endsWith("/join") && unavailable) return route.fulfill({ json: {
+        anonymousToken: "test-only-participant", member: {
+          id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+          training: { bestGrade: null, passes: [], notification: null, unavailable: true },
+        },
+      } });
+      if (!path.endsWith("/training/passes")) return room(route, path);
+      const { correctKeys, missKeys, guided, notifyTarget } = route.request().postDataJSON();
+      reports.push({ correctKeys, missKeys, guided, notifyTarget });
+      return route.fulfill({ json: { status: "saved" } });
+    } });
+    await prepareRoomRetry(page);
+    await page.addInitScript(fault => {
+      sessionStorage.setItem("dakenbu_training_method_v1:A", "kana");
+      const get = Storage.prototype.getItem;
+      window.block = fault;
+      Storage.prototype.getItem = function (key) {
+        if (window.block.startsWith("進捗") && key === "dakenbu_training_v2:A" ||
+            window.block === "打数" && key === "dakenbu_training_retry:A:test5") {
+          if (window.block !== "進捗の連続") window.block = "";
+          throw Error("blocked");
+        }
+        return get.call(this, key);
+      };
+    }, failure);
+    await page.reload();
+    await page.locator(".kana-intro").first().waitFor();
+    await checkList(page);
+    const text = await page.locator("body").innerText();
+    if (failure === "ルーム") {
+      assert.match(text, /合格記録を確認できませんでした。.*同じタブ.*入り直/);
+      unavailable = false;
+      await page.reload();
+      await page.locator(".kana-intro").first().waitFor();
+    } else if (failure === "なし") assert.doesNotMatch(text, /進捗を読み込めません|打数を確認できません/);
+    else assert.match(text, /英字・ローマ字.*(?:進捗を読み込めません|打数を確認できません).*英字・ローマ字.*(?:読み直|確認)/);
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test5")).correctKeys), 40);
+    await roman(page).click();
+    if (failure.startsWith("進捗")) {
+      if (failure === "進捗の連続") await reread(page).click();
+      await page.evaluate(() => { window.block = ""; });
+      await reread(page).click();
+    } else if (failure === "打数") await readCount(page).click();
+    await retryPass(page).waitFor();
+    assert.equal(reports.length, 0);
+    await retryPass(page).click();
+    await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+    assert.deepEqual(reports, [soloReport]);
+    await switchKana(page);
+    assert.doesNotMatch(await page.locator("body").innerText(), /進捗を読み込めません|打数を確認できません|合格記録を確認できません/);
+  });
+}
+
+test("合格の再送時に入室情報を解析できなくても、新しい参加者として入り直さず本人を再確認する", async t => {
+  const { page, reports } = await roomWithRetry(t, "");
+  await retryPass(page).waitFor();
+  const joins = () => page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length;
+  const before = await page.evaluate(() => {
+    const saved = localStorage.getItem("dakenbu_member_lab");
+    localStorage.setItem("dakenbu_member_lab", "{");
+    return saved;
+  });
+  await retryPass(page).click();
+  assert.equal(reports.length, 0);
+  assert.equal(joins(), 1);
+  assert.equal(await page.evaluate(() => window.score().correctKeys), 40);
+  const alert = await page.locator("body").innerText();
+  assert.doesNotMatch(alert, /もう一度入室してください/);
+  assert.equal(await readCount(page).count(), 1);
+  await readCount(page).click();
+  assert.equal(reports.length, 0);
+  await page.evaluate(value => localStorage.setItem("dakenbu_member_lab", value), before);
+  await readCount(page).click();
+  await retryPass(page).waitFor();
+  assert.equal(reports.length, 0);
+  await retryPass(page).click();
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports, [soloReport]);
+  assert.equal(joins(), 1);
+});
+
+for (const retrying of [false, true]) test("合格の再送用の打数と違い、今回の合格は入室情報を解析できなくても本人のまま保存する。再試行 " + retrying, async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", !retrying, false);
+  const damage = () => page.evaluate(() => localStorage.setItem("dakenbu_member_lab", "{"));
+  await button(page, "5級の力だめし").click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  for (let i = 0; i < 8; i++) {
+    const word = await page.locator(".drill-spelling > div").innerText();
+    if (i === 7 && !retrying) await damage();
+    await page.keyboard.type(word);
+  }
+  if (retrying) {
+    await retryPass(page).waitFor();
+    assert.equal(reports.length, 1);
+    await damage();
+    await retryPass(page).click();
+  }
+  const saved = page.getByText(/合格をルームに記録しました/);
+  await saved.or(page.locator('input[name="nickname"]')).first().waitFor();
+  assert.equal(reports.length, retrying ? 2 : 1);
+  if (retrying) assert.deepEqual(reports[1], reports[0]);
+  assert.equal(await saved.count(), 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem("dakenbu_member_lab")), "{");
+  assert.equal(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length, 1);
+});

@@ -240,7 +240,7 @@ export function retryHistory(memberId: string, observed?: ProgressHistory) {
     const unbound = "legacy" in current ? current.legacy == null : current.companion === false;
     const historyId = unbound ? startingId(memberId) : current.historyId;
     return { generation: retryGeneration(generation), historyId };
-  } catch { return {}; }
+  } catch { return undefined; }
 }
 
 export function saveLayout(layout: Layout) {

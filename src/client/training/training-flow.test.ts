@@ -1395,3 +1395,169 @@ it.each(["削除", "履歴ID欠落", "世代欠落", "履歴ID欠落と消去印
   expect(write.mock.calls.some(([key]) => key === oldKey)).toBe(false);
   expect(sessionStorage.getItem(retry)).toBe(attempt);
 });
+
+it.each(["進捗", "打数", "本人"])("再送を押したときに%sを確認できなければ保存せず、消去前の打数を使わない", async reason => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  const id = r.member.id;
+  const key = "dakenbu_training_retry:" + id + ":dan1";
+  expect(saveProgress(p, id)).toBe(true);
+  keepRetry(id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValue(new Error("offline"));
+  const admission = new AbortController();
+  r.admissionSignal = admission.signal;
+  await mount(r);
+  if (reason === "本人") admission.abort();
+  if (reason === "進捗") expect(saveProgress(null, id)).toBe(true);
+  const blocked = reason === "進捗" ? "dakenbu_training_v2:" + id : key;
+  const get = Storage.prototype.getItem;
+  const spy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, k) {
+    if (k === blocked && reason !== "本人") throw Error("blocked");
+    return get.call(this, k);
+  });
+  await click("もう一度保存する");
+  expect(save).not.toHaveBeenCalled();
+  spy.mockRestore();
+  expect(sessionStorage.getItem(key)).not.toBeNull();
+  if (reason === "本人") return;
+  expect(host.textContent).not.toContain("打数が残っていません");
+  if (reason === "打数") sessionStorage.removeItem(key);
+  await click("打数を確認する");
+  expect(save).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("もう一度保存する");
+  if (reason === "打数") expect(host.textContent).toContain("初段の力だめしをガイドなしで受け直す");
+  expect(sessionStorage.getItem(key)).toBeNull();
+});
+
+it("復元した合格の送信中に新しい打数が入っても、それを削除しない", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  const pass = { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 };
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, pass);
+  let saved!: () => void;
+  const save = vi.spyOn(api, "saveTrainingPass").mockImplementation(() =>
+    new Promise(resolve => { saved = () => resolve({ status: "saved" }); }));
+  await mount(r);
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(1);
+  keepRetry(r.member.id, { ...pass, missKeys: 1 });
+  await act(async () => saved());
+  expect(JSON.parse(sessionStorage.getItem("dakenbu_training_retry:member:dan1")!)).toMatchObject({ missKeys: 1 });
+});
+
+it("初めて進捗を読み直せたとき、再送用の打数は読み取るだけで送らない", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  const get = Storage.prototype.getItem;
+  const blocked = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, k) {
+    if (k === "dakenbu_training_v2:member") throw Error("unavailable");
+    return get.call(this, k);
+  });
+  await mount(r);
+  expect(host.textContent).toContain("進捗を読み直す");
+  expect(sessionStorage.getItem("dakenbu_training_retry:member:dan1")).not.toBeNull();
+  blocked.mockRestore();
+  await click("進捗を読み直す");
+  expect(save).not.toHaveBeenCalled();
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1]).toMatchObject({ examId: "dan1", correctKeys: 114, missKeys: 0, guided: false });
+});
+
+it("再送ボタンの表示後に選択が外れた通知を、復元済みの打数に付けない", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  p.danNotifyTarget = "target";
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0, notifyTarget: "target" });
+  const save = vi.spyOn(api, "saveTrainingPass").mockResolvedValue({ status: "saved" });
+  await mount(r);
+  expect(host.textContent).toContain("保存時に初合格を連携先に知らせます");
+  expect(saveProgress({ ...p, danNotifyTarget: undefined }, r.member.id)).toBe(true);
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1].notifyTarget).toBeUndefined();
+});
+
+it("合格の再送中に一覧を開き直して同じ合格を保存しても、送信結果を一度だけ受け取る", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  let finish!: () => void;
+  const save = vi.spyOn(api, "saveTrainingPass").mockImplementation(() =>
+    new Promise(resolve => { finish = () => resolve({ status: "saved" }); }));
+  await mount(r);
+  await click("もう一度保存する");
+  await act(async () => { root.render(null); });
+  await mount(r);
+  expect(save).toHaveBeenCalledTimes(1);
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(host.textContent).toContain("合格をルームに記録しました");
+  expect(sessionStorage.getItem("dakenbu_training_retry:member:dan1")).toBeNull();
+});
+
+it("ルームが合格を確認できないときは同じタブでの再入室を案内して打数を残す", async () => {
+  const r = room();
+  r.member.training = { passes: [], bestGrade: null, unavailable: true, notification: null };
+  const p = fresh();
+  p.exams.test5 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "test5", guided: false, correctKeys: 40, missKeys: 0 });
+  const save = vi.spyOn(api, "saveTrainingPass");
+  await mount(r);
+  expect(host.textContent).toContain("同じタブでルームに入り直す");
+  expect(host.textContent).not.toContain("もう一度保存する");
+  expect(sessionStorage.getItem("dakenbu_training_retry:member:test5")).not.toBeNull();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("今回の合格の再試行は端末を読めなくても可能で、参加者の交代後は送らない。交代 %s", async changed => {
+  const r = room("test2");
+  const admission = new AbortController();
+  r.admissionSignal = admission.signal;
+  const save = vi.spyOn(api, "saveTrainingPass").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ status: "saved" });
+  await mount(r);
+  await click("1級の力だめし");
+  await finish();
+  expect(save).toHaveBeenCalledTimes(1);
+  if (changed) admission.abort();
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw Error("blocked"); });
+  await click("もう一度保存する");
+  expect(save).toHaveBeenCalledTimes(changed ? 1 : 2);
+  if (!changed) expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+});
+
+it("合格を送信中に一覧を開き直し、応答後にルームへ反映された合格は再送させない", async () => {
+  const r = room();
+  const p = fresh();
+  p.exams.dan1 = ["solo"];
+  expect(saveProgress(p, r.member.id)).toBe(true);
+  keepRetry(r.member.id, { examId: "dan1", guided: false, correctKeys: 114, missKeys: 0 });
+  let finish!: () => void;
+  const save = vi.spyOn(api, "saveTrainingPass").mockImplementation(() =>
+    new Promise(resolve => { finish = () => resolve({ status: "saved" }); }));
+  r.onPassSaved = (_, pass) => {
+    r.member = { ...r.member, training: { ...r.member.training, passes: [...r.member.training.passes, pass] } };
+    root.render(createElement(TrainingPage, { room: { ...r } }));
+  };
+  await mount(r);
+  await click("もう一度保存する");
+  await act(async () => { root.render(null); });
+  await mount(r);
+  await act(async () => finish());
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(host.textContent).not.toContain("もう一度保存する");
+});

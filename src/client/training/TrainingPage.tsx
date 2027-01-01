@@ -445,7 +445,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const [roman, setRoman] = useState<SaveState>("saved");
   const [checkFirst, setCheckFirst] = useState(false);
   const blockedResult = !!session?.done && roman !== "saved";
-  const passes = useRoomPasses(room, progress, reload || readError || blockedResult ? undefined : start, writer.history, !readError);
+  const passes = useRoomPasses(room, progress, reload || readError || blockedResult ? undefined : start, writer.history, !readError, verifyPass);
   function saveState(): SaveState {
     if (erasing.current) return "clearing";
     if (pending.current || maintenance.current) return "saving";
@@ -587,6 +587,16 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setSession(null);
     window.scrollTo(0, 0);
   }
+  function verifyPass(restored: boolean): Progress | null | undefined {
+    const check = restored && room?.checkRetryMember ? room.checkRetryMember : () => currentMember(room);
+    const member = check();
+    if (member !== true) return member === false ? null : undefined;
+    const before = writer.history.clears;
+    const saved = writer.inspect(currentRecord());
+    const after = check();
+    if (after === false || before !== writer.history.clears) return null;
+    return after ? saved : undefined;
+  }
   function currentRecord() {
     return room && { ...room.member, training: { ...room.member.training, passes: passes.savedPasses() } };
   }
@@ -684,11 +694,18 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     {readError && kana && "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"}
     {!readError && !reload && !kana && "一覧から練習を始め直してください。"}
   </p>;
+  const passReminder = room && kana && !inSession && !interrupted && (
+    readError ? "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"
+      : room.member.training.unavailable ? "入室時に英字・ローマ字の合格記録を確認できませんでした。時間をおいて同じタブでルームに入り直すと、もう一度確認できます。"
+      : passes.unreadable ? "英字・ローマ字の打数を確認できませんでした。「英字・ローマ字」に切り替えて、打数を確認してください。"
+      : null
+  );
   // A short error page must not clamp the scroll position and move a
   // pressed button before pointerup. Keep room until the list is ready.
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
     {heading}
     {interruption}
+    {passReminder && <p role="alert" className="mb-3 text-pretty text-sm text-shu">{passReminder}</p>}
     <kanaPage.Page reloadAction={reloadAction} slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
   </div>;
   const erase = <button className="drill-link" onClick={clearHistory} disabled={roman === "clearing"}>
