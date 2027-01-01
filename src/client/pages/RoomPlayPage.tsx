@@ -551,7 +551,7 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
       void refreshRoom(result.serverWeekKey ?? result.weekKey);
     } catch (err) {
       setCanRetry(canRetryScore(err));
-      setError(err instanceof ApiError ? err.message : "スコア送信に失敗しました");
+      setError(err instanceof ApiError && err.code !== "response_unreadable" ? err.message : null);
     } finally {
       setSubmittingScore(false);
     }
@@ -687,7 +687,9 @@ function RoomPlayer({ room, serverWeekKey, member, anonymousToken, initialPack, 
               rankingHref={!pending && selectedPack ? packLinks(`/r/${slug}`, selectedPackId).ranking : undefined}
               rankingPanel={pending && (
                 <div role="alert" className="mt-4 text-sm text-[#B83B2A]">
-                  <p>{error}</p>
+                  {error && <p>{error}</p>}
+                  <p>{canRetry ? "スコアの登録を確認できませんでした。期限内なら同じ内容で再送できます。"
+                    : "この記録票からは、スコアの登録結果をこれ以上確認できません。"}</p>
                   <p>この記録票は端末で計算したものです。{canRetry && "画面を離れると再送できません。"}</p>
                 </div>
               )}

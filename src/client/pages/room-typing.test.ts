@@ -174,10 +174,18 @@ const storedScore: Awaited<ReturnType<typeof api.submitScore>> = {
   },
 };
 
-it("keeps the local score after a lost response and retries with the same payload only on request", async () => {
-  const send = vi.spyOn(api, "submitScore").mockRejectedValueOnce(new TypeError("offline")).mockResolvedValue(storedScore);
+it.each([
+  new TypeError("offline"),
+  new ApiError("エラーが発生しました (502)", 502, "response_unreadable"),
+])("keeps the local score after a lost or unreadable response (%s) and retries only on request", async error => {
+  const send = vi.spyOn(api, "submitScore").mockRejectedValueOnce(error).mockResolvedValue(storedScore);
   await finishRun();
   expect(send).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain("スコアの登録を確認できませんでした。期限内なら同じ内容で再送できます。");
+  expect(host.textContent).toContain("画面を離れると再送できません");
+  expect(host.textContent).toContain("この記録票は端末で計算したものです");
+  expect(host.textContent).not.toContain("エラーが発生しました");
+  expect(host.textContent).not.toContain("送信に失敗");
   expect(send.mock.calls[0][1].submissionId).toMatch(/^[0-9a-f]{32}$/);
   expect(host.textContent).toContain("210pt");
   expect(host.textContent).not.toContain("今週 1位");
@@ -187,6 +195,7 @@ it("keeps the local score after a lost response and retries with the same payloa
   await click("記録を再送");
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(host.textContent).not.toContain("スコアの登録を確認できませんでした");
   expect(host.textContent).toContain("今週 3位");
   expect(host.textContent).toContain("初記録の通知を依頼しました");
   expect(host.textContent).not.toContain("通知送信済み");
@@ -363,11 +372,26 @@ it("does not apply a pending older title over a selected pack's newer word respo
   expect(button("乙の問題集")).toBeUndefined();
 });
 
+it("再送できる応答の案内を残し、期限切れ後は未登録と断定しない", async () => {
+  const send = vi.spyOn(api, "submitScore").mockRejectedValueOnce(new ApiError("しばらくお待ちください。", 429))
+    .mockRejectedValueOnce(new ApiError("有効期限が切れました", 400));
+  await finishRun();
+  expect(host.textContent).toContain("しばらくお待ちください");
+  expect(host.textContent).toContain("同じ内容で再送できます");
+  await click("記録を再送");
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(host.textContent).not.toContain("しばらくお待ちください");
+  expect(host.textContent).toContain("登録結果をこれ以上確認できません");
+  expect(button("記録を再送")).toBeUndefined();
+});
+
 it("keeps results visible without offering a retry after a permanent rejection", async () => {
   vi.spyOn(api, "submitScore").mockRejectedValue(new ApiError("有効期限が切れました", 400));
   await finishRun();
   expect(host.textContent).toContain("210pt");
   expect(host.textContent).toContain("有効期限が切れました");
+  expect(host.textContent).toContain("スコアの登録結果をこれ以上確認できません");
+  expect(host.textContent).not.toContain("同じ内容で再送できます");
   expect(button("記録を再送")).toBeUndefined();
   await click("記録票を閉じる");
   expect(button("で開始")).toBeTruthy();
