@@ -754,3 +754,58 @@ it.each([400, 409])("基本設定の拒否と競合は従来どおり理由を�
   expect(api.updateRoom).toHaveBeenCalledOnce();
   expect(api.getRoomDetail).toHaveBeenCalledTimes(status === 409 ? 2 : 1);
 });
+
+for (const [entry, value] of [
+  ["手動", "https://example.invalid/placeholder"],
+  ["初期設定", "https://example.invalid/placeholder"],
+  ["Teams", "https://mock.environment.api.powerplatform.com/placeholder"],
+  ["Google Chat", "https://chat.googleapis.com/v1/spaces/placeholder/messages?key=dummy&token=dummy"],
+]) {
+  it.each([true, false])(`${entry}の通知先の保存後は設定確認を先に案内する（競合 %s）`, async conflict => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const save = vi.spyOn(api, "saveNotifications")
+      .mockRejectedValueOnce(conflict ? new ApiError("競合", 409) : new TypeError("offline"));
+    const setup = entry === "初期設定";
+    const modal = entry === "Teams" || entry === "Google Chat";
+    if (setup) {
+      history.replaceState({}, "", "/dashboard/rooms/lab?setup=notify");
+      await act(async () => root.render(createElement(RoomAdminPage, { key: "setup", roomId: "lab" })));
+    } else await click("通知設定");
+    const field = () => host.querySelector<HTMLInputElement>(modal ? '[role="dialog"] input' : "#webhook-url")!;
+    if (modal) await click(entry + " に追加");
+    type(field(), value);
+    await click(modal ? entry + " に連携する" : setup ? "通知先を保存" : "通知設定を保存");
+    expect(save).toHaveBeenCalledOnce();
+    const notice = host.querySelector('[role="alert"]')!.textContent!;
+    expect(notice).toContain(conflict ? "変更されていたため保存しませんでした" : "保存結果を確認できませんでした");
+    expect(notice).toContain("URLの入力欄は空になりました");
+    expect(notice).toMatch(/連携状況.*確認.*変更する場合.*URLをもう一度入力/);
+    expect(notice.includes("通知条件")).toBe(!setup);
+    expect(notice).not.toContain(value);
+    if (modal) await click(entry + " に追加");
+    expect(field().value).toBe("");
+  });
+}
+
+it.each(["通知条件", "解除", "入力拒否"])("%sではURLの再入力を案内しない", async action => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const info = detail(null);
+  info.room.webhookProvider = "slack";
+  info.room.webhookUrlHint = "Slack";
+  vi.mocked(api.getRoomDetail).mockResolvedValue(info);
+  await act(async () => root.render(createElement(RoomAdminPage, { key: "channel", roomId: "lab" })));
+  await click("通知設定");
+  const reject = action === "入力拒否";
+  const save = vi.spyOn(api, "saveNotifications")
+    .mockRejectedValueOnce(reject ? new ApiError("入力を確認", 400) : new TypeError("offline"));
+  const field = () => host.querySelector<HTMLInputElement>("#webhook-url")!;
+  if (reject) type(field(), "https://example.invalid/placeholder");
+  if (action === "通知条件") await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="全プレイ結果を毎回通知"]')!.click());
+  await click(action === "解除" ? "解除" : "通知設定を保存");
+  expect(save).toHaveBeenCalledOnce();
+  const notice = host.querySelector('[role="alert"]')!.textContent!;
+  expect(notice).toContain(reject ? "入力を確認" : "保存結果を確認できませんでした");
+  expect(notice).not.toContain("URLをもう一度入力");
+  expect(field().value).toBe(reject ? "https://example.invalid/placeholder" : "");
+});

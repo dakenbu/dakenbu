@@ -200,6 +200,7 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
     if (!room || !notifications || staleDraft || blocked || savingWebhook || (notificationDraft && (modal || change.remove))) return;
     setSavingWebhook(true);
     setNotificationError("");
+    let resultNotice: string | undefined;
     try {
       await api.saveNotifications(room.id, { version: notifications.version, ...change });
       if (change.url || change.remove) resetDelivery();
@@ -213,14 +214,20 @@ export default function RoomAdminPage({ roomId }: RoomAdminPageProps) {
         setNotificationError(err.message);
         return;
       }
-      setNotificationError(err instanceof ApiError && err.status === 409
-        ? "通知設定が変更されていたため保存しませんでした。最新の設定を確認してください。"
-        : "通知設定の保存結果を確認できませんでした。再取得した通知先と通知条件を確認してください。");
+      const conflict = err instanceof ApiError && err.status === 409;
+      const result = conflict ? "通知設定が変更されていたため保存しませんでした。" : "通知設定の保存結果を確認できませんでした。";
+      if (change.url) {
+        resultNotice = result + "URLの入力欄は空になりました。";
+        const settings = setup ? "連携状況" : "連携状況と通知条件";
+        setNotificationError(resultNotice + `再取得後に${settings}を確認し、通知先を変更する場合だけURLをもう一度入力してください。`);
+      } else {
+        setNotificationError(result + (conflict ? "最新の設定を確認してください。" : "再取得した通知先と通知条件を確認してください。"));
+      }
     } finally {
       setSavingWebhook(false);
     }
     setNotificationDraft(undefined);
-    await loadDetail();
+    await loadDetail(resultNotice);
     if (active.current) window.scrollTo({ top: 0 });
   };
 
