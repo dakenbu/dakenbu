@@ -182,8 +182,8 @@ it("見本と音と共有元の準備が整い、本人が押したときだけ�
 });
 
 it.each([
-  ["no-preview", `練習枠の四隅を5秒以内に確認できなかったため、共有を解除しました。${cornerHelp}${zoomHelp}「録画して練習」から選び直せます。`],
-  ["not-started", `共有から60秒経過したため、共有を解除しました。「録画して練習」から選び直せます。見本が出ていなかった場合は、${cornerHelp}`],
+  ["no-preview", `練習枠の四隅を5秒以内に確認できなかったため、共有を解除しました。${cornerHelp}${zoomHelp}「録画してスタート」から選び直せます。`],
+  ["not-started", `共有から60秒経過したため、共有を解除しました。「録画してスタート」から選び直せます。見本が出ていなかった場合は、${cornerHelp}`],
 ] as const)("共有解除の理由と選び直し方を示す（%s）", (reason, message) => {
   const state = { phase: "stopped", reason, confirmed: false, soundInterrupted: false } as const;
   expect(renderToStaticMarkup(createElement(RecordingStart, {

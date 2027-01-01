@@ -24,8 +24,8 @@ const reasons: Record<Extract<RecordingState, { phase: "stopped" }>["reason"], s
   muted: "共有映像が一時停止したため、共有を解除しました。",
   hidden: "タブが非表示になったため、共有を解除しました。",
   sound: "練習の音を用意できませんでした。音を入れずに録画することもできます。",
-  "no-preview": `練習枠の四隅を5秒以内に確認できなかったため、共有を解除しました。${cornerHelp}${zoomHelp}「録画して練習」から選び直せます。`,
-  "not-started": `共有から60秒経過したため、共有を解除しました。「録画して練習」から選び直せます。見本が出ていなかった場合は、${cornerHelp}`,
+  "no-preview": `練習枠の四隅を5秒以内に確認できなかったため、共有を解除しました。${cornerHelp}${zoomHelp}「録画してスタート」から選び直せます。`,
+  "not-started": `共有から60秒経過したため、共有を解除しました。「録画してスタート」から選び直せます。見本が出ていなかった場合は、${cornerHelp}`,
   "start-timeout": "開始の受付に10秒以上かかったため、共有を解除しました。",
   lost: `練習枠の四隅を1秒間確認できなかったため、録画を終了しました。次に録画するときは、${cornerHelp}`,
   limit: "録画時間の上限（3分）に達しました。",
@@ -112,7 +112,7 @@ export function RecordingStart({ recording: { actions, state }, disabled, soundO
 }) {
   return <>
     <button type="button" className="btn-keycap-light recording-start" disabled={disabled}
-      aria-haspopup="dialog" onClick={actions.open}>録画して練習</button>
+      aria-haspopup="dialog" onClick={actions.open}>録画してスタート</button>
     {state.phase === "consent" && <Consent actions={actions} soundOn={soundOn} overtime={overtime} />}
     {state.phase === "stopped" && !state.confirmed &&
       <p role="status" className="w-full text-sm text-shu">{reasons[state.reason]}</p>}

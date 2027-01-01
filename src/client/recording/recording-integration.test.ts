@@ -198,7 +198,7 @@ async function finishWithTenKeys(overtime = false) {
 const confirm = "この範囲で録画してスタート";
 const agree = "同意して共有範囲を選ぶ";
 async function preview(audio = false) {
-  await click("録画して練習");
+  await click("録画してスタート");
   const checkbox = get(".recording-consent input") as HTMLInputElement;
   expect(checkbox.checked).toBe(false);
   if (audio) act(() => checkbox.click());
@@ -219,7 +219,7 @@ it.each([
 ] as const)("公式の %s では録画を選べるが、通常開始では共有しない", async (page, path) => {
   openBeta(path + "?from=home&recording=1");
   await mount(page);
-  expect(button("録画して練習").disabled).toBe(false);
+  expect(button("録画してスタート").disabled).toBe(false);
   await act(async () => get(".exercise-start").click());
   expect(get(".start-countdown")).toBeTruthy();
   expect(display).not.toHaveBeenCalled();
@@ -235,7 +235,7 @@ it.each([
   if (kind === "別ブラウザ") Object.assign(navigator, { vendor: "Google Inc." });
   await mount(kind === "対象外のコース" ? "world" : "quantum", kind === "単体HTML" ? "data:," : undefined);
   if (kind === "対象外のコース") await act(async () => vi.dynamicImportSettled());
-  expect(button("録画して練習")).toBeUndefined();
+  expect(button("録画してスタート")).toBeUndefined();
   await act(async () => get(".exercise-start").click());
   expect(get(".start-countdown")).toBeTruthy();
   expect(get(".recording-stage")).toBeNull();
@@ -245,7 +245,7 @@ it.each([
 it("公式の録画βで共有元の選択を取り消しても通常開始できる", async () => {
   openBeta("/open/quantum?recording=1");
   await mount("quantum");
-  await click("録画して練習");
+  await click("録画してスタート");
   expect(display).not.toHaveBeenCalled();
   display.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
   await click(agree);
@@ -258,12 +258,12 @@ it("公式の録画βで共有元の選択を取り消しても通常開始で�
 it("公式の録画βで同意前に指定が消えたら共有を求めず通常開始に戻る", async () => {
   openBeta("/open/quantum?recording=1");
   await mount("quantum");
-  await click("録画して練習");
+  await click("録画してスタート");
   history.replaceState({}, "", location.pathname);
   await click(agree);
   expect(display).not.toHaveBeenCalled();
   expect(recorders).toHaveLength(0);
-  expect(button("録画して練習")).toBeUndefined();
+  expect(button("録画してスタート")).toBeUndefined();
   expect(get(".exercise-start:enabled")).toBeTruthy();
 });
 
@@ -279,7 +279,7 @@ for (const page of ["quantum", "physics", "overtime"] as const) {
   it(`${page} で録画時間と音の種類を練習に合わせ、取消後も同意までは共有しない`, async () => {
     await mount(page);
     for (let attempt = 0; attempt < 2; attempt++) {
-      await click("録画して練習");
+      await click("録画してスタート");
       const dialog = get("dialog.recording-consent[open]");
       const time = dialog.querySelector("header")!.textContent!;
       if (page === "overtime") {
@@ -362,13 +362,13 @@ it("同意前は共有せず、確認中のキーで開始しない。共有元�
   await mount("quantum");
   const start = get(".exercise-start");
   vi.spyOn(get(".exercise-start kbd"), "getBoundingClientRect").mockReturnValue(new DOMRect(10, 100, 24, 16));
-  await click("録画して練習");
+  await click("録画してスタート");
   expect(display).not.toHaveBeenCalled();
   expect(get("dialog[open]").textContent).toContain("96 MiB");
   press(" ", "Space", document.body);
   press("Enter", "Enter", button(agree));
   act(() => { get("dialog[open]").dispatchEvent(new Event("cancel", { cancelable: true })); });
-  expect(document.activeElement).toBe(button("録画して練習"));
+  expect(document.activeElement).toBe(button("録画してスタート"));
   expect(get(".exercise-start")).toBe(start);
   source.surface = "";
   await preview();
@@ -394,7 +394,7 @@ it("同意前は共有せず、確認中のキーで開始しない。共有元�
   press("Escape", "Escape");
   expect(api.startOpenSession).not.toHaveBeenCalled();
   expect(source.stop).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(button("録画して練習"));
+  expect(document.activeElement).toBe(button("録画してスタート"));
   await act(async () => get(".exercise-start").click());
   expect(api.startOpenSession).toHaveBeenCalledOnce();
   expect(get(".recording-stage")).toBeNull();
@@ -633,7 +633,7 @@ for (const page of ["quantum", "physics", "overtime"] as const) {
       const input = get(method === "kana" ? "[data-kana-board]" : ".prompt input");
       moveWithinPage("query");
       await mount(page);
-      expect(button("録画して練習")).toBeUndefined();
+      expect(button("録画してスタート")).toBeUndefined();
       await accept?.();
       expect(document.activeElement === input).toBe(true);
       await advance(3000);
@@ -673,8 +673,8 @@ for (const page of ["quantum", "physics", "overtime"] as const) {
         expect(source.stop).toHaveBeenCalledOnce();
         expect(recorders[0].stop).toHaveBeenCalledOnce();
         expect(revoke).toHaveBeenCalledTimes(when === "stopped" ? 1 : 0);
-        if (when === "countdown") expect(button("録画して練習")).toBeUndefined();
-        else expect(button("録画して練習").disabled).toBe(false);
+        if (when === "countdown") expect(button("録画してスタート")).toBeUndefined();
+        else expect(button("録画してスタート").disabled).toBe(false);
         act(() => { ondataavailable?.({ data: new Blob(["late"]) }); onstop?.(); onerror?.(); });
         await advance(65_000);
         expectReady();
@@ -1076,7 +1076,7 @@ it.each(["消音", "非対応"])("録音を選べない理由を示し、録音�
     vi.spyOn(soundEngine, "getSettings").mockReturnValue({ ...soundEngine.getSettings(), enabled: false });
   } else vi.stubGlobal("AudioContext", undefined);
   await mount("overtime");
-  await click("録画して練習");
+  await click("録画してスタート");
   expect(get(".recording-consent input:disabled")).toBeTruthy();
   expect(get(".recording-consent").textContent).toContain(why === "消音" ? "打鍵音がオフ" : "音を入れられません");
   await click(agree);
@@ -1090,18 +1090,18 @@ it.each(["問題集", "入力方式"] as const)("見本を確認中に%sを変�
   await click(choice === "問題集" ? "論文・レポート" : "かな入力（JIS）");
   expect(source.stop).toHaveBeenCalledOnce();
   expect(get(".recording-stage, .start-countdown")).toBeNull();
-  expect(button("録画して練習")).toBeTruthy();
+  expect(button("録画してスタート")).toBeTruthy();
 });
 
 it.each(["取消", "履歴移動"])("同意直後の%sで遅く届いた共有は解除する。二重に選択画面を出さない", async action => {
   let permit!: () => void;
   display.mockImplementationOnce(() => new Promise(resolve => { permit = () => resolve(new Stream([source])); }));
   await mount("overtime");
-  await click("録画して練習");
+  await click("録画してスタート");
   await click(agree);
   if (action === "取消") await click("共有をやめる");
   else moveWithinPage("same");
-  await click("録画して練習");
+  await click("録画してスタート");
   await click(agree);
   expect(display).toHaveBeenCalledOnce();
   await act(async () => permit());

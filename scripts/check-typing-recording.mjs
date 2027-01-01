@@ -39,7 +39,7 @@ after(async () => {
 
 const viewport = { width: 1280, height: 960 };
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
-const startRecording = "録画して練習";
+const startRecording = "録画してスタート";
 const save = "動画をダウンロード";
 const discard = "動画を破棄";
 
