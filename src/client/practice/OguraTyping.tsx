@@ -7,6 +7,8 @@ import { hasOpenDialog } from "../lib/kana-input";
 import { strokeId } from "../lib/kana-keys";
 import { soundEngine } from "../lib/sound";
 import { authorReadings, memoryMode, promptFor, type Answer, type Round } from "./classics";
+import { useOguraPhrase } from "./OguraAudio";
+import type { OguraPlayer } from "./ogura-audio";
 import { createOguraKana, createOguraTyping, createPhraseGuide, oguraGuide } from "./ogura-typing";
 import "../components/typing-exercise.css";
 
@@ -165,6 +167,7 @@ function revealInput(board: HTMLElement, input: HTMLElement, current: HTMLElemen
 
 interface TypingProps {
   round: Round;
+  player?: OguraPlayer;
   vertical: boolean;
   complete: (answer: Answer) => void;
   close: () => void;
@@ -200,11 +203,12 @@ function revealKanaStart(board: HTMLElement) {
   return false;
 }
 
-function KanaTyping({ round, vertical, complete, close }: TypingProps) {
+function KanaTyping({ round, vertical, complete, close, player }: TypingProps) {
   const [{ engine, guide }] = useState(() => createOguraKana(round));
   const [state, setState] = useState(engine.display);
   const [notice, setNotice] = useState<"miss" | "ime">();
   const { index, typed, remaining, nextKey } = guide(state, round.usedModel);
+  useOguraPhrase(player, index);
   const prompt = useId();
   const initialPlacement = useRef(true);
 
@@ -270,7 +274,7 @@ function KanaTyping({ round, vertical, complete, close }: TypingProps) {
   </>;
 }
 
-function RomanTyping({ round, vertical, complete, close }: TypingProps) {
+function RomanTyping({ round, vertical, complete, close, player }: TypingProps) {
   const [{ word, engine }] = useState(() => createOguraTyping(round));
   const [phraseGuide] = useState(() => memoryMode(round.mode) ? undefined : createPhraseGuide(round.item.segments));
   function snapshot() {
@@ -278,6 +282,7 @@ function RomanTyping({ round, vertical, complete, close }: TypingProps) {
     return { state, phrase: phraseGuide?.(state) };
   }
   const [{ state, phrase }, setView] = useState(snapshot);
+  useOguraPhrase(player, phrase?.index);
   const [notice, setNotice] = useState("");
   const prompt = useId();
   const guide = useId();

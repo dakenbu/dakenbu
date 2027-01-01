@@ -20,6 +20,12 @@ const typingField = area => area.getByRole("textbox", { name: "ローマ字入�
 const typed = area => area.locator(".prompt-done").textContent();
 const path = "/practice/hyakunin-isshu";
 const libraryPath = "/practice/long-text";
+const builtFiles = readdirSync(assets + "/assets", { withFileTypes: true });
+const recording = stem => builtFiles.find(file =>
+  file.isFile() && file.name.startsWith(stem + "-") && file.name.endsWith(".mp3"))?.name;
+const verseStems = ({ number, revision }) => [1, 2, 3, 4, 5].map(i =>
+  `${String(number).padStart(3, "0")}_${revision}_${i}`);
+const recordedBuild = [...pilot, ...additions].some(item => verseStems(item).some(recording));
 
 function checkDrafts() {
   assertNoDrafts(assets, "data/practice-drafts");
@@ -172,8 +178,9 @@ async function checkResult(area, item, mode, status, missed = false) {
     if (item.number === 17) assert.ok(title.includes("ありわらのなりひらあそん"));
   }
   assert.equal(await sheet.locator(".classic-sources").getAttribute("data-edition"), item.id + "-v" + item.revision);
-  assert.deepEqual(await sheet.getByRole("button").allTextContents(),
-    ["横書き", "縦書き", mode === "百首通し" ? "次へ" : "もう一度", "練習を閉じる"]);
+  const buttons = ["横書き", "縦書き", mode === "百首通し" ? "次へ" : "もう一度", "練習を閉じる"];
+  if (recordedBuild) buttons.push("一首を聴く");
+  assert.deepEqual(await sheet.getByRole("button").allTextContents(), buttons);
   assert.equal((await sheet.innerText()).includes("最後の入力にミスがありました。"), missed);
 }
 
@@ -1375,6 +1382,294 @@ async function kanaExercises(page, area) {
   assert.equal(await button(area, "かな入力（JIS）").getAttribute("aria-pressed"), "true");
 }
 
+// Exercise real fetch/decode/playback only in a build containing recordings.
+// The ordinary input and traffic checks below also run in a public-only build.
+async function checkReadings(browser, origin) {
+  const url = stem => {
+    const file = recording(stem);
+    return file && origin + "/assets/" + file;
+  };
+  const cue = url("koto");
+  if (!recordedBuild && !cue) return;
+  const page = await browser.newPage({ locale: "ja-JP", viewport: { width: 320, height: 568 }, reducedMotion: "reduce" });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const requests = [];
+  let failNext = false;
+  let held;
+  await page.route("**/*.mp3*", async route => {
+    const req = route.request();
+    requests.push(req.url());
+    if (req.method() !== "GET" || req.resourceType() !== "fetch" || req.postData() !== null) errors.push(req.url());
+    if (req.url() === held?.url) await held.promise;
+    if (!failNext) return route.continue();
+    failNext = false;
+    return route.abort();
+  });
+  await page.goto(origin + path);
+  const area = page.locator(".classics");
+  await openMenu(area);
+  const automatic = area.getByRole("switch", { name: "自動読み上げ" });
+  if (recordedBuild) assert.equal(await automatic.getAttribute("aria-checked"), "false");
+  else assert.equal(await automatic.count(), 0);
+  assert.deepEqual(requests, []);
+  // Only the cue and voice connect directly to the output. Observe real
+  // starts/stops without changing the keyboard mix or faking the audio clock.
+  await page.evaluate(() => {
+    window.readings = [];
+    const direct = new WeakMap();
+    const proto = AudioBufferSourceNode.prototype;
+    const { connect, start, stop } = proto;
+    proto.connect = function (...args) {
+      if (args[0] === this.context.destination) direct.set(this, { stopped: false });
+      return connect.apply(this, args);
+    };
+    proto.start = function (...args) {
+      const result = start.apply(this, args);
+      const entry = direct.get(this);
+      if (entry) window.readings.push(Object.assign(entry, { at: args[0], duration: this.buffer.duration }));
+      return result;
+    };
+    proto.stop = function (...args) {
+      if (direct.has(this)) direct.get(this).stopped = true;
+      return stop.apply(this, args);
+    };
+  });
+  const loading = area.getByText("音声ファイルを読み込み中です。", { exact: true });
+  const inView = async locator => {
+    const bounds = await locator.evaluate(el => {
+      const { top, bottom, left, right } = el.getBoundingClientRect();
+      const view = visualViewport;
+      return { top, bottom, left, right, text: el.textContent,
+        start: Math.max(view.offsetTop, document.querySelector("header").getBoundingClientRect().bottom),
+        end: view.offsetTop + view.height, x: view.offsetLeft, width: view.width };
+    });
+    assert.ok(bounds.top >= bounds.start && bounds.bottom <= bounds.end &&
+      bounds.left >= bounds.x && bounds.right <= bounds.x + bounds.width, JSON.stringify(bounds));
+  };
+  const whileLoading = async (url, count, action, check, status = "") => {
+    const gate = Promise.withResolvers();
+    held = { url, promise: gate.promise };
+    try {
+      await Promise.all([page.waitForRequest(url), action()]);
+      await loading.waitFor();
+      assert.equal(await loading.getAttribute("aria-live"), "polite");
+      assert.equal(await loading.getAttribute("aria-atomic"), "true");
+      assert.equal(await area.getByRole("status").innerText(), status);
+      await settledScroll(page);
+      await inView(loading);
+      await check();
+      assert.equal(await page.evaluate(() => window.readings.length), count);
+      assert.ok(await loading.isVisible());
+      await inView(loading);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally {
+      held = undefined;
+      gate.resolve();
+    }
+  };
+  const started = async count => {
+    await page.waitForFunction(n => window.readings.length >= n, count);
+    await loading.waitFor({ state: "detached" });
+    const reads = await page.evaluate(() => window.readings);
+    assert.equal(reads.length, count);
+    return reads;
+  };
+  const click = name => button(area, name).click();
+  const first = () => selectPoemByNumber(area, 1);
+  const verses = verseStems(pilot[0]).map(url);
+  if (cue) {
+    await whileLoading(cue, 0, first, async () => {
+      await typeKeys(area, "ak");
+      await checkPhrase(area, pilot[0], 0, "ak");
+    });
+    await started(1);
+  } else {
+    await first();
+    await typeKeys(area, "ak");
+  }
+  assert.deepEqual(requests, cue ? [cue] : []);
+  // The sequence below needs the cue and all five clips of poem 1.
+  // With an incomplete fixture, check the actual first-verse outcome instead.
+  if (!cue || !verses.every(Boolean)) {
+    if (recordedBuild) {
+      await click("聴く");
+      if (verses[0]) await started(cue ? 2 : 1);
+      else await area.getByText("再生できませんでした。").waitFor();
+    } else {
+      assert.equal(await area.getByRole("button", { name: /聴く|停止/ }).count(), 0);
+    }
+    assert.deepEqual(requests, [cue, verses[0]].filter(Boolean));
+    await checkPhrase(area, pilot[0], 0, "ak");
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log("320px: hyakunin-isshu partial recordings OK");
+    return;
+  }
+  failNext = true;
+  await click("聴く");
+  await area.getByText("再生できませんでした。").waitFor();
+  await click("聴く");
+  await started(2);
+  await click("停止");
+  assert.ok((await started(2))[1].stopped);
+  assert.deepEqual(requests, [url("koto"), verses[0], verses[0]]);
+  await checkPhrase(area, pilot[0], 0, "ak");
+  await typeKeys(area, "inotano");
+  await checkPhrase(area, pilot[0], 1);
+  await page.keyboard.press(tabToButton);
+  await page.keyboard.press(tabToButton);
+  assert.ok(await button(area, "聴く").evaluate(el => el === document.activeElement));
+  await page.keyboard.press("Enter");
+  await started(3);
+  assert.equal(requests.at(-1), verses[1]);
+  await click("練習を閉じる");
+  await automatic.click();
+  await whileLoading(verses[0], 3, first, async () => {
+    assert.ok(await button(area, "停止").isEnabled());
+    await checkPhrase(area, pilot[0]);
+  });
+  const reads = await started(5);
+  assert.ok(reads[2].stopped);
+  assert.ok(Math.abs(reads[3].duration - 1.8) < 0.1);
+  assert.ok(Math.abs(reads[4].at - reads[3].at - 1.15) < 0.1);
+  assert.deepEqual(requests.slice(-2), [url("koto"), verses[0]]);
+  // Keep the button clear of the fixed header.
+  await button(area, "縦書き").evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await settledScroll(page);
+  await click("縦書き");
+  await typeKeys(area, "!akinotano");
+  await checkPhrase(area, pilot[0], 1);
+  assert.ok((await started(6))[4].stopped);
+  assert.equal(requests.at(-1), verses[1]);
+  await click("練習を閉じる");
+  await click("かな入力（JIS）");
+  await first();
+  await started(8);
+  await page.keyboard.type("3gkqk");
+  await started(9);
+  assert.equal(requests.at(-1), verses[1]);
+  await click("停止");
+  assert.ok(await area.locator("[data-kana-board]").evaluate(el => document.activeElement === el));
+  await click("練習を閉じる");
+  await click("英字・ローマ字");
+  await click("下の句当て");
+  await first();
+  await started(10);
+  await hidden(area, pilot[0]);
+  await whileLoading(verses[2], 10, () => click("聴く"), () => hidden(area, pilot[0]));
+  await started(13);
+  assert.deepEqual(requests.slice(-4), [url("koto"), ...verses.slice(0, 3)]);
+  await hidden(area, pilot[0]);
+  await typeKeys(area, keys(pilot[0].segments.slice(3)));
+  assert.ok((await started(13)).slice(-3).every(read => read.stopped));
+  await whileLoading(verses[4], 13, () => click("一首を聴く"), async () => {
+    assert.ok(await button(area, "停止").isEnabled());
+  }, "自力で正解");
+  const poem = (await started(18)).slice(-5);
+  assert.deepEqual(requests.slice(-5), verses);
+  for (let i = 1; i < 5; i++) {
+    const pause = poem[i].at - poem[i - 1].at - poem[i - 1].duration;
+    assert.ok(Math.abs(pause - (i === 3 ? 0.75 : 0.23)) < 0.05);
+  }
+  await click("もう一度");
+  await hidden(area, pilot[0]);
+  assert.ok((await started(18)).slice(-5).every(read => read.stopped));
+  // Check the same long answer at 320px with and without the notice.
+  const prefix = keys(pilot[0].segments.slice(3)).slice(0, -1);
+  await typeKeys(area, prefix);
+  await settledScroll(page);
+  const positions = () => area.locator(".ogura-typing, [data-listening]").evaluateAll(nodes =>
+    nodes.map(el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]));
+  const before = await positions();
+  assert.equal(before.length, 2);
+  await whileLoading(verses[1], 18, () => click("聴く"), async () => {
+    assert.deepEqual(await positions(), before);
+    assert.equal(await typed(area), prefix);
+    assert.ok(await typingField(area).evaluate(el => document.activeElement === el));
+  });
+  await started(21);
+  assert.deepEqual(await positions(), before);
+  await click("停止");
+  assert.deepEqual(await positions(), before);
+  assert.equal(await typed(area), prefix);
+
+  // The upper row can be underneath the sticky header after a manual scroll.
+  await page.setViewportSize({ width: 320, height: 360 });
+  await settledScroll(page);
+  await button(area, "聴く").evaluate(el => {
+    const top = document.querySelector("header").getBoundingClientRect().bottom;
+    window.scrollBy({ top: el.getBoundingClientRect().top - top - 2, behavior: "instant" });
+  });
+  const scroll = await settledScroll(page);
+  const upper = await positions();
+  await whileLoading(verses[1], 21, () => click("聴く"), async () => {
+    const stop = button(area, "停止");
+    await inView(stop);
+    const box = await stop.boundingBox();
+    assert.ok((await loading.boundingBox()).y >= box.y + box.height);
+    assert.equal(await settledScroll(page), scroll);
+    assert.deepEqual(await positions(), upper);
+    assert.equal(await typed(area), prefix);
+    assert.ok(await typingField(area).evaluate(el => document.activeElement === el));
+  });
+  await started(24);
+  assert.deepEqual(await positions(), upper);
+  assert.equal(await settledScroll(page), scroll);
+  await click("練習を閉じる");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await click("決まり字");
+  await whileLoading(cue, 24, first, async () => {
+    assert.equal(await area.locator("[data-listening]").count(), 0);
+    await hidden(area, pilot[0]);
+  });
+  await started(25);
+
+  const item = additions.find(poem => poem.number === 17);
+  const clips = verseStems(item).map(url);
+  if (clips.every(Boolean)) {
+    const clickPracticeMode = async name => {
+      await button(area, name).evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await settledScroll(page);
+      await click(name);
+    };
+    await click("練習を閉じる");
+    await clickPracticeMode("一首通し");
+    await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+    const select = () => selectPoemByNumber(area, 17);
+    await whileLoading(cue, 25, select, async () => {
+      await inView(button(area, "停止"));
+      await checkPhrase(area, item);
+      await checkStartPosition(area, 17, ['.classic-lines [aria-current="step"]', ".ogura-typing input"]);
+    });
+    await started(27);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    for (const lower of [false, true]) {
+      await click("練習を閉じる");
+      await page.setViewportSize({ width: 390, height: lower ? 395 : 844 });
+      await clickPracticeMode(lower ? "下の句当て" : "一首通し");
+      await select();
+      const answer = keys(item.segments.slice(lower ? 3 : 0));
+      await typeKeys(area, answer[0]);
+      if (!lower) await page.setViewportSize({ width: 320, height: 568 });
+      await typeKeys(area, answer.slice(1));
+      await button(area, "一首を聴く").waitFor();
+      await settledScroll(page);
+      const count = await page.evaluate(() => window.readings.length);
+      const position = await positions();
+      await whileLoading(clips[3], count, () => click("一首を聴く"), async () => {
+        assert.deepEqual(await positions(), position);
+      }, lower ? "自力で正解" : "手本使用");
+      await started(count + 5);
+      assert.deepEqual(await positions(), position);
+    }
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("320px: hyakunin-isshu recordings OK");
+}
+
 async function check(page, origin, width, method) {
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -1408,12 +1703,15 @@ async function check(page, origin, width, method) {
   ]);
   const before = await storage();
   assert.equal(before[0][progressKey], undefined);
-  const builtFiles = readdirSync(assets + "/assets", { withFileTypes: true });
   const soundUrls = [/^mechanical-keys-[\w-]+\.wav$/, /^desk-reflections-[\w-]+\.wav$/].map(pattern => {
     const matches = builtFiles.filter(file => file.isFile() && pattern.test(file.name));
     assert.equal(matches.length, 1, "Expected one built asset matching " + pattern);
     return origin + "/assets/" + matches[0].name;
   });
+  // Automatic reading is initially off. Only the exact opening asset is
+  // allowed in addition to the normal keyboard requests during these runs.
+  const cue = builtFiles.find(file => file.isFile() && /^koto-[\w-]+\.mp3$/.test(file.name));
+  if (cue) soundUrls.push(origin + "/assets/" + cue.name);
   const traffic = [];
   page.on("request", req => {
     if (req.method() === "GET" && req.resourceType() === "fetch" &&
@@ -1479,6 +1777,7 @@ try {
   const { origin } = await worker.ready;
   await migrateTestDatabase(await worker.getD1Database("DB"));
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: "chrome" });
+  await checkReadings(browser, origin);
   for (const physical of [false, true]) await composingPractice(browser, origin, physical);
   for (const width of [1160, 390, 320]) {
     // Start monitoring each method before its first attempt, with no records or cached audio.

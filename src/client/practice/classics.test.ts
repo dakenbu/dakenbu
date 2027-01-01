@@ -11,6 +11,7 @@ import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, s
 import PracticePage from "./PracticePage.tsx";
 import { practiceRoute } from "./routes";
 import { modes, promptFor, start, update, type Round } from "./classics.ts";
+import * as oguraAudio from "./ogura-audio";
 import { createOguraKana, createOguraTyping, oguraGuide } from "./ogura-typing";
 
 const example = (round: Round) => createOguraTyping(round).engine.getDisplayState().remainingRomaji;
@@ -407,7 +408,13 @@ function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
   }
 }
 
-function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"], status: string, missed = false) {
+// Derive the expected controls from current-edition files, even if 001_1_1 is missing.
+const recordings = import.meta.glob("/src/client/audio/cheers/_ogura/*.mp3");
+const recordedBuild = ogura.some(({ number, revision }) => [1, 2, 3, 4, 5].some(i =>
+  `/src/client/audio/cheers/_ogura/${String(number).padStart(3, "0")}_${revision}_${i}.mp3` in recordings));
+
+function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"], status: string,
+  { missed = false, recorded = recordedBuild } = {}) {
   const sheet = host.querySelector(".classic-sheet")!;
   expect(sheet.querySelector([
     ".ogura-typing", ".ogura-reading", ".prompt-roman", ".prompt-guide", ".prompt-done", ".prompt-cursor",
@@ -424,12 +431,13 @@ function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"
   }
   expect(sheet.querySelector(".classic-sources")?.getAttribute("data-edition")).toBe(`${item.id}-v${item.revision}`);
   const result = sheet.querySelector('[role="status"]');
-  const notice = sheet.querySelector('[aria-live="polite"]');
+  const notice = sheet.querySelector('[aria-live="polite"]:not(.ogura-loading)');
   expect(result?.textContent).toBe(status);
   expect(notice?.textContent).toBe(missed ? "最後の入力にミスがありました。" : undefined);
   expect(sheet.querySelector(".classic-paper")?.nextElementSibling).toBe(missed ? notice : result);
-  expect(Array.from(sheet.querySelectorAll("button"), b => b.textContent))
-    .toEqual(["横書き", "縦書き", mode === "hundred" ? "次へ" : "もう一度", "練習を閉じる"]);
+  const buttons = ["横書き", "縦書き", mode === "hundred" ? "次へ" : "もう一度", "練習を閉じる"];
+  if (recorded) buttons.push("一首を聴く");
+  expect(Array.from(sheet.querySelectorAll("button"), b => b.textContent)).toEqual(buttons);
 }
 
 // Give the other tab (or a storage failure) the same opportunity to intervene
@@ -670,6 +678,112 @@ function preedit(field: HTMLInputElement, value: string, physical = false) {
 function keyUp(field: HTMLInputElement, key: string, code: string) {
   field.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key, code }));
 }
+
+test("未収録の公開版は朗読操作を出さず、五句を打って結果を記録できる", async () => {
+  vi.spyOn(oguraAudio, "oguraRecordings").mockReturnValue(undefined);
+  const { host, click, cleanup, send } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  expect(host.textContent).not.toContain("自動読み上げ");
+  act(() => host.querySelector<HTMLButtonElement>(".ogura-menu li button")!.click());
+  expect(host.textContent).not.toMatch(/聴く|停止|音声ファイルを読み込み中/);
+  expect(host.querySelector(".ogura-actions, .ogura-loading")).toBeNull();
+  enterExample(host, start(ogura[0], "full"));
+  expect(host.textContent).not.toMatch(/聴く|停止|音声ファイルを読み込み中/);
+  expect(host.querySelector(".ogura-actions, .ogura-loading")).toBeNull();
+  expectResult(host, ogura[0], "full", "手本使用", { recorded: false });
+  expect(entry(loadProgress().progress, ogura[0], "full")?.status).toBe("helped");
+  expect(send).not.toHaveBeenCalled();
+});
+
+// Leave every request pending. The guide advances immediately, retaining
+// only the unplayed opening and the new phrase.
+async function typingWithSlowAudio(method: Round["method"] = "roman") {
+  if (method === "kana") rememberKana();
+  vi.spyOn(oguraAudio, "oguraRecordings").mockReturnValue({
+    koto: "koto", hasVoice: true, verse: (item, index) => item.number + "/" + (index + 1),
+  });
+  vi.spyOn(soundEngine, "prepare").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(soundEngine, "press").mockImplementation(() => {});
+  const { host, click, cleanup, send } = await mount("/practice/hyakunin-isshu", true);
+  onTestFinished(cleanup);
+  vi.stubGlobal("AudioContext", class { state = "running"; async close() {} });
+  send.mockImplementation(() => new Promise(() => {}));
+  click("一人練習　開く");
+  click("自動読み上げ");
+  function select(number: number) {
+    for (let i = 10; i < number; i += 10) click("次の10首");
+    act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[(number - 1) % 10].click());
+  }
+  const requests = () => send.mock.calls.map(([url, { signal }]) => [url, signal.aborted]);
+  return { host, click, select, requests };
+}
+
+test("録音ありの結果では「練習を閉じる」の次に「一首を聴く」が並ぶ", async () => {
+  const { host, select, requests } = await typingWithSlowAudio();
+  select(1);
+  expect(host.textContent).toContain("音声ファイルを読み込み中です。");
+  enterExample(host, start(ogura[0], "full"));
+  expect(requests()).toEqual([["koto", true], ["1/1", true]]);
+  expect(host.textContent).not.toContain("読み込み中");
+  expectResult(host, ogura[0], "full", "手本使用", { recorded: true });
+});
+
+test.each(["n", "nn", "n'", "xn"])("第56番の句末 %s で案内が移った時だけ朗読を切り替える", async spelling => {
+  const { host, click, select, requests } = await typingWithSlowAudio();
+  select(56);
+  typeKeys(host, "arazara" + (spelling === "xn" ? "x" : ""));
+  expect(requests()).toEqual([["koto", false], ["56/1", false]]);
+  typeKeys(host, "n");
+  expect(requests()).toEqual([["koto", false], ["56/1", true], ["56/2", false]]);
+  typeKeys(host, spelling.startsWith("n") ? spelling.slice(1) : "");
+  typeKeys(host, "!k");
+  click("縦書き");
+  const field = typingField(host);
+  act(() => { field.blur(); window.dispatchEvent(new Event("storage")); });
+  act(() => field.focus());
+  expect(typed(host)).toBe("k");
+  expect(requests()).toEqual([["koto", false], ["56/1", true], ["56/2", false]]);
+  click("練習を閉じる");
+  expect(requests()).toEqual([["koto", true], ["56/1", true], ["56/2", true]]);
+});
+
+test("IMEで句をまたいで二打を判定した時も現在の句だけを聴く", async () => {
+  const { host, select, requests } = await typingWithSlowAudio();
+  select(1);
+  typeKeys(host, "akinotan");
+  const field = typingField(host);
+  compose(field, "compositionstart");
+  preedit(field, "o");
+  expect(requests()).toEqual([["koto", false], ["1/1", false]]);
+  preedit(field, "ok");
+  compose(field, "compositionend", "ok");
+  edit(field, "ok");
+  expect(typed(host)).toBe("k");
+  expect(requests()).toEqual([["koto", false], ["1/1", true], ["1/2", false]]);
+  typeKeys(host, "arionoionotoma");
+  expect(requests()).toEqual([["koto", false], ["1/1", true], ["1/2", true], ["1/3", false]]);
+});
+
+test("JISかなは句末の濁点や小書きを含む正打がそろってから朗読を切り替える", async () => {
+  const { host, click, select, requests } = await typingWithSlowAudio("kana");
+  select(17);
+  const board = kanaBoard(host);
+  typeKana(board, "ちはやぶるかみよもきかす");
+  expect(requests()).toEqual([["koto", false], ["17/1", true], ["17/2", false]]);
+  kanaPress(board, "Period");
+  click("縦書き");
+  expect(requests()).toHaveLength(3);
+  kanaPress(board, "BracketLeft");
+  expect(requests()).toEqual([["koto", false], ["17/1", true], ["17/2", true], ["17/3", false]]);
+  click("練習を閉じる");
+  click("一首通し");
+  select(41);
+  typeKana(kanaBoard(host), "こいすちょ");
+  expect(requests().slice(-2)).toEqual([["koto", false], ["41/1", false]]);
+  typeKana(kanaBoard(host), "う");
+  expect(requests().slice(-3)).toEqual([["koto", false], ["41/1", true], ["41/2", false]]);
+});
 
 test("打鍵音は判定した実キーに一度だけ対応し、結果表示後も最後のキーを離せる", async ({ onTestFinished }) => {
   const { host, cleanup } = await openSeventeen("lower");
@@ -1481,7 +1595,7 @@ test("同じ入力でミスの直後に打ち終えたら結果にも知らせ�
   preedit(field, "ka");
   expect(sound.mock.calls).toEqual([["KeyK", "k", "miss"], ["KeyA", "a", "clear"]]);
   expect(cancel).not.toHaveBeenCalled();
-  expectResult(host, ogura[16], "lower", "自力で正解", true);
+  expectResult(host, ogura[16], "lower", "自力で正解", { missed: true });
   expect(host.textContent).not.toContain("ミス！ もう一度");
   expect(write).toHaveBeenCalledTimes(1);
   expect(write.mock.calls[0][1]).not.toMatch(/miss|typedRomaji|からくれない/i);

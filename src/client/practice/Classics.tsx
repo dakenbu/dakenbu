@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
 import { karutaPath, oguraStoryPath } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -6,6 +6,7 @@ import { keepTypingFocus } from "../components/TypingGame";
 import { keyCodeForSound } from "../components/useTypingInput";
 import { Link } from "../lib/router";
 import { soundEngine } from "../lib/sound";
+import { AutoReading, Listen, useOguraAudio, type OguraAudio } from "./OguraAudio";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraPaper, OguraTyping } from "./OguraTyping";
@@ -20,11 +21,12 @@ function title(item: OguraPoem, mode: Mode, visible: boolean) {
   return `小倉百人一首　第${item.number}番${author}`;
 }
 
-function Exercise({ round, completed, dispatch, next, close }: {
+function Exercise({ round, completed, dispatch, next, close, audio, startedByClick }: {
   round: Round; completed: number; dispatch: (action: Action) => void; next: () => void; close: () => void;
+  audio?: OguraAudio;
+  startedByClick: RefObject<boolean>;
 }) {
   const [vertical, setVertical] = useState(false);
-  const startedByClick = useRef(false);
   const { item, mode, status, usedModel, answer } = round;
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
@@ -47,19 +49,22 @@ function Exercise({ round, completed, dispatch, next, close }: {
   }, []);
 
   return <article className={done ? "classic-sheet ogura-result" : "classic-sheet"} onMouseDownCapture={e => {
-    // Retry/next can move text or a link under the second press. Keep
+    // Start/retry/next can move a control or link under the second press. Keep
     // focus before the browser blurs the new input, then cancel the click.
     if (e.detail === 1) startedByClick.current = false;
     else if (e.detail > 1 && startedByClick.current) keepTypingFocus(e);
   }} onClickCapture={e => {
-    if (e.detail <= 1) return;
+    if (e.detail <= 1) {
+      startedByClick.current = false;
+      return;
+    }
     if (startedByClick.current) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
-    // Direction toggles remain available even on repeated clicks.
-    if (e.target instanceof Element && e.target.closest("button:not([aria-pressed])")) {
+    // A second click can change direction or stop a reading immediately.
+    if (e.target instanceof Element && e.target.closest("button:not([aria-pressed], [data-listening])")) {
       e.stopPropagation();
     }
   }}>
@@ -84,9 +89,9 @@ function Exercise({ round, completed, dispatch, next, close }: {
         <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
       {finished && <p>百首通しを完走しました</p>}
-    </> : <OguraTyping round={round} vertical={vertical} close={close}
+    </> : <OguraTyping round={round} vertical={vertical} close={close} player={audio?.player}
       complete={answer => dispatch({ type: "complete", answer })} />}
-    <div className="mb-3 flex flex-wrap items-center gap-3">
+    <div className={`flex flex-wrap items-center gap-x-3 ${audio ? "ogura-actions" : "mb-3 gap-y-3"}`}>
       {done && !finished &&
         <button type="button" className="btn-keycap min-h-11 px-4 py-2"
           onClick={e => {
@@ -100,6 +105,7 @@ function Exercise({ round, completed, dispatch, next, close }: {
         onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
       <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
         onClick={close}><span>練習を閉じる</span></button>
+      {audio && <Listen audio={audio} round={round} />}
     </div>
     <OguraSources item={mode === "kimari" && !visible ? undefined : item} />
   </article>;
@@ -110,6 +116,8 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   const [session, setSession] = useState(loadProgress);
   const opened = useRef<ReturnType<typeof openedProgress>>({ lap: null, recordId: undefined });
   const [open, setOpen] = useState(false);
+  const audio = useOguraAudio();
+  const startedByClick = useRef(false);
   const { progress } = session;
 
   // Adopt the first identified record once, including after a failed
@@ -150,6 +158,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   }, [idle, open]);
 
   function close() {
+    audio?.player.stop();
     setSession(refreshProgress);
     setRound(undefined);
   }
@@ -180,6 +189,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
 
   function launch(initial: Round, current: typeof session) {
     void soundEngine.prepare();
+    audio?.player.begin(initial, audio.auto, !round);
     setSession(current);
     opened.current = openedProgress(current);
     setRound(initial);
@@ -190,10 +200,12 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     const result = update(round, action);
     if (result !== round && action.type === "retry") {
       void soundEngine.prepare();
+      audio?.player.begin(result, audio.auto, false);
       const current = saveCurrent(refreshProgress(session), result);
       opened.current = openedProgress(current);
       setSession(current);
     } else if (result !== round && (action.type === "show" || result.status === "done")) {
+      if (result.status === "done") audio?.player.stop();
       const { stopped, ...saved } = saveProgress(session, result, false, opened.current);
       setSession(saved);
       if (stopped) {
@@ -210,7 +222,10 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     setRound(result);
   }
 
-  const solo = <section className="classics" aria-label="一人練習">
+  const solo = <section className="classics" aria-label="一人練習" onClickCapture={e => {
+    // A menu click can mount Listen under the pointer before the next press.
+    if (!round) startedByClick.current = !!audio?.player.hasVoice && e.detail === 1;
+  }}>
     {!round && <div className="mb-5"><PracticeMethod choice={choice} /></div>}
     {round?.status !== "stopped" &&
       <p className="mb-3 text-sm text-ink-muted">
@@ -228,6 +243,7 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
       <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!round}
+        autoReading={audio && <AutoReading audio={audio} />}
         refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={beginHundred}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
@@ -252,8 +268,8 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
           setSession(current);
           setRound(undefined);
         }}>進捗を再読み込み</button>
-    </article> : round && <Exercise round={round} completed={progress.completed} dispatch={dispatch} close={close}
-      next={() => beginHundred(false, round.method)} />}
+    </article> : round && <Exercise round={round} completed={progress.completed} dispatch={dispatch} close={close} audio={audio}
+      startedByClick={startedByClick} next={() => beginHundred(false, round.method)} />}
   </section>;
   return <>
     {solo}

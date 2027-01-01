@@ -9,7 +9,8 @@ const root = join(import.meta.dirname, "../src/client/audio/cheers");
 const csv = readFileSync(join(import.meta.dirname, "../data/training-cheers.csv"), "utf8");
 const lines = compileCheers(csv);
 const folders = lstatSync(root, { throwIfNoEntry: false })
-  ? readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== ".git").map(d => d.name)
+  ? readdirSync(root, { withFileTypes: true })
+    .filter(d => d.isDirectory() && d.name !== ".git" && d.name !== "_ogura").map(d => d.name)
   : [];
 const labels = {};
 const files = {};
