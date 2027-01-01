@@ -17,7 +17,7 @@ import { soundEngine } from "../lib/sound";
 import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson, type Lesson, type Run } from "./lessons";
 import { examSize, stageLabel as label, type Stage } from "./plan";
 import {
-  achieved, applyChange, bestPass, createProgressWriter, listenForProgress, lockedBy,
+  achieved, applyChange, bestPass, checkErasure, createProgressWriter, listenForProgress, lockedBy,
   previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
 } from "./progress";
 import { CourseReload, ResultSave, type SaveState } from "./CourseReload";
@@ -413,6 +413,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const voice = voices.find(item => item.id === progress.cheerVoice);
   const [changed, setChanged] = useState(false);
   const [warning, setWarning] = useState("");
+  const [erasure, setErasure] = useState<ReturnType<typeof checkErasure> | "changed" | null>(null);
   // Keep the clicked choice, but use settings changed while checking the course.
   // Starting a lesson must not replace a pending opt-in with the
   // temporary off state used when reporting a pass.
@@ -479,7 +480,8 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     const retained = writer.canRetry();
     const saved = writer.inspect(currentRecord(), retained);
     setCheckFirst(retained && (!saved || !writer.verified() || !sameMember()));
-    if (listVisible.current && !saved) setReadError(true);
+    // A later read failure must preserve what we know about a clear.
+    if (listVisible.current && !saved) setReadError(previous => previous || true);
     if (saved) {
       latest.current = syncHistory(latest.current, saved);
       setProgress(prev => syncHistory(prev, saved));
@@ -635,7 +637,11 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     return room && { ...room.member, training: { ...room.member.training, passes: passes.savedPasses() } };
   }
   function resetHistory(external: boolean, cleared = false) {
-    setInterrupted(external);
+    // Any read (including a settings sync) may first detect our own
+    // removal after lost access. A reset alone does not mean deletion.
+    const partial = external && erasure === "unknown" && checkErasure(room?.member.id) === "partial";
+    setInterrupted(external && !partial);
+    setErasure(partial ? "partial" : cleared ? "done" : null);
     setNoticeChanges({});
     starting.current = null;
     player.stop();
@@ -653,7 +659,8 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   async function clearHistory() {
     const message = room ? "このブラウザでの練習履歴と通知の選択を消しますか？ ルームに記録した合格は残ります。"
       : "このブラウザの基礎練習の進捗と腕前を消しますか？";
-    if (erasing.current || !window.confirm(message + " 入力方式の選択は残ります。")) return;
+    if (erasing.current || !window.confirm(message + " 新しい記録も消えます。入力方式の選択は残ります。")) return;
+    setInterrupted(false);
     erasing.current = true;
     setRoman("clearing");
     const result = await writer.erase(room?.member, () => canFinishWrite(room));
@@ -661,11 +668,19 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setRoman(saveState());
     if (result === "cleared") resetHistory(false, true);
     else if (result === "unreadable") setReadError("kept");
-    else if (result === "changed") setWarning("練習履歴が変わったため、消去を中止しました。");
-    else if (result === "partial") {
-      setWarning("履歴をリセットしましたが、端末からの削除は完了していません。保存できる状態でもう一度消去してください。");
-    } else setWarning("保存済みの記録を消去できませんでした。");
+    else {
+      setErasure(result);
+      if (result === "unknown") setReadError(true);
+    }
   }
+  useEffect(() => {
+    if (erasure === "done" && !kana && !reload && !session) setErasure(null);
+    if ((erasure !== "partial" && erasure !== "unknown") || readError || roman === "clearing") return;
+    const reset = erasure === "partial" && !writer.history.conflict ? writer.history.generation : undefined;
+    const current = checkErasure(room?.member.id, reset);
+    if (current === "done") setErasure("done");
+    else if (current === "partial") setErasure(current);
+  }, [erasure, roman, readError, room?.member.id, stored, kana, reload, session, writer]);
 
   const retry = roman === "unsaved" && writer.canRetry() ? {
     checkFirst,
@@ -743,36 +758,56 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       </button>}
     </p>;
   });
+  const readProblem = readError === "cleared" ? "履歴を消去しましたが、進捗を読み込めませんでした。"
+    : readError === "kept" ? "進捗を読み込めなかったため、履歴は消去していません。"
+    : "進捗を読み込めませんでした。";
+  const readReminder = readError && kana && "英字・ローマ字の" + readProblem + "「英字・ローマ字」に切り替えて、進捗を読み直してください。";
   const interruption = interrupted && <p role="alert" className="mb-3 text-pretty text-sm text-shu">
     英字・ローマ字の練習履歴が消去されました。英字・ローマ字の未保存の結果は残りません。
-    {readError && kana && "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"}
+    {readReminder}
     {!readError && !reload && !kana && "一覧から練習を始め直してください。"}
   </p>;
-  const passReminder = room && kana && !inSession && !interrupted && (
-    readError ? "英字・ローマ字の進捗を読み込めませんでした。「英字・ローマ字」に切り替えて、進捗を読み直してください。"
-      : room.member.training.unavailable ? "入室時に英字・ローマ字の合格記録を確認できませんでした。時間をおいて同じタブでルームに入り直すと、もう一度確認できます。"
-      : passes.unreadable ? "英字・ローマ字の打数を確認できませんでした。「英字・ローマ字」に切り替えて、打数を確認してください。"
-      : null
+  const passReminder = kana && !interrupted && (
+    readReminder || (room && !inSession && (
+      room.member.training.unavailable ? "入室時に英字・ローマ字の合格記録を確認できませんでした。時間をおいて同じタブでルームに入り直すと、もう一度確認できます。"
+        : passes.unreadable ? "英字・ローマ字の打数を確認できませんでした。「英字・ローマ字」に切り替えて、打数を確認してください。"
+        : null
+    ))
   );
+  const receipt = erasure === "done" && !readError && <p role="status" className="mb-3 text-sm">
+    このブラウザから英字・ローマ字の以前の履歴を消去しました。{room && "ルームに記録した合格は残ります。"}
+    {kana && session && "「英字・ローマ字」に戻って今回の結果を確認してください。"}
+    {session && roman === "unsaved" && "今回の結果は未保存です。破棄すると失われます。"}
+    {reload ? "教材の更新後、「英字・ローマ字」で一覧を確認できます。"
+      : kana && !session && "「英字・ローマ字」に戻って記録を確認してください。"}
+  </p>;
+  const eraseLabel = room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す";
+  const eraseNotice = erasure && erasure !== "done" && roman !== "clearing" && <p role="alert" className="mb-3 text-pretty text-sm text-shu">
+    英字・ローマ字　{erasure === "partial" ? "履歴をリセットしましたが、端末からの削除は完了していません。前の記録が残っている場合があります。"
+      : erasure === "failed" ? "保存済みの記録を消去できませんでした。"
+      : erasure === "changed" ? "練習履歴が変わったため、消去を中止しました。現在の記録を確認してください。"
+      : "履歴の消去を確認できませんでした。前の記録が残っている場合があります。"}
+    {room && "ルームに記録した合格は残ります。"}
+    {erasure !== "changed" && !readError && <>
+      {(kana || session) && "英字・ローマ字の一覧で記録を確認してください。"}
+      再び「{eraseLabel}」を選んで消去すると、新しい記録も消えます。
+    </>}
+  </p>;
+  const header = <>{heading}{interruption}{notifications}{eraseNotice}{receipt}</>;
   // A short error page must not clamp the scroll position and move a
   // pressed button before pointerup. Keep room until the list is ready.
   if (kana) return <div className={frame + " kana-course" + (kanaHeader ? "" : " min-h-svh")}>
-    {heading}
-    {interruption}
-    {notifications}
+    {header}
     {passReminder && <p role="alert" className="mb-3 text-pretty text-sm text-shu">{passReminder}</p>}
     <kanaPage.Page reloadAction={reloadAction} slot={slot} member={room?.member} returnTo={returnTo} heading={title} setHeader={setKanaHeader} />
   </div>;
-  const erase = <button className="drill-link" onClick={clearHistory} disabled={roman === "clearing"}>
-    {room ? "このブラウザの練習履歴を消す" : "基礎練習の記録を消す"}
-  </button>;
+  const erase = <button className="drill-link" onClick={clearHistory}
+    disabled={roman === "clearing" || (reload && roman === "saving")}>{eraseLabel}</button>;
   if (!session && readError) return <div className={frame}>
-    {heading}{interruption}{notifications}
+    {header}
     <section className="drill-sheet text-center">
       <p role="alert" className="mb-4 text-pretty text-shu">
-        {readError === "cleared" ? "履歴を消去しましたが、進捗を読み込めませんでした。"
-          : readError === "kept" ? "進捗を読み込めなかったため、履歴は消去していません。"
-          : "進捗を読み込めませんでした。"}
+        {readProblem}
         {reload ? "練習を始めるには、進捗の確認と教材の更新が必要です。" : "進捗を確認できたら、一覧から練習を始められます。"}
       </p>
       <button className={primary} type="button" onClick={reread} disabled={roman === "saving" || roman === "clearing"}>
@@ -781,13 +816,14 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     </section>
     {update}
   </div>;
-  if (reload && !session) return <div className={frame}>{heading}{interruption}{notifications}{update}</div>;
+  if (reload && !session) return <div className={frame}>
+    {header}{eraseNotice && erasure !== "changed" && erase}
+    {update}
+  </div>;
 
   return (
     <div className={frame}>
-      {heading}
-      {interruption}
-      {notifications}
+      {header}
       {warning && ((!blockedResult && !(reload && session?.done)) || (roman === "saving" && warning === positionWarning)) &&
         <p role="alert" className="mb-3 text-sm text-shu">{warning}</p>}
       {changed && <p role="status" className="mb-3 text-sm text-shu">練習の記録が変わりました。一覧から選び直してください。</p>}

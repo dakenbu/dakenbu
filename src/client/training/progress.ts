@@ -567,6 +567,21 @@ function saveGradeChoice(memberId: string, target?: string) {
 
 // Return the generation actually written. Reading it back could fail
 // independently, after both the removal and its marker have succeeded.
+// A failed clear can still have removed the companion. Check whether
+// the queued maintenance write has since removed the remaining data.
+export function checkErasure(memberId?: string, resetGeneration?: string) {
+  try {
+    const current = snapshot(memberId);
+    if (current.malformed) return "unknown";
+    // A new numbered record in the reset generation has replaced
+    // the old data, even if we never saw the intermediate marker.
+    if (current.numbered && current.generation === resetGeneration &&
+        !current.repair && (current.state === "active" || current.state === "linked")) return "done";
+    if (current.state !== "cleared") return "failed";
+    return current.repair ? "partial" : "done";
+  } catch { return "unknown"; }
+}
+
 function eraseProgress(source: Snapshot, memberId?: string) {
   const storage = window.localStorage;
   const key = keyFor(memberId);
@@ -780,7 +795,8 @@ export function createProgressWriter() {
   async function erase(member: RoomMemberInfo | undefined, currentMember?: () => boolean) {
     const clears = history.clears;
     let unreadable = false;
-    let attempted = false;
+    let partial = false;
+    let unknown = false;
     const saved = await withProgressLock(member?.id, () => {
       if ((currentMember && !currentMember()) || clears !== history.clears) return false;
       let source: Snapshot;
@@ -793,13 +809,19 @@ export function createProgressWriter() {
       }
       if (history.check?.(source, true)) return false;
       if (history.conflict) { unreadable = true; return false; }
-      attempted = true;
       try {
         history.generation = eraseProgress(source, member?.id);
       } catch {
         // A v1 removal can commit before its marker. This tab receives
         // no event for its own removal.
-        checkForClear();
+        try {
+          const current = snapshot(member?.id);
+          unknown = current.malformed;
+          // A repeated clear may find the same unremoved record, with
+          // no further change to the history generation.
+          partial = current.state === "cleared" && !!current.repair;
+          checkForClear(current);
+        } catch { unknown = true; }
         return false;
       }
       noteClear(history);
@@ -811,7 +833,9 @@ export function createProgressWriter() {
     });
     if (saved) return "cleared";
     if (unreadable) return "unreadable";
-    if (clears !== history.clears) return attempted ? "partial" : "changed";
+    if (unknown) return "unknown";
+    if (partial) return "partial";
+    if (clears !== history.clears) return "changed";
     return "failed";
   }
   async function commit(member: RoomMemberInfo | undefined, change: ProgressChange, currentMember?: () => boolean, retry = false) {

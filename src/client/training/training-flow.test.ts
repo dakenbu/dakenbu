@@ -1533,6 +1533,43 @@ it.each([true, false])("通知の選択を送るのは保存を確認したと�
   expect(host.textContent?.includes("以前の設定に戻る")).toBe(!retry);
 });
 
+it.each(["未確認", "保存失敗"])("履歴消去の%sを無関係な保存で消さず、本人が再確認して消去できる", async reason => {
+  const r = room();
+  expect(saveProgress({ ...fresh(), completed: ["intro"] }, r.member.id)).toBe(true);
+  await mount(r);
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const get = Storage.prototype.getItem;
+  const key = "dakenbu_training_v2:member";
+  let uncertain = false;
+  const blocked = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, k) {
+    if (uncertain && k === key) throw Error("unavailable");
+    return get.call(this, k);
+  });
+  const failure = reason === "保存失敗" ? failStorageWrite(key) :
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      uncertain = true;
+      throw Error("unavailable");
+    });
+  await click("このブラウザの練習履歴を消す");
+  failure.mockRestore();
+  blocked.mockRestore();
+  const warning = reason === "保存失敗" ? "保存済みの記録を消去できません" : "履歴の消去を確認できません";
+  expect(host.textContent).toContain(warning);
+  if (uncertain) await click("進捗を読み直す");
+  await act(async () => optIn("各級").click());
+  expect(host.textContent).toContain(warning);
+  expect(readProgress(r.member).completed).toContain("intro");
+  expect(host.textContent).toContain("新しい記録も消えます");
+  vi.mocked(window.confirm).mockReturnValueOnce(false);
+  await click("このブラウザの練習履歴を消す");
+  expect(vi.mocked(window.confirm).mock.calls.at(-1)?.[0]).toContain("新しい記録も消えます");
+  expect(readProgress(r.member).completed).toContain("intro");
+  await click("このブラウザの練習履歴を消す");
+  expect(host.textContent).not.toContain(warning);
+  expect(readProgress(r.member).completed).not.toContain("intro");
+  expect(readProgress(r.member).exams.test1).toEqual(["guided"]);
+});
+
 it("合格の再送中に一覧を開き直して同じ合格を保存しても、送信結果を一度だけ受け取る", async () => {
   const r = room();
   const p = fresh();
@@ -1668,4 +1705,22 @@ it("初合格通知の保存中に試験を始めても、合格前に確定し�
   await finish();
   expect(save.mock.calls[0][1].notifyTarget).toBe("target");
   while (release.length) await act(async () => release.shift()!());
+});
+
+it("消去の確認中に別タブの消去と新しい練習を検知したら、消去を中止して新しい記録を残す", async () => {
+  const p = { ...fresh(), completed: ["intro"] };
+  expect(saveProgress(p)).toBe(true);
+  await mount();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  let release!: () => void;
+  vi.stubGlobal("navigator", { locks: { request: (_: string, write: () => boolean) =>
+    new Promise<boolean>(resolve => { release = () => resolve(write()); }) } });
+  await click("基礎練習の記録を消す");
+  expect(saveProgress(null)).toBe(true);
+  expect(saveProgress({ ...p, completed: ["intro", "home"] })).toBe(true);
+  await act(async () => release());
+  expect(readProgress().completed).toEqual(["intro", "home"]);
+  expect(host.textContent).toContain("消去を中止しました");
+  expect(host.textContent).not.toContain("もう一度消去");
+  expect(host.textContent).not.toContain("新しい記録も消えます");
 });

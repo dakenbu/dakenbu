@@ -330,14 +330,27 @@ for (const after of [false, true]) for (const once of [false, true]) {
         return get.call(this, k);
       };
     }, [romanKey, after, once]);
+    if (!once) await holdRoman(page);
     page.once("dialog", d => d.accept());
     await button(page, "基礎練習の記録を消す").click();
+    if (!once) {
+      await page.keyboard.press("Shift+Digit2");
+      await page.evaluate(() => window.release());
+      await page.evaluate(() => navigator.locks.request("dakenbu_training_v1", () => {}));
+    }
     await page.getByRole("alert").first().waitFor();
     const message = await page.locator(".drill").innerText();
     assert.doesNotMatch(message, /もう一度消去/);
     assert.match(message, after ? /履歴を消去しましたが/ : /履歴は消去していません/);
     assert.equal(await button(page, "5級の力だめし").count(), 0);
     assert.equal(await reread(page).count(), 1);
+    if (!once) {
+      await switchKana(page);
+      const text = await page.locator(".drill").innerText();
+      assert.match(text, after ? /履歴を消去しましたが/ : /履歴は消去していません/);
+      assert.match(text, /英字・ローマ字.*切り替えて.*読み直し/);
+      await roman(page).click();
+    }
     await page.evaluate(() => { window.block = false; });
     await reread(page).click();
     await button(page, "5級の力だめし").waitFor();
@@ -661,8 +674,12 @@ for (const success of [false, true]) test("履歴消去の世代を書き直す�
   await page.evaluate(() => window.release());
   await reload(page).waitFor();
   assert.equal((await saved(page, romanKey)).state === "cleared", success);
+  const partial = page.getByText(/履歴をリセットしました/);
+  if (success) assert.match(await page.locator(".drill").innerText(), /履歴を消去しました。.*一覧/);
+  assert.equal(await partial.count(), success ? 0 : 1);
   await roman(page).click();
   await reload(page).waitFor();
+  assert.equal(await partial.count(), success ? 0 : 1);
 });
 
 test("合格の再保存は元の進捗が読み取れなければ書かず、復旧後に仮入部と5級合格を両方残す", async t => {
@@ -2022,4 +2039,255 @@ for (const retryChoice of [true, false]) test("初合格通知をオフにでき
   await checkList(page, "roman");
   assert.equal(await opt.isChecked(), !retryChoice);
   assert.deepEqual(notices, [false]);
+});
+
+test("英字の消去に失敗しても教材更新とかな切替で案内を失わず、本人の再確認で消せる", async t => {
+  const page = await visit(t, { init: blockWrites });
+  await finishTrial(page);
+  await holdRoman(page);
+  assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+  await page.evaluate(() => { window.block = true; });
+  const erase = button(page, "基礎練習の記録を消す");
+  page.once("dialog", d => d.accept());
+  await erase.click();
+  await page.route(gatePath, route => route.fulfill({ json: { version: "0".repeat(64), kanaVersion: "0".repeat(64) } }));
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByText(/履歴を消しています/).waitFor();
+  await page.evaluate(() => window.release());
+  await reload(page).waitFor();
+  const message = page.getByRole("alert").filter({ hasText: "保存済みの記録を消去できません" });
+  assert.equal(await message.count(), 1);
+  await switchKana(page);
+  await page.getByText(/かな入力のお題が更新/).waitFor();
+  assert.equal(await message.count(), 1);
+  await roman(page).click();
+  const dialog = page.waitForEvent("dialog");
+  const next = erase.click();
+  const prompt = await dialog;
+  await prompt.dismiss();
+  await next;
+  assert.match(prompt.message(), /新しい記録も消えます/);
+  assert.equal(await message.count(), 1);
+  assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+  await page.evaluate(() => { window.block = false; });
+  page.once("dialog", d => d.accept());
+  await erase.click();
+  await reload(page).waitFor();
+  assert.equal((await saved(page, romanKey)).state, "cleared");
+  assert.equal(await message.count(), 0);
+  assert.equal(await erase.count(), 0);
+  assert.match(await page.locator(".drill").innerText(), /履歴を消去しました/);
+  await page.unroute(gatePath);
+  await reload(page).click();
+  await checkList(page, "roman");
+  assert.ok(await button(page, "5級の力だめし").isDisabled());
+});
+
+for (const recovery of ["再消去", "読み直して保存", "読み直して破棄", "教材更新", "再保存中に切替"]) test("消去印の保存に失敗したまま" + recovery, async t => {
+  const repeat = !recovery.startsWith("読み直");
+  const page = await visit(t);
+  await finishTrial(page);
+  await page.evaluate(([key, repeat]) => {
+    const get = Storage.prototype.getItem, set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, value) {
+      if (k === key && JSON.parse(value).state === "cleared") {
+        window.denyRead ??= !repeat;
+        if (!window.allowMarker) throw Error("blocked");
+      }
+      return set.call(this, k, value);
+    };
+    Storage.prototype.getItem = function (k) {
+      if (window.denyRead && k === key) throw Error("blocked");
+      return get.call(this, k);
+    };
+  }, [romanKey, repeat]);
+  const erase = button(page, "基礎練習の記録を消す");
+  page.once("dialog", d => d.accept());
+  await erase.click();
+  if (repeat) {
+    await page.getByText(/履歴をリセットしました/).waitFor();
+    page.once("dialog", d => d.accept());
+    await erase.click();
+  } else {
+    await reread(page).waitFor();
+    assert.match(await page.locator(".drill").innerText(), /履歴の消去を確認できません/);
+    await switchKana(page);
+    assert.match(await page.locator(".drill").innerText(), /英字・ローマ字.*切り替えて.*読み直し/);
+    await roman(page).click();
+    await page.evaluate(() => { window.denyRead = false; });
+    await reread(page).click();
+  }
+  await checkList(page, "roman");
+  await page.evaluate(() => navigator.locks.request("dakenbu_training_v1", () => {}));
+  assert.ok(await button(page, "5級の力だめし").isDisabled());
+  assert.equal(await saved(page, "dakenbu_training_v1"), null);
+  assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+  const warning = page.getByText(/履歴をリセットしましたが、端末からの削除は完了していません/);
+  assert.equal(await warning.count(), 1);
+  if (recovery === "再消去") {
+    await page.evaluate(() => { window.allowMarker = true; });
+    await page.getByRole("slider", { name: "キーボード配列" }).press("ArrowRight");
+    await page.evaluate(() => navigator.locks.request("dakenbu_training_v1", () => {}));
+    const fresh = await saved(page, romanKey);
+    assert.deepEqual(fresh.completed, []);
+    assert.equal(fresh.layout, "us");
+    assert.equal(await warning.count(), 0);
+    return;
+  }
+  // Only the marker write is still blocked. A fresh reader can
+  // finish removing the old record without a new clear.
+  await button(page, "仮入部を始める").click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  await page.keyboard.type("fjjffjfj");
+  await leaveResult(page).waitFor();
+  assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+  if (recovery === "教材更新") {
+    await discoverUpdate(page);
+    await page.evaluate(() => { window.allowMarker = true; });
+    await retry(page).click();
+    await reload(page).waitFor();
+    assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+    assert.equal(await warning.count(), 0);
+    assert.match(await page.locator(".drill").innerText(), /履歴を消去しました。.*一覧/);
+    await reload(page).click();
+    await checkList(page, "roman");
+    assert.equal(await button(page, "5級の力だめし").isDisabled(), false);
+    return;
+  }
+  if (recovery === "再保存中に切替") {
+    await holdRoman(page);
+    await page.evaluate(() => { window.allowMarker = true; });
+    await retryResult(page).click();
+    await switchKana(page);
+    await page.evaluate(() => window.release());
+    await warning.waitFor({ state: "hidden" });
+    await page.evaluate(() => navigator.locks.request("dakenbu_training_v1", () => {}));
+    assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+    const message = await page.getByText(/以前の履歴を消去しました/).innerText();
+    assert.doesNotMatch(message, /切り替えると、一覧/);
+    assert.match(message, /英字・ローマ字.*今回の結果/);
+    await roman(page).click();
+    await button(page, "練習一覧へ").click();
+    await checkList(page, "roman");
+    assert.equal(await button(page, "5級の力だめし").isDisabled(), false);
+    return;
+  }
+  await switchKana(page);
+  const peer = await visit(t, { context: page.context() });
+  await roman(peer).click();
+  await checkList(peer, "roman");
+  await peer.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.state === "cleared", romanKey);
+  await warning.waitFor({ state: "hidden", timeout: 3000 });
+  assert.equal((await saved(page, romanKey)).state, "cleared");
+  const receipt = page.getByText(/以前の履歴を消去しました/);
+  assert.match(await receipt.innerText(), /英字・ローマ字.*今回の結果/);
+  assert.doesNotMatch(await receipt.innerText(), /切り替えると、一覧/);
+  await roman(page).click();
+  assert.ok(await leaveResult(page).isVisible());
+  assert.equal(await receipt.count(), 1);
+  await retryResult(page).click();
+  await leaveResult(page).waitFor();
+  assert.equal(await receipt.count(), 1);
+  if (recovery.endsWith("破棄")) {
+    page.once("dialog", d => d.accept());
+    await leaveResult(page).click();
+  } else {
+    await page.evaluate(() => { window.allowMarker = true; });
+    await retryResult(page).click();
+    await button(page, "練習一覧へ").click();
+  }
+  await checkList(page, "roman");
+  assert.equal(await receipt.count(), 0);
+  assert.equal(await button(page, "5級の力だめし").isDisabled(), recovery.endsWith("破棄"));
+});
+
+test("消去印の保存時に読めなくなり、配列の変更中に復旧しても消去完了とみなさない", async t => {
+  const page = await visit(t);
+  await finishTrial(page);
+  await holdRoman(page);
+  await page.evaluate(key => {
+    const get = Storage.prototype.getItem, set = Storage.prototype.setItem;
+    let blocked = 0;
+    Storage.prototype.setItem = function (k, value) {
+      if (k === key && JSON.parse(value).state === "cleared") {
+        blocked = 2;
+        throw Error("blocked");
+      }
+      return set.call(this, k, value);
+    };
+    Storage.prototype.getItem = function (k) {
+      if (k === key && blocked > 0) {
+        blocked--;
+        throw Error("blocked");
+      }
+      return get.call(this, k);
+    };
+  }, romanKey);
+  page.once("dialog", d => d.accept());
+  await button(page, "基礎練習の記録を消す").click();
+  await page.keyboard.press("Shift+Digit2");
+  await page.evaluate(() => window.release());
+  await page.evaluate(() => navigator.locks.request("dakenbu_training_v1", () => {}));
+  assert.equal(await saved(page, "dakenbu_training_v1"), null);
+  assert.deepEqual((await saved(page, romanKey)).completed, ["intro"]);
+  const text = await page.locator(".drill").innerText();
+  assert.doesNotMatch(text, /練習履歴が消去されました/);
+  assert.match(text, /履歴の消去を確認できません|履歴をリセットしましたが/);
+});
+
+test("英字の消去に失敗し、別タブで消去後に新しい記録ができたら対象を再確認する", async t => {
+  const page = await visit(t, { init: blockWrites });
+  await finishTrial(page);
+  await page.evaluate(() => { window.block = true; });
+  const erase = button(page, "基礎練習の記録を消す");
+  page.once("dialog", d => d.accept());
+  await erase.click();
+  await page.getByText(/保存済みの記録を消去できません/).waitFor();
+  await page.evaluate(() => { window.block = false; });
+  const peer = await visit(t, { context: page.context() });
+  peer.once("dialog", d => d.accept());
+  await button(peer, "基礎練習の記録を消す").click();
+  await page.getByText(/練習履歴が消去されました/).waitFor();
+  await finishTrial(peer);
+  const before = await saved(page, romanKey);
+  assert.deepEqual(before.completed, ["intro"]);
+  assert.doesNotMatch(await page.locator(".drill").innerText(), /再び「基礎練習の記録を消す/);
+  const dialog = page.waitForEvent("dialog");
+  const click = erase.click();
+  const prompt = await dialog;
+  await prompt.dismiss();
+  await click;
+  assert.match(prompt.message(), /新しい記録も消えます/);
+  assert.deepEqual(await saved(page, romanKey), before);
+  await page.evaluate(() => { window.block = true; });
+  page.once("dialog", d => d.accept());
+  await erase.click();
+  await page.getByText(/保存済みの記録を消去できません/).waitFor();
+  assert.doesNotMatch(await page.locator(".drill").innerText(), /練習履歴が消去されました/);
+  assert.deepEqual(await saved(page, romanKey), before);
+});
+
+test("英字の履歴を消去する前に参加者が交代したら入口に戻り、消去し直さない", async t => {
+  const page = await visit(t, { room });
+  await page.locator('input[name="nickname"]').fill("部員");
+  await page.locator('button[value="training"]').click();
+  await finishTrial(page);
+  const key = romanKey + ":A";
+  const before = await saved(page, key);
+  assert.deepEqual(before.completed, ["intro"]);
+  const peer = await visit(t, { context: page.context() });
+  await page.evaluate(() => new Promise(ready => {
+    navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => { window.release = release; ready(); }));
+  }));
+  page.once("dialog", d => d.accept());
+  await button(page, "このブラウザの練習履歴を消す").click();
+  await peer.evaluate(() => localStorage.setItem("dakenbu_member_lab",
+    JSON.stringify({ nickname: "部員B", anonymousToken: "test-only-B" })));
+  await page.evaluate(() => window.release());
+  await page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+  await page.locator('input[name="nickname"]').waitFor();
+  assert.match(await page.locator("body").innerText(), /未保存の結果は引き継ぎません/);
+  assert.doesNotMatch(await page.locator("body").innerText(), /新しい記録も消えます/);
+  assert.deepEqual(await saved(page, key), before);
+  assert.equal(await saved(page, romanKey + ":B"), null);
 });
