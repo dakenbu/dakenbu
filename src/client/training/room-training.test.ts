@@ -922,7 +922,7 @@ describe("room and private training", () => {
     const html = renderToStaticMarkup(createElement(TrainingPage, { room }));
     expect(html).toContain("もう一度保存する");
     expect(html).toContain("先に5級の合格を保存してください");
-    expect(html).not.toContain("保存時に初合格を連携先に知らせます");
+    expect(html).not.toContain("初合格を記録するときに連携先への通知を依頼します");
     expect(html).not.toContain("member-secret");
     forgetRetry(member.id, first.examId);
     const legacy = renderToStaticMarkup(createElement(TrainingPage, { room }));

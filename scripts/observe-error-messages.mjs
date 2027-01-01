@@ -351,7 +351,10 @@ async function pass(fixture, phase) {
     assert.equal(await count(), 1);
     return;
   }
-  await again.waitFor();
+  const receipt = page.getByRole("status").filter({ hasText: /合格.*(?:記録しました|記録済み)/ });
+  const checked = phase === "after";
+  if (checked) await receipt.first().waitFor();
+  else await again.waitFor();
   const rows = await count();
   const saved = await page.evaluate(() => {
     const key = Object.keys(localStorage).find((k) => k.startsWith("dakenbu_training_v2:"));
@@ -363,14 +366,18 @@ async function pass(fixture, phase) {
     ...send(),
     rows,
     saved,
-    text: await visibleText(page.getByRole("status").filter({ has: again })),
+    text: await visibleText(checked ? receipt : page.getByRole("status").filter({ has: again })),
   });
   assert.equal(send().calls, 1);
   assert.equal(send().confirmed, phase === "after");
   assert.equal(rows, phase === "after" ? 1 : 0);
+  if (checked) {
+    assert.equal(await again.count(), 0);
+    observe("confirmed", { ...send(), rows: await count(), retry: await again.count() });
+    return;
+  }
   await again.click();
   await again.waitFor({ state: "detached" });
-  const receipt = page.getByRole("status").filter({ hasText: /合格.*(?:記録しました|記録済み)/ });
   await receipt.first().waitFor();
   observe("retried", { ...send(), rows: await count(), text: await visibleText(receipt) });
   assert.equal(send().calls, 2);

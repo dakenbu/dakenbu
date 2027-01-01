@@ -230,6 +230,10 @@ test("かな教材の取得失敗から再試行しても英字の未保存を�
 });
 
 function room(route, path) {
+  if (path.endsWith("/training/passes/check")) {
+    const { memberId, examId } = route.request().postDataJSON();
+    return route.fulfill({ json: { memberId, examId, guided: null } });
+  }
   if (path === "/api/r/lab") return route.fulfill({ json: { room: {
     slug: "lab", id: "lab", name: "研究室", weeklyTotalKeys: 0, memberCount: 1,
     hasPasscode: false, packs: [{ id: "regular", title: "テスト" }],
@@ -1496,13 +1500,17 @@ for (const task of ["開始前", "打鍵中", "保存待ち", "再保存待ち"]
 async function passFifth(page, roomPass = false) {
   await button(page, "5級の力だめし").click();
   await page.locator(".drill-spelling input:focus").waitFor();
+  await finishFifth(page, roomPass);
+}
+
+async function finishFifth(page, roomPass = false) {
   for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
   await page.getByRole("heading", { name: "5級に合格しました" }).waitFor();
   if (roomPass) await page.getByText(/合格をルームに記録しました/).waitFor();
   await button(page, "練習一覧へ").click();
 }
 
-async function roomWithRetry(t, phase, saved = true, solo = true) {
+async function roomWithRetry(t, phase, saved = true, marks = ["solo"]) {
   const reports = [];
   const page = await visit(t, {
     width: 390, height: 844,
@@ -1528,17 +1536,17 @@ async function roomWithRetry(t, phase, saved = true, solo = true) {
       };
     },
   });
-  await page.evaluate(({ phase, solo }) => {
-    if (!solo) {
+  await page.evaluate(({ phase, marks }) => {
+    if (marks.includes("guided")) {
       const key = "dakenbu_training_v1:A";
       const p = JSON.parse(localStorage.getItem(key));
-      p.exams.test5 = ["guided"];
+      p.exams.test5 = marks;
       localStorage.setItem(key, JSON.stringify(p));
       sessionStorage.setItem("dakenbu_training_retry:A:test5", JSON.stringify({ ...window.score(), guided: true }));
     }
     if (phase === "解析") sessionStorage.setItem("dakenbu_training_retry:A:test5", "{");
     window.block = phase;
-  }, { phase, solo });
+  }, { phase, marks });
   await page.locator('input[name="nickname"]').fill("部員");
   await page.locator('button[value="training"]').click();
   if (phase === "進捗") await reread(page).waitFor();
@@ -1584,13 +1592,32 @@ for (const saved of [true, false]) test("合格の再送で以前のガイドな
   await readCount(page).click();
   assert.equal(reports.length, 1);
   await retryPass(page).click();
-  await page.getByText(/合格をルームに記録しました/).waitFor();
+  // The guided result remains visible until the solo submission finishes.
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
   assert.deepEqual(reports.slice(1), [soloReport]);
   assert.equal(await page.evaluate(() => window.score()), null);
 });
 
+test("合格の再送でガイドありの打数を確認し直した後は、同じ合格の案内を残さない", async t => {
+  const { page, reports } = await roomWithRetry(t, "打数", false, ["solo", "guided"]);
+  await passFifth(page);
+  await readCount(page).waitFor();
+  assert.equal(reports.length, 1);
+  await page.evaluate(() => { window.block = ""; });
+  await readCount(page).click();
+  await retryPass(page).waitFor();
+  assert.equal(reports.length, 1);
+  await retryPass(page).click();
+  await page.getByText(/合格をルームに記録しました/).waitFor();
+  assert.deepEqual(reports[1], { ...soloReport, guided: true });
+  assert.equal(await retryPass(page).count() + await button(page, "ガイドありの合格を保存し直す").count(), 0);
+  assert.match(await page.locator(".drill").innerText(), /5級（ガイドあり）.*合格をルームに記録しました/);
+  assert.equal(await button(page, "5級の力だめしをガイドなしで受け直す").count(), 1);
+  assert.equal(await page.evaluate(() => window.score()), null);
+});
+
 test("合格の再送で前のガイドありの打数が読めなくても、新しい合格をルームに保存できる", async t => {
-  const { page, reports } = await roomWithRetry(t, "打数", true, false);
+  const { page, reports } = await roomWithRetry(t, "打数", true, ["guided"]);
   await readCount(page).waitFor();
   await passFifth(page, true);
   assert.equal(reports.length, 1);
@@ -1735,12 +1762,13 @@ test("合格の再送でルームの休止中に残したガイドありの打�
   assert.equal(await retryPass(page).count(), 1);
   assert.match(await retryPass(page).locator("..").innerText(), /ガイドあり/);
   await retryPass(page).click();
-  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  await page.getByText(/5級（ガイドあり）　合格をルームに記録しました/).waitFor();
+  assert.equal(await button(page, "5級の力だめしをガイドなしで受け直す").count(), 1);
   assert.deepEqual(reports, [reports[0], reports[0]]);
 });
 
 test("合格の再送直前の本人確認中に交代を検知したら今回の合格も送らない", async t => {
-  const { page, reports } = await roomWithRetry(t, "打数", false, false);
+  const { page, reports } = await roomWithRetry(t, "打数", false, ["guided"]);
   await passFifth(page);
   await retryPass(page).waitFor();
   assert.equal(reports.length, 1);
@@ -1974,7 +2002,7 @@ test("合格の再送時に入室情報を解析できなくても、新しい�
 });
 
 for (const retrying of [false, true]) test("合格の再送用の打数と違い、今回の合格は入室情報を解析できなくても本人のまま保存する。再試行 " + retrying, async t => {
-  const { page, reports } = await roomWithRetry(t, "打数", !retrying, false);
+  const { page, reports } = await roomWithRetry(t, "打数", !retrying, ["guided"]);
   const damage = () => page.evaluate(() => localStorage.setItem("dakenbu_member_lab", "{"));
   await button(page, "5級の力だめし").click();
   await page.locator(".drill-spelling input:focus").waitFor();
@@ -1998,7 +2026,7 @@ for (const retrying of [false, true]) test("合格の再送用の打数と違い
   assert.equal(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length, 1);
 });
 
-async function notificationRoom(t) {
+async function notificationRoom(t, reply, soloMark = false) {
   const notices = [];
   const page = await visit(t, { width: 390, height: 844, init: blockWrites, room(route, path) {
     if (path.endsWith("/join")) return route.fulfill({ json: {
@@ -2009,10 +2037,14 @@ async function notificationRoom(t) {
     } });
     if (path.endsWith("/training/passes")) {
       notices.push(!!route.request().postDataJSON().notifyTarget);
+      if (reply) return reply(route, notices.length);
       return route.fulfill({ json: { status: "saved" } });
     }
     return room(route, path);
   } });
+  if (soloMark) await page.evaluate(() => localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+    guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+  })));
   await page.locator('input[name="nickname"]').fill("部員");
   await page.locator('button[value="training"]').click();
   const opt = page.getByRole("checkbox", { name: /各級の初合格を/ });
@@ -2021,6 +2053,604 @@ async function notificationRoom(t) {
   const settle = () => page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
   return { page, notices, opt, stored, settle };
 }
+
+async function renameWithFifth(page) {
+  await page.locator("#drill-room-info a").click();
+  await button(page, "名前変更").click();
+  await page.locator('input[name="nickname"]').fill("部員改");
+  await page.route("**/api/r/lab/join", route => route.fulfill({ json: {
+    anonymousToken: "test-only-participant", member: {
+      id: "A", nickname: "部員改", nicknameRevision: 1, linkedUserId: null,
+      training: { bestGrade: 5, passes: [{ examId: "test5", guided: true }], notification: null },
+    },
+  } }));
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  assert.match(await page.locator("#drill-room-info").innerText(), /部員改/);
+}
+
+for (const restored of [false, true]) test("合格の再送後に名前変更で記録を確認する。打数の復元 " + restored, async t => {
+  const { page, notices, settle } = await notificationRoom(t, route => route.abort());
+  await finishTrial(page);
+  await passFifth(page);
+  await settle();
+  await retryPass(page).waitFor();
+  if (restored) {
+    await page.reload();
+    await checkList(page, "roman");
+  }
+  const lost = page.waitForEvent("requestfailed", req => req.url().endsWith("/training/passes"));
+  await retryPass(page).click();
+  await lost;
+  await retryPass(page).waitFor();
+  await renameWithFifth(page);
+  assert.deepEqual(notices, [false, false]);
+  assert.equal(await retryPass(page).count(), 0);
+  assert.doesNotMatch(await page.locator(".drill").innerText(), /記録は確認できていません|受け直す|連携先に通知しました/);
+});
+
+test("初合格通知の応答より先に練習一覧に戻っても、記録と通知の結果を分けて伝える", async t => {
+  const reply = Promise.withResolvers();
+  const { page, notices, opt, settle } = await notificationRoom(t, async route => {
+    await reply.promise;
+    return route.fulfill({ json: { status: "failed" } });
+  });
+  await finishTrial(page);
+  await opt.check();
+  await settle();
+  await passFifth(page);
+  reply.resolve();
+  await page.getByText(/5級　合格を記録しました。連携先への通知は確認できませんでした/).waitFor();
+  assert.deepEqual(notices, [true]);
+  assert.equal(await retryPass(page).count(), 0);
+});
+
+for (const when of ["ガイドなし受験中", "ガイドなし保存中", "お題一覧から復帰", "名前変更で確認後"]) for (const denied of [true, false]) {
+  test("合格の再送で先のガイドありの応答と後のガイドなしの保存を区別する。" + when + " 拒否 " + denied, async t => {
+    const guided = Promise.withResolvers();
+    const solo = Promise.withResolvers();
+    const received = [];
+    const { page, settle } = await notificationRoom(t, async route => {
+      const first = route.request().postDataJSON().guided;
+      received.push(first);
+      if (first) {
+        await guided.promise;
+        return denied ? route.fulfill({ status: 503, json: { error: "ルームへの保存を一時休止しています。" } }) : route.abort();
+      }
+      await solo.promise;
+      return route.fulfill({ json: { status: "saved" } });
+    });
+    try {
+      await finishTrial(page);
+      await passFifth(page);
+      await button(page, "練習設定").click();
+      await page.getByRole("switch", { name: "キーと指のガイド" }).click();
+      await page.keyboard.press("Escape");
+      await settle();
+      if (when === "ガイドなし受験中") {
+        await button(page, "5級の力だめし").click();
+        await page.locator(".drill-spelling input:focus").waitFor();
+        const result = page.waitForEvent(denied ? "response" : "requestfailed",
+          event => event.url().endsWith("/training/passes"));
+        guided.resolve();
+        await result;
+        await finishFifth(page);
+      } else {
+        await passFifth(page);
+        if (when === "名前変更で確認後") await renameWithFifth(page);
+        if (when === "お題一覧から復帰") {
+          await page.locator("#drill-room-info a").click();
+          await page.getByRole("link", { name: /基礎練習へ/ }).click();
+          await checkList(page, "roman");
+        }
+        guided.resolve();
+      }
+      const list = page.locator(".drill");
+      const detail = when === "名前変更で確認後" ? "この合格はルームに記録済みです。" :
+        denied ? "ルームへの保存を一時休止しています。" : "ルームにこの合格記録が見つかりませんでした。";
+      await list.getByText(detail, { exact: false }).first().waitFor({ timeout: 5000 });
+      assert.match(await list.innerText(), /ガイドなし）.*合格をルームに記録しています/);
+      assert.equal(await retryPass(page).count(), 0);
+      solo.resolve();
+      await list.getByText(/5級　合格をルームに記録しました/).waitFor({ timeout: 5000 });
+      assert.ok(!(await list.innerText()).includes(detail));
+      assert.deepEqual(received, [true, false]);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test5")), null);
+    } finally {
+      guided.resolve();
+      solo.resolve();
+    }
+  });
+}
+
+for (const paused of [true, false]) test("合格の再送でお題一覧から戻る。保存休止時に入室 " + paused, async t => {
+  const guides = [];
+  const reply = Promise.withResolvers();
+  let sent = 0;
+  const page = await visit(t, { room(route, path) {
+    if (path.endsWith("/join")) return route.fulfill({ json: {
+      anonymousToken: "test-only-participant", member: {
+        id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+        training: { bestGrade: null, passes: [], unavailable: paused,
+          notification: paused ? null : { provider: "slack", target: "local-only" } },
+      },
+    } });
+    if (!path.endsWith("/training/passes")) return room(route, path);
+    guides.push(route.request().postDataJSON().guided);
+    sent++;
+    return reply.promise.then(() => paused && sent === 1
+      ? route.fulfill({ status: 503, json: { error: "保存は休止中です。" } })
+      : route.fulfill({ json: { status: paused ? "saved" : "sent" } }));
+  } });
+  try {
+    await page.evaluate(paused => {
+      localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+        guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["solo"] },
+        notifyTarget: paused ? undefined : "local-only",
+      }));
+      if (paused) sessionStorage.setItem("dakenbu_training_retry:A:test5",
+        JSON.stringify({ guided: false, correctKeys: 40, missKeys: 1 }));
+    }, paused);
+    await page.locator('input[name="nickname"]').fill("部員");
+    await page.locator('button[value="training"]').click();
+    await passFifth(page);
+    await page.locator("#drill-room-info a").click();
+    const back = page.getByRole("link", { name: /基礎練習へ/ });
+    await back.waitFor();
+    const done = page.waitForEvent("requestfinished", req => req.url().endsWith("/training/passes"));
+    reply.resolve();
+    await done;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await back.click();
+    await checkList(page, "roman");
+    assert.equal(sent, 1);
+    const view = await page.locator(".drill").innerText();
+    if (paused) {
+      assert.match(view, /保存は休止中です/);
+      await retryPass(page).click();
+      await page.getByText(/合格をルームに記録しました/).waitFor();
+      assert.deepEqual(guides, [true, true]);
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test5")).guided), false);
+    } else {
+      assert.match(view, /ガイドあり.*連携先に通知しました/);
+      assert.match(view, /ガイドなしで受け直す/);
+    }
+    assert.equal(await retryPass(page).count(), 0);
+  } finally {
+    reply.resolve();
+  }
+});
+
+for (const again of ["移動なし", "応答後に戻る", "応答前に戻る", "再送も遮断", "再送は拒否", "離室後に再入室", "書き込み完了前に再入室"]) test(
+  "合格の再送で端末の初回書き込み前にお題一覧へ戻っても同じ打数で再保存できる。" + again, async t => {
+    const reports = [];
+    const reply = Promise.withResolvers();
+    const page = await visit(t, { room(route, path) {
+      if (path.endsWith("/join")) return route.fulfill({ json: {
+        anonymousToken: "test-only-participant", member: {
+          id: "A", nickname: "部員", nicknameRevision: 0, linkedUserId: null,
+          training: { bestGrade: 5, passes: [{ examId: "test5", guided: true }], notification: null },
+        },
+      } });
+      if (!path.endsWith("/training/passes")) return room(route, path);
+      const { guided, correctKeys, missKeys } = route.request().postDataJSON();
+      reports.push({ guided, correctKeys, missKeys });
+      if (again === "離室後に再入室") return reply.promise.then(() => route.fulfill({ json: { status: "saved" } }));
+      if (reports.length === 2 && again === "再送も遮断") return route.abort();
+      if (reports.length === 2 && again === "再送は拒否")
+        return route.fulfill({ status: 503, json: { error: "保存は休止中です。" } });
+      return reports.length === 1 ? route.abort() : reply.promise.then(() => route.fulfill({ json: { status: "saved" } }));
+    } });
+    await page.locator('input[name="nickname"]').fill("部員");
+    await page.locator('button[value="training"]').click();
+    await checkList(page, "roman");
+    await page.evaluate(() => new Promise(held => {
+      navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => {
+        window.release = release;
+        held();
+      }));
+    }));
+    try {
+      const passFourth = async () => {
+        await button(page, "4級の力だめし").click();
+        await page.locator(".drill-spelling input:focus").waitFor();
+        for (let i = 0; i < 18 && await page.locator(".drill-spelling > div").count(); i++) {
+          await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+        }
+      };
+      if (again === "書き込み完了前に再入室") {
+        await button(page, "練習設定").click();
+        await page.getByRole("switch", { name: "キーと指のガイド" }).click();
+        await page.keyboard.press("Escape");
+      }
+      await passFourth();
+      if (again === "書き込み完了前に再入室") {
+        await retryPass(page).waitFor();
+        const raw = () => page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test4"));
+        const before = await raw();
+        assert.ok(before);
+        await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).click();
+        await page.waitForURL(url => url.pathname === "/");
+        await page.goBack();
+        await checkList(page, "roman");
+        assert.equal(await raw(), before);
+        assert.equal(JSON.parse(before).guided, false);
+        assert.equal(await button(page, "4級の力だめし").isDisabled(), true);
+        assert.equal(await button(page, "5級の力だめし").isEnabled(), true);
+        assert.equal(reports.length, 1);
+        assert.equal(await retryPass(page).count(), 0);
+        await page.evaluate(() => window.release());
+        await page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+        await retryPass(page).waitFor({ timeout: 3000 });
+        assert.equal(await button(page, "4級の力だめし").isEnabled(), true);
+        assert.deepEqual((await saved(page, romanKey + ":A")).exams.test4, ["solo"]);
+        await page.reload();
+        await checkList(page, "roman");
+        assert.equal(reports.length, 1);
+        assert.equal(JSON.parse(await raw()).correctKeys, reports[0].correctKeys);
+        await retryPass(page).click();
+        reply.resolve();
+        await page.getByText(/合格をルームに記録しました/).waitFor();
+        assert.deepEqual(reports, [reports[0], reports[0]]);
+        assert.equal(await raw(), null);
+        return;
+      }
+      if (again === "離室後に再入室") {
+        await page.getByText(/合格をルームに記録しています/).waitFor();
+        await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).click();
+        await page.waitForURL(url => url.pathname === "/");
+        await page.evaluate(() => window.release());
+        await page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+        assert.deepEqual((await saved(page, romanKey + ":A")).exams.test4, ["guided"]);
+        await page.goBack();
+        await checkList(page, "roman");
+        assert.equal(reports.length, 1);
+        await retryPass(page).click();
+        await page.getByText(/合格をルームに記録しています/).waitFor();
+        reply.resolve();
+        await page.getByText(/合格をルームに記録しました/).waitFor();
+        assert.equal(reports.length, 1);
+        assert.equal(await retryPass(page).count(), 0);
+        return;
+      }
+      await retryPass(page).waitFor();
+      const score = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("dakenbu_training_retry:A:test4")));
+      assert.equal(await saved(page, romanKey + ":A"), null);
+      assert.equal((await score()).correctKeys, reports[0].correctKeys);
+      await page.getByRole("link", { name: "元のルームに戻る" }).click();
+      await page.getByRole("link", { name: /基礎練習へ/ }).click();
+      await checkList(page, "roman");
+      assert.equal(reports.length, 1);
+      assert.equal(await retryPass(page).count(), 1);
+      if (again !== "移動なし") {
+        await retryPass(page).click();
+        if (again.startsWith("再送")) {
+          await retryPass(page).waitFor();
+          assert.equal(reports.length, 2);
+        }
+        await page.locator("#drill-room-info a").click();
+        await page.getByRole("link", { name: /基礎練習へ/ }).waitFor();
+      }
+      await page.evaluate(() => window.release());
+      await page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+      if (again.startsWith("再送")) {
+        assert.deepEqual((await saved(page, romanKey + ":A")).exams.test4, ["guided"]);
+        await page.getByRole("link", { name: /基礎練習へ/ }).click();
+        await checkList(page, "roman");
+        await page.reload();
+        await checkList(page, "roman");
+        assert.equal(reports.length, 2);
+        assert.equal(await retryPass(page).count(), 1);
+        assert.equal((await score()).correctKeys, reports[0].correctKeys);
+        await retryPass(page).click();
+      } else if (again === "移動なし") {
+        assert.equal((await score()).correctKeys, reports[0].correctKeys);
+        await retryPass(page).click();
+      } else {
+        if (again === "応答後に戻る") {
+          const done = page.waitForEvent("requestfinished", req => req.url().endsWith("/training/passes"));
+          reply.resolve();
+          await done;
+        }
+        await page.getByRole("link", { name: /基礎練習へ/ }).click();
+        await checkList(page, "roman");
+        if (again === "応答前に戻る") await passFourth();
+      }
+      reply.resolve();
+      await page.getByText(/合格をルームに記録しました/).waitFor({ timeout: 3000 });
+      assert.deepEqual(reports, Array(again.startsWith("再送") ? 3 : 2).fill(reports[0]));
+      assert.equal(await score(), null);
+    } finally {
+      reply.resolve();
+      await page.evaluate(() => window.release?.());
+    }
+  });
+
+test("合格の再送で照会できないときは次の級を止め、再確認で記録が見つかれば一度も再送しない", async t => {
+  const { page, notices } = await notificationRoom(t, route => route.abort());
+  let checks = 0;
+  await page.route("**/training/passes/check", route => {
+    const { memberId, examId } = route.request().postDataJSON();
+    assert.deepEqual([memberId, examId], ["A", "test5"]);
+    if (++checks === 1) return route.abort();
+    return route.fulfill({ json: { memberId, examId, guided: true } });
+  });
+  await finishTrial(page);
+  await passFifth(page);
+  const check = button(page, "合格記録を確認する");
+  await check.waitFor();
+  assert.equal(await retryPass(page).count(), 0);
+  assert.equal(await button(page, "4級の力だめし").isDisabled(), true);
+  assert.equal(await button(page, "5級の力だめし").isEnabled(), true);
+  assert.equal(await page.locator('button[aria-describedby="drill-room-info"]').isDisabled(), true);
+  assert.ok(await page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test5")));
+  await check.click();
+  await page.getByText(/この合格はルームに記録済みです/).waitFor();
+  assert.equal(await button(page, "4級の力だめし").isEnabled(), true);
+  assert.equal(await page.locator('button[aria-describedby="drill-room-info"]').isEnabled(), true);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test5")), null);
+  assert.equal(checks, 2);
+  assert.deepEqual(notices, [false]);
+});
+
+test("合格の再送で旧版に残った4級は5級の記録を確かめるまで送らない", async t => {
+  const reports = [];
+  const page = await visit(t, { room(route, path) {
+    if (!path.endsWith("/training/passes")) return room(route, path);
+    reports.push(route.request().postDataJSON().examId);
+    return reports.length === 1 ? route.abort() : route.fulfill({ json: { status: "saved" } });
+  } });
+  // Earlier versions allowed several grades to remain unconfirmed.
+  await page.evaluate(() => {
+    localStorage.setItem("dakenbu_training_v1:A", JSON.stringify({
+      guide: true, completed: ["intro"], resume: "middle", exams: { test5: ["guided"], test4: ["guided"] },
+    }));
+    for (const id of ["test5", "test4"]) sessionStorage.setItem("dakenbu_training_retry:A:" + id,
+      JSON.stringify({ correctKeys: 40, missKeys: 0, guided: true }));
+  });
+  await page.locator('input[name="nickname"]').fill("部員");
+  await page.locator('button[value="training"]').click();
+  await checkList(page, "roman");
+  const settle = () => page.evaluate(() => navigator.locks.request("dakenbu_training_v1:A", () => {}));
+  await page.getByText(/先に5級の合格を保存してください/).waitFor();
+  assert.equal(await button(page, "4級の力だめし").isDisabled(), true);
+  await settle();
+  await page.evaluate(() => new Promise(held => {
+    navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => {
+      window.release = release;
+      held();
+    }));
+  }));
+  try {
+    await button(page, "5級の力だめし").click();
+    await page.locator(".drill-spelling input:focus").waitFor();
+    for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+    await retryPass(page).waitFor();
+    await page.getByRole("link", { name: "打鍵部（だけんぶ）" }).click();
+    await page.waitForURL(url => url.pathname === "/");
+    await page.goBack();
+    await checkList(page, "roman");
+    assert.equal(await button(page, "5級の力だめし").isDisabled(), true);
+    assert.equal(await retryPass(page).count(), 0);
+    assert.match(await page.locator(".drill").innerText(), /先に5級の合格を保存してください/);
+    await page.evaluate(() => window.release());
+    await settle();
+    await retryPass(page).click();
+    await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+    await retryPass(page).click();
+    await page.getByText(/4級　合格をルームに記録しました/).waitFor();
+    assert.deepEqual(reports, ["test5", "test5", "test4"]);
+  } finally {
+    await page.evaluate(() => window.release?.());
+  }
+});
+
+async function holdFifthMark(page, settle) {
+  await finishTrial(page);
+  await button(page, "5級の力だめし").click();
+  await page.locator(".drill-spelling input:focus").waitFor();
+  await settle();
+  await page.evaluate(() => new Promise(held => {
+    navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => {
+      window.release = release;
+      held();
+    }));
+  }));
+  for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+  await retryPass(page).waitFor();
+}
+
+for (const leave of [false, true]) test("合格の再送で合格印の書き込み中に再読み込みを確認する。移動 " + leave, async t => {
+  const { page, notices, settle } = await notificationRoom(t, (route, n) =>
+    n === 1 ? route.abort() : route.fulfill({ json: { status: "saved" } }));
+  await holdFifthMark(page, settle);
+  try {
+    assert.ok(!(await saved(page, romanKey + ":A")).exams.test5);
+    let dialog;
+    page.once("dialog", async prompt => {
+      dialog = prompt.type();
+      if (leave) await prompt.accept();
+      else await prompt.dismiss();
+    });
+    await page.reload({ timeout: 3500 }).catch(error => {
+      if (leave || dialog !== "beforeunload") throw error;
+    });
+    assert.equal(dialog, "beforeunload");
+    if (!leave) {
+      await retryPass(page).waitFor();
+      await page.evaluate(() => window.release());
+      await settle();
+      assert.deepEqual((await saved(page, romanKey + ":A")).exams.test5, ["guided"]);
+      page.once("dialog", async prompt => { dialog = "unexpected"; await prompt.accept(); });
+      await page.reload();
+      assert.equal(dialog, "beforeunload");
+    }
+    await checkList(page, "roman");
+    assert.deepEqual(notices, [false]);
+    if (leave) {
+      assert.ok(!(await saved(page, romanKey + ":A")).exams.test5);
+      assert.equal(await retryPass(page).count(), 0);
+    } else {
+      await retryPass(page).click();
+      await page.getByText(/合格をルームに記録しました/).waitFor();
+      assert.deepEqual(notices, [false, false]);
+    }
+  } finally {
+    await page.evaluate(() => window.release?.());
+  }
+});
+
+for (const denied of [false, true]) test("合格の再送で合格印の書き込み中にお題一覧を往復する。拒否 " + denied, async t => {
+  const reports = [];
+  const { page, settle } = await notificationRoom(t, async (route, n) => {
+    const { guided, correctKeys, missKeys } = route.request().postDataJSON();
+    reports.push({ guided, correctKeys, missKeys });
+    if (n === 1) return denied ? route.fulfill({ status: 503, json: { error: "保存は休止中です。" } }) : route.abort();
+    return route.fulfill({ json: { status: "saved" } });
+  });
+  await holdFifthMark(page, settle);
+  try {
+    const score = () => page.evaluate(() => sessionStorage.getItem("dakenbu_training_retry:A:test5"));
+    const held = await score();
+    assert.ok(held);
+    assert.ok(!(await saved(page, romanKey + ":A")).exams.test5);
+    await page.getByRole("link", { name: "元のルームに戻る" }).click();
+    await page.getByRole("link", { name: /基礎練習へ/ }).click();
+    await checkList(page, "roman");
+    assert.equal(reports.length, 1);
+    assert.equal(await score(), held);
+    assert.match(await page.locator(".drill").innerText(), denied ? /保存は休止中です/ : /ルームにこの合格記録が見つかりませんでした/);
+    const grade = button(page, "5級の力だめし").locator("xpath=ancestor::section[1]");
+    assert.doesNotMatch(await grade.innerText(), /未受験/);
+    assert.match(await grade.innerText(), /合格.*保存中/);
+    await page.evaluate(() => window.release());
+    await settle();
+    assert.deepEqual((await saved(page, romanKey + ":A")).exams.test5, ["guided"]);
+    await grade.getByText("合格　ガイドあり", { exact: true }).waitFor();
+    await retryPass(page).click();
+    await page.getByText(/合格をルームに記録しました/).waitFor();
+    assert.deepEqual(reports, [reports[0], reports[0]]);
+    assert.equal(await retryPass(page).count(), 0);
+    assert.equal(await score(), null);
+  } finally {
+    await page.evaluate(() => window.release());
+  }
+});
+
+test("初合格通知の返事がガイドありで再受験中に届いても一度だけ案内する", async t => {
+  const reply = Promise.withResolvers();
+  const { page, notices, opt, settle } = await notificationRoom(t, async route => {
+    await reply.promise;
+    return route.fulfill({ json: { status: "sent" } });
+  }, true);
+  try {
+    await opt.check();
+    await settle();
+    await passFifth(page);
+    await button(page, "5級の力だめし").click();
+    await page.locator(".drill-spelling input:focus").waitFor();
+    const done = page.waitForEvent("requestfinished", req => req.url().endsWith("/training/passes"));
+    reply.resolve();
+    await done;
+    await finishFifth(page);
+    const list = await page.locator(".drill").innerText();
+    assert.deepEqual(notices, [true]);
+    assert.match(list, /ガイドあり.*この合格はルームに記録済みです/);
+    assert.equal(list.split("初合格は連携先に通知済みです。").length, 2);
+    assert.match(list, /ガイドなしで受け直す/);
+  } finally {
+    reply.resolve();
+  }
+});
+
+for (const away of [true, false]) for (const denied of [true, false]) test(
+  `初合格通知の応答を${away ? "お題一覧" : "練習一覧"}で受ける。拒否 ${denied}`, async t => {
+    const reply = Promise.withResolvers();
+    const message = "ルームへの保存を一時休止しています。";
+    const { page, notices, opt, settle } = await notificationRoom(t, async route => {
+      await reply.promise;
+      return denied ? route.fulfill({ status: 503, json: { error: message } }) : route.fulfill({ json: { status: "failed" } });
+    });
+    try {
+      await finishTrial(page);
+      await opt.check();
+      await settle();
+      await passFifth(page);
+      await page.locator("#drill-room-info a").click();
+      const back = page.getByRole("link", { name: /基礎練習へ/ });
+      await back.waitFor();
+      if (away) {
+        const done = page.waitForEvent("requestfinished", request => request.url().endsWith("/training/passes"));
+        reply.resolve();
+        await done;
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      }
+      await back.click();
+      await checkList(page, "roman");
+      if (!away) reply.resolve();
+      await page.getByText(denied ? message : "連携先への通知は確認できませんでした", { exact: false }).first().waitFor({ timeout: 5000 });
+      assert.deepEqual(notices, [true]);
+      assert.equal(await retryPass(page).count(), Number(denied));
+      assert.equal(page.requestsSeen.filter(([, path]) => path.endsWith("/join")).length, 1);
+    } finally {
+      reply.resolve();
+    }
+  });
+
+for (const target of [false, true]) test("初合格通知を保存中にお題一覧を往復して初合格。オン " + target, async t => {
+  const { page, notices, opt, stored, settle } = await notificationRoom(t);
+  await finishTrial(page);
+  if (!target) await opt.check();
+  await settle();
+  assert.equal(await stored(), !target);
+  await page.evaluate(() => new Promise(held => {
+    navigator.locks.request("dakenbu_training_v1:A", () => new Promise(release => { window.release = release; held(); }));
+  }));
+  try {
+    await opt.setChecked(target);
+    await page.locator("#drill-room-info a").click();
+    await page.getByRole("link", { name: /基礎練習へ/ }).click();
+    await checkList(page, "roman");
+    const waiting = await page.getByText(/保存が済むまで通知はオフ/).isVisible();
+    await button(page, "5級の力だめし").click();
+    await page.locator(".drill-spelling input:focus").waitFor();
+    for (let i = 0; i < 8; i++) await page.keyboard.type(await page.locator(".drill-spelling > div").innerText());
+    await page.getByText(/合格をルームに記録しました/).waitFor();
+    assert.deepEqual(notices, [false]);
+    assert.equal(waiting, true);
+  } finally {
+    await page.evaluate(() => window.release());
+  }
+  await settle();
+  await button(page, "練習一覧へ").click();
+  await checkList(page, "roman");
+  assert.equal(await stored(), target);
+  assert.equal(await opt.isChecked(), target);
+  assert.deepEqual(notices, [false]);
+});
+
+test("初合格通知が保存先でオフに変わった直後の再保存では合格だけを送る", async t => {
+  const { page, notices, opt, settle } = await notificationRoom(t, (route, attempt) =>
+    attempt === 1 ? route.abort() : route.fulfill({ json: { status: "saved" } }));
+  await finishTrial(page);
+  await opt.check();
+  await settle();
+  await passFifth(page);
+  await retryPass(page).waitFor();
+  await settle();
+  // The storage event from the other page has not been handled yet.
+  await page.evaluate(() => {
+    for (const key of ["dakenbu_training_v1:A", "dakenbu_training_v2:A"]) {
+      const p = JSON.parse(localStorage.getItem(key));
+      delete p.notifyTarget;
+      localStorage.setItem(key, JSON.stringify(p));
+    }
+  });
+  assert.equal(await opt.isChecked(), true);
+  await retryPass(page).click();
+  await page.getByText(/5級　合格をルームに記録しました/).waitFor();
+  assert.deepEqual(notices, [true, false]);
+});
 
 for (const target of [true, false]) for (const fail of [false, true]) {
   test("初合格通知を保存中に中断して一覧へ戻る オン " + target + " 保存失敗 " + fail, async t => {

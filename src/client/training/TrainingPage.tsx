@@ -18,7 +18,7 @@ import { begin, first, layoutFromShortcut, lessons, stages, result, reviewLesson
 import { examSize, stageLabel as label, type Stage } from "./plan";
 import {
   achieved, applyChange, bestPass, checkErasure, checkSettings, createProgressWriter, listenForProgress, lockedBy,
-  previousMisses, readProgress, syncHistory, type Progress, type ProgressChange,
+  previousMisses, readProgress, syncHistory, type Progress, type ProgressChange, type ProgressHistory,
 } from "./progress";
 import { CourseReload, ResultSave, type SaveState } from "./CourseReload";
 import { useCourseVersion } from "./version";
@@ -45,6 +45,28 @@ type SettingIssue = "failed" | "sharedOnly" | "historyOnly";
 type NoticeKey = "notifyTarget" | "danNotifyTarget";
 type NoticeChange = { target?: string; pending: boolean };
 const noticeKeys = ["notifyTarget", "danNotifyTarget"] as const;
+type NoticeChanges = Partial<Record<NoticeKey, NoticeChange>>;
+type NoticeWrites = {
+  member?: string;
+  history: ProgressHistory;
+  changes: NoticeChanges;
+  show?: (changes: NoticeChanges, saved?: NoticeKey, target?: string) => void;
+};
+
+// The room's pack list unmounts training without ending the admission.
+// A stored opt-in must not override an opt-out that's still being saved.
+const noticeWrites = new WeakMap<AbortSignal, NoticeWrites>();
+function openNotices(room: TrainingRoom | undefined, history: ProgressHistory): NoticeWrites {
+  const previous = room?.admissionSignal && !room.admissionSignal.aborted && noticeWrites.get(room.admissionSignal);
+  if (previous && previous.member === room?.member.id && !previous.history.conflict) {
+    const prior = previous.history;
+    const same = prior.generation === history.generation &&
+      (!prior.companion || (history.companion && prior.historyId === history.historyId));
+    // While progress is unreadable, keep the opt-out in force.
+    if (!history.generation || same) return previous;
+  }
+  return { member: room?.member.id, history, changes: {} };
+}
 
 type Session = Selection & {
   run: Run; done: boolean; cheer?: Cheer; opened?: string[];
@@ -63,10 +85,13 @@ function Rank({ exams }: { exams: Progress["exams"] }) {
 }
 
 type Navigation = { progress: Progress; start: (id: Lesson, guide?: boolean, entry?: Entry) => void };
-function Section({ stage, progress, start, changed }: Navigation & { stage: Stage; changed: Set<string> }) {
+type ListNavigation = Navigation & { access: Progress; markStatus: ReturnType<typeof useRoomPasses>["markStatus"] };
+function Section({ stage, progress, access, start, changed, markStatus }: ListNavigation & { stage: Stage; changed: Set<string> }) {
   const { grade, dan, exam, lessons: items } = stage;
   const marks = exam && progress.exams[exam.id];
-  const locked = !!lockedBy(progress, stage);
+  const mark = exam && markStatus(exam.id);
+  const locked = !!lockedBy(access, stage);
+  const needsRecord = locked && !lockedBy(progress, stage);
   const prerequisite = stages.slice(0, stages.indexOf(stage)).filter(s => !s.branch).at(-1);
   return (
     <section id={`stage-${items[0].id}`} className="drill-grade scroll-mt-24" data-locked={locked || undefined}>
@@ -79,7 +104,7 @@ function Section({ stage, progress, start, changed }: Navigation & { stage: Stag
           <Check size={15} />実績解除
         </span>}
         {locked && prerequisite && <p className="inline-flex items-center gap-1.5 text-xs text-ink-muted">
-          <LockKeyhole size={14} />{label(prerequisite)}{prerequisite.exam ? "の力だめしに合格すると開きます" : "を終えると開きます"}
+          <LockKeyhole size={14} />{label(prerequisite)}{needsRecord ? "の合格をルームで確認すると開きます" : prerequisite.exam ? "の力だめしに合格すると開きます" : "を終えると開きます"}
         </p>}
       </div>
       {(stage.branch || dan) && <p className="drill-grade-info mt-2 text-sm text-ink-muted">{stage.note}</p>}
@@ -98,11 +123,11 @@ function Section({ stage, progress, start, changed }: Navigation & { stage: Stag
       {exam && <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="drill-grade-info text-xs text-ink-muted">
           <p>{examSize(exam)}・{dan && "ガイドなし・"}正確率 {exam.threshold}% 以上で合格</p>
-          <p className={locked ? "mt-1" : "mt-1 text-pine"}>{marks?.length
+          <p className={locked ? "mt-1" : "mt-1 text-pine"}>{mark?.text ?? (marks?.length
             ? "合格　" + marks.map(m => m === "guided" ? "ガイドあり" : "ガイドなし").join(" ／ ")
-            : marks === null ? "未受験" : "受験済み"}</p>
+            : marks === null ? "未受験" : "受験済み")}</p>
         </div>
-        <button disabled={locked} className={secondary} onClick={() => start(exam.id)}>{lessons[exam.id].title}</button>
+        <button disabled={locked || mark?.wait} className={secondary} onClick={() => start(exam.id)}>{lessons[exam.id].title}</button>
       </div>}
     </section>
   );
@@ -121,18 +146,21 @@ function ReloadCourse({ children }: { children: ReactNode }) {
   </section>;
 }
 
-function Summary({ session, start, exit, progress, receipt, recovery, saved }: Navigation & {
+function Summary({ session, start, exit, progress, access, receipt, recovery, saved }: Navigation & {
+  access: Progress;
   session: Session; exit: () => void; receipt?: React.ReactNode; recovery: ReactNode; saved: boolean;
 }) {
   const { id, run, opened, cheer, review: optional } = session;
   const blocked = !!recovery;
   const { accuracy, passed, speed } = result(id, run);
   const { stage, exam, practice, finalExam } = lessons[id];
-  const next = nextLesson(progress, session);
+  const candidate = nextLesson(progress, session);
+  const waiting = !!candidate && !!lockedBy(access, lessons[candidate].stage);
+  const next = waiting ? undefined : candidate;
   // Repeat an unassisted room attempt without changing the preference for other lessons.
   const repeatGuide = run.guided && progress.guide;
   const alt = lessons[id].alternative;
-  const alternative = alt && !lockedBy(progress, lessons[alt].stage) ? alt : undefined;
+  const alternative = alt && !lockedBy(access, lessons[alt].stage) ? alt : undefined;
   const target = next ? lessons[next] : undefined;
   function actionLabel() {
     if (!target) return "練習一覧へ";
@@ -157,7 +185,7 @@ function Summary({ session, start, exit, progress, receipt, recovery, saved }: N
     <section className="drill-sheet text-center">
       <p className="text-sm font-bold text-pine">{lessons[id].title}</p>
       <h2 id="training-result" ref={heading} tabIndex={-1} aria-live="polite" className="outline-none my-4 text-xl font-bold sm:text-2xl">{message}</h2>
-      {passed && !next && stage.dan && <p className="mb-4 font-bold text-pine">基礎練習の最高段位です。お疲れさまでした！</p>}
+      {passed && !candidate && stage.dan && <p className="mb-4 font-bold text-pine">基礎練習の最高段位です。お疲れさまでした！</p>}
       {cheer && <p className="font-bold text-pine">{cheer.text}</p>}
       {id !== first && <div className="my-6 flex flex-wrap justify-center gap-5 border-y border-rule py-4 text-sm">
         <span>正確率 <strong className="font-mono">{accuracy.toFixed(stage.dan ? 2 : 1)}%</strong></span>
@@ -171,7 +199,8 @@ function Summary({ session, start, exit, progress, receipt, recovery, saved }: N
           {!blocked && review && <button className="drill-link ml-3" onClick={() => start(review.id)}>このキーを復習する</button>}
         </p>
       )}
-      {saved && opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
+      {waiting && <p className="mt-4 text-sm" role="status">ルームで合格を確認すると、次の練習に進めます。</p>}
+      {saved && !waiting && opened && (opened.length > 0 || stage.branch) && <p className="mt-4 inline-flex items-center gap-2 font-bold text-pine" role="status">
         <LockKeyholeOpen size={18} />実績解除　{opened.length ? opened.join("と") + "が開きました" : label(stage)}
       </p>}
       {optional && progress.resume && <p className="mt-4 text-sm text-ink-muted">
@@ -182,7 +211,7 @@ function Summary({ session, start, exit, progress, receipt, recovery, saved }: N
           lessons[id].next ? "力だめしに合格すると、次の練習が開きます。" : "力だめしに合格すると、腕前に記録されます。"}
       </p>}
       {blocked ? recovery : <div className="my-6 flex flex-wrap items-center justify-center gap-4">
-        {passed && !next && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
+        {passed && !candidate && stage.dan && <Link className={primary} to="/practice">自主練へ<PageLinkIcon /></Link>}
         {(next || optional) && <button key={next} ref={advance} onKeyDown={ignoreHeldKey} aria-describedby="training-result"
           className={primary + (optional && next ? " max-w-full flex-col gap-1 max-sm:px-2" : "")}
           onClick={next ? () => start(next, next === id ? repeatGuide : undefined, "next") : exit}>
@@ -228,7 +257,7 @@ function UpdateNotice({ progress, start, store }: Navigation & { store: (change:
   </aside>;
 }
 
-function CourseList({ progress, start, store, startButton, inRoom, settings }: Navigation & {
+function CourseList({ progress, access, start, store, startButton, inRoom, settings, markStatus }: ListNavigation & {
   store: (change: ProgressChange) => void; startButton: React.Ref<HTMLButtonElement>; inRoom: boolean;
   settings: React.ReactNode;
 }) {
@@ -250,9 +279,11 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
     if (pickedByKey && pickedByKey !== progress.layout) setPickedByKey(undefined);
   }, [pickedByKey, progress.layout]);
   const { resume } = progress;
-  const changed = new Set(updates(progress));
+  const changed = new Set(updates(access));
   const item = lessons[resume ?? first];
   const { id, stage, exam, practice } = item;
+  const mark = markStatus(id);
+  const required = lockedBy(access, stage);
   const last = stage.lessons.at(-1)!.id;
   const review = !lessons[last].next &&
     id === stage.lessons[0].id && (progress.completed.includes(last) ||
@@ -283,7 +314,11 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
             : <>半角英数で <kbd className="font-mono font-bold text-ink">Shift + 2</kbd> を押すと自動で選べます。</>}
         </p>
         <div className="flex flex-wrap items-center gap-4">
-          <button key={id} ref={startButton} onKeyDown={ignoreHeldKey} className={`${primary} max-w-full flex-wrap`} onClick={() => start(id, undefined, "resume")} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
+          {mark?.wait && <p role="status" className="w-full text-sm text-pine">{mark.text}</p>}
+          {required?.exam && <p role="status" className="w-full text-sm text-pine">
+            {label(required)}の合格をルームで確認すると、続きから練習できます。
+          </p>}
+          <button key={id} ref={startButton} disabled={!!required || mark?.wait} onKeyDown={ignoreHeldKey} className={`${primary} max-w-full flex-wrap`} onClick={() => start(id, undefined, "resume")} aria-describedby={inRoom ? "drill-room-info" : "drill-personal-info"}>
             <kbd aria-hidden="true" className="keycap-badge-on-pine">Space</kbd>
             {resume ? review ? `${label(stage)}を復習する` : "続きから練習する" : `${label(stage)}を始める`}
             <ArrowRight size={16} />
@@ -305,7 +340,7 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
         </p>
       </div>
     </section>
-    <UpdateNotice start={start} progress={progress} store={store} />
+    <UpdateNotice start={start} progress={access} store={store} />
     <p className="mt-4 text-sm text-ink-muted">時間制限はありません。パソコンか、外付けキーボードをつないだ端末で練習してください。</p>
     <h2 className="mt-8 text-lg font-bold">練習一覧</h2>
     <p className="my-3 text-sm text-ink-muted">
@@ -319,19 +354,19 @@ function CourseList({ progress, start, store, startButton, inRoom, settings }: N
             section?.querySelector("h3")?.focus({ preventScroll: true });
             scrollWithinPage(section);
           }}>
-          {lockedBy(progress, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
+          {lockedBy(access, s) ? <LockKeyhole size={13} aria-label="未解除" /> : achieved(progress, s) && <Check size={15} />}
           {label(s)}
         </button>)}
       </div>)}
     </nav>
-    {basics.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} changed={changed} />)}
+    {basics.map(s => <Section key={s.lessons[0].id} stage={s} access={access} markStatus={markStatus} progress={progress} start={start} changed={changed} />)}
     {dans.length > 0 && <>
       <h2 className="mt-9 border-l-4 border-pine pl-3 text-lg font-bold">段位に挑戦</h2>
       <p className="mt-3 text-sm leading-6 text-ink-muted">
         1級に合格すると初段が開きます。ふだんの練習ではガイドを使えます。段位の力だめしでは、キーと指のガイドが消えます。
       </p>
     </>}
-    {dans.map(s => <Section key={s.lessons[0].id} stage={s} progress={progress} start={start} changed={changed} />)}
+    {dans.map(s => <Section key={s.lessons[0].id} stage={s} access={access} markStatus={markStatus} progress={progress} start={start} changed={changed} />)}
   </>;
 }
 
@@ -407,7 +442,18 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const [writer] = useState(createProgressWriter);
   const [initial] = useState(() => writer.inspect(room?.member));
   const [stored, setProgress] = useState(() => initial ?? readProgress(room?.member, null));
-  const [noticeChanges, setNoticeChanges] = useState<Partial<Record<NoticeKey, NoticeChange>>>({});
+  const [notices] = useState(() => openNotices(room, writer.history));
+  const [noticeChanges, setNoticeChanges] = useState(notices.changes);
+  useLayoutEffect(() => {
+    notices.show = (changes, saved, target) => {
+      setNoticeChanges(changes);
+      if (saved && currentMember(room)) {
+        const current = writer.inspect(currentRecord());
+        setProgress(prev => ({ ...prev, [saved]: current?.[saved] === target ? target : undefined }));
+      }
+    };
+    return () => { notices.show = undefined; };
+  }, [notices]);
   // A refresh may bring back a previous opt-in when saving the opt-out failed.
   // Keep it off here, including retries and the first pass of a new lesson.
   const progress = room ? { ...stored,
@@ -469,7 +515,13 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
   const [roman, setRoman] = useState<SaveState>("saved");
   const [checkFirst, setCheckFirst] = useState(false);
   const blockedResult = !!session?.done && roman !== "saved";
-  const passes = useRoomPasses(room, progress, reload || readError || blockedResult ? undefined : start, writer.history, !readError, verifyPass);
+  const passes = useRoomPasses(room, progress, reload || readError || blockedResult ? undefined : start,
+    writer.history, !readError, verifyPass, () => {
+      if (!pending.current && !erasing.current && currentMember(room)) syncLatest();
+    });
+  // Keep the local marks and resume position intact. Only room-confirmed
+  // passes may unlock a dependent lesson, regardless of its entry point.
+  const access = passes.confirmedProgress(progress);
   function saveState(): SaveState {
     if (erasing.current) return "clearing";
     if (pending.current || maintenance.current) return "saving";
@@ -570,6 +622,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
       history: retrySettings && issues.layout === "historyOnly",
     };
     const result = writer.update(room?.member, change, () => canFinishWrite(room), keys.length ? settings : undefined);
+    if (room && "lesson" in change && change.pass && !change.review) passes.trackMark(change.lesson, result);
     watchSave(result, keys.length ? "setting" : "resume" in change ? "position" : "result");
     if (!keys.length) return;
     void result.then(saved => {
@@ -598,13 +651,20 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     if (!room || !currentMember(room) || erasing.current || blockedResult || readError || reload) return;
     if (target && target !== room.member.training.notification?.target) return;
     const choice = { target, pending: true };
-    setNoticeChanges(prev => ({ ...prev, [key]: choice }));
+    notices.history = writer.history;
+    notices.changes = { ...notices.changes, [key]: choice };
+    if (room.admissionSignal) noticeWrites.set(room.admissionSignal, notices);
+    const original = notices.show;
+    setNoticeChanges(notices.changes);
     setProgress(prev => ({ ...prev, [key]: target }));
     const result = writer.update(room.member, { [key]: target }, () => canFinishWrite(room));
     watchSave(result, "setting");
     void result.then(saved => {
-      setNoticeChanges(prev => prev[key] === choice
-        ? { ...prev, [key]: saved ? undefined : { target, pending: false } } : prev);
+      if (notices.changes[key] !== choice) return;
+      notices.changes = { ...notices.changes, [key]: saved ? undefined : { target, pending: false } };
+      // watchSave already refreshes the original view. A reopened one
+      // needs to read the confirmed choice before it can send a notice.
+      notices.show?.(notices.changes, saved && notices.show !== original ? key : undefined, target);
     });
   }
 
@@ -631,7 +691,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
 
   async function start(id: Lesson, guide?: boolean, entry?: Entry) {
     if (!visible || readError || writer.history.conflict || starting.current || reload || !currentMember(room) ||
-        erasing.current || (session?.done && saveState() !== "saved")) return;
+        erasing.current || passes.markStatus(id)?.wait || (session?.done && saveState() !== "saved")) return;
     // Unlock audio during the gesture, before awaiting the version check.
     void soundEngine.prepare();
     const ticket = Symbol();
@@ -653,7 +713,8 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     setReadError(false);
     const live = latest.current;
     const current = pending.current ? live : syncHistory(live, saved);
-    const choice = choose(progress, current, id, entry, session);
+    const allowed = passes.confirmedProgress(current);
+    const choice = !lockedBy(allowed, lessons[id].stage) && choose(progress, current, id, entry, session);
     setChanged(!choice);
     if (!choice) {
       setProgress(current);
@@ -698,7 +759,9 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
     const partial = external && erasure === "unknown" && checkErasure(room?.member.id) === "partial";
     setInterrupted(external && !partial);
     setErasure(partial ? "partial" : cleared ? "done" : null);
-    setNoticeChanges({});
+    notices.changes = {};
+    if (room?.admissionSignal && noticeWrites.get(room.admissionSignal) === notices) noticeWrites.delete(room.admissionSignal);
+    setNoticeChanges(notices.changes);
     setIssues({});
     starting.current = null;
     player.stop();
@@ -913,7 +976,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
           change={target => changeNotice("notifyTarget", target)} />
         {passes.status()}
       </>}
-      {session ? session.done ? <Summary session={session} progress={progress} start={start} exit={exit}
+      {session ? session.done ? <Summary session={session} progress={progress} access={access} start={start} exit={exit}
         recovery={update || recovery} saved={!blockedResult} receipt={passes.status(session.id)} /> :
         <Practice id={session.id} initial={session.run} reload={reload} checkVersion={check}
           storageError={!!settingsError} layout={progress.layout}
@@ -945,7 +1008,7 @@ function TrainingCourses({ room, modes, returnTo, kana, slot }: {
             setSession(current => current === session ? { ...session, run, done: true, opened, cheer } : current);
             window.scrollTo(0, 0);
           }} />
-        : <CourseList progress={progress} store={store} start={start} startButton={startButton} inRoom={!!room}
+        : <CourseList progress={progress} access={access} markStatus={passes.markStatus} store={store} start={start} startButton={startButton} inRoom={!!room}
             settings={<TrainingSettings storageError={!!settingsError} guide={progress.guide} layout={progress.layout}
               cheer={progress.cheer} cheerStyle={progress.cheerStyle} voice={voice} player={player} onCheer={store}
               onGuide={guide => store({ guide })} onLayout={layout => store({ layout })} />} />}
