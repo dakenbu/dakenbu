@@ -1,23 +1,14 @@
 import { useLayoutEffect, useState } from "react";
 import { soundEngine } from "../lib/sound";
-import { recordingMimeType } from "./availability";
-import { RecordingSession, type RecordingState } from "./session";
+import { confirming, recordingLayout, recordingMimeType, type RecordingView } from "./availability";
+import { RecordingSession } from "./session";
 
-export type RecordingView = RecordingState | { phase: "consent" };
+export { confirming, recordingLayout, type RecordingView };
+
 const idle = { phase: "idle" } as const;
-
-export function confirming(state: RecordingView) {
-  return state.phase === "consent" || state.phase === "requesting" || state.phase === "preview";
-}
 
 export function canStopRecording(state: RecordingView) {
   return state.phase === "waiting" || state.phase === "preparing" || state.phase === "recording";
-}
-
-// Reserve the same space through countdown, play and an early recording stop.
-export function recordingLayout(state?: RecordingView) {
-  return !!state && state.phase !== "idle" && state.phase !== "discarded" && state.phase !== "consent" &&
-    (state.phase !== "stopped" || state.confirmed);
 }
 
 // One owner on the page, above both the exercise and the scorecard. Synchronous

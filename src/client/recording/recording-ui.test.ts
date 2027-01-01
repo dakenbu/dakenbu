@@ -246,6 +246,7 @@ it("録画を試せるときだけ共有範囲と入力の映り込みをプラ�
   const policy = () => renderToStaticMarkup(createElement(PrivacyPage));
   expect(policy()).not.toContain("練習画面の録画");
   check.mockReturnValue("video/webm");
+  expect(policy()).toContain("練習画面の録画（ローカル試験のみ）");
   expect(policy()).toContain("選んだ範囲全体の映像");
   expect(policy()).toContain("結果の画面で「動画をダウンロード」を押したときだけ");
   expect(policy()).toContain("ダウンロードした動画には入力の経過が残り");

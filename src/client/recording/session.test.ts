@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordingMimeType } from "./availability";
 import { processCrop, type CropReply, type CropRequest } from "./crop-worker";
 import * as frame from "./frame";
 import { RecordingSession, type RecordingSound } from "./session";
@@ -258,9 +259,16 @@ async function holdFrame() {
 }
 
 describe("共有の所有権", () => {
-  it("通常ビルドでは同意処理から直接呼んでも共有も練習音も開始しない", () => {
-    vi.stubEnv("DEV", false);
-    vi.stubEnv("MODE", "production");
+  it.each(["ローカルの通常ビルド", "指定の重複", "共有機能なし"])("同意時に対象外なら共有も練習音も開始しない（%s）", reason => {
+    expect(recordingMimeType(true)).toBeTruthy();
+    if (reason === "ローカルの通常ビルド") {
+      vi.stubEnv("DEV", false);
+      vi.stubEnv("MODE", "production");
+    } else if (reason === "指定の重複") {
+      window.location.search = "?recording=1&recording=0";
+    } else {
+      Object.assign(navigator, { mediaDevices: {} });
+    }
     const { api } = sound();
     expect(session.share(api)).toBe(false);
     expect(display).not.toHaveBeenCalled();

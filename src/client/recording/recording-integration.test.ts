@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/// <reference types="vitest/jsdom" />
 import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import { navigate } from "../lib/router";
 import { soundEngine } from "../lib/sound";
 import * as queue from "../lib/typing-queue";
 import ChallengePage from "../pages/ChallengePage";
+import PrivacyPage from "../pages/PrivacyPage";
 import OvertimePractice from "../practice/OvertimePractice";
 import { readOvertime } from "../practice/overtime-storage";
 import { RecordingCanvas } from "./canvas";
@@ -55,6 +57,19 @@ let valid: boolean;
 let root: Root;
 let host: HTMLElement;
 let beforeModal: (() => void) | undefined;
+
+const localUrl = location.href;
+function openBeta(path: string) {
+  const official = "https://dakenbu.com";
+  vi.stubEnv("DEV", false);
+  vi.stubEnv("MODE", "production");
+  vi.stubEnv("APP_URL", official);
+  jsdom.reconfigure({ url: official + path });
+  Object.assign(navigator, {
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+    vendor: "Apple Computer, Inc.", platform: "MacIntel",
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -122,6 +137,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   sessionStorage.clear();
   localStorage.clear();
+  jsdom.reconfigure({ url: localUrl });
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -130,7 +146,7 @@ afterEach(() => {
 });
 
 type Page = "quantum" | "physics" | "overtime";
-const mount = (page: Page, standaloneIcon?: string) => act(async () => {
+const mount = (page: Page | "world", standaloneIcon?: string) => act(async () => {
   const app = page === "overtime" ? createElement(OvertimePractice) : createElement(ChallengePage, { topic: page, standaloneIcon });
   root.render(createElement(StrictMode, null, app));
 });
@@ -198,14 +214,64 @@ async function startRecording(audio = false) {
   setInterval(() => frame?.(), 500);
 }
 
-it.each(["query", "production", "standalone"] as const)("%s の条件で対象外なら通常の開始だけを出す", async kind => {
-  if (kind === "query") window.history.replaceState({}, "", "/open/quantum");
-  if (kind === "production") { vi.stubEnv("DEV", false); vi.stubEnv("MODE", "production"); }
-  await mount("quantum", kind === "standalone" ? "data:," : undefined);
+it.each([
+  ["quantum", "/open/quantum"], ["physics", "/open/often"], ["overtime", "/practice/overtime"],
+] as const)("公式の %s では録画を選べるが、通常開始では共有しない", async (page, path) => {
+  openBeta(path + "?from=home&recording=1");
+  await mount(page);
+  expect(button("録画して練習").disabled).toBe(false);
+  await act(async () => get(".exercise-start").click());
+  expect(get(".start-countdown")).toBeTruthy();
+  expect(display).not.toHaveBeenCalled();
+  expect(recorders).toHaveLength(0);
+});
+
+it.each([
+  ["指定なし", "/open/quantum"], ["重複", "/open/quantum?recording=1&recording=1"],
+  ["別ブラウザ", "/open/quantum?recording=1"], ["単体HTML", "/open/quantum?recording=1"],
+  ["対象外のコース", "/open/world?recording=1"],
+] as const)("%s なら通常の開始だけを出す", async (kind, path) => {
+  openBeta(path);
+  if (kind === "別ブラウザ") Object.assign(navigator, { vendor: "Google Inc." });
+  await mount(kind === "対象外のコース" ? "world" : "quantum", kind === "単体HTML" ? "data:," : undefined);
+  if (kind === "対象外のコース") await act(async () => vi.dynamicImportSettled());
   expect(button("録画して練習")).toBeUndefined();
   await act(async () => get(".exercise-start").click());
   expect(get(".start-countdown")).toBeTruthy();
   expect(get(".recording-stage")).toBeNull();
+  expect(display).not.toHaveBeenCalled();
+});
+
+it("公式の録画βで共有元の選択を取り消しても通常開始できる", async () => {
+  openBeta("/open/quantum?recording=1");
+  await mount("quantum");
+  await click("録画して練習");
+  expect(display).not.toHaveBeenCalled();
+  display.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+  await click(agree);
+  await act(async () => get(".exercise-start").click());
+  expect(get(".start-countdown")).toBeTruthy();
+  expect(display).toHaveBeenCalledOnce();
+  expect(recorders).toHaveLength(0);
+});
+
+it("公式の録画βで同意前に指定が消えたら共有を求めず通常開始に戻る", async () => {
+  openBeta("/open/quantum?recording=1");
+  await mount("quantum");
+  await click("録画して練習");
+  history.replaceState({}, "", location.pathname);
+  await click(agree);
+  expect(display).not.toHaveBeenCalled();
+  expect(recorders).toHaveLength(0);
+  expect(button("録画して練習")).toBeUndefined();
+  expect(get(".exercise-start:enabled")).toBeTruthy();
+});
+
+it.each(["", "?recording=1", "?recording=1&recording=0"])("公式のプライバシー説明も録画の条件に従う（%s）", async query => {
+  openBeta("/privacy" + query);
+  await act(async () => root.render(createElement(PrivacyPage)));
+  if (query === "?recording=1") expect(host.textContent).toContain("練習画面の録画（β版）");
+  else expect(host.textContent).not.toContain("練習画面の録画");
   expect(display).not.toHaveBeenCalled();
 });
 

@@ -1,16 +1,22 @@
-# 練習画面の録画をローカルで試す
+# 練習画面の録画を試す
 
-PC の開発サーバーか録画検証専用のローカルビルド（Vite の `recording` モード）で試せます。通常の製品ビルド、配布用の単体 HTML、スマートフォンでは使えません。ブラウザや OS ごとの動作は検証中です。
+公式サイトのβ版は **Mac 版 Safari 27.2** が対象です。ほかのバージョンやブラウザ、iPad のデスクトップ表示、スマートフォンは対象外です。通常の本番ビルドをプレビュー環境や別のサイト、localhost で開いた場合や、配布用の単体 HTML でも録画できません。
 
 ## 開くページ
 
-[ローカル開発の手順](../README.md#ローカル開発)で起動し、次のいずれかを開きます。各ページで英字・ローマ字とかな入力を選べます。かな入力には日本語配列（JIS）のキーボードを使い、IME をオフにします。
+| コース | 公式サイト（β版） | ローカル試験 |
+|---|---|---|
+| 量子力学タイピング | [/open/quantum](https://dakenbu.com/open/quantum?recording=1) | [localhost](http://localhost:5173/open/quantum?recording=1) |
+| 物理学者なら打てるタイピング | [/open/often](https://dakenbu.com/open/often?recording=1) | [localhost](http://localhost:5173/open/often?recording=1) |
+| 延長戦 | [/practice/overtime](https://dakenbu.com/practice/overtime?recording=1) | [localhost](http://localhost:5173/practice/overtime?recording=1) |
 
-- [量子力学タイピング](http://localhost:5173/open/quantum?recording=1)
-- [物理学者なら打てるタイピング](http://localhost:5173/open/often?recording=1)
-- [延長戦](http://localhost:5173/practice/overtime?recording=1)
+上のリンクには `?recording=1` が付いています。ほかのパラメータがある場合は `&recording=1` を追加します。`recording` を複数指定すると、すべて `1` でも無効です。指定は保存されず、別のページには引き継がれません。
 
-ページを移ったら、そのページの URL にも `?recording=1` を付けてください。必要な共有・録画機能を確認できないときは通常練習だけが使えます。[ローカル試験用のプライバシー説明](http://localhost:5173/privacy?recording=1)も同じ条件で表示されます。
+必要な共有・録画機能を確認できないときは通常練習だけが使えます。[公式サイトのプライバシー説明](https://dakenbu.com/privacy?recording=1)と[ローカル試験用のプライバシー説明](http://localhost:5173/privacy?recording=1)にも、録画を使えるときだけ該当する項目が表示されます。
+
+ローカル試験では PC で[開発サーバーを起動](../README.md#ローカル開発)するか、録画検証専用のビルド（Vite の `recording` モード）を使います。`localhost`、`127.0.0.1`、`[::1]` のいずれかで開き、ポートは起動時の表示に合わせてください。
+
+各ページで英字・ローマ字とかな入力を選べます。かな入力には日本語配列（JIS）のキーボードを使い、IME をオフにします。通常のスタートでは画面を共有しません。
 
 ## 録画を始める
 
@@ -22,7 +28,7 @@ PC の開発サーバーか録画検証専用のローカルビルド（Vite の
 ## 録画時間
 
 - **量子力学・物理あるある**　3秒のカウントダウンと60秒の練習を録画します。
-- **延長戦**　カウントダウンを含めて最長3分です。延長が何度続いても録画時間に区切りをつけるため、試作ではこの上限を設けています。録画が止まった後も練習は続けられます。
+- **延長戦**　カウントダウンを含めて最長3分です。録画が止まった後も練習は続けられます。
 
 ## 録画を止める・手元に残す
 

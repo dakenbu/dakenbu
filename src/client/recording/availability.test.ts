@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordingMimeType } from "./availability";
 
-const location = { hostname: "", search: "" };
+const official = "https://dakenbu.com";
+const safari = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15";
+let location: URL;
 const start = vi.fn();
 const supported = vi.fn((_type: string) => true);
 
 beforeEach(() => {
-  location.hostname = "localhost";
-  location.search = "?recording=1";
+  location = new URL("http://localhost:5173/?recording=1");
   vi.stubEnv("DEV", true);
   vi.stubEnv("MODE", "development");
+  vi.stubEnv("APP_URL", official);
+  vi.stubGlobal("location", location);
   vi.stubGlobal("window", { location, isSecureContext: true });
   vi.stubGlobal("navigator", { userAgent: "Macintosh", maxTouchPoints: 0, mediaDevices: { getDisplayMedia: start } });
   vi.stubGlobal("HTMLVideoElement", { prototype: { requestVideoFrameCallback: start, cancelVideoFrameCallback: start } });
@@ -51,7 +54,80 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-describe("録画の試作を選べる環境", () => {
+describe("公式サイトの録画β", () => {
+  beforeEach(() => {
+    vi.stubEnv("DEV", false);
+    vi.stubEnv("MODE", "production");
+    location.href = official + "/open/quantum?recording=1";
+    Object.assign(navigator, { userAgent: safari, vendor: "Apple Computer, Inc.", platform: "MacIntel" });
+  });
+
+  it("Mac版Safari 27.2 で他のパラメータと共存し、共有せずに形式を確認する", () => {
+    location.search = "?from=home&recording=1&course=1";
+    expect(recordingMimeType()).toMatch(/^video\/mp4/);
+    expect(recordingMimeType(true)).toContain("mp4a");
+  });
+
+  it.each([
+    "https://preview.example.org", "https://dakenbu.com.example.org", "http://dakenbu.com",
+    "https://dakenbu.com:8443", "http://localhost:5173", "http://127.0.0.1", "http://[::1]",
+  ])("通常ビルドを %s で開いても使えない", origin => {
+    location.href = origin + "/?recording=1";
+    expect(recordingMimeType()).toBeNull();
+    vi.stubEnv("APP_URL", origin);
+    expect(recordingMimeType()).toBeNull();
+  });
+
+  it("公式サイトでもビルド時の公開先が異なると使えない", () => {
+    vi.stubEnv("APP_URL", "https://example.org");
+    expect(recordingMimeType()).toBeNull();
+  });
+
+  it.each([[true, "production"], [false, "recording"], [false, "preview"]] as const)(
+    "公式サイトでも DEV=%s, MODE=%s では使えない", (dev, mode) => {
+      vi.stubEnv("DEV", dev);
+      vi.stubEnv("MODE", mode);
+      expect(recordingMimeType()).toBeNull();
+    });
+
+  it.each(["27.1", "27.2.1", "27.20", "28.0"])("Version/%s は対象外", version => {
+    Object.assign(navigator, { userAgent: safari.replace("27.2", version) });
+    expect(recordingMimeType()).toBeNull();
+  });
+
+  it.each([
+    safari.replace("Macintosh", "Windows NT"),
+    safari.replace("Version/27.2", "Chrome/140.0.0.0"),
+    safari.replace("Version/27.2", "Chrome/140.0.0.0 Edg/140.0 Version/27.2"),
+    safari.replace("Safari/605.1.15", "Firefox/140.0"),
+    safari.replace("Version/27.2", "Other/1.0 Version/27.2"),
+    safari + " Edg/140.0",
+  ])("Safari と紛らわしい UA を除外する（%s）", userAgent => {
+    Object.assign(navigator, { userAgent });
+    expect(recordingMimeType()).toBeNull();
+  });
+
+  it.each([
+    { vendor: "Google Inc." }, { vendor: "" }, { platform: "Win32" },
+    { maxTouchPoints: 1 }, { maxTouchPoints: 5 }, { maxTouchPoints: undefined },
+  ])("同じ UA でも Mac の条件が揃わない場合や iPad のデスクトップ表示では使えない（%j）", properties => {
+    Object.assign(navigator, properties);
+    expect(recordingMimeType()).toBeNull();
+  });
+
+  it("安全なコンテキスト、共有機能、対応形式が必要", () => {
+    Object.assign(window, { isSecureContext: false });
+    expect(recordingMimeType()).toBeNull();
+    Object.assign(window, { isSecureContext: true });
+    supported.mockReturnValue(false);
+    expect(recordingMimeType()).toBeNull();
+    supported.mockReturnValue(true);
+    Object.assign(navigator, { mediaDevices: {} });
+    expect(recordingMimeType()).toBeNull();
+  });
+});
+
+describe("録画を選べる環境", () => {
   it.each(["localhost", "127.0.0.1", "[::1]"])("%s で開発時と専用モードだけ許可", host => {
     location.hostname = host;
     expect(recordingMimeType()).toMatch(/^video\/mp4/);
@@ -62,7 +138,10 @@ describe("録画の試作を選べる環境", () => {
     expect(recordingMimeType(true)).toContain("mp4a");
   });
 
-  it.each(["", "?recording", "?recording=true", "?a=recording=1", "?recording=0"])("明示のない %s", search => {
+  it.each([
+    "", "?recording", "?recording=", "?recording=true", "?a=recording=1", "?recording=0",
+    "?recording=1&recording=1", "?recording=1&recording=0", "?recording=0&recording=1",
+  ])("recording=1 が一つだけでない指定は無効（%s）", search => {
     location.search = search;
     expect(recordingMimeType()).toBeNull();
     expect(supported).not.toHaveBeenCalled();

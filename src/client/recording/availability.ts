@@ -1,4 +1,18 @@
+import { isOfficialSite } from "../lib/site";
 import { deviceGroup } from "../lib/traffic";
+import type { RecordingState } from "./session";
+
+// 他のブラウザも末尾に Safari を含むため、通常の Mac 版 Safari の並びを確認する。
+const macSafari = /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X [\d_]+\) AppleWebKit\/[\d.]+ \(KHTML, like Gecko\) Version\/27\.2 Safari\/[\d.]+$/;
+
+function isRecordingEnvironment() {
+  if (import.meta.env.DEV || import.meta.env.MODE === "recording") {
+    return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  }
+  return import.meta.env.MODE === "production" && isOfficialSite() &&
+    navigator.vendor === "Apple Computer, Inc." && navigator.platform === "MacIntel" &&
+    navigator.maxTouchPoints === 0 && macSafari.test(navigator.userAgent);
+}
 
 function canCropInWorker() {
   return typeof globalThis.Worker === "function" &&
@@ -18,10 +32,9 @@ function canCropInWorker() {
 
 /** 能力確認では共有、Canvas 収録、音声の初期化をしない。同意時にも再確認する。 */
 export function recordingMimeType(withSound = false): string | null {
-  if (!import.meta.env.DEV && import.meta.env.MODE !== "recording") return null;
-  if (typeof window === "undefined" || !window.isSecureContext ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) ||
-      new URLSearchParams(window.location.search).get("recording") !== "1" ||
+  if (typeof window === "undefined" || !window.isSecureContext) return null;
+  const values = new URLSearchParams(window.location.search).getAll("recording");
+  if (values.length !== 1 || values[0] !== "1" || !isRecordingEnvironment() ||
       deviceGroup(navigator.userAgent, navigator.maxTouchPoints) !== "desktop") return null;
 
   if (typeof navigator.mediaDevices?.getDisplayMedia !== "function" ||
@@ -52,4 +65,16 @@ export function recordingMimeType(withSound = false): string | null {
     }
   }
   return null;
+}
+
+export type RecordingView = RecordingState | { phase: "consent" };
+
+export function confirming(state: RecordingView) {
+  return state.phase === "consent" || state.phase === "requesting" || state.phase === "preview";
+}
+
+// Reserve the same space through countdown, play and an early recording stop.
+export function recordingLayout(state?: RecordingView) {
+  return !!state && state.phase !== "idle" && state.phase !== "discarded" && state.phase !== "consent" &&
+    (state.phase !== "stopped" || state.confirmed);
 }

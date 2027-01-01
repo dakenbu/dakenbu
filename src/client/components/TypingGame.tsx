@@ -17,7 +17,8 @@ import { formatAccuracy, practiceMetrics } from "../lib/practice";
 import { typingKey } from "../lib/roman-input";
 import { soundEngine } from "../lib/sound";
 import { typingQueue, type PlayMode } from "../lib/typing-queue";
-import { confirming, recordingLayout, type BoardRecording, type Recording } from "../recording/useRecording";
+import { confirming, recordingLayout } from "../recording/availability";
+import type { BoardRecording, Recording } from "../recording/useRecording";
 import { PracticeSettings, toggleSound, useSoundSettings } from "./PracticeSettings";
 import "./typing-stage.css";
 
