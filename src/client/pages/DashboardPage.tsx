@@ -5,7 +5,7 @@ import { OrganizerSettings } from "../tournament/OrganizerSettings";
 import { RoomLinks } from "../components/RoomLinks";
 import { AdminLoadError } from "../components/AdminLoadError";
 import { ApiError, api } from "../lib/api";
-import { copyToClipboard } from "../lib/clipboard";
+import { useInviteCopy } from "../lib/clipboard";
 import { randomRequestId } from "../lib/request-id";
 import { Link, navigate, useLocation } from "../lib/router";
 import { siteOrigin } from "../lib/site";
@@ -15,6 +15,26 @@ import { roomAdminPage } from "./routes";
 interface DashboardPageProps {
   user: AuthUser;
   onAccountDeleted: () => void;
+}
+
+function InviteCopy({ slug }: { slug: string }) {
+  const url = `${siteOrigin()}/r/${slug}`;
+  const { copied, copy } = useInviteCopy();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="min-w-0">
+      <button type="button" className="action-link" disabled={busy} onClick={async () => {
+        setBusy(true);
+        try { await copy(url); } finally { setBusy(false); }
+      }}>
+        <span>{copied ? "URLをコピー済み" : "招待URLをコピー"}</span>
+      </button>
+      {copied === false && <p role="alert" className="mt-2 text-sm text-shu wrap-anywhere">
+        コピーできませんでした。次のURLを手動でコピーしてください。<br />
+        <span className="select-all">{url}</span>
+      </p>}
+    </div>
+  );
 }
 
 export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
@@ -39,7 +59,6 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   // Only the submitted values identify a retry. A user may clear and retype
   // either field while recovering a lost response. Keep these in memory only.
   const receipt = useRef<{ key: string; started: number; name: string; passcode: string } | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
@@ -159,17 +178,6 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
         creation.current = null;
         setCreating(false);
       }
-    }
-  };
-
-  const copyInviteUrl = async (room: RoomSummary) => {
-    const url = `${siteOrigin()}/r/${room.slug}`;
-    const ok = await copyToClipboard(url);
-    if (ok) {
-      setCopiedId(room.id);
-      window.setTimeout(() => setCopiedId(null), 2000);
-    } else {
-      setError(`自動コピーできなかったため、こちらのURLを手動でコピーしてください： ${url}`);
     }
   };
 
@@ -384,13 +392,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-                  <button
-                    type="button"
-                    onClick={() => void copyInviteUrl(room)}
-                    className="action-link"
-                  >
-                    <span>{copiedId === room.id ? "URLをコピー済み" : "招待URLをコピー"}</span>
-                  </button>
+                  <InviteCopy key={room.slug} slug={room.slug} />
                   <RoomLinks slug={room.slug} rankingLabel="番付" inBody />
                   <Link
                     {...roomAdminPage.intent}

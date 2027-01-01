@@ -963,9 +963,7 @@ async function clipboard(f) {
   await copy.click();
   await button(page, "URLをコピー済み").waitFor();
   await report("granted");
-  await page.reload();
-  await copy.waitFor();
-  await report("reset");
+  assert.equal(await alert.count(), 0);
 }
 
 async function sound({ page, origin }, kind, failure) {

@@ -364,6 +364,44 @@ for (const lost of ["未着", "応答喪失", "401の本文が読めない", "�
   });
 }
 
+test("招待URLのコピーが成功したルームだけ手動の案内を消す", async t => {
+  const { page, db, origin } = await fixture(t, { narrow: true });
+  await db.prepare("INSERT INTO rooms(id,owner_id,slug,name,notify_config_json,created_at) VALUES ('room2','host','lab2','別室','{}',1)").run();
+  await page.addInitScript(() => {
+    let count = 0;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {
+      if (++count < 4) throw new Error("Denied");
+    } } });
+    document.execCommand = () => false;
+  });
+  await page.goto(origin + "/dashboard");
+  const row = name => page.getByRole("heading", { name, exact: true }).locator("../../..");
+  const first = row("確認用ルーム"), second = row("別室");
+  await button(page, "＋ 新しいルームを作る").click();
+  const name = page.locator("form input").first();
+  await name.fill("下書き");
+  await page.route(origin + "/api/rooms", r => r.abort(), { times: 1 });
+  await button(page, "作成してメンバーを招待").click();
+  const creation = page.getByRole("alert").filter({ hasText: /作成結果を確認/ });
+  await creation.waitFor();
+  for (const room of [first, second, first]) {
+    await button(room, "招待URLをコピー").click();
+    await room.getByRole("alert").waitFor();
+    const url = room.getByRole("alert").locator("span");
+    assert.match(await url.innerText(), room === first ? /\/r\/lab$/ : /\/r\/lab2$/);
+    await url.click();
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString()), await url.innerText());
+    assert.equal(await button(room, "URLをコピー済み").count(), 0);
+  }
+  await button(first, "招待URLをコピー").click();
+  await button(first, "URLをコピー済み").waitFor();
+  assert.equal(await first.getByRole("alert").count(), 0);
+  assert.equal(await second.getByRole("alert").count(), 1);
+  assert.equal(await creation.count(), 1);
+  assert.equal(await name.inputValue(), "下書き");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+});
+
 test("アカウント削除の完了を確認したらログアウトしてトップに戻る", async t => {
   const { page, origin, db } = await fixture(t, { room: false });
   await page.goto(origin + "/dashboard");
