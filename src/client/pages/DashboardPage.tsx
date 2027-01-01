@@ -45,6 +45,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   const [deletePassword, setDeletePassword] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [checkDelete, setCheckDelete] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState("");
 
   useLayoutEffect(() => {
     const request = new AbortController();
@@ -173,7 +175,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const handleDeleteAccount = async (e: FormEvent) => {
     e.preventDefault();
-    if (deletingAccount) return;
+    if (deletingAccount || checkDelete || creation.current) return;
     if (!window.confirm("アカウントと管理している全ルーム・スコア履歴・大会を削除し、開催中の試合も終了します。よろしいですか？")) {
       return;
     }
@@ -184,12 +186,44 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
       onAccountDeleted();
       navigate("/");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.code !== "incorrect_password") {
-        setDeletePassword("");
-        setLoadError(401);
+      // A 401 can mean either an incorrect password or an expired login.
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500 &&
+          err.status !== 408 && err.code !== "response_unreadable") {
+        if (err.status === 401 && err.code !== "incorrect_password") {
+          setDeletePassword("");
+          setLoadError(401);
+        } else {
+          setDeleteError(err.message);
+        }
         return;
       }
-      setDeleteError(err instanceof ApiError ? err.message : "アカウントを削除できたか確認できませんでした。画面を更新してください。");
+      setDeletePassword("");
+      setCheckDelete(true);
+      setDeleteError("アカウントを削除できたか分かりません。ログイン状態を確認してください。削除の要求は送り直しません。");
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const checkAccount = async () => {
+    if (!checkDelete || deletingAccount) return;
+    const unavailable = "元のアカウントでログインしていません。削除の結果は確認できません。";
+    setDeletingAccount(true);
+    try {
+      const { user: current } = await api.getMe();
+      if (current?.id !== user.id) {
+        setLoginNotice(current
+          ? unavailable + "いったんログアウトしてから、元のアカウントでログインし直してください。"
+          : unavailable);
+        return;
+      }
+      setCheckDelete(false);
+      setShowDeleteAccount(false);
+      setDeleteError("");
+      setDeleteNotice("同じアカウントでログイン中です。削除する場合は、改めて「アカウントを削除」を選んでください。");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setLoginNotice(unavailable);
+      else setDeleteError("ログイン状態を確認できませんでした。削除の結果はまだ分かりません。もう一度確認してください。");
     } finally {
       setDeletingAccount(false);
     }
@@ -203,8 +237,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     status={loadError === 401 ? loadError : undefined} retry={() => setAttempt(n => n + 1)} />;
   if (!rooms) return <p role="status" className="py-12 text-center text-sm text-ink-muted">ルーム一覧を読み込み中…</p>;
 
-  return (
-    <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
+  const roomControls = (
+    <div inert={deletingAccount || checkDelete}>
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[#202622] pb-4">
         <div className="min-w-0 wrap-anywhere">
           <h1 className="text-2xl font-bold text-[#202622]">{user.name} の管理ルーム</h1>
@@ -371,6 +405,12 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           </div>
         )}
       </div>}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl px-5 py-10 sm:px-6">
+      {roomControls}
 
       {/* Account Deletion Section */}
       <section className="mt-14 border-t border-[#D6D3C7] pt-6">
@@ -386,7 +426,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
               type="button"
               onClick={() => {
                 setShowDeleteAccount(true);
-                setError(null);
+                setDeleteNotice("");
               }}
               className="rounded-sm border border-[#B83B2A] bg-[#FBECE9] px-3.5 py-1.5 text-xs font-bold text-[#B83B2A] hover:bg-[#f6dad4] cursor-pointer"
             >
@@ -395,7 +435,17 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           )}
         </div>
 
-        {showDeleteAccount && (
+        {deleteNotice && <p role="status" className="mt-3 text-sm">{deleteNotice}</p>}
+        {checkDelete && (
+          <div className="mt-4 space-y-3 text-sm">
+            <p role="alert" className="text-shu">{deleteError}</p>
+            <button type="button" disabled={deletingAccount} className="btn-keycap px-4 py-2 font-bold"
+              onClick={() => void checkAccount()}>
+              {deletingAccount ? "確認中…" : "ログイン状態を確認"}
+            </button>
+          </div>
+        )}
+        {showDeleteAccount && !checkDelete && (
           <form
             onSubmit={(e) => void handleDeleteAccount(e)}
             className="mt-4 max-w-md border border-[#B83B2A]/40 bg-[#FBECE9]/60 p-4"
@@ -406,6 +456,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <input
               type="password"
               autoComplete="current-password"
+              disabled={deletingAccount}
               value={deletePassword}
               onChange={(e) => setDeletePassword(e.target.value)}
               placeholder="現在のパスワード"
@@ -415,7 +466,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="submit"
-                disabled={deletingAccount}
+                disabled={deletingAccount || creating}
                 className="rounded-sm bg-[#B83B2A] px-4 py-2 text-xs font-bold text-[#F7F6F0] hover:bg-[#992f21] disabled:opacity-50 cursor-pointer"
               >
                 {deletingAccount ? "削除中…" : "完全に削除する"}

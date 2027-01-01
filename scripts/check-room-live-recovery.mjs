@@ -522,10 +522,16 @@ async function checkDeletion(host, db, origin, hibernate) {
       await click(account ? "完全に削除する" : "このルームを削除する");
       assert.equal((await pending).status(), 503);
       // A transient message at the top of a long page is easy to miss.
-      const guidance = page.getByRole("alert").filter({ hasText: /削除.*確認.*やり直してください/ });
+      const guidance = page.getByRole("alert").filter({
+        hasText: account ? /削除できたか分かりません。ログイン状態を確認/ : /削除.*確認.*やり直してください/,
+      });
       await guidance.waitFor({ timeout: 5000 });
       const box = await guidance.boundingBox();
       assert.ok(box && box.y >= 80 && box.y + box.height <= 844);
+      if (account) {
+        await click("ログイン状態を確認");
+        await page.getByText(/同じアカウントでログイン中/).waitFor({ timeout: 5000 });
+      }
     }
   } finally {
     await page.close();

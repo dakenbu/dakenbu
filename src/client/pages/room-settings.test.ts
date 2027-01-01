@@ -108,7 +108,7 @@ async function deletionForm(target: string) {
 }
 
 it.each(["room", "account"])("keeps %s deletion guidance beside the action until retried or dismissed", async target => {
-  const error = new ApiError("削除の完了を確認できませんでした。画面を更新してください。", 503);
+  const error = new ApiError("すでに削除処理中です。少し待ってから状態を確認してください。", 409);
   const label = await deletionForm(target);
   if (target === "account") vi.spyOn(api, "deleteAccount").mockRejectedValue(error);
   else vi.spyOn(api, "deleteRoom").mockRejectedValue(error);
@@ -135,10 +135,36 @@ it.each(["room", "account"])("ends a stalled %s deletion without guessing the ou
   expect(button("削除中…")?.disabled).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(15000));
   expect(send.mock.calls[0][1].signal?.aborted).toBe(true);
-  expect(button(label)?.disabled).toBe(false);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("確認できませんでした。画面を更新");
+  const checkLogin = target === "account";
+  expect(button(checkLogin ? "ログイン状態を確認" : label)?.disabled).toBe(false);
+  if (checkLogin) expect(button(label)).toBeFalsy();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    checkLogin ? "削除できたか分かりません" : "確認できませんでした。画面を更新");
   await act(() => vi.advanceTimersByTimeAsync(30000));
   expect(send).toHaveBeenCalledOnce();
+});
+
+it("アカウント削除の結果を確かめられない間は再送せず、同じ管理者が改めて操作できる", async () => {
+  const label = await deletionForm("account");
+  const remove = vi.spyOn(api, "deleteAccount").mockRejectedValue(new ApiError("不明", 503));
+  const me = vi.spyOn(api, "getMe").mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ user: { id: "teacher", email: "teacher@example.invalid", name: "先生", plan: "free" },
+      googleEnabled: false });
+  const password = () => host.querySelector<HTMLInputElement>('input[type="password"]');
+  type(password()!, "入力");
+  await click(label);
+  expect(password()).toBeNull();
+  expect(me).not.toHaveBeenCalled();
+  expect(button(label)).toBeFalsy();
+  await click("ログイン状態を確認");
+  expect(host.textContent).toContain("削除の結果はまだ分かりません");
+  await click("ログイン状態を確認");
+  expect(host.textContent).toContain("同じアカウントでログイン中");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await click("アカウントを削除");
+  expect(password()?.value).toBe("");
+  expect(remove).toHaveBeenCalledOnce();
+  expect(me).toHaveBeenCalledTimes(2);
 });
 
 it("does not treat a stalled logout response body as a confirmation", async () => {
@@ -160,8 +186,11 @@ it.each(["room", "account"])("explains an unconfirmed %s deletion after a non-JS
   const send = vi.fn().mockResolvedValueOnce(new Response("<html>Bad Gateway</html>", { status: 502 }));
   vi.stubGlobal("fetch", send);
   await click(label);
-  expect(button(label)?.disabled).toBe(false);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain("確認できませんでした。画面を更新");
+  const checkLogin = target === "account";
+  expect(button(checkLogin ? "ログイン状態を確認" : label)?.disabled).toBe(false);
+  if (checkLogin) expect(button(label)).toBeFalsy();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    checkLogin ? "削除できたか分かりません" : "確認できませんでした。画面を更新");
   expect(send).toHaveBeenCalledOnce();
 });
 

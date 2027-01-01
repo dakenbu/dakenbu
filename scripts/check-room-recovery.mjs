@@ -296,6 +296,85 @@ for (const lost of ["未着", "応答喪失", "失効", "別の管理者"]) {
   });
 }
 
+for (const lost of ["未着", "応答喪失", "401の本文が読めない", "失効", "別の管理者"]) {
+  test("アカウント削除後はログイン状態だけを調べる　" + lost, async t => {
+    const { page, origin, db } = await fixture(t, { room: false, narrow: true });
+    await page.goto(origin + "/dashboard");
+    const draft = page.locator('form input[type="text"]');
+    await draft.first().fill("下書き");
+    await draft.nth(1).fill("仮の合言葉");
+    await button(page, "アカウントを削除").click();
+    const password = page.locator('input[type="password"]');
+    await password.fill("入力中");
+    let writes = 0;
+    await page.route(origin + "/api/auth/account", async route => {
+      writes++;
+      if (lost === "401の本文が読めない") return route.fulfill({ status: 401, body: "{" });
+      if (lost === "応答喪失") assert.equal((await localResponse(route)).status(), 200);
+      await route.abort();
+    });
+    const remove = button(page, "完全に削除する");
+    page.once("dialog", d => void d.dismiss());
+    await remove.click();
+    assert.equal(writes, 0);
+    page.once("dialog", d => void d.accept());
+    await remove.click();
+    const check = button(page, "ログイン状態を確認");
+    assert.match(await page.getByRole("alert").innerText(), /削除できたか分かりません/);
+    await check.waitFor();
+    assert.equal(await password.count(), 0);
+    assert.equal(await remove.count(), 0);
+    assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), true);
+    const me = origin + "/api/auth/me";
+    let reads = 0;
+    page.on("request", req => {
+      if (req.url() === me) {
+        assert.equal(req.method(), "GET");
+        reads++;
+      }
+    });
+    await page.route(me, unavailable, { times: 1 });
+    await check.click();
+    await page.getByText(/ログイン状態を確認できません/).waitFor();
+    assert.equal(await draft.first().inputValue(), "下書き");
+    assert.equal(await draft.nth(1).inputValue(), "仮の合言葉");
+    assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), true);
+    if (lost === "失効") await page.context().clearCookies();
+    if (lost === "別の管理者") await page.route(me, route => route.fulfill({
+      json: { user: { id: "other", name: "別の管理者", email: "other@example.invalid" } },
+    }));
+    await check.click();
+    if (lost === "未着" || lost === "401の本文が読めない") {
+      await page.getByText(/同じアカウントでログイン中/).waitFor();
+      assert.equal(await draft.first().inputValue(), "下書き");
+      assert.equal(await draft.nth(1).inputValue(), "仮の合言葉");
+      assert.equal(await draft.first().evaluate(el => !!el.closest("[inert]")), false);
+      await button(page, "アカウントを削除").click();
+      assert.equal(await password.inputValue(), "");
+      page.once("dialog", d => void d.dismiss());
+      await remove.click();
+    } else {
+      await page.getByRole("link", { name: "ログインし直す" }).waitFor();
+      assert.equal(await draft.count(), 0);
+      assert.match(await page.getByRole("alert").innerText(), /削除の結果は確認できません/);
+    }
+    assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM users").first("n"), Number(lost !== "応答喪失"));
+    assert.equal(reads, 2);
+    assert.equal(writes, 1);
+  });
+}
+
+test("アカウント削除の完了を確認したらログアウトしてトップに戻る", async t => {
+  const { page, origin, db } = await fixture(t, { room: false });
+  await page.goto(origin + "/dashboard");
+  await button(page, "アカウントを削除").click();
+  page.once("dialog", d => void d.accept());
+  await button(page, "完全に削除する").click();
+  await page.waitForURL(origin + "/");
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM users").first("n"), 0);
+  assert.equal((await page.context().cookies()).some(c => c.name === "dakenbu_session"), false);
+});
+
 test("明示的にキャンセルすれば作成欄を開き直して新しいルームを作れる", async t => {
   const { db, page, origin } = await fixture(t, { room: false });
   await page.goto(origin + "/dashboard");

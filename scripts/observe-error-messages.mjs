@@ -641,8 +641,8 @@ async function deletion(f, phase) {
     observe(step, {
       ...send(),
       accounts: await db.prepare("SELECT COUNT(*) AS n FROM users").first("n"),
-      text: await visibleText(page.getByRole("alert")),
-      login: await page.locator("#auth-email").isVisible(),
+      text: await visibleText(page.getByRole("alert").or(page.getByRole("status").filter({ hasText: /同じアカウントでログイン中/ }))),
+      login: await page.getByRole("link", { name: "ログインし直す" }).isVisible(),
       draftVisible: await draft.isVisible(),
       draftKept: (await draft.isVisible()) && (await draft.inputValue()) === "下書き",
     });
@@ -655,9 +655,11 @@ async function deletion(f, phase) {
   await page.getByRole("alert").waitFor();
   await report("unknown");
   assert.equal(send().confirmed, phase === "after");
-  await page.reload();
-  await page.locator("#auth-email").or(button(page, "アカウントを削除")).first().waitFor();
-  await report("refreshed");
+  await button(page, "ログイン状態を確認").click();
+  if (phase === "before") await page.getByText(/同じアカウントでログイン中/).waitFor();
+  else await page.getByRole("link", { name: "ログインし直す" }).waitFor();
+  await report("checked");
+  assert.equal(await draft.isVisible(), phase === "before");
   assert.equal(send().calls, 1);
 }
 
