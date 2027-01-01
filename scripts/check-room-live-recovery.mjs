@@ -72,7 +72,7 @@ async function checkAccountRemoval(mf, db, origin, browser, button) {
   // under a revoked cookie if the logout response went missing.
   await context.addCookies([{ name: "dakenbu_session", value: browserLogin, url: origin, httpOnly: true }]);
   await page.goto(origin + "/r/lab/live");
-  await page.getByText(/もう一度ログアウトしてください/).waitFor({ timeout: 5000 });
+  await page.getByRole("link", { name: "ログインし直す" }).waitFor({ timeout: 5000 });
   assert.equal(await button(page, "入室する").count(), 0);
   assert.equal(await db.prepare("SELECT COUNT(*) FROM room_members WHERE user_id='visitor' AND room_id='room'").first("COUNT(*)"), 0);
   console.log("No enrollment under a revoked cookie in an unvisited room.");
@@ -471,8 +471,10 @@ async function checkLogout(browser, origin, button) {
   } finally { release(); }
   await dashboard.waitForURL(origin + "/");
   assert.equal(attempts, 1);
+  assert.equal((await context.cookies()).some(cookie => cookie.name === "dakenbu_session"), false);
   console.log("Two rapid clicks sent one logout. The control was disabled until the reply.");
   await projector.getByText(/ログインが終了したため/).waitFor();
+  await projector.getByRole("link", { name: "ログインし直す" }).waitFor();
   assert.equal(await projector.getByText("みんなの準備").count(), 0);
   const response = await fetch(origin + "/api/r/lab/live/status", {
     method: "POST", headers: { Origin: origin, "Content-Type": "application/json", Cookie: "dakenbu_session=" + session },
@@ -485,14 +487,18 @@ async function checkLogout(browser, origin, button) {
   await context.addCookies([{ name: "dakenbu_session", value: session, url: origin, httpOnly: true }]);
   const stale = await context.newPage();
   await stale.goto(origin + "/r/lab/live");
-  await stale.getByText(/もう一度ログアウトしてください/).waitFor({ timeout: 5000 });
+  const signIn = stale.getByRole("link", { name: "ログインし直す" });
+  await signIn.waitFor({ timeout: 5000 });
+  await stale.locator('nav a[href="/login"]').waitFor({ timeout: 5000 });
+  assert.equal(await button(stale, "ログアウト").count(), 0);
+  assert.equal(await button(stale, "再読み込み").count(), 0);
   assert.equal(await button(stale, "入室する").count(), 0);
   assert.equal(await stale.getByText("みんなの準備").count(), 0);
-  await button(stale, "ログアウト").click();
-  await stale.waitForURL(origin + "/");
-  assert.equal((await context.cookies()).some(cookie => cookie.name === "dakenbu_session"), false);
+  await signIn.click();
+  await stale.waitForURL(origin + "/login");
+  await stale.locator("#auth-email").waitFor({ timeout: 5000 });
   await stale.close();
-  console.log("Revoked login with stale cookie got sign-out guidance, not an entry loop.");
+  console.log("Revoked login with stale cookie opened the login form without another enrollment.");
   return projector;
 }
 

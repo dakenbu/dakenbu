@@ -2425,3 +2425,19 @@ it("shows only the returning guest's available history during a final round they
   await act(async () => PageSocket.current.deliver({ type: "deleted" }));
   expect(host.textContent).not.toContain("第1回");
 });
+
+it.each([false, true])("ログイン終了時にメニューで使える操作だけを案内する（ログイン中 %s）", async initial => {
+  vi.mocked(api.live).mockRejectedValue(new ApiError("ログインが終了しました。", 401, "signed-out"));
+  for (const signedIn of [initial, !initial]) {
+    await act(async () => root.render(createElement(RoomLivePage, { slug: room.slug, signedIn })));
+    const notice = host.querySelector('[role="alert"]')!;
+    expect(notice.textContent).toContain("全体練習の接続を閉じました");
+    expect(notice.textContent?.includes("ログアウト")).toBe(signedIn);
+    expect(!!notice.querySelector('a[href="/login"]')).toBe(!signedIn);
+    expect(button("入室する")).toBeUndefined();
+    expect(button("再読み込み")).toBeUndefined();
+    expect(button("接続し直す")).toBeUndefined();
+    await act(async () => vi.advanceTimersByTimeAsync(15_000));
+    expect(api.live).toHaveBeenCalledOnce();
+  }
+});

@@ -333,7 +333,7 @@ function Site({ route, personal, reset, resetReturn }: {
     }
 
     if (room?.section === "live") {
-      return <RoomLivePage key={room.slug} slug={room.slug} ownerName={user?.name} />;
+      return <RoomLivePage key={room.slug} slug={room.slug} ownerName={user?.name} signedIn={authLoaded && !!user} />;
     }
 
     if (room?.section === "ranking") {
