@@ -2,7 +2,7 @@ import { ChevronRight, Settings, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { BASE_KANA_MAP } from "../../../shared/typing-engine";
 import { PageLinkIcon } from "../../components/PageLinkIcon";
-import { SettingSwitch, SoundChoices, toggleSound, useSoundSettings } from "../../components/PracticeSettings";
+import { SettingSwitch, SoundChoices, soundStorageMessage, toggleSound, useSoundSettings } from "../../components/PracticeSettings";
 import { RomajiSoundToggle, RomajiTrial } from "../../components/RomajiTrial";
 import { Link } from "../../lib/router";
 import { soundEngine } from "../../lib/sound";
@@ -42,6 +42,7 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
   const dialog = useRef<HTMLDialogElement>(null);
   const [cheerError, setCheerError] = useState(false);
   const { enabled } = useSoundSettings();
+  const soundWarning = topic !== "cheer" && soundStorageMessage();
   useLayoutEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
@@ -79,8 +80,8 @@ function GuideDialog({ topic, onClose }: { topic: Topic; onClose: () => void }) 
           </>}
         </div>
         <footer>
-          {cheerError || soundEngine.hasStorageError()
-            ? <span role="alert" className="text-shu">設定を保存できませんでした。</span>
+          {cheerError || soundWarning
+            ? <span role="alert" className="text-shu">{soundWarning}{cheerError && "応援の設定を保存できませんでした。"}</span>
             : topic === "romaji"
               ? <span>{enabled ? "打鍵音の設定は自動保存" : "打鍵音はオフです。"}</span>
               : <span>{topic === "sound" ? "すべての練習に反映" : "応援は選んだ練習に反映"}<br />このブラウザに自動保存</span>}

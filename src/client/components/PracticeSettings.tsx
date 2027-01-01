@@ -35,6 +35,25 @@ export function useSoundSettings() {
   return useSyncExternalStore(soundEngine.subscribe, soundEngine.getSettings, soundEngine.getSettings);
 }
 
+const soundLabels = { enabled: "打鍵音のオン・オフ", keyboard: "打鍵音の種類", miss: "ミス音" };
+const soundFields = Object.keys(soundLabels) as (keyof typeof soundLabels)[];
+
+export function soundStorageMessage() {
+  const { enabled, keyboard, miss } = soundEngine.getSettings();
+  const current = {
+    enabled: enabled ? "打鍵音はオン" : "打鍵音はオフ",
+    keyboard: "打鍵音の種類は「" + keyboards[keyboard][0] + "」",
+    miss: "ミス音は「" + misses[miss] + "」",
+  };
+  const read = soundFields.filter(key => soundEngine.storageIssue(key) === "read");
+  const write = soundFields.filter(key => soundEngine.storageIssue(key) === "write");
+  return [
+    read.length ? "読み込めなかった項目は初期設定です（" + read.map(key => current[key]).join("、") + "）。" : "",
+    write.length ? write.map(key => soundLabels[key]).join("、") +
+      "を保存できませんでした。今は反映されていますが、再読み込みで戻ることがあります。保存するには設定し直してください。" : "",
+  ].join("");
+}
+
 export function toggleSound() {
   soundEngine.setEnabled(!soundEngine.isEnabled());
 }
@@ -107,6 +126,7 @@ export const PracticeSettings = memo(function PracticeSettings({
   "aria-pressed": enabled, onClick, onMouseDown, timing, storageError, children, stopVoice, onOpen, onDismiss, resumeInput,
 }: Props) {
   const { keyboard, miss } = useSoundSettings();
+  const soundWarning = soundStorageMessage();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
 
@@ -161,8 +181,8 @@ export const PracticeSettings = memo(function PracticeSettings({
           {children}
         </div>
         <footer>
-          {storageError || soundEngine.hasStorageError()
-            ? <span role="status" className="text-shu">設定を保存できませんでした。</span>
+          {storageError || soundWarning
+            ? <span role="status" className="text-shu">{soundWarning}{storageError && "練習設定を保存できませんでした。"}</span>
             : <span>このブラウザに自動保存</span>}
           <button type="button" className="btn-keycap" onClick={closeSettings}>完了</button>
         </footer>

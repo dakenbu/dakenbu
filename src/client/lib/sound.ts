@@ -1,9 +1,11 @@
 import { cleanup } from "../recording/capture";
 import type { RecordingSound } from "../recording/session";
 
-const STORAGE_KEY = "dakenbu_sound_enabled";
-const KEYBOARD_KEY = "dakenbu_sound_keyboard";
-const MISS_KEY = "dakenbu_sound_miss";
+const soundKeys = {
+  enabled: "dakenbu_sound_enabled",
+  keyboard: "dakenbu_sound_keyboard",
+  miss: "dakenbu_sound_miss",
+};
 const samples = {
   mechanical: audioFile(new URL("../audio/mechanical-keys.wav", import.meta.url)),
   pantograph: audioFile(new URL("../audio/pantograph-keys.wav", import.meta.url)),
@@ -293,26 +295,34 @@ class SoundEngine {
   private nextRecoveryAt = 0;
   private readonly held = new Map<string, HeldKey>();
   private enabled = true;
-  private storageError = false;
+  private readonly storageIssues = new Map<keyof SoundSettings, "read" | "write">();
   private settings?: SoundSettings;
   private readonly listeners = new Set<() => void>();
 
   constructor() {
+    if (typeof window === "undefined") return;
+    this.enabled = this.read("enabled") !== "false";
+    const saved = this.read("keyboard");
+    if (saved && Object.hasOwn(samples, saved)) this.keyboard = saved as KeyboardSound;
+    const miss = this.read("miss");
+    this.missSound = missSounds.find(sound => sound === miss) ?? this.missSound;
+  }
+
+  private read(key: keyof SoundSettings) {
     try {
-      if (typeof window === "undefined") return;
-      this.enabled = window.localStorage.getItem(STORAGE_KEY) !== "false";
-      const saved = window.localStorage.getItem(KEYBOARD_KEY);
-      if (saved && Object.hasOwn(samples, saved)) this.keyboard = saved as KeyboardSound;
-      const miss = window.localStorage.getItem(MISS_KEY);
-      this.missSound = missSounds.find(sound => sound === miss) ?? this.missSound;
+      return window.localStorage.getItem(soundKeys[key]);
     } catch {
-      // Browsers can disable storage even when audio is available.
-      this.storageError = true;
+      this.storageIssues.set(key, "read");
+      return null;
     }
   }
 
   public hasStorageError() {
-    return this.storageError;
+    return this.storageIssues.size > 0;
+  }
+
+  public storageIssue(key: keyof SoundSettings) {
+    return this.storageIssues.get(key);
   }
 
   public isEnabled() {
@@ -341,23 +351,24 @@ class SoundEngine {
     this.cancelPending();
     this.keyboard = keyboard;
     this.retryKeysAt = 0;
-    this.save(KEYBOARD_KEY, keyboard);
+    this.save("keyboard", keyboard);
     return this.playPreview("hit");
   }
 
   public selectMissSound(sound: MissSound) {
     this.cancelPending();
     this.missSound = sound;
-    this.save(MISS_KEY, sound);
+    this.save("miss", sound);
     if (sound !== "silent") return this.playPreview(sound);
   }
 
-  private save(key: string, value: string) {
+  private save(key: keyof SoundSettings, value: string) {
     try {
-      window.localStorage.setItem(key, value);
+      window.localStorage.setItem(soundKeys[key], value);
+      this.storageIssues.delete(key);
     } catch {
       // Keep the in-memory setting for this page.
-      this.storageError = true;
+      this.storageIssues.set(key, "write");
     }
     // Reselecting the same sound can also reveal a storage failure.
     this.settings = undefined;
@@ -409,7 +420,7 @@ class SoundEngine {
 
   public setEnabled(value: boolean) {
     this.enabled = value;
-    this.save(STORAGE_KEY, String(value));
+    this.save("enabled", String(value));
     if (!value) this.cancelPending();
     if (this.output) this.output.master.gain.value = value ? 1 : 0;
     const recording = this.recording;

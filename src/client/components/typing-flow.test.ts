@@ -89,11 +89,56 @@ function openSettings(label = "練習設定") {
   return dialog;
 }
 
+it("試し打ちで打鍵音の読込失敗と保存失敗を区別し、説明と入力を保つ", async () => {
+  vi.resetModules();
+  const proto = HTMLDialogElement.prototype;
+  const originalModal = proto.showModal;
+  proto.showModal = function () { this.open = true; };
+  const key = "dakenbu_sound_enabled";
+  const read = Storage.prototype.getItem;
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
+    if (name === key) throw new DOMException("Unavailable", "SecurityError");
+    return read.call(this, name);
+  });
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    const { default: Guide } = await import("../pages/RomajiGuidePage");
+    act(() => root.render(createElement(Guide)));
+    click("#lookup tbody button");
+    const dialog = host.querySelector("dialog")!;
+    const warning = () => dialog.querySelector("[role=alert]")?.textContent;
+    expect(warning()).toContain("読み込め");
+    expect(warning()).not.toContain("保存できませんでした");
+    expect(warning()).toContain("打鍵音はオン");
+    expect(dialog.textContent).toContain("試し打ちは成績に残りません");
+    expect(write).not.toHaveBeenCalled();
+    click("dialog [role=group] button");
+    const typed = dialog.querySelector("input")!.value;
+    expect(typed).not.toBe("");
+    write.mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    click("dialog button[aria-pressed]");
+    expect(warning()).toContain("保存できませんでした");
+    expect(warning()).not.toContain("読み込め");
+    expect(warning()).toContain("再読み込みで戻る");
+    expect(warning()).toContain("設定し直して");
+    expect(dialog.querySelector("button[aria-pressed]")?.getAttribute("aria-pressed")).toBe("false");
+    expect(dialog.textContent).toContain("試し打ちは成績に残りません");
+    expect(dialog.querySelector("input")!.value).toBe(typed);
+    click("dialog button[aria-pressed]");
+    expect(warning()).toBeUndefined();
+    expect(read.call(localStorage, key)).toBe("true");
+    expect(dialog.querySelector("input")!.value).toBe(typed);
+  } finally {
+    localStorage.removeItem(key);
+    proto.showModal = originalModal;
+    vi.resetModules();
+  }
+});
+
 it.each([
   ["keyboards", "dakenbu_sound_keyboard", "mechanical"],
   ["misses", "dakenbu_sound_miss", "buzz"],
 ])("shows storage errors even on a repeat sound selection (%s)", async (group, key, value) => {
-  // A failed save stays with the sound engine for the rest of the page.
   vi.resetModules();
   const { TypingGame } = await import("./TypingGame");
   const { ChallengeBoard } = await import("./ChallengeBoard");
@@ -113,9 +158,17 @@ it.each([
     click(selected);
     expect(write).toHaveBeenCalledExactlyOnceWith(key, value);
     expect(write.mock.contexts[0]).toBe(localStorage);
-    expect(dialog.querySelector("footer [role=status]")?.textContent).toContain("設定を保存できませんでした");
+    const error = () => dialog.querySelector("footer [role=status]")?.textContent;
+    const label = group === "keyboards" ? "打鍵音の種類" : "ミス音";
+    expect(error()).toContain(label + "を保存できませんでした");
+    click(group === "keyboards" ? '.misses [aria-pressed="true"]' : '.keyboards [aria-pressed="true"]');
+    expect(error()).toContain(label);
+    click(selected);
+    expect(error()).toBeUndefined();
+    expect(dialog.textContent).toContain("このブラウザに自動保存");
   } finally {
-    localStorage.removeItem(key);
+    localStorage.removeItem("dakenbu_sound_keyboard");
+    localStorage.removeItem("dakenbu_sound_miss");
     vi.resetModules();
   }
 });
