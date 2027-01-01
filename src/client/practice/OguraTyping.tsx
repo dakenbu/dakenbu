@@ -15,7 +15,7 @@ export const OguraPaper = memo(function OguraPaper({ round, vertical, current, c
 }) {
   const paper = useRef<HTMLDivElement>(null);
   const { segments } = promptFor(round);
-  const showAuthor = round.mode === "author" && (round.usedModel || round.status === "done");
+  const showAuthor = round.mode === "author" && round.usedModel && round.status === "playing";
 
   useLayoutEffect(() => {
     const box = paper.current;
@@ -59,16 +59,6 @@ function Guide({ state, showModel }: { state: TypingDisplayState; showModel: boo
     <div className="ogura-reading"><span className="text-pine">{confirmed}</span>{reading}</div>
     <RomajiGuide typed={typed} remaining={remaining} showCursor={!state.isCompleted} />
   </>;
-}
-
-export function OguraAnswer({ answer }: { answer: Answer }) {
-  if ("kana" in answer) return <div className="ogura-typing ogura-kana mb-3">
-    <RomajiGuide typed={answer.kana} />
-  </div>;
-  return <div className="ogura-typing mb-3">
-    <Guide state={answer} showModel={false} />
-    {answer.missedOnFinish && <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
-  </div>;
 }
 
 function lastLine(board: HTMLElement, selector: string) {

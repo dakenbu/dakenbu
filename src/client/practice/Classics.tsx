@@ -8,10 +8,10 @@ import { Link } from "../lib/router";
 import { soundEngine } from "../lib/sound";
 import { OguraSources } from "./OguraSources";
 import { OguraMenu, kimariNote } from "./OguraMenu";
-import { OguraAnswer, OguraPaper, OguraTyping } from "./OguraTyping";
+import { OguraPaper, OguraTyping } from "./OguraTyping";
 import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
 import { kanaRequirements, PracticeMethod, type PersonalMethod } from "../components/PracticeMethod";
-import { modes, type Action, start, update, type Mode, type Round } from "./classics.ts";
+import { authorReadings, modes, type Action, start, update, type Mode, type Round } from "./classics.ts";
 import "./classics.css";
 
 function title(item: OguraPoem, mode: Mode, visible: boolean) {
@@ -25,7 +25,7 @@ function Exercise({ round, completed, dispatch, next, close }: {
 }) {
   const [vertical, setVertical] = useState(false);
   const startedByClick = useRef(false);
-  const { item, mode, status, usedModel } = round;
+  const { item, mode, status, usedModel, answer } = round;
   const done = status === "done";
   const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
   const visible = usedModel || done;
@@ -46,7 +46,7 @@ function Exercise({ round, completed, dispatch, next, close }: {
     };
   }, []);
 
-  return <article className="classic-sheet" onMouseDownCapture={e => {
+  return <article className={done ? "classic-sheet ogura-result" : "classic-sheet"} onMouseDownCapture={e => {
     // Retry/next can move text or a link under the second press. Keep
     // focus before the browser blurs the new input, then cancel the click.
     if (e.detail === 1) startedByClick.current = false;
@@ -64,7 +64,11 @@ function Exercise({ round, completed, dispatch, next, close }: {
     }
   }}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-bold">{title(item, mode, visible)}<span className="block text-sm text-pine">{modes[mode]}</span></h3>
+      <h3 className="font-bold">{title(item, mode, visible)}
+        {done && mode === "author" &&
+          <span className="block text-balance font-normal text-ink-muted">{authorReadings(item).join("／")}</span>}
+        <span className="block text-sm text-pine">{modes[mode]}</span>
+      </h3>
       <div role="group" aria-label="書字方向" className="flex gap-2">
         {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={vertical === value}
           className={vertical === value ? "btn-scissor" : "btn-scissor-light"}
@@ -76,7 +80,8 @@ function Exercise({ round, completed, dispatch, next, close }: {
     {mode === "hundred" && <p>{completed} / 100首 完了</p>}
     {done ? <>
       <OguraPaper round={round} vertical={vertical} />
-      {round.answer && <OguraAnswer answer={round.answer} />}
+      {answer && !("kana" in answer) && answer.missedOnFinish &&
+        <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
       {finished && <p>百首通しを完走しました</p>}
     </> : <OguraTyping round={round} vertical={vertical} close={close}

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright-core";
+import { kanaKeys } from "../src/shared/kana-layout.ts";
 import { JapaneseTypingEngine } from "../src/shared/typing-engine.ts";
 import { assertNoDrafts } from "./classics-drafts.mjs";
 import { assets, localWorker, migrateTestDatabase } from "./local-worker.mjs";
@@ -152,6 +153,71 @@ async function checkVerticalScroll(area, last) {
   assert.ok(result.visible);
 }
 
+async function checkResult(area, item, mode, status, missed = false) {
+  const sheet = area.locator(".classic-sheet");
+  assert.equal(await area.getByRole("status").innerText(), status);
+  assert.equal(await area.locator([
+    ".ogura-typing", ".ogura-reading", ".prompt-roman", ".prompt-guide", ".prompt-done", ".prompt-cursor",
+    "[data-kana-board]", "input", "[aria-current=step]",
+  ].join(",")).count(), 0);
+  const lines = sheet.locator(".classic-lines");
+  const visible = await lines.innerText();
+  const expected = item.segments.flatMap(p => [p.text, p.reading]);
+  assert.deepEqual(await lines.locator("p > span").allTextContents(), expected);
+  assert.ok(expected.every(text => visible.includes(text)));
+  const title = await sheet.locator("h3").innerText();
+  assert.ok(title.includes(`第${item.number}番　${item.author}`) && title.includes(mode));
+  if (mode === "作者当て") {
+    assert.ok(title.includes(item.authorReading));
+    if (item.number === 17) assert.ok(title.includes("ありわらのなりひらあそん"));
+  }
+  assert.equal(await sheet.locator(".classic-sources").getAttribute("data-edition"), item.id + "-v" + item.revision);
+  assert.deepEqual(await sheet.getByRole("button").allTextContents(),
+    ["横書き", "縦書き", mode === "百首通し" ? "次へ" : "もう一度", "練習を閉じる"]);
+  assert.equal((await sheet.innerText()).includes("最後の入力にミスがありました。"), missed);
+}
+
+async function checkResultDirections(area, item) {
+  const page = area.page();
+  const viewport = page.viewportSize();
+  const desktop = viewport.width === 1160;
+  if (desktop) await page.setViewportSize({ width: 1195, height: 1674 });
+  const progress = () => page.evaluate(key => localStorage.getItem(key), progressKey);
+  const before = await progress();
+  for (const vertical of [false, true]) {
+    if (vertical) await button(area, "縦書き").click();
+    await settledScroll(page);
+    const paper = area.locator(".ogura-result .classic-paper");
+    assert.equal(await paper.getAttribute("data-vertical"), String(vertical));
+    assert.ok(await paper.evaluate((el, { vertical, desktop }) => {
+      const parts = [...el.querySelectorAll(".classic-lines > p")];
+      const boxes = parts.map(p => p.getBoundingClientRect());
+      const frame = el.getBoundingClientRect();
+      if (document.documentElement.scrollWidth > innerWidth || parts.length !== 5) return false;
+      if (!vertical && desktop) {
+        const centered = (a, b) => a.top === b.top && Math.abs(a.left + b.right - frame.left - frame.right) < 2;
+        if (!centered(boxes[0], boxes[2]) || !centered(boxes[3], boxes[4]) || boxes[2].bottom > boxes[3].top) return false;
+      }
+      return parts.every((part, i) => {
+        const [text, reading] = part.children;
+        if (parseFloat(getComputedStyle(text).fontSize) < (desktop ? 30 : 20) ||
+            parseFloat(getComputedStyle(reading).fontSize) < (desktop ? 19 : 16)) return false;
+        const body = text.getBoundingClientRect();
+        const kana = reading.getBoundingClientRect();
+        const box = boxes[i], prev = boxes[i - 1];
+        if (!body.height || !kana.height || box.top < frame.top || box.bottom > frame.bottom) return false;
+        if (vertical) return body.right <= kana.left && (prev ? box.right <= prev.left : box.right <= frame.right);
+        return body.bottom <= kana.top && box.left >= frame.left && box.right <= frame.right &&
+          (!prev || box.top >= prev.bottom || (box.top === prev.top && box.left >= prev.right));
+      });
+    }, { vertical, desktop }), item.id + " 結果の文字サイズ・句順・配置");
+    if (vertical) await checkVerticalScroll(area, item.segments.at(-1));
+  }
+  await button(area, "横書き").click();
+  assert.equal(await progress(), before);
+  if (desktop) await page.setViewportSize(viewport);
+}
+
 async function exercise(page, item, lower) {
   const area = page.locator(".classics");
   await openMenu(area);
@@ -225,13 +291,8 @@ async function exercise(page, item, lower) {
   await typeKeys(area, example.slice(-1));
   await page.keyboard.press("a");
   assert.equal(await field.count(), 0);
-  assert.equal(await typed(area), example);
-  assert.equal(await area.locator('[aria-current="step"]').count(), 0);
-  assert.equal(await status.innerText(), lower ? "自力で正解" : "手本使用");
-  for (const part of item.segments) {
-    const text = await area.locator(".classic-lines").innerText();
-    assert.ok(text.includes(part.text) && text.includes(part.reading));
-  }
+  await checkResult(area, item, lower ? "下の句当て" : "一首通し", lower ? "自力で正解" : "手本使用");
+  if (!lower && item.number === 1) await checkResultDirections(area, item);
   if (lower) {
     await button(area, "もう一度").click();
     await checkGuide(area, "", "");
@@ -241,7 +302,7 @@ async function exercise(page, item, lower) {
     await checkGuide(area, typedRomaji, prefix, remainingRomaji);
     await switchTo(true);
     await typeKeys(area, remainingRomaji);
-    assert.equal(await status.innerText(), "手本使用");
+    await checkResult(area, item, "下の句当て", "手本使用");
     await button(area, "もう一度").click();
     await hidden(area, item);
   } else {
@@ -252,8 +313,7 @@ async function exercise(page, item, lower) {
       await checkPhrase(area, item, i);
       await typeKeys(area, keys([parts[i]]));
     }
-    assert.equal(await typed(area), example);
-    assert.equal(await status.innerText(), "手本使用");
+    await checkResult(area, item, "一首通し", "手本使用");
   }
   await button(area, "練習を閉じる").click();
   await page.locator('main a[href="/karuta"]').waitFor();
@@ -272,12 +332,19 @@ async function openMenu(area) {
   assert.equal(await area.locator(".ogura-menu").count(), 1);
 }
 
-async function throughPhrases(area) {
+async function openToday(area) {
   await button(area, "今日の一首").click();
   const heading = await area.locator("h3").innerText();
   const today = [...pilot, ...additions].find(item => heading.includes(`第${item.number}番`));
   assert.ok(today);
+  return today;
+}
+
+async function throughPhrases(area) {
+  const today = await openToday(area);
   await checkPhrase(area, today);
+  await typeKeys(area, keys(today.segments));
+  await checkResult(area, today, "一首通し", "手本使用");
   await button(area, "練習を閉じる").click();
 
   await button(area, "一首通し").click();
@@ -383,7 +450,7 @@ async function checkKanaConversion(area, update, commit, author) {
     await commit("n");
     await checkGuide(area, prefix + "n", confirmed);
     await typeKeys(area, "n");
-    assert.equal(await typed(area), author);
+    await checkResult(area, additions.find(item => item.number === 17), "作者当て", "自力で正解");
   }
 }
 
@@ -545,10 +612,10 @@ async function composingPractice(browser, origin, physical) {
     assert.equal(await writes(), before);
     await update(example);
     assert.equal(await field.count(), 0);
-    assert.equal(await typed(area), example);
-    assert.equal(await status.innerText(), memory ? "自力で正解" : "手本使用");
+    await checkResult(area, poem, mode, memory ? "自力で正解" : "手本使用");
     assert.equal(await writes(), before + 1);
     await end(example, original);
+    await button(area, "縦書き").click();
     assert.equal(await writes(), before + 1);
     await button(area, hundred ? "次へ" : "もう一度").click();
     await original.evaluate((el, data) => {
@@ -563,6 +630,12 @@ async function composingPractice(browser, origin, physical) {
       const author = mode === "作者当て" ? example : undefined;
       if (!useWebKit && !physical) await nativeComposition(area, author);
       else await checkKanaConversion(area, update, end, author);
+    } else if (mode === "決まり字" && !physical) {
+      await typeKeys(area, lower.slice(0, -1));
+      await update("k");
+      assert.equal(await typed(area), lower.slice(0, -1));
+      await update("ka");
+      await checkResult(area, item, mode, "自力で正解", true);
     }
     await button(area, "練習を閉じる").click();
   }
@@ -613,7 +686,7 @@ async function memoryModes(area) {
     assert.ok(await area.page().evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await button(area, "横書き").click();
     await typeKeys(area, example.slice(4));
-    assert.equal(await area.getByRole("status").innerText(), "手本使用");
+    await checkResult(area, item, author ? "作者当て" : "決まり字", "手本使用");
     await button(area, "もう一度").click();
     await checkGuide(area, "", "");
     await concealed();
@@ -626,7 +699,7 @@ async function memoryModes(area) {
       await checkGuide(area, example.slice(0, -1), "ありわらのなりひらあそ");
       await typeKeys(area, "n");
     } else await typeKeys(area, example);
-    assert.equal(await area.getByRole("status").innerText(), "自力で正解");
+    await checkResult(area, item, author ? "作者当て" : "決まり字", "自力で正解");
     await button(area, "もう一度").dblclick();
     await checkGuide(area, "", "");
     assert.equal(await area.getByRole("status").innerText(), "");
@@ -636,13 +709,21 @@ async function memoryModes(area) {
     await checkGuide(area, example[0], author ? "あ" : "");
     await concealed();
     if (author) {
-      await typeKeys(area, "riharanonarihiraasonn");
-      assert.equal(await area.getByRole("status").innerText(), "自力で正解");
-      assert.equal(await area.locator(".ogura-reading").textContent(), item.authorReading);
+      await typeKeys(area, "riharanonarihiraason");
+      await checkGuide(area, "ariharanonarihiraason", item.authorReading.slice(0, -1));
+      await typeKeys(area, "n");
+      await checkResult(area, item, "作者当て", "自力で正解");
     }
     await button(area, "練習を閉じる").click();
     assert.match(await area.innerText(), /ヒントなしで正解\s+1 \/ 100首/);
   }
+  const longest = additions.find(poem => poem.number === 76);
+  await button(area, "作者当て").click();
+  await selectPoemByNumber(area, longest.number);
+  await typeKeys(area, keys([{ reading: longest.authorReading }]));
+  await checkResult(area, longest, "作者当て", "自力で正解");
+  await checkResultDirections(area, longest);
+  await button(area, "練習を閉じる").click();
 }
 
 async function inOtherTab(page, play) {
@@ -1175,6 +1256,14 @@ async function visitLibrary(page, method) {
 async function kanaExercises(page, area) {
   const board = area.getByRole("group", { name: "かな入力の練習盤" });
   const hint = board.locator(".kana-hint b");
+  // Include JIS-only codes such as IntlRo (ろ) on the focused practice board.
+  const typeKana = reading => board.evaluate((target, strokes) => {
+    for (const { code, shift } of strokes) {
+      const event = new KeyboardEvent("keydown", { code, key: "?", shiftKey: shift, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: performance.now() });
+      target.dispatchEvent(event);
+    }
+  }, [...reading].flatMap(ch => kanaKeys(ch)));
   const focused = async () => {
     assert.ok(await board.evaluate(el => document.activeElement === el && el.tabIndex === 0));
     assert.equal(await board.locator(".kana-return").isVisible(), false);
@@ -1192,9 +1281,12 @@ async function kanaExercises(page, area) {
     }
   };
   await openMenu(area);
-  await button(area, "今日の一首").click();
+  const today = await openToday(area);
   await focused();
   assert.ok(await hint.isVisible());
+  await typeKana(today.segments.map(p => p.reading).join(""));
+  await checkResult(area, today, "一首通し", "手本使用");
+  await button(area, "もう一度").click();
   await page.keyboard.press("Escape");
   await button(area, "百首通し").click();
   await button(area, "第1番から始める").click();
@@ -1211,6 +1303,10 @@ async function kanaExercises(page, area) {
   assert.equal(await board.locator(".prompt-guide").textContent(), "かりおのいおの");
   assert.equal(await typed(area), "");
   assert.equal(await hint.innerText(), "か（T）");
+  await typeKana(pilot[0].segments.slice(1).map(p => p.reading).join(""));
+  await checkResult(area, pilot[0], "百首通し", "手本使用");
+  await button(area, "次へ").click();
+  assert.equal(await current.textContent(), pilot[1].segments[0].reading);
   await page.keyboard.press("Escape");
 
   await button(area, "下の句当て").click();
@@ -1244,10 +1340,23 @@ async function kanaExercises(page, area) {
   assert.match(await board.innerText(), /濁点/);
   await page.keyboard.press("[");
   assert.equal(await typed(area), "わか゛");
+  const lower = pilot[0].segments.slice(3).map(p => p.reading).join("");
+  await typeKana(lower.slice(2));
+  await checkResult(area, pilot[0], "下の句当て", "手本使用");
+  await button(area, "もう一度").click();
+  await concealed("", /わが衣手|わがころ|つゆにぬれ/);
   await page.keyboard.press("Escape");
+
+  await button(area, "決まり字").click();
+  await selectPoemByNumber(area, 1);
+  await concealed("", /天智天皇|秋の田の|わが衣手/);
+  await typeKana(lower);
+  await checkResult(area, pilot[0], "決まり字", "自力で正解");
+  await button(area, "練習を閉じる").click();
 
   await button(area, "作者当て").click();
   await selectPoemByNumber(area, 17);
+  const item = additions.find(poem => poem.number === 17);
   const author = /在原業平|ありはら|ありわら|なりひら|あそん/;
   await page.keyboard.type("3l0");
   await concealed("ありわ", author);
@@ -1257,11 +1366,11 @@ async function kanaExercises(page, area) {
   assert.equal(await board.locator(".prompt-guide").textContent(), "ありわらのなりひらあそん");
   await page.keyboard.type("okulvo3cy");
   assert.equal(await board.count(), 0);
-  assert.equal(await area.getByRole("status").innerText(), "手本使用");
+  await checkResult(area, item, "作者当て", "手本使用");
   await button(area, "もう一度").click();
   await concealed("", author);
   await page.keyboard.type("3lfokulvo3cy");
-  assert.equal(await area.getByRole("status").innerText(), "自力で正解");
+  await checkResult(area, item, "作者当て", "自力で正解");
   await button(area, "練習を閉じる").click();
   assert.equal(await button(area, "かな入力（JIS）").getAttribute("aria-pressed"), "true");
 }

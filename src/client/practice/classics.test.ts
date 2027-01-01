@@ -291,6 +291,7 @@ for (const winner of [1, null] as const) {
       expect(card.textContent).toContain("試合の本文しあいのほんぶん");
       expect(card.textContent?.match(/教材第\d+版/g)).toEqual([`教材第${revised.revision}版`]);
       expect(card.querySelector(".classic-paper")?.getAttribute("data-vertical")).toBe(String(vertical));
+      expect(host.querySelector(".ogura-result")).toBeNull();
       expect(host.querySelector(".classic-sources")!.textContent).not.toMatch(/教材第\d+版/);
     }
     expect(send).not.toHaveBeenCalled();
@@ -394,6 +395,7 @@ function enterExample(host: HTMLElement, round: Round) {
 }
 
 function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
+  expect(host.querySelector(".ogura-result")).toBeNull();
   if (round.mode === "full" || round.mode === "hundred") {
     const fifth = new JapaneseTypingEngine(round.item.segments[4].reading).getDisplayState().remainingRomaji;
     expect(host.querySelector(".classic-lines > p:nth-child(5)")?.getAttribute("aria-current")).toBe("step");
@@ -403,6 +405,31 @@ function expectBeforeLastKey(host: HTMLElement, round: Round, keys: string) {
   } else {
     expect(typed(host)).toBe(keys.slice(0, -1));
   }
+}
+
+function expectResult(host: HTMLElement, item: Round["item"], mode: Round["mode"], status: string, missed = false) {
+  const sheet = host.querySelector(".classic-sheet")!;
+  expect(sheet.querySelector([
+    ".ogura-typing", ".ogura-reading", ".prompt-roman", ".prompt-guide", ".prompt-done", ".prompt-cursor",
+    "[data-kana-board]", "input", "[aria-current=step]",
+  ].join(","))).toBeNull();
+  expect(sheet.matches(".ogura-result")).toBe(true);
+  expect(Array.from(sheet.querySelectorAll(".classic-lines > p"), p => Array.from(p.children, s => s.textContent)))
+    .toEqual(item.segments.map(p => [p.text, p.reading]));
+  const title = sheet.querySelector("h3")?.textContent;
+  expect(title).toContain(`第${item.number}番　${item.author}`);
+  if (mode === "author") {
+    expect(title).toContain(item.authorReading);
+    if (item.number === 17) expect(title).toContain("ありわらのなりひらあそん");
+  }
+  expect(sheet.querySelector(".classic-sources")?.getAttribute("data-edition")).toBe(`${item.id}-v${item.revision}`);
+  const result = sheet.querySelector('[role="status"]');
+  const notice = sheet.querySelector('[aria-live="polite"]');
+  expect(result?.textContent).toBe(status);
+  expect(notice?.textContent).toBe(missed ? "最後の入力にミスがありました。" : undefined);
+  expect(sheet.querySelector(".classic-paper")?.nextElementSibling).toBe(missed ? notice : result);
+  expect(Array.from(sheet.querySelectorAll("button"), b => b.textContent))
+    .toEqual(["横書き", "縦書き", mode === "hundred" ? "次へ" : "もう一度", "練習を閉じる"]);
 }
 
 // Give the other tab (or a storage failure) the same opportunity to intervene
@@ -494,10 +521,15 @@ test("かな盤の操作だけを判定し、濁点を含む句の案内と本�
   ]);
   kanaPress(board, "Escape");
   expect(host.querySelector(".ogura-menu")).not.toBeNull();
+  click("今日の一首");
+  const today = todayPoem();
+  typeKana(kanaBoard(host), today.segments.map(p => p.reading).join(""));
+  expectResult(host, today, "full", "手本使用");
 });
 
 function concealedKana(host: HTMLElement, accepted: string) {
   const board = kanaBoard(host);
+  expect(host.querySelector(".ogura-result")).toBeNull();
   expect(document.activeElement).toBe(board);
   expect(board.hasAttribute("aria-describedby")).toBe(false);
   expect(board.querySelector(".prompt-guide")?.textContent).toBe(accepted);
@@ -548,8 +580,9 @@ for (const mode of ["lower", "kimari"] as const) {
     sound.mockClear();
     typeKana(board, "つつつ");
     expect(sound).toHaveBeenCalledExactlyOnceWith("KeyZ", "KeyZ", "clear");
-    expect(kanaBoard(host)).toBeNull();
-    expect(host.querySelector('[role="status"]')?.textContent).toBe(reveal ? "手本使用" : "自力で正解");
+    expectResult(host, ogura[0], mode, reveal ? "手本使用" : "自力で正解");
+    click("横書き");
+    expect(host.querySelector(".classic-paper")?.getAttribute("data-vertical")).toBe("false");
     expect(write).toHaveBeenCalledTimes(reveal ? 2 : 1);
     for (const [key, value] of write.mock.calls) {
       expect(key).toBe(progressKey);
@@ -576,9 +609,10 @@ test("作者当てのかなで選んだ第17番の別読みを、手本と縦横
   expect(document.activeElement).toBe(board);
   expect(typed(host)).toBe("ありわ");
   expect(board.querySelector(".prompt-guide")?.textContent).toBe("ありわらのなりひらあそん");
-  typeKana(board, "らのなりひらあそん");
-  expect(typed(host)).toBe("ありわらのなりひらあそん");
-  expect(host.querySelector('[role="status"]')?.textContent).toBe("手本使用");
+  typeKana(board, "らのなりひらあそ");
+  expect(typed(host)).toBe("ありわらのなりひらあそ");
+  typeKana(board, "ん");
+  expectResult(host, ogura[16], "author", "手本使用");
   click("もう一度");
   concealedKana(host, "");
 });
@@ -600,7 +634,9 @@ test("復元待ちの方式はかなの百首通しや次の歌を変えず、�
   typeKana(board, ogura[0].segments.map(p => p.reading).join("").slice(2));
   expect(sound).toHaveBeenCalledWith("Digit0", "+Digit0", "hit");
   expect(loadProgress().progress.completed).toBe(1);
+  expectResult(host, ogura[0], "hundred", "手本使用");
   click("次へ");
+  expect(host.querySelector(".ogura-result")).toBeNull();
   expect(host.querySelector("h3")?.textContent).toContain("第2番");
   typeKana(kanaBoard(host), "は");
   expect(typed(host)).toBe("は");
@@ -662,10 +698,10 @@ test("打鍵音は判定した実キーに一度だけ対応し、結果表示�
   expect(release).toHaveBeenCalledExactlyOnceWith("KeyV");
   const keys = example(start(ogura[16], "lower"));
   typeKeys(host, keys.slice(1, -1));
+  expect(typed(host)).toBe(keys.slice(0, -1));
   sound.mockClear();
   typeKeys(host, "aaa");
-  expect(typed(host)).toBe(keys);
-  expect(typingField(host)).toBeNull();
+  expectResult(host, ogura[16], "lower", "自力で正解");
   expect(sound).toHaveBeenCalledExactlyOnceWith("KeyA", "a", "clear");
   expect(cancel).not.toHaveBeenCalled();
   window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyA" }));
@@ -834,9 +870,7 @@ for (const mode of ["lower", "kimari"] as const) {
     expect(typed(host)).toBe(keys.slice(0, -1));
     expect(write).not.toHaveBeenCalled();
     typeKeys(host, keys.slice(-1).repeat(3));
-    expect(status()).toBe("自力で正解");
-    expect(typingField(host)).toBeNull();
-    expect(typed(host)).toBe(keys);
+    expectResult(host, ogura[16], mode, "自力で正解");
     expect(write).toHaveBeenCalledTimes(1);
     expect(write.mock.calls[0][0]).toBe(progressKey);
     expect(write.mock.calls[0][1]).not.toMatch(/kara|くれない|typedRomaji|reading|input/);
@@ -874,9 +908,8 @@ for (const [name, kana] of [["arihara", "ありはら"], ["ariwara", "ありわ�
     expect(typed(host)).toBe(name + "nonarihiraason");
     expect(write).toHaveBeenCalledTimes(1);
     typeKeys(host, "n");
-    expect(confirmed(host)).toBe(kana + "のなりひらあそん");
+    expectResult(host, ogura[16], "author", "手本使用");
     expect(write).toHaveBeenCalledTimes(2);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("手本使用");
     click("もう一度");
     expect(host.innerHTML).not.toMatch(/在原業平|ありはら|ありわら|なりひら|asonn/);
     expect(host.querySelector(".prompt-cursor")).toBeNull();
@@ -1385,16 +1418,17 @@ for (const physical of [false, true]) {
       expectBeforeLastKey(host, round, keys);
       expect(write).not.toHaveBeenCalled();
       preedit(field, keys, physical);
-      expect(typingField(host)).toBeNull();
-      expect(typed(host)).toBe(keys);
-      expect(host.querySelector('[role="status"]')?.textContent).toBe(round.usedModel ? "手本使用" : "自力で正解");
+      expectResult(host, round.item, mode, round.usedModel ? "手本使用" : "自力で正解");
       expect(write).toHaveBeenCalledTimes(1);
       compose(field, "compositionend", keys);
       edit(field, keys);
+      click("縦書き");
+      expect(host.querySelector(".classic-paper")?.getAttribute("data-vertical")).toBe("true");
       expect(write).toHaveBeenCalledTimes(1);
       expect(sound.mock.calls).toEqual([...keys].map((key, i) =>
         ["Key" + key.toUpperCase(), key, i === keys.length - 1 ? "clear" : "hit"]));
       click(mode === "hundred" ? "次へ" : "もう一度");
+      expect(host.querySelector(".ogura-result")).toBeNull();
       expect(prepare).toHaveBeenCalledTimes(2);
       expect(typingField(host)).not.toBe(field);
       edit(field, keys.slice(-1));
@@ -1442,13 +1476,12 @@ test("同じ入力でミスの直後に打ち終えたら結果にも知らせ�
   const sound = vi.spyOn(soundEngine, "press");
   const cancel = vi.spyOn(soundEngine, "cancelPending");
   preedit(field, "k");
+  expect(typed(host)).toBe(keys.slice(0, -1));
   expect(sound).not.toHaveBeenCalled();
   preedit(field, "ka");
   expect(sound.mock.calls).toEqual([["KeyK", "k", "miss"], ["KeyA", "a", "clear"]]);
   expect(cancel).not.toHaveBeenCalled();
-  expect(typed(host)).toBe(keys);
-  expect(host.textContent).toContain("自力で正解");
-  expect(host.textContent).toContain("ミス");
+  expectResult(host, ogura[16], "lower", "自力で正解", true);
   expect(host.textContent).not.toContain("ミス！ もう一度");
   expect(write).toHaveBeenCalledTimes(1);
   expect(write.mock.calls[0][1]).not.toMatch(/miss|typedRomaji|からくれない/i);
@@ -1470,7 +1503,7 @@ test("かなの候補だった sh を確定してまとめて判定したとき�
   expect(typed(host)).toBe(keys.slice(0, -1));
   expect(host.textContent).toContain("ミス");
   edit(field, "a");
-  expect(typed(host)).toBe(keys);
+  expectResult(host, ogura[16], "lower", "自力で正解");
   expect(host.textContent).not.toContain("ミス");
 });
 
@@ -1486,7 +1519,7 @@ test("最後の1文字だけが新しい変換で届くと確定まで保留す�
   expect(typed(host)).toBe(keys.slice(0, -1));
   expect(write).not.toHaveBeenCalled();
   compose(field, "compositionend", keys.slice(-1));
-  expect(typed(host)).toBe(keys);
+  expectResult(host, ogura[16], "lower", "自力で正解");
   expect(write).toHaveBeenCalledTimes(1);
 });
 
@@ -1629,7 +1662,7 @@ for (const left of ["n", "N"]) {
     expectBeforeLastKey(host, round, keys);
     expect(write).not.toHaveBeenCalled();
     typeKeys(host, "n");
-    expect(typed(host)).toBe(keys);
+    expectResult(host, round.item, round.mode, "手本使用");
     expect(write).toHaveBeenCalledTimes(1);
   });
 }
@@ -1663,7 +1696,7 @@ for (const [deletion, first, left] of [
       expect(write).not.toHaveBeenCalled();
       if (!end && !input) preedit(field, left + "n");
       else typeKeys(host, "n");
-      expect(typed(host)).toBe(prefix + "nn");
+      expectResult(host, ogura[16], "author", "自力で正解");
       expect(write).toHaveBeenCalledTimes(1);
     });
   }
@@ -2277,6 +2310,8 @@ for (const failure of ["破損", "書込失敗"]) {
     click("答えを見る");
     if (method === "kana") typeKana(kanaBoard(host), ogura[0].authorReading);
     else enterExample(host, start(ogura[0], "author"));
+    expectResult(host, ogura[0], "author", "手本使用");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
     click("練習を閉じる");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
     expect(host.querySelector(".ogura-menu li")?.textContent).toContain("手本使用で完走");

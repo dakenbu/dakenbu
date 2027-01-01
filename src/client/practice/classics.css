@@ -83,6 +83,29 @@ button.classic-choice {
   & p { flex: none; white-space: nowrap; flex-direction: column-reverse }
 }
 
+.ogura-result .classic-paper {
+  padding-block: clamp(1.25rem, 3vw, 2rem);
+  & .classic-lines { font-size: clamp(1.375rem, 4.25vw, 2rem); line-height: 1.35 }
+  & .classic-reading { font-size: clamp(1rem, 3vw, 1.25rem) }
+
+  &[data-vertical="false"] .classic-lines {
+    gap: .625rem .75em;
+    text-align: center;
+    & p { flex: none; white-space: nowrap }
+    /* Break after the third phrase. Each half can still wrap between phrases. */
+    &::after { content: ""; order: 1; flex-basis: 100% }
+    & p:nth-child(n+4) { order: 2 }
+  }
+
+  &[data-vertical="true"] .classic-lines {
+    flex-wrap: nowrap;
+    font-size: clamp(1.25rem, 5.75vw, 2rem);
+    gap: clamp(.25em, 7vw - 1.125rem, .8em);
+    & .classic-reading { font-size: clamp(1rem, 4vw, 1.25rem) }
+    @media (max-width: 375px) { line-height: 1.2 }
+  }
+}
+
 header:has(+ main .classic-paper[data-compact="viewport"]) { position: static; min-height: calc(20 * var(--spacing) + 1px) }
 
 .classic-paper[data-compact] {
