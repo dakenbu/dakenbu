@@ -26,12 +26,15 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
 
   const [rooms, setRooms] = useState<RoomSummary[]>();
   const [loadError, setLoadError] = useState<number>();
+  const [loginNotice, setLoginNotice] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [passcode, setPasscode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [expired, setExpired] = useState<{ name: string; passcode: string; checked: boolean }>();
+  const sameExpired = expired && name.trim() === expired.name && passcode.trim() === expired.passcode;
   const creation = useRef<AbortController | null>(null);
   // Only the submitted values identify a retry. A user may clear and retype
   // either field while recovering a lost response. Keep these in memory only.
@@ -68,6 +71,8 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
   }, [wantsWebhook, attempt, showOrganizer]);
 
   const cancelCreate = () => {
+    if (expired && !expired.checked) setAttempt(n => n + 1);
+    setExpired(undefined);
     receipt.current = null;
     setName("");
     setPasscode("");
@@ -75,19 +80,50 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     setShowCreate(false);
   };
 
+  const refreshRooms = async () => {
+    if (!expired || creation.current) return;
+    const request = new AbortController();
+    creation.current = request;
+    setCreating(true);
+    setError(null);
+    setExpired({ ...expired, checked: false });
+    try {
+      const { rooms } = await api.listRooms(request.signal);
+      const { user: current } = await api.getMe(request.signal);
+      if (request.signal.aborted) return;
+      if (current?.id !== user.id) {
+        setLoginNotice("作成時のアカウントでログインしていません。別のアカウントでログイン中なら、いったんログアウトしてからログインし直してください。");
+        return;
+      }
+      setRooms(rooms);
+      setExpired({ ...expired, checked: true });
+    } catch (err) {
+      if (request.signal.aborted) return;
+      if (err instanceof ApiError && err.status === 401) setLoadError(401);
+      else setError("ルーム一覧を更新できませんでした。入力は残っています。もう一度一覧を更新してください。");
+    } finally {
+      if (creation.current === request) {
+        creation.current = null;
+        setCreating(false);
+      }
+    }
+  };
+
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (creation.current || !rooms) return;
+    if (creation.current || !rooms || sameExpired) return;
     const values = { name: name.trim(), passcode: passcode.trim() };
     const previous = receipt.current;
     if (previous && (previous.name !== values.name || previous.passcode !== values.passcode)) {
       if (!window.confirm("前回の作成結果を確認できていません。変更した内容で別のルームを作成しますか？")) return;
       receipt.current = null;
+      setExpired(undefined);
     }
     const retrying = receipt.current !== null;
     const operation = receipt.current ??= { ...values, key: randomRequestId(), started: Date.now() };
     if (Date.now() - operation.started >= ROOM_CREATE_RECOVERY_MS) {
-      setError("作成結果の確認期限が過ぎました。ページを再読み込みして、ルーム一覧を確認してください。");
+      setError(null);
+      setExpired({ ...values, checked: false });
       return;
     }
     const request = new AbortController();
@@ -114,7 +150,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
         if (!retrying && err.status !== 409) receipt.current = null;
         setError(err.message);
       } else {
-        setError("ルームの作成結果を確認できませんでした。同じ内容でもう一度お試しください。");
+        setError("ルームの作成結果を確認できませんでした。最初の操作から24時間たつまでは、この画面で同じ内容をもう一度送れます。");
       }
     } finally {
       if (creation.current === request) {
@@ -159,6 +195,10 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
     }
   };
 
+  if (loginNotice) return <section className="mx-auto max-w-lg px-5 py-8 text-center text-sm">
+    <p role="alert" className="mb-4 text-shu">{loginNotice}</p>
+    <a className="font-bold text-pine underline" href="/login">ログインし直す</a>
+  </section>;
   if (loadError !== undefined) return <AdminLoadError message="ルーム一覧を読み込めませんでした。"
     status={loadError === 401 ? loadError : undefined} retry={() => setAttempt(n => n + 1)} />;
   if (!rooms) return <p role="status" className="py-12 text-center text-sm text-ink-muted">ルーム一覧を読み込み中…</p>;
@@ -171,14 +211,15 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <p className="mt-1 text-xs text-[#58605A]">{user.email}</p>
         </div>
 
-        <button
-          type="button"
-          disabled={creating}
-          onClick={() => showCreate ? cancelCreate() : setShowCreate(true)}
-          className="btn-keycap px-4 py-2 text-sm font-bold"
-        >
-          ＋ 新しいルームを作る
-        </button>
+        {!showCreate && (
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="btn-keycap px-4 py-2 text-sm font-bold"
+          >
+            ＋ 新しいルームを作る
+          </button>
+        )}
       </div>
 
       <OrganizerSettings key={user.id} userId={user.id} expanded={showOrganizer} />
@@ -239,6 +280,16 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
           <p id="room-ranking-notice" className="mt-3 text-xs leading-relaxed text-ink-muted">
             番付は入室前でも閲覧できます。
           </p>
+          {expired && (
+            <div className="mt-4 space-y-2 text-sm">
+              {!error && (expired.checked
+                ? <p role="status">ルーム一覧を更新しました。前回のルームがあるか、下の一覧で確認してください。</p>
+                : <p role="alert">作成結果の確認期限が過ぎました。再送していません。入力を残したまま一覧を更新して、ルームがあるか確認できます。</p>)}
+              <button type="button" className="action-link" disabled={creating} onClick={() => void refreshRooms()}>
+                {creating ? "一覧を更新中…" : "ルーム一覧を更新"}
+              </button>
+            </div>
+          )}
           <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
@@ -250,16 +301,16 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             </button>
             <button
               type="submit"
-              disabled={creating}
+              disabled={creating || !!sameExpired}
               className="btn-keycap px-5 py-2 text-xs font-bold"
             >
-              {creating ? "作成中…" : "作成してメンバーを招待"}
+              {creating && !expired ? "作成中…" : "作成してメンバーを招待"}
             </button>
           </div>
         </form>
       )}
 
-      <div className="mt-6">
+      {(!expired || expired.checked) && <div className="mt-6">
         {rooms.length === 0 ? (
           <div className="border-b border-[#D6D3C7] py-14 text-center">
             <p className="text-base font-bold text-[#202622]">まだルームがありません</p>
@@ -319,7 +370,7 @@ export function DashboardPage({ user, onAccountDeleted }: DashboardPageProps) {
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
       {/* Account Deletion Section */}
       <section className="mt-14 border-t border-[#D6D3C7] pt-6">

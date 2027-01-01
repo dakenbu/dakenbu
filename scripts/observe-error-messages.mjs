@@ -502,7 +502,7 @@ async function creation(f, phase) {
         (await fields.count()) === 2 &&
         (await fields.first().inputValue()) === "下書き" &&
         (await fields.nth(1).inputValue()) === "合言葉",
-      text: await visibleText(page.getByRole("alert")),
+      text: await visibleText(page.locator("[role=alert], form [role=status]")),
     });
   await submit.click();
   await page.getByRole("alert").waitFor();
@@ -512,10 +512,11 @@ async function creation(f, phase) {
   await submit.click();
   await page.getByText(/確認期限が過ぎました/).waitFor();
   await report("expired");
-  await page.reload();
-  if (phase === "before") await submit.waitFor();
-  else await page.getByText("下書き", { exact: true }).first().waitFor();
-  await report("reloaded");
+  await button(page, "ルーム一覧を更新").click();
+  await page.getByText(/一覧を更新しました/).waitFor();
+  await page.getByText(phase === "before" ? "まだルームがありません" : "下書き", { exact: true }).first().waitFor();
+  await report("checked");
+  assert.ok((await fields.first().inputValue()) === "下書き" && (await fields.nth(1).inputValue()) === "合言葉");
   assert.equal(send().calls, 1);
 }
 

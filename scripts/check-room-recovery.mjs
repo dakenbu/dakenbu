@@ -234,12 +234,91 @@ for (const [mode, status] of [["確定後に応答を失う", 200], ["保存が�
   });
 }
 
+for (const lost of ["未着", "応答喪失", "失効", "別の管理者"]) {
+  test("作成の確認期限後は下書きを保って一覧だけを更新する　" + lost, async t => {
+    const { db, page, origin } = await fixture(t, { room: false, narrow: true });
+    const startedAt = Date.now();
+    await page.clock.setFixedTime(startedAt);
+    await page.goto(origin + "/dashboard");
+    const fields = page.locator("form input");
+    await fields.first().fill("下書き");
+    await fields.nth(1).fill("仮の合言葉");
+    const create = button(page, "作成してメンバーを招待");
+    const url = origin + "/api/rooms";
+    let writes = 0;
+    await page.route(url, async route => {
+      if (route.request().method() === "GET") return route.fallback();
+      writes++;
+      if (lost === "応答喪失" && writes === 1) assert.equal((await localResponse(route)).status(), 201);
+      await route.abort();
+    });
+    await create.click();
+    await page.getByRole("alert").filter({ hasText: /作成結果を確認/ }).waitFor();
+    await page.clock.setFixedTime(startedAt + 86_400_000);
+    await create.click();
+    await page.getByText(/確認期限が過ぎました/).waitFor();
+    const refresh = button(page, "ルーム一覧を更新");
+    if (lost === "失効") await page.context().clearCookies();
+    if (lost === "別の管理者") await page.route(origin + "/api/auth/me", route => route.fulfill({
+      json: { user: { id: "other", name: "別の管理者", email: "other@example.invalid" } },
+    }));
+    if (lost === "失効" || lost === "別の管理者") {
+      await refresh.click();
+      await page.getByRole("link", { name: "ログインし直す" }).waitFor();
+      assert.equal(await fields.count(), 0);
+      assert.equal(writes, 1);
+      return;
+    }
+    await page.route(url, unavailable, { times: 1 });
+    await refresh.click();
+    await page.getByText(/一覧を更新できません/).waitFor();
+    assert.equal(await page.getByText("まだルームがありません").count(), 0);
+    assert.equal(await fields.first().inputValue(), "下書き");
+    assert.equal(await fields.nth(1).inputValue(), "仮の合言葉");
+    await refresh.click();
+    await page.getByText(/一覧を更新しました/).waitFor();
+    await page.getByText(lost === "未着" ? "まだルームがありません" : "下書き", { exact: true }).first().waitFor();
+    assert.equal(await fields.first().inputValue(), "下書き");
+    assert.equal(await fields.nth(1).inputValue(), "仮の合言葉");
+    assert.equal(await create.isDisabled(), true);
+    assert.equal(await button(page, "＋ 新しいルームを作る").count(), 0);
+    await fields.first().fill("別のルーム");
+    let confirmations = 0;
+    page.on("dialog", d => ++confirmations === 1 ? void d.dismiss() : void d.accept());
+    await create.click();
+    assert.equal(confirmations, 1);
+    assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM rooms").first("n"), Number(lost === "応答喪失"));
+    assert.equal(writes, 1);
+    await create.click();
+    await page.getByRole("alert").filter({ hasText: /作成結果を確認/ }).waitFor();
+    assert.equal(confirmations, 2);
+    assert.equal(writes, 2);
+  });
+}
+
+test("明示的にキャンセルすれば作成欄を開き直して新しいルームを作れる", async t => {
+  const { db, page, origin } = await fixture(t, { room: false });
+  await page.goto(origin + "/dashboard");
+  const form = page.locator("form input");
+  const open = button(page, "＋ 新しいルームを作る");
+  await form.first().fill("入力中");
+  await button(page, "キャンセル").click();
+  await open.click();
+  assert.equal(await form.first().inputValue(), "");
+  await form.first().fill("確認用の部屋");
+  await button(page, "作成してメンバーを招待").click();
+  await page.waitForURL(/\/dashboard\/rooms\/[^/]+\?setup=invite/);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM rooms").first("n"), 1);
+});
+
 test("ルーム作成の応答が失われても同じ1室に戻れる", async t => {
   const { db, page, origin } = await fixture(t, { room: false });
   await page.goto(origin + "/dashboard");
   const form = page.locator("form input");
   await form.first().fill("確認用の部屋");
   await form.nth(1).fill("確認用");
+  const startedAt = Date.now();
+  await page.clock.setFixedTime(startedAt);
   const create = button(page, "作成してメンバーを招待");
   const writes = await loseResponse(page, origin + "/api/rooms", 201);
   await create.click();
@@ -257,6 +336,7 @@ test("ルーム作成の応答が失われても同じ1室に戻れる", async t
   const me = page.waitForResponse(origin + "/api/auth/me");
   await page.evaluate(() => window.dispatchEvent(new Event("dakenbu-session-changed")));
   await me;
+  await page.clock.setFixedTime(startedAt + 86_399_999);
   await create.click();
   await page.waitForURL(origin + "/dashboard/rooms/" + id + "?setup=invite");
   assert.equal(writes(), 2);
