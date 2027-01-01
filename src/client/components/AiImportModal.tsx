@@ -20,25 +20,54 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
   const [rawText, setRawText] = useState("");
 
   const [loading, setLoading] = useState(false);
-  const [fileError, setFileError] = useState("");
+  const [fileError, setFileError] = useState<{ message: string; draft?: string }>();
+
+  function edit(text: string) {
+    setFileError(undefined);
+    setRawText(text);
+  }
 
   async function loadCsv(file: File) {
     setLoading(true);
-    setFileError("");
-    setRawText("");
+    setFileError(undefined);
     try {
       if (file.size > 256 * 1024) {
-        setFileError("256 KB 以下の CSV を選んでください。");
+        setFileError({ message: "ファイルが大きすぎます。256 KB 以下の CSV を選んでください。" });
         return;
       }
-      setRawText(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
-    } catch {
-      setFileError("読み込めませんでした。UTF-8 で保存した CSV を選んでください。");
+      let bytes: ArrayBuffer;
+      try {
+        bytes = await file.arrayBuffer();
+      } catch {
+        setFileError({ message: "ファイルを読み込めませんでした。選び直すか、内容を貼り付けてください。" });
+        return;
+      }
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        setFileError({ message: "文字を読み取れませんでした。UTF-8 で保存した CSV を選んでください。" });
+        return;
+      }
+      const { items, validCount } = parseWordListText(text);
+      if (!items.length) {
+        setFileError({ message: "問題の行がありません。お題と読みのある CSV を選んでください。" });
+      } else if (rawText && (!validCount || validCount > remaining)) {
+        setFileError({
+          message: validCount
+            ? `CSV には有効な問題が ${validCount} 問あります。追加できるのはあと ${remaining} 問です。`
+            : `CSV に取り込める行がありません。${items[0].error}（${items[0].lineNumber}行目）。`,
+          draft: text,
+        });
+      } else {
+        edit(text);
+      }
     } finally {
       setLoading(false);
     }
   }
 
+  const replacement = fileError?.draft;
   const prompt = useMemo(() => generateAiWordListPrompt(topic, count), [topic, count]);
   const parsed = useMemo(() => parseWordListText(rawText), [rawText]);
 
@@ -58,7 +87,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
         reading: it.reading,
         hint: it.hint,
       }));
-    if (validWords.length === 0) return;
+    if (loading || fileError || !validWords.length || validWords.length > remaining) return;
     onImport(validWords);
     onClose();
   };
@@ -128,7 +157,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => { setFileError(""); setRawText(SAMPLE_PASTE); }}
+                onClick={() => edit(SAMPLE_PASTE)}
                 className="text-xs font-medium text-[#176448] underline-offset-2 hover:underline cursor-pointer"
               >
                 サンプルを挿入
@@ -148,13 +177,26 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
                 }}
               />
             </label>
-            {fileError && <p role="alert" className="mb-2 text-xs text-red-800">{fileError}</p>}
+            {fileError && <div className="mb-2 text-sm">
+              <p role="alert" className="text-red-800">
+                {fileError.message}{rawText && "入力欄には元の内容を残しました。"}
+              </p>
+              {rawText && <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                <button type="button" className="font-bold text-pine underline" onClick={() => setFileError(undefined)}>
+                  元の入力を使う
+                </button>
+                {replacement && <button type="button" className="font-bold text-pine underline"
+                  onClick={() => edit(replacement)}>
+                  CSVに置き換えて編集
+                </button>}
+              </div>}
+            </div>}
             <textarea
               disabled={loading}
               aria-label="CSV・TSV・Markdown 表を貼り付け"
               rows={6}
               value={rawText}
-              onChange={(e) => { setFileError(""); setRawText(e.target.value); }}
+              onChange={(e) => edit(e.target.value)}
               placeholder={"表示テキスト,よみがな,解説(任意)\n勾配降下法,こうばいこうかほう,最適化手法"}
               className="w-full border border-[#B8B4A4] bg-[#FCFBF7] p-3 font-mono text-xs text-[#202622] placeholder:text-[#7E857F] focus:border-[#176448] focus:outline-none"
             />
@@ -217,7 +259,7 @@ export function AiImportModal({ onClose, onImport, remaining }: AiImportModalPro
           </button>
           <button
             type="button"
-            disabled={loading || !parsed.validCount || parsed.validCount > remaining}
+            disabled={loading || !!fileError || !parsed.validCount || parsed.validCount > remaining}
             onClick={handleConfirm}
             className="btn-keycap px-5 py-2 text-xs font-bold"
           >

@@ -445,3 +445,112 @@ test("トップのデモは15秒で待機を終え、再試行して練習に戻
     await button(page, "日常のことばで試す").waitFor();
   } finally { release(); }
 });
+
+test("一括取込で読めないCSVを選んでも下書きが残り、確認した問題だけを追加する", async t => {
+  const { page, origin, db } = await fixture(t, { narrow: true });
+  await db.batch([
+    db.prepare("INSERT INTO word_packs(id,room_id,title,created_at) VALUES ('words','room','旧演習',0)"),
+    db.prepare(`INSERT INTO words(id,pack_id,display,reading,sort_order) VALUES
+      ('w1','words','論文','ろんぶん',0),('w2','words','理論','りろん',1),('w3','words','実験','じっけん',2)`),
+  ]);
+  const words = async () => (await db.prepare("SELECT * FROM words ORDER BY sort_order").all()).results;
+  const before = await words();
+  await page.goto(origin + adminPage);
+  await button(page, "編集").click();
+  const title = page.getByPlaceholder(/例：機械学習研究室/);
+  await title.fill("新しい演習");
+  await button(page, "CSV / AI出力から一括取込").click();
+  const draft = "下書き,したがき,メモ\n問題,もんだい";
+  const field = page.getByLabel("CSV・TSV・Markdown 表を貼り付け");
+  const file = page.locator("input[type=file]");
+  const useDraft = button(page, "元の入力を使う");
+  const useFile = button(page, "CSVに置き換えて編集");
+  const confirm = page.getByRole("button", { name: /有効な .*問を取り込む/ });
+  const choose = (buffer, name = "test.csv") => file.setInputFiles({ name, mimeType: "text/csv", buffer });
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      if (this.name === "io.csv") return Promise.reject(new DOMException("unavailable", "NotReadableError"));
+      if (this.name === "slow.csv") return new Promise(resolve => { window.finishRead = () => resolve(read.call(this)); });
+      return read.call(this);
+    };
+  });
+  const failures = [
+    [Buffer.alloc(256 * 1024 + 1), "256 KB"],
+    [Buffer.of(0xff), "UTF-8"],
+    [Buffer.from("紙,かみ"), "ファイルを読み込めません", false, "io.csv"],
+    [Buffer.from(" \n"), "問題の行がありません"],
+    [Buffer.from("表示,よみ\n"), "問題の行がありません"],
+    [Buffer.from("本,ほん," + "あ".repeat(81)), "解説は80文字以内", "invalid"],
+    [Buffer.from("読みなし"), "よみがなが空です", "invalid"],
+    [Buffer.from("本,ほん\n".repeat(198)), "あと 197 問", "overflow"],
+  ];
+  for (const [bytes, reason, editable, name] of failures) {
+    await field.fill("");
+    await choose(bytes, name);
+    if (editable === "invalid") {
+      await page.getByText(reason, { exact: false }).waitFor();
+    } else {
+      await page.getByRole("alert").filter({ hasText: reason }).waitFor();
+    }
+    assert.equal(await field.inputValue(), editable ? bytes.toString() : "");
+    assert.equal(await useDraft.count(), 0);
+    assert.equal(await confirm.isDisabled(), true);
+
+    await field.fill(draft);
+    await choose(bytes, name);
+    await useDraft.waitFor();
+    assert.ok((await page.getByRole("alert").innerText()).includes(reason), reason);
+    assert.equal(await field.inputValue(), draft);
+    assert.equal(await title.inputValue(), "新しい演習");
+    assert.equal(await confirm.isDisabled(), true);
+    assert.equal(await useFile.count(), editable ? 1 : 0);
+    await useDraft.click();
+    assert.equal(await page.getByRole("alert").count(), 0);
+    assert.equal(await confirm.isEnabled(), true);
+  }
+  await choose(Buffer.from("本,ほん\n".repeat(198)));
+  await useFile.click();
+  assert.equal(await field.inputValue(), "本,ほん\n".repeat(198));
+  assert.equal(await confirm.isDisabled(), true);
+  await field.fill("本,ほん");
+  assert.equal(await confirm.isEnabled(), true);
+  await choose(Buffer.of(0xff));
+  await useDraft.waitFor();
+  const atLimit = Buffer.alloc(256 * 1024, " ");
+  atLimit.write("本,ほん\n".repeat(197));
+  await choose(atLimit);
+  await button(page, "有効な 197 問を取り込む").waitFor();
+  assert.equal(await confirm.isEnabled(), true);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  await field.fill(draft);
+  await choose(Buffer.from("誤り"));
+  await useDraft.waitFor();
+  await field.fill("本,ほん");
+  assert.equal(await useDraft.count(), 0);
+  assert.equal(await confirm.isEnabled(), true);
+  await choose(Buffer.from("誤り"));
+  await useFile.click();
+  assert.equal(await field.inputValue(), "誤り");
+  assert.equal(await confirm.isDisabled(), true);
+  await field.fill(draft);
+  await choose(Buffer.from("紙,かみ,資料\n読みなし"), "slow.csv");
+  await page.waitForFunction(() => window.finishRead);
+  for (const item of [file, field, confirm, button(page, "サンプルを挿入")]) assert.equal(await item.isDisabled(), true);
+  await page.evaluate(() => window.finishRead());
+  await button(page, "有効な 1 問を取り込む").waitFor();
+  await page.getByText(/エラー 1 行/).waitFor();
+  await confirm.click();
+  await field.waitFor({ state: "detached" });
+  assert.equal(await page.getByPlaceholder(/^表示（/).count(), 4);
+  assert.equal(await page.getByPlaceholder(/^表示（/).last().inputValue(), "紙");
+  assert.equal(await title.inputValue(), "新しい演習");
+  assert.deepEqual(await words(), before);
+  const saved = page.waitForResponse(r => r.request().method() === "PUT" && r.url() === origin + detail + "/packs/words");
+  await button(page, "問題集を保存").click();
+  assert.equal((await saved).status(), 200);
+  const after = await words();
+  assert.deepEqual(after.map(row => row.display), ["論文", "理論", "実験", "紙"]);
+  assert.equal(after[3].reading, "かみ");
+  assert.equal(after[3].hint, "資料");
+});

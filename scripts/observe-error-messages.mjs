@@ -808,6 +808,8 @@ async function importCsv(f) {
     });
   }
   await choose(Buffer.from(valid));
+  // The previous preview can have the same count while the file is loading.
+  await page.waitForFunction(() => !document.querySelector("input[type=file]")?.disabled);
   await button(page, "有効な 2 問を取り込む").waitFor();
   observe("csv-fixed", {
     warnings: await visibleText(page.getByRole("alert")),
