@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parse } from "jsonc-parser";
 import { describe, expect, it } from "vitest";
 import catalog from "virtual:practice-index";
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
+import { ogura } from "../../shared/ogura";
 import { type FixedPage, fixedPages, type PageRoute, roomSections } from "../../shared/page-routes";
 import worker from "../index";
 import type { AppBindings } from "./env";
@@ -26,7 +28,7 @@ const shareDescriptions: Record<string, string> = {
   "/practice": "自分のペースでじっくり打つ練習や、時間を決めて打つ練習を選べます。",
   "/practice/long-text": "好きな文章を選んで、自分のペースで最後まで打ちます。",
   "/practice/hyakunin-isshu": "小倉百人一首の全100首を、縦書きでも横書きでも練習できます。",
-  "/practice/hyakunin-isshu/17": "物語で学ぶ百人一首　第17番。物語を読み進め、ローマ字で打つと絵が動きます。",
+  "/practice/hyakunin-isshu/17/story": "物語で学ぶ百人一首　第17番。物語を読み進め、ローマ字で打つと絵が動きます。",
   "/karuta": "上の句を読んで、下の句を先に打とう。百人一首の札3枚で、2人で対戦。",
   "/practice/endurance": "3分・5分・10分から練習時間を選んで、打つペースと正確率の変化を確認できます。",
   "/practice/overtime": "持ち時間は30秒。ミスを抑えて、何秒まで延ばせるか挑戦しよう。",
@@ -195,6 +197,8 @@ describe("Slack and X link previews", () => {
     tournament: ["/dashboard/tournaments/345f7afb-623b-4b42-b629-8084ff4bc2e6", "/dashboard/tournaments/" + invite],
     "invalid-tournament-invite": ["/tournaments/join/" + invite],
     invite: ["/live/" + invite, "/live/invalid"],
+    "ogura-practice": ["", "/author", "/shimonoku", "/kimariji"].map(suffix => "/practice/hyakunin-isshu/17" + suffix)
+      .concat("/practice/hyakunin-isshu/all"),
     passage: catalog.passage.map(({ id }) => "/practice/long-text/" + id),
   } satisfies Record<DynamicPage, string[]>;
   const paths = [...fixedPages, ...Object.values(dynamicPaths).flat(), ...CHALLENGE_IDS.map(id => CHALLENGES[id].path)];
@@ -252,8 +256,13 @@ describe("Slack and X link previews", () => {
     ["/practice/long-text/", "長文打ち", "long-text", "?v=2"],
     ["/practice/hyakunin-isshu", "百人一首", "ogura"],
     ["/practice/hyakunin-isshu/", "百人一首", "ogura"],
-    ["/practice/hyakunin-isshu/17", "二本の指", "ogura-17"],
-    ["/practice/hyakunin-isshu/17/", "二本の指", "ogura-17"],
+    ["/practice/hyakunin-isshu/17", "百人一首　第17番　一首通し", "ogura-017"],
+    ["/practice/hyakunin-isshu/17/shimonoku", "百人一首　第17番　下の句当て", "ogura-shimonoku"],
+    ["/practice/hyakunin-isshu/17/author", "百人一首　第17番　作者当て", "ogura-author"],
+    ["/practice/hyakunin-isshu/17/kimariji", "百人一首　決まり字", "ogura-kimariji"],
+    ["/practice/hyakunin-isshu/all", "百人一首　百首通し", "ogura-all"],
+    ["/practice/hyakunin-isshu/17/story", "二本の指", "ogura-17"],
+    ["/practice/hyakunin-isshu/17/story/", "二本の指", "ogura-17"],
     ["/karuta", "打鍵かるた", "karuta"],
     ["/karuta/", "打鍵かるた", "karuta"],
     ["/practice/long-text/spin-1-postcard", "ボーアに届いたはがき｜長文打ち", "long-text", "?v=2"],
@@ -318,7 +327,31 @@ describe("Slack and X link previews", () => {
     });
   });
 
-  it.each(["16", "18/", "017", "17/extra"])("does not create a story card for %s", number => {
+  it("百首の画像は歌番号と一致し、暗記の初期HTML・共有情報には答えを載せない", async () => {
+    for (const { number, id, segments, author, authorReading } of ogura) {
+      for (const [suffix, mode] of [["", "一首通し"], ["shimonoku", "下の句当て"], ["author", "作者当て"], ["kimariji", "決まり字"]]) {
+        const path = `/practice/hyakunin-isshu/${number}` + (suffix && "/" + suffix);
+        const html = await preview(path, "Twitterbot/1.0");
+        const [title, , image] = expectShareCard(html, origin, path);
+        expect(title).toBe("百人一首　" + (suffix === "kimariji" ? "" : `第${number}番　`) + mode + "｜打鍵部");
+        expect(image).toBe(`${origin}/og-${suffix ? "ogura-" + suffix : id}.png`);
+        if (!suffix) continue;
+        const hidden = suffix === "author" ? [author, authorReading] : segments.slice(3).flatMap(s => [s.text, s.reading]);
+        if (suffix === "kimariji") hidden.push(author, authorReading, `第${number}番`, id);
+        if (number === 17 && suffix === "author") hidden.push("ありわらのなりひらあそん");
+        for (const value of hidden) expect(html, path).not.toContain(value);
+        expect(html).not.toContain("/17/story");
+      }
+    }
+  });
+
+  it("一首通し100枚、暗記3枚、百首通し1枚は既存の一覧・物語とすべて別のPNG", () => {
+    const names = [...ogura.map(item => item.id), "ogura-shimonoku", "ogura-author", "ogura-kimariji", "ogura-all", "ogura", "ogura-17"];
+    const hashes = names.map(name => createHash("sha256").update(readFileSync(`public/og-${name}.png`)).digest("hex"));
+    expect(new Set(hashes).size).toBe(106);
+  });
+
+  it.each(["0", "101/", "18/story", "017", "17/extra"])("does not create a story card for %s", number => {
     expect(pageOgp("/practice/hyakunin-isshu/" + number)).toBeNull();
   });
 

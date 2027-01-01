@@ -62,7 +62,7 @@ function PracticeContent({ route, choice }: { route: PracticeRoute; choice: Pers
   }
   if (route.page === "ogura" || route.page === "karuta") {
     const { Page } = practicePages[route.page === "ogura" ? oguraPath : karutaPath];
-    return <PracticeLayout route={route}><Page choice={choice} /></PracticeLayout>;
+    return <PracticeLayout route={route}><Page choice={choice} target={route.page === "ogura" ? route.target : undefined} /></PracticeLayout>;
   }
   if (route.page === "passage") {
     const { Page } = practicePages[longTextPath];

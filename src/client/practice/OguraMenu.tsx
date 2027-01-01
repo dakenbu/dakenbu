@@ -7,9 +7,10 @@ interface Props {
   progress: Progress;
   disabled: boolean;
   playing: boolean;
+  initialMode?: Mode;
   refresh: () => void;
-  begin: (item: OguraPoem, mode: Mode, filters?: Filters) => void;
-  beginHundred: (restart: boolean) => void;
+  begin: (item: OguraPoem, mode: Exclude<Mode, "hundred">, filters?: Filters) => void;
+  beginHundred: (restart?: Progress) => void;
   children: ReactNode;
 }
 
@@ -20,8 +21,21 @@ function startOnce(begin: () => void) {
   return (event: MouseEvent) => { if (event.detail <= 1) begin(); };
 }
 
-export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHundred, children }: Props) {
-  const [mode, setMode] = useState<Mode>("full");
+export function HundredStart({ progress, disabled, beginHundred }: Pick<Props, "progress" | "disabled" | "beginHundred">) {
+  const finished = progress.completed === ogura.length;
+  return <div className="flex flex-wrap items-center gap-3">
+    <p>{finished ? "百首通しを完走しました" : `${progress.completed} / 100首 完了`}</p>
+    {/* A held click or Space on "resume" must never activate "restart". */}
+    <button key={finished ? "restart-" + (progress.lap ?? 1) : "resume"} type="button" className="btn-keycap min-h-11 px-3 py-2"
+      disabled={disabled} onClick={startOnce(() => beginHundred(finished ? progress : undefined))}>
+      {finished ? "新しい回を始める" : `第${progress.completed + 1}番から始める`}
+    </button>
+    {finished && <p className="w-full text-sm">再開できるのは新しい回だけです。歌ごとの記録と「苦手な歌」は残ります。</p>}
+  </div>;
+}
+
+export function OguraMenu({ progress, disabled, playing, initialMode = "full", refresh, begin, beginHundred, children }: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [filters, setFilters] = useState<Filters>({});
   const [page, setPage] = useState(0);
   if (playing) return null;
@@ -36,7 +50,6 @@ export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHu
   const matches = selectPoems(progress, mode, filters);
   const pages = Math.ceil(matches.length / 10);
   const current = Math.max(0, Math.min(page, pages - 1));
-  const finished = progress.completed === ogura.length;
 
   return <div className="ogura-menu">
     <div role="group" aria-label="練習の種類" className="flex flex-wrap gap-2">
@@ -47,15 +60,7 @@ export function OguraMenu({ progress, disabled, playing, refresh, begin, beginHu
     </div>
     <button type="button" className={mode === "hundred" ? "action-link disabled:opacity-50" : "btn-keycap-light min-h-11 px-3 py-2"}
       disabled={disabled} onClick={startOnce(() => begin(todayPoem(), "full"))}><span>今日の一首</span></button>
-    {mode === "hundred" ? <div className="flex flex-wrap items-center gap-3">
-      <p>{finished ? "百首通しを完走しました" : `${progress.completed} / 100首 完了`}</p>
-      {/* A held click or Space on "resume" must never activate "restart". */}
-      <button key={finished ? "restart-" + (progress.lap ?? 1) : "resume"} type="button" className="btn-keycap min-h-11 px-3 py-2"
-        disabled={disabled} onClick={startOnce(() => beginHundred(finished))}>
-        {finished ? "新しい回を始める" : `第${progress.completed + 1}番から始める`}
-      </button>
-      {finished && <p className="w-full text-sm">再開できるのは新しい回だけです。歌ごとの記録と「苦手な歌」は残ります。</p>}
-    </div> : <>
+    {mode === "hundred" ? <HundredStart progress={progress} disabled={disabled} beginHundred={beginHundred} /> : <>
       {mode === "kimari" && <p>{kimariNote}</p>}
       {memory && <p>ヒントなしで正解　{solo} / 100首</p>}
       <div className="ogura-filters">

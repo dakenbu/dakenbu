@@ -1,10 +1,31 @@
 import summaries from "virtual:passage-summaries";
-import { searchDescription } from "../../shared/search-copy";
+import { matchPage, oguraPath, oguraStoryPath } from "../../shared/page-routes";
+import { oguraMeta, searchDescription } from "../../shared/search-copy";
 import { canonicalPath } from "../../shared/seo";
 
 export function updateSeo(pathname: string) {
   const head = document.head;
   const path = canonicalPath(pathname);
+  const origin = head.dataset.origin || location.origin;
+  const route = matchPage(pathname);
+  if (route?.page === "ogura-practice" || route?.page === oguraPath || route?.page === oguraStoryPath) {
+    const card = oguraMeta(route.path, route.page === "ogura-practice" ? route.target : undefined);
+    document.title = card.title;
+    const set = (attr: "name" | "property", key: string, value: string) => {
+      const tag = head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`) ?? document.createElement("meta");
+      tag.setAttribute(attr, key);
+      tag.content = value;
+      if (!tag.parentNode) head.append(tag);
+    };
+    set("property", "og:url", origin + card.path);
+    set("name", "twitter:card", "summary_large_image");
+    for (const [key, value] of Object.entries({
+      title: card.title, description: card.description, image: origin + card.imagePath, "image:alt": card.imageAlt,
+    })) {
+      set("property", "og:" + key, value);
+      set("name", "twitter:" + key, value);
+    }
+  }
   const passage = path?.startsWith("/practice/long-text/")
     ? summaries.find(item => path === "/practice/long-text/" + item.id) : undefined;
   const description = searchDescription(pathname, passage?.title);
@@ -23,7 +44,7 @@ export function updateSeo(pathname: string) {
     robots?.remove();
     const link = canonical ?? document.createElement("link");
     link.rel = "canonical";
-    link.href = (head.dataset.origin || location.origin) + path;
+    link.href = origin + path;
     if (!canonical) head.append(link);
   } else {
     canonical?.remove();

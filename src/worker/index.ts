@@ -7,7 +7,7 @@ import { robotsTxt, sitemapXml } from "./lib/seo";
 import { legacyChallengeRedirect } from "../shared/challenges";
 import { homeDescription, homeTitle } from "../shared/search-copy";
 import { notFoundHtml, pageHtml } from "./lib/page-html";
-import { fixedPages } from "../shared/page-routes";
+import { fixedPages, oguraPath } from "../shared/page-routes";
 import { isTrainingPath } from "../shared/training-page";
 import { maintainTournaments, TOURNAMENT_CRON } from "./lib/tournament-maintenance";
 import { runWeeklyDigestCron } from "./lib/digest";
@@ -230,6 +230,7 @@ for (const route of [
   "/",
   ...fixedPages.flatMap(path => [path, path + "/"]),
   "/practice/long-text/*",
+  oguraPath + "/*",
   "/dashboard/rooms/*",
   "/dashboard/tournaments/*",
   "/tournaments/join/*",

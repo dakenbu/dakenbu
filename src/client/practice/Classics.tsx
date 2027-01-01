@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
-import { karutaPath, oguraStoryPath } from "../../shared/page-routes";
+import { karutaPath, matchPage, oguraAllPath, oguraPath, oguraPracticePath, oguraStoryPath, type OguraTarget } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
 import { keepTypingFocus } from "../components/TypingGame";
 import { keyCodeForSound } from "../components/useTypingInput";
-import { Link } from "../lib/router";
+import { Link, navigate } from "../lib/router";
 import { soundEngine } from "../lib/sound";
 import { OguraSources } from "./OguraSources";
-import { OguraMenu, kimariNote } from "./OguraMenu";
+import { HundredStart, OguraMenu, kimariNote } from "./OguraMenu";
 import { OguraPaper, OguraTyping } from "./OguraTyping";
-import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters } from "./ogura-progress";
+import { loadProgress, openedProgress, progressDeleted, readProgress, refreshProgress, saveCurrent, saveProgress, selectPoems, type Filters, type Progress } from "./ogura-progress";
 import { kanaRequirements, PracticeMethod, type PersonalMethod } from "../components/PracticeMethod";
 import { authorReadings, modes, type Action, start, update, type Mode, type Round } from "./classics.ts";
 import "./classics.css";
@@ -20,14 +20,14 @@ function title(item: OguraPoem, mode: Mode, visible: boolean) {
   return `小倉百人一首　第${item.number}番${author}`;
 }
 
-function Exercise({ round, completed, dispatch, next, close }: {
-  round: Round; completed: number; dispatch: (action: Action) => void; next: () => void; close: () => void;
+function Exercise({ round, progress, dispatch, next, close }: {
+  round: Round; progress: Progress; dispatch: (action: Action) => void; next: (restart?: Progress) => void; close: () => void;
 }) {
   const [vertical, setVertical] = useState(false);
   const startedByClick = useRef(false);
   const { item, mode, status, usedModel, answer } = round;
   const done = status === "done";
-  const finished = mode === "hundred" && item.number === ogura.length && completed === ogura.length;
+  const finished = mode === "hundred" && item.number === ogura.length && progress.completed === ogura.length;
   const visible = usedModel || done;
 
   // The input unmounts on the final press. Keep its keyup through the result.
@@ -77,14 +77,14 @@ function Exercise({ round, completed, dispatch, next, close }: {
       </div>
     </div>
     {mode === "kimari" && <p className="text-sm">{kimariNote}</p>}
-    {mode === "hundred" && <p>{completed} / 100首 完了</p>}
+    {mode === "hundred" && <p>{progress.completed} / 100首 完了</p>}
     {done ? <>
       <OguraPaper round={round} vertical={vertical} />
       {answer && !("kana" in answer) && answer.missedOnFinish &&
         <p aria-live="polite" className="font-bold text-shu">最後の入力にミスがありました。</p>}
       <p role="status" className="mb-3 text-lg font-bold text-pine">{usedModel ? "手本使用" : "自力で正解"}</p>
-      {finished && <p>百首通しを完走しました</p>}
-    </> : <OguraTyping round={round} vertical={vertical} close={close}
+      {finished && <HundredStart progress={progress} disabled={false} beginHundred={next} />}
+    </> : <OguraTyping key={item.id} round={round} vertical={vertical} close={close}
       complete={answer => dispatch({ type: "complete", answer })} />}
     <div className="mb-3 flex flex-wrap items-center gap-3">
       {done && !finished &&
@@ -100,16 +100,21 @@ function Exercise({ round, completed, dispatch, next, close }: {
         onClick={() => dispatch({ type: "show" })}><span>答えを見る</span></button>}
       <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
         onClick={close}><span>練習を閉じる</span></button>
+      {mode === "full" && item.number === 17 &&
+        <Link to={oguraStoryPath} className="action-link"><span>物語「二本の指」<PageLinkIcon /></span></Link>}
     </div>
     <OguraSources item={mode === "kimari" && !visible ? undefined : item} />
   </article>;
 }
 
-export default function Classics({ choice }: { choice: PersonalMethod }) {
+export default function Classics({ choice, target }: { choice: PersonalMethod; target?: OguraTarget }) {
   const [round, setRound] = useState<Round | { status: "stopped"; mode: Mode; retried?: boolean }>();
   const [session, setSession] = useState(loadProgress);
   const opened = useRef<ReturnType<typeof openedProgress>>({ lap: null, recordId: undefined });
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!target);
+  const active = useRef<OguraTarget | undefined>(undefined);
+  const restartFrom = useRef<Progress | undefined>(undefined);
+  const provisional = useRef<Round | undefined>(undefined);
   const { progress } = session;
 
   // Adopt the first identified record once, including after a failed
@@ -150,33 +155,92 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
   }, [idle, open]);
 
   function close() {
-    setSession(refreshProgress);
-    setRound(undefined);
+    navigate(oguraPath);
   }
 
-  function beginHundred(restart: boolean, method = choice.method) {
-    const current = refreshProgress(session);
+  // null is a confirmed empty store. A failed write also retains its read baseline.
+  function hasReadProgress(current: typeof session) {
+    return current.previous !== undefined || current.pausedAt !== undefined;
+  }
+
+  function beginHundred(restart?: Progress, method = choice.method, current = refreshProgress(session)) {
     const finished = current.progress.completed === ogura.length;
     // A stale start or next button must not reset a completed run.
-    if (finished && (!restart || current.progress.lap !== progress.lap)) {
+    if (finished && (!restart || current.progress.lap !== restart.lap || current.progress.recordId !== restart.recordId)) {
       setSession(current);
-      close();
+      setRound(undefined);
       return;
     }
     const initial = start(ogura[finished ? 0 : current.progress.completed], "hundred", method);
+    provisional.current = !current.screenOnly && !hasReadProgress(current) ? initial : undefined;
     launch(initial, saveCurrent(current, initial, finished));
   }
 
-  function begin(item: OguraPoem, mode: Mode, filters?: Filters) {
-    const initial = start(item, mode, choice.method);
-    const current = refreshProgress(session);
-    if ((filters?.weak || filters?.status)
-      && !selectPoems(current.progress, mode, filters).some(poem => poem.id === item.id)) {
-      setSession(current);
+  // Only the first successful refresh can move an untouched provisional question.
+  useLayoutEffect(() => {
+    if (!round || provisional.current !== round || !hasReadProgress(session)) return;
+    provisional.current = undefined;
+    if (round.item.number !== progress.completed + 1) {
+      beginHundred(undefined, round.method, session);
+    }
+  }, [round, session]);
+
+  function begin(item: OguraPoem, mode: Exclude<Mode, "hundred">, filters?: Filters) {
+    if (filters?.weak || filters?.status) {
+      const current = refreshProgress(session);
+      if (!selectPoems(current.progress, mode, filters).some(poem => poem.id === item.id)) {
+        setSession(current);
+        return;
+      }
+    }
+    navigate(oguraPracticePath(item.number, mode));
+  }
+
+  // A history jump can skip the menu and land on the same stable target.
+  // Drop just the exercise, including its input engine, before opening it again.
+  useEffect(() => {
+    if (!target) return;
+    const revisit = () => {
+      const route = matchPage(window.location.pathname);
+      if (route?.page !== "ogura-practice" || route.target !== target) return;
+      active.current = undefined;
+      setRound(undefined);
+    };
+    // A back/forward cache restore can skip popstate.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && (target.mode !== "hundred" || round?.status !== "playing")) revisit();
+    };
+    window.addEventListener("popstate", revisit);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("popstate", revisit);
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [target, round?.status]);
+
+  // The router renders even for a jump between identical URLs. The active
+  // target guards ordinary renders and StrictMode's repeated layout effect.
+  useLayoutEffect(() => {
+    if (target && choice.restore && (active.current !== target || !round)) {
+      choice.restore();
       return;
     }
-    launch(initial, saveCurrent(current, initial));
-  }
+    if (active.current === target) return;
+    active.current = target;
+    const restart = restartFrom.current;
+    restartFrom.current = undefined;
+    if (!target) {
+      setSession(refreshProgress);
+      setRound(undefined);
+      return;
+    }
+    setOpen(true);
+    if (target.mode === "hundred") beginHundred(restart);
+    else {
+      const initial = start(ogura[target.number - 1], target.mode, choice.method);
+      launch(initial, saveCurrent(refreshProgress(session), initial));
+    }
+  });
 
   function launch(initial: Round, current: typeof session) {
     void soundEngine.prepare();
@@ -210,28 +274,45 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
     setRound(result);
   }
 
-  const solo = <section className="classics" aria-label="一人練習">
-    {!round && <div className="mb-5"><PracticeMethod choice={choice} /></div>}
-    {round?.status !== "stopped" &&
+  // Both boards consume physical strokes. A phone can deliver text without a keydown.
+  function keepQuestion() {
+    provisional.current = undefined;
+  }
+
+  const solo = <section className="classics" aria-label="一人練習"
+    onKeyDown={e => { if (e.defaultPrevented && !e.repeat) keepQuestion(); }}
+    onInput={keepQuestion} onCompositionEnd={keepQuestion}>
+    {!target && <>
+      <div className="mb-5"><PracticeMethod choice={choice} /></div>
       <p className="mb-3 text-sm text-ink-muted">
-        {!round && choice.method === "kana" && kanaRequirements}
+        {choice.method === "kana" && kanaRequirements}
         <span className="inline-block max-w-full">本文は縦書きにもできます。</span>
-      </p>}
-    {round ? <h2 className="sr-only">一人練習</h2> : <h2>
+      </p>
+    </>}
+    {target ? <h2 className="sr-only">一人練習</h2> : <h2>
       <button type="button" className="classic-choice w-full text-left font-bold text-pine"
         aria-expanded={open} onClick={() => setOpen(!open)}>一人練習　{open ? "閉じる" : "開く"}</button>
     </h2>}
     {open && <>
-      {!round && <p className="text-sm">保存できる場合は、百人一首の進捗をこのブラウザに保存し、同じブラウザを使う人と共有します。入力した文字は保存しません。</p>}
+      {target
+        ? <p className="mb-3 text-sm text-ink-muted">保存した進捗は同じブラウザを使う人と共有します。入力した文字は保存しません。</p>
+        : <p className="text-sm">保存できる場合は、進捗をこのブラウザに保存し、同じブラウザを使う人と共有します。入力した文字は保存しません。</p>}
       {session.previous === undefined && round?.status !== "stopped" &&
         <p role="alert" className="text-shu">{session.pendingAfterReload
           ? "未保存の記録があります。次の練習で保存を試みます。"
           : "現在、進捗を保存できません。"}</p>}
-      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!round}
-        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={beginHundred}>
+      <OguraMenu progress={progress} disabled={!!choice.restore} playing={!!target} initialMode={target?.mode}
+        refresh={() => setSession(refreshProgress)} begin={begin} beginHundred={restart => {
+          restartFrom.current = restart;
+          navigate(oguraAllPath);
+        }}>
         <details><summary className="cursor-pointer py-2 text-xs text-pine">出典と利用条件</summary>
           <OguraSources /></details>
       </OguraMenu>
+      {target?.mode === "hundred" && !round && <div className="classic-sheet">
+        <HundredStart progress={progress} disabled={!!choice.restore} beginHundred={beginHundred} />
+        <button type="button" className="action-link" onClick={close}><span>練習を閉じる</span></button>
+      </div>}
     </>}
     {round?.status === "stopped" ? <article className="classic-sheet">
       <p role="alert" className="mb-2 text-shu">
@@ -250,14 +331,15 @@ export default function Classics({ choice }: { choice: PersonalMethod }) {
             return;
           }
           setSession(current);
-          setRound(undefined);
+          close();
         }}>進捗を再読み込み</button>
-    </article> : round && <Exercise round={round} completed={progress.completed} dispatch={dispatch} close={close}
-      next={() => beginHundred(false, round.method)} />}
+    </article> : round && <Exercise key={round.mode === "hundred" ? "hundred" : round.item.id + round.mode}
+      round={round} progress={progress} dispatch={dispatch} close={close}
+      next={restart => beginHundred(restart, round.method)} />}
   </section>;
   return <>
     {solo}
-    {!round && <>
+    {!target && <>
       <section className="classic-choice">
         <h2 className="font-bold text-pine">物語で学ぶ百人一首</h2>
         <p className="mt-1 text-sm">

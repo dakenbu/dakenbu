@@ -11,6 +11,9 @@ const shell = readFileSync("index.html", "utf8");
 const privateFixed = ["/dashboard", "/dashboard/tournaments", "/tournaments/join", "/login", "/verify-email", "/live"];
 const paths = [
   "/", ...fixedPages.filter(p => !privateFixed.includes(p) && p !== "/demo"),
+  "/practice/hyakunin-isshu/all",
+  ...Array.from({ length: 100 }, (_, i) => ["", "/author", "/shimonoku", "/kimariji"]
+    .map(suffix => `/practice/hyakunin-isshu/${i + 1}${suffix}`)).flat(),
   ...CHALLENGE_IDS.map(id => CHALLENGES[id].path),
   ...catalog.passage.map(({ id }) => "/practice/long-text/" + id),
 ];
@@ -52,7 +55,7 @@ it.each([
   ["/guide/room", /タイピングの全体練習やチーム対戦.*交流戦の打鍵リレー.*個人戦の打鍵杯.*大会の運営/],
   ["/practice/long-text", /教養編・学部編・専門編.*時間制限なし.*タイピング練習/],
   ["/practice/hyakunin-isshu", /小倉百人一首の全100首.*ローマ字入力.*JISかな入力.*タイピング練習.*縦書きと横書き.*下の句や作者/],
-  ["/practice/hyakunin-isshu/17", /物語で学ぶ百人一首.*第17番.*ローマ字で打つと絵が動きます/],
+  ["/practice/hyakunin-isshu/17/story", /物語で学ぶ百人一首.*第17番.*ローマ字で打つと絵が動きます/],
   ["/karuta", /第1〜3番.*2人対戦.*上の句.*下の句をローマ字で.*札/],
   ["/practice/endurance", /3分・5分・10分.*タイピングのペースと正確率/],
   ["/practice/overtime", /30秒.*タイピング練習.*正確に打つほど持ち時間を延ばせます/],
@@ -68,7 +71,7 @@ it.each([
 it.each([
   ["/practice/long-text", "長文打ち", "教養編・学部編・専門編から文章を選び、時間制限なしで最後まで打つタイピング練習です。"],
   ["/practice/hyakunin-isshu", "百人一首", "小倉百人一首の全100首をローマ字入力かJISかな入力で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。"],
-  ["/practice/hyakunin-isshu/17", "二本の指", "物語で学ぶ百人一首　第17番。物語を読み進め、ローマ字で打つと絵が動きます。"],
+  ["/practice/hyakunin-isshu/17/story", "二本の指", "物語で学ぶ百人一首　第17番。物語を読み進め、ローマ字で打つと絵が動きます。"],
   ["/karuta", "打鍵かるた", "小倉百人一首の第1〜3番を使う2人対戦です。上の句を読んで、下の句をローマ字で先に正しく打つと札を取れます。"],
 ])("uses one canonical URL and introduction for both spellings of %s", async (path, title, description) => {
   for (const url of [path, path + "/"]) {
@@ -157,7 +160,8 @@ it.each([...privateFixed, "/live/", "/live/" + "A".repeat(22), "/live/broken", "
 });
 
 it.each(["/unknown", "/practice/long-text/missing", "/open/missing", "/missing.png", "/r/test/unknown",
-  "/practice/hyakunin-isshu/16", "/practice/hyakunin-isshu/18/", "/practice/hyakunin-isshu/017", "/practice/hyakunin-isshu/17/extra"])(
+  "/practice/hyakunin-isshu/0", "/practice/hyakunin-isshu/101", "/practice/hyakunin-isshu/18/story/",
+  "/practice/hyakunin-isshu/17/ate", "/practice/hyakunin-isshu/17//", "/practice/hyakunin-isshu/all/author", "/practice/hyakunin-isshu/017", "/practice/hyakunin-isshu/17/extra"])(
   "never serves the home shell at %s", async path => {
     const res = await request(path);
     expect(res.status).toBe(404);

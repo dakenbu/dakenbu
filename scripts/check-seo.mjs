@@ -9,8 +9,19 @@ const base = "http://127.0.0.1";
 const read = file => readFileSync(file, "utf8");
 const shell = read(assets + "/index.html");
 const entry = shell.match(/<script type="module"[^>]+src="([^"]+)"/)[1];
-const initial = read(assets + entry) + read(assets + "/../bundle/index.js");
-const story = "/practice/hyakunin-isshu/17";
+const client = read(assets + entry);
+const workerBundle = read(assets + "/../bundle/index.js");
+const hub = "/practice/hyakunin-isshu";
+const story = hub + "/17/story";
+const pilot = JSON.parse(read("data/classics/pilot.json"));
+const additions = JSON.parse(read("data/classics/ogura.json"));
+for (const { id, number, segments } of [...pilot, ...additions]) {
+  const longest = segments.map(s => s.reading).sort((a, b) => b.length - a.length)[0];
+  assert.ok(!client.includes(id) && !client.includes(longest), "Unexpected poem in entry: " + id);
+  // The Worker uses only poems 1–3 for 打鍵かるた.
+  if (number > 3) assert.ok(!workerBundle.includes(id) && !workerBundle.includes(longest), "Unexpected poem in Worker: " + id);
+}
+const initial = client + workerBundle;
 const manuscript = JSON.parse(read("data/classics/ogura-story-17/manuscript.json"));
 assert.ok(!initial.includes(manuscript.segments[0].display), "Unexpected story in entry or Worker");
 const files = readdirSync("data/practice").filter(file => file.endsWith(".json"));
@@ -124,6 +135,10 @@ try {
   assert.ok(urls.includes(base + "/"));
   assert.ok(urls.includes(base + "/practice/hyakunin-isshu"));
   assert.ok(urls.includes(base + story));
+  assert.ok(urls.includes(base + hub + "/all"));
+  for (let number = 1; number <= 100; number++) {
+    for (const suffix of ["", "/author", "/shimonoku", "/kimariji"]) assert.ok(urls.includes(base + hub + "/" + number + suffix));
+  }
   assert.ok(urls.includes(base + "/karuta"));
   assert.equal(new Set(urls).size, urls.length);
   for (const file of files) assert.ok(urls.includes(base + "/practice/long-text/" + file.slice(0, -5)));
@@ -150,7 +165,7 @@ try {
     const links = Array.from(main.querySelectorAll("a"), a => a.getAttribute("href"));
     assert.ok(links.length, path);
     for (const link of links) assert.ok(urls.includes(base + link), path + " → " + link);
-    assert.equal(links.includes(story), path === "/practice/hyakunin-isshu", path);
+    assert.equal(links.includes(story), path === hub || path === hub + "/17", path);
     if (path === story) {
       assert.ok(links.includes("/practice/hyakunin-isshu"));
       assert.equal(heading, "二本の指");
@@ -165,7 +180,7 @@ try {
     pages.set(path, { title: doc.title, description, heading });
     doc.defaultView.close();
   }
-  const missingPages = ["/missing", "/practice/long-text/missing", "/practice/hyakunin-isshu/18", story + "/extra",
+  const missingPages = ["/missing", "/practice/long-text/missing", hub + "/18/story", hub + "/017", hub + "/0", hub + "/101", hub + "/17/ate", story + "/extra",
     "/guide/unknown", "/guide/start...", "/guide/lab.v2"];
   for (const path of [...missingPages, "/assets/missing.js", "/missing.png", "/missing.js", "/missing.html"]) {
     const res = await get(path);
@@ -265,7 +280,7 @@ try {
     }
     assert.equal((await page.title()).replace(/ *\| */g, "｜"), title, path);
   };
-  for (const path of ["/training", "/practice", "/practice/hyakunin-isshu", story, "/karuta", "/guide/start", "/guide/room", "/"]) {
+  for (const path of ["/training", "/practice", hub, hub + "/17", hub + "/all", story, "/karuta", "/guide/start", "/guide/room", "/"]) {
     await page.goto(origin + path);
     await checkPage(path);
   }
@@ -295,6 +310,7 @@ try {
   for (const [path, canonical] of [
     ["/practice/?test=1", "/practice"], ["/practice/hyakunin-isshu/", "/practice/hyakunin-isshu"],
     [story + "/", story],
+    ...["/17", "/17/author", "/17/shimonoku", "/17/kimariji", "/all"].map(s => [hub + s + "/", hub + s]),
     ["/karuta/", "/karuta"],
     ["/guide/start", "/guide/start"], ["/guide/room", "/guide/room"], ["/training/", "/training"],
     ["/live", ""], ["/demo", "/"], ["/login", ""], ["/", "/"],

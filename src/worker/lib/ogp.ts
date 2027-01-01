@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { guides, pageCards, roomCards, searchDescription } from "../../shared/search-copy";
+import { guides, oguraMeta, pageCards, roomCards, searchDescription } from "../../shared/search-copy";
 import cards from "./page-cards.json";
 import { challengeForPath, mapChallenges } from "../../shared/challenges";
 import { matchPage } from "../../shared/page-routes";
@@ -45,6 +45,7 @@ export function pageOgp(pathname: string): OgpMeta | null {
   if (page === "invalid-tournament-invite") return pageMeta("/tournaments/join", "tournament-join");
   if (page === "settings") return pageMeta(path, "settings");
   if (page === "room") return pageMeta(path, roomCards[route.section]);
+  if (page === "ogura-practice") return oguraMeta(path, route.target);
 
   if (page === "passage") {
     const title = passageTitles[`../../../data/practice/${route.id}.json`];

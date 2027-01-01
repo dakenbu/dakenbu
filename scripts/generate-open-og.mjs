@@ -451,8 +451,39 @@ const pageIllustrations = {
   overtime: { src: "scripts/og-practice/overtime.webp", paper: true },
 };
 
-async function renderPage({ index, page: [title, description] }, icon) {
-  const art = pageIllustrations[index];
+function renderPoem({ number, segments, author }, icon) {
+  // Reserve the bottom strip for X's title overlay. Keep each phrase in one column.
+  const longest = Math.max(...segments.map(s => s.text.length));
+  const size = Math.min(72, Math.floor(464 / longest));
+  const authorSize = Math.min(48, Math.floor(450 / author.length));
+  return `<!doctype html><html lang="ja"><meta charset="utf-8">
+  <style>
+    body { margin: 0; background: #F7F6F0; color: #202622; font-family: "Hiragino Sans", sans-serif; }
+    main { margin: 36px 64px; border-top: 10px solid #176448; border-bottom: 2px solid #176448;
+      height: 556px; display: grid; grid-template-columns: 310px 1fr; }
+    section { margin: 36px 0 68px; border-right: 1px solid #b3c7bb; }
+    header { display: flex; align-items: center; gap: 16px; font-size: 38px; font-weight: 700; }
+    img { width: 68px; border-radius: 12px; }
+    h1 { margin: 52px 0 0; font-size: 56px; color: #176448; line-height: 1.45; }
+    small { display: block; font-size: 38px; }
+    footer { margin-top: 40px; font-size: 18px; line-height: 1.6; }
+    article { display: flex; flex-direction: row-reverse; justify-content: space-evenly;
+      margin: 28px 0 64px; font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-weight: 600; }
+    span { writing-mode: vertical-rl; white-space: nowrap; font-size: ${size}px; line-height: 1; }
+    .author { align-self: flex-end; font-size: ${authorSize}px; color: #176448; }
+  </style>
+  <main>
+    <section><header><img src="${icon}">打鍵部</header>
+      <h1>百人一首<small>第${number}番<br>一首通し</small></h1>
+      <footer>日本語版 Wikisource 投稿者<br>『小倉百人一首』版 240235<br>打鍵部 校訂・分句　CC BY-SA 4.0</footer>
+    </section>
+    <article>${segments.map(s => `<span>${s.text}</span>`).join("")}<span class="author">${author}</span></article>
+  </main></html>`;
+}
+
+async function renderPage({ index, page: [title, description], poem, oguraPage }, icon) {
+  if (poem) return renderPoem(poem, icon);
+  const art = pageIllustrations[oguraPage ? "ogura" : index];
   const illustration = art ? (await readFile(art.src)).toString("base64") : "";
   return `<!doctype html><html lang="ja"><meta charset="utf-8">
   <style>
@@ -479,8 +510,19 @@ async function renderPage({ index, page: [title, description] }, icon) {
 }
 
 const pages = JSON.parse(await readFile("src/worker/lib/page-cards.json", "utf8"));
+const poems = (await Promise.all(["pilot", "ogura"].map(async file =>
+  JSON.parse(await readFile(`data/classics/${file}.json`, "utf8")),
+))).flat();
+// Use three-digit poem IDs so that ogura-017 never overwrites the story's ogura-17.
+if (poems.length !== 100 || poems.some(({ number, id, segments }, i) =>
+  number !== i + 1 || id !== `ogura-${String(number).padStart(3, "0")}` || segments.length !== 5
+)) throw new Error("百人一首の歌番号・ID・句数を確認してください");
+
 const CARDS = [
-  ...Object.entries(pages).map(([index, page]) => ({ index, page, output: `public/og-${index}.png` })),
+  ...Object.entries(pages).flatMap(([index, page]) => index === "ogura-full"
+    ? poems.map(poem => ({ index: poem.id, page, poem, oguraPage: true, output: `public/og-${poem.id}.png` }))
+    : [{ index, page, oguraPage: ["ogura-shimonoku", "ogura-author", "ogura-kimariji", "ogura-all"].includes(index),
+        output: `public/og-${index}.png` }]),
   {
     output: "public/og-image.png",
     index: "home",
@@ -570,6 +612,7 @@ const workDir = await mkdtemp(join(tmpdir(), "dakenbu-og-"));
 
 try {
   for (const card of CARDS) {
+    if (process.argv.includes("--ogura-pages-only") && !card.oguraPage) continue;
     if (process.argv.includes("--ogura-17-only") && card.index !== "ogura-17") continue;
     if (process.argv.includes("--world-only") && card.urlText !== "/open/world") continue;
     if (process.argv.includes("--pages-only") && !card.page) continue;

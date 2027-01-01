@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { matchPage } from "../../shared/page-routes";
+import { matchPage, oguraPracticePath, oguraPracticePaths } from "../../shared/page-routes";
 import { JapaneseTypingEngine, normalizeReading } from "../../shared/typing-engine";
 import { createWordEngine } from "../../shared/word-typing";
 import * as game from "../components/TypingGame";
@@ -58,6 +58,26 @@ describe("自主練", () => {
     })));
   });
 
+  it("百首の4方式と百首通しは一覧・直リンク・末尾スラッシュで同じ行き先になる", () => {
+    const paths = new Set(["/practice/hyakunin-isshu/all"]);
+    for (let number = 1; number <= 100; number++) {
+      for (const [mode, suffix] of [["full", ""], ["lower", "/shimonoku"], ["author", "/author"], ["kimari", "/kimariji"]] as const) {
+        const path = `/practice/hyakunin-isshu/${number}${suffix}`;
+        expect(oguraPracticePath(number, mode)).toBe(path);
+        paths.add(path);
+        for (const url of [path, path + "/"]) {
+          expect(matchPage(url)).toEqual({ page: "ogura-practice", path, target: { mode, number } });
+          expect(practiceRoute(url)).toMatchObject({ page: "ogura", target: { mode, number } });
+        }
+      }
+    }
+    expect(new Set(oguraPracticePaths)).toEqual(paths);
+    for (const suffix of ["", "/"]) {
+      expect(practiceRoute("/practice/hyakunin-isshu/all" + suffix)).toMatchObject({ page: "ogura", target: { mode: "hundred" } });
+    }
+    for (const n of [0, 1.5, 101, NaN]) expect(() => oguraPracticePath(n)).toThrow(RangeError);
+  });
+
   it("keeps menu, list and manuscript routes separate", () => {
     expect(practiceRoute("/practice/")?.page).toBe("menu");
     expect(practiceRoute("/practice/endurance/")?.page).toBe("endurance");
@@ -70,14 +90,14 @@ describe("自主練", () => {
       const path = "/practice/hyakunin-isshu" + suffix;
       expect(matchPage(path)).toEqual({ page: "/practice/hyakunin-isshu", path: "/practice/hyakunin-isshu" });
       expect(practiceRoute(path)).toEqual({ page: "ogura", title: "百人一首" });
-      const story = "/practice/hyakunin-isshu/17";
+      const story = "/practice/hyakunin-isshu/17/story";
       expect(matchPage(story + suffix)).toEqual({ page: story, path: story });
       expect(practiceRoute(story + suffix)).toEqual({ page: "ogura-story", title: "二本の指" });
       expect(matchPage("/karuta" + suffix)).toEqual({ page: "/karuta", path: "/karuta" });
       expect(practiceRoute("/karuta" + suffix)).toEqual({ page: "karuta", title: "打鍵かるた" });
     }
     for (const path of ["/practice/classics", "/practice/hyakunin-isshu/unknown", "/karuta/unknown", "/practice/karuta",
-      ...["1", "16/", "18", "017", "170", "17/extra", "17//"].map(number => "/practice/hyakunin-isshu/" + number)]) {
+      ...["0", "101/", "18/story", "017", "170", "17/extra", "17//", "17/ate", "17/full", "all/author", "17/story/author"].map(number => "/practice/hyakunin-isshu/" + number)]) {
       expect(matchPage(path)).toBeNull();
       expect(practiceRoute(path)).toBeNull();
     }
@@ -136,7 +156,7 @@ describe("自主練", () => {
       await show("/practice");
       await show("/practice/hyakunin-isshu/");
       expect(host.querySelector("h1")?.textContent).toBe("百人一首");
-      const story = host.querySelector<HTMLAnchorElement>('a[href="/practice/hyakunin-isshu/17"]')!;
+      const story = host.querySelector<HTMLAnchorElement>('a[href="/practice/hyakunin-isshu/17/story"]')!;
       expect(story.textContent).toContain("第17番　二本の指");
       await show(story.pathname);
       expect(host.querySelector("h1")?.textContent).toBe("二本の指");

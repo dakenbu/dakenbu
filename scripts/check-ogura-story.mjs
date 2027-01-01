@@ -10,7 +10,7 @@ const { title, segments, references } = read("manuscript");
 const { author, roles, shortRoles, notes, credit } = read("choices");
 const scenes = read("scenes");
 const hub = "/practice/hyakunin-isshu";
-const path = hub + "/17";
+const path = hub + "/17/story";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const keys = segment => new JapaneseTypingEngine(segment.reading).getDisplayState().remainingRomaji;
 const mode = { 短め: shortRoles, ふつう: roles, 全文: roles.replaceAll("r", "t") };

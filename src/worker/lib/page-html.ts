@@ -1,5 +1,5 @@
 import { CHALLENGES, CHALLENGE_IDS } from "../../shared/challenges";
-import { karutaPath, oguraPath, oguraStoryPath } from "../../shared/page-routes";
+import { karutaPath, oguraAllPath, oguraPath, oguraPracticePath, oguraStoryPath } from "../../shared/page-routes";
 import { homeQuestion, searchDescription } from "../../shared/search-copy";
 import { publicPaths } from "../../shared/seo";
 import { escapeHtml, pageOgp, type OgpMeta } from "./ogp";
@@ -12,7 +12,7 @@ function related(path: string) {
     case "/": return ["/training", "/practice", karutaPath, ...courses, "/guide/start", "/guide/room", "/about"];
     case "/training": return ["/guide/romaji", "/practice"];
     case "/practice": return [library, oguraPath, "/practice/endurance", "/practice/overtime"];
-    case oguraPath: return ["/practice", oguraStoryPath, karutaPath, library];
+    case oguraPath: return ["/practice", oguraStoryPath, oguraAllPath, karutaPath, library];
     case oguraStoryPath: return [oguraPath];
     case karutaPath: return [oguraPath];
     case library: return ["/practice", ...Array.from(publicPaths).filter(p => p.startsWith(library + "/"))];
@@ -23,6 +23,8 @@ function related(path: string) {
     case "/privacy": return ["/terms", "/about"];
     case "/guide/romaji": return ["/training", "/practice"];
     default:
+      if (path === oguraPracticePath(17)) return [oguraPath, oguraStoryPath];
+      if (path.startsWith(oguraPath + "/")) return [oguraPath];
       if (path.startsWith(library + "/")) return [library, "/practice"];
       if (path.startsWith("/practice/")) return ["/practice", library];
       if (path.startsWith("/open/")) return [...courses.filter(p => p !== path), "/practice"];

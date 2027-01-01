@@ -1,5 +1,6 @@
 import summaries from "virtual:passage-summaries";
-import { karutaPath, oguraPath, oguraStoryPath } from "../../shared/page-routes";
+import { karutaPath, matchPage, oguraPath, oguraStoryPath } from "../../shared/page-routes";
+import { oguraMeta } from "../../shared/search-copy";
 import { passageSummary } from "./manuscript";
 import { preview, readingPreview } from "./preview";
 
@@ -50,8 +51,15 @@ export function practiceRoute(path: string) {
   if (clean === endurancePath) return { title: "耐久練習", page: "endurance" } as const;
   if (clean === overtimePath) return { title: "延長戦", page: "overtime" } as const;
   if (clean === longTextPath) return { title: "長文打ち", page: "list" } as const;
-  if (clean === oguraPath) return { title: "百人一首", page: "ogura" } as const;
-  if (clean === oguraStoryPath) return { title: "二本の指", page: "ogura-story" } as const;
+  if (path.startsWith(oguraPath)) {
+    const route = matchPage(path);
+    if (route?.page === oguraPath) return { title: "百人一首", page: "ogura" } as const;
+    if (route?.page === oguraStoryPath) return { title: "二本の指", page: "ogura-story" } as const;
+    if (route?.page === "ogura-practice") {
+      return { title: oguraMeta(route.path, route.target).heading, page: "ogura", target: route.target } as const;
+    }
+    return null;
+  }
   if (clean === karutaPath) return { title: "打鍵かるた", page: "karuta" } as const;
   if (!clean.startsWith(longTextPath + "/")) return null;
   const id = clean.slice(longTextPath.length + 1);

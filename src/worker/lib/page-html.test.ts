@@ -13,9 +13,16 @@ it("links directly to 百人一首 after 長文打ち before JavaScript starts",
     ["/practice/endurance", "耐久練習"], ["/practice/overtime", "延長戦"],
   ]);
   expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice">自主練</a>');
-  expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice/hyakunin-isshu/17">二本の指</a>');
-  expect(markup("/practice/hyakunin-isshu/17")).toContain('<a href="/practice/hyakunin-isshu">百人一首</a>');
-  expect(markup("/practice/hyakunin-isshu/17")).not.toMatch(/水くくるとは|龍田川|在原業平|\/karuta/);
+  expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice/hyakunin-isshu/17/story">二本の指</a>');
+  expect(markup("/practice/hyakunin-isshu/17/story")).toContain('<a href="/practice/hyakunin-isshu">百人一首</a>');
+  expect(markup("/practice/hyakunin-isshu/17/story")).not.toMatch(/水くくるとは|龍田川|在原業平|\/karuta/);
+  expect(markup("/practice/hyakunin-isshu/17")).toContain('<a href="/practice/hyakunin-isshu/17/story">二本の指</a>');
+  expect(markup("/practice/hyakunin-isshu/17/author")).not.toContain("二本の指");
+  for (const suffix of ["", "/shimonoku", "/author", "/kimariji"]) {
+    expect(markup("/practice/hyakunin-isshu/17" + suffix)).toContain("<h1>百人一首</h1>");
+  }
+  expect(markup("/practice/hyakunin-isshu")).toContain('<a href="/practice/hyakunin-isshu/all">百人一首　百首通し</a>');
+  expect(markup("/practice/hyakunin-isshu/all")).toContain("<h1>百人一首　百首通し</h1>");
   expect(markup("/karuta")).not.toContain("/practice/hyakunin-isshu/17");
   expect(markup("/practice/long-text")).not.toContain("/practice/hyakunin-isshu");
   for (const path of ["/", "/practice/hyakunin-isshu"]) {

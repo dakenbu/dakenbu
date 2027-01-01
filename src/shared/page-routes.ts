@@ -1,8 +1,27 @@
 // The SPA and the Worker must recognize the same pages. Public courses have
 // their own shared catalog in challenges.ts. Only "/" uses the home card.
 export const oguraPath = "/practice/hyakunin-isshu";
-export const oguraStoryPath = `${oguraPath}/17`;
+export const oguraStoryPath = `${oguraPath}/17/story`;
+export const oguraAllPath = `${oguraPath}/all`;
 export const karutaPath = "/karuta";
+
+const oguraSuffix = { full: "", lower: "/shimonoku", author: "/author", kimari: "/kimariji" };
+type SingleMode = keyof typeof oguraSuffix;
+export type OguraTarget = { mode: SingleMode; number: number } | { mode: "hundred" };
+
+export function oguraPracticePath(number: number, mode: SingleMode = "full") {
+  if (!Number.isInteger(number) || number < 1 || number > 100) throw new RangeError("歌番号が範囲外です");
+  return oguraPath + "/" + number + oguraSuffix[mode];
+}
+
+// Enumerate only published paths. The entry chunk doesn't need the poems.
+const oguraTargets = new Map<string, OguraTarget>([[oguraAllPath, { mode: "hundred" }]]);
+for (let number = 1; number <= 100; number++) {
+  for (const mode of Object.keys(oguraSuffix) as SingleMode[]) {
+    oguraTargets.set(oguraPracticePath(number, mode), { number, mode });
+  }
+}
+export const oguraPracticePaths = [...oguraTargets.keys()];
 
 export const publicFixedPages = [
   "/training", "/practice", "/practice/long-text", oguraPath, oguraStoryPath, "/practice/endurance", "/practice/overtime", karutaPath,
@@ -24,6 +43,8 @@ export function matchPage(pathname: string) {
   if (path === "/") return { page: "/", path } as const;
   const fixed = fixedPages.find(candidate => candidate === path);
   if (fixed) return { page: fixed, path } as const;
+  const target = oguraTargets.get(path);
+  if (target) return { page: "ogura-practice", path, target } as const;
 
   const room = path.match(/^\/r\/([a-zA-Z0-9_-]+)(?:\/([^/]+))?$/);
   if (room) {

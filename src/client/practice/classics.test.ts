@@ -6,6 +6,7 @@ import { kanaKeys } from "../../shared/kana-layout";
 import type { MatchView } from "../../shared/karuta";
 import { kimariji, ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
+import { useLocationPath } from "../lib/router";
 import { soundEngine } from "../lib/sound";
 import { emptyProgress, entry, loadProgress, progressKey, record, saveCurrent, selectPoems, todayPoem } from "./ogura-progress";
 import PracticePage from "./PracticePage.tsx";
@@ -68,6 +69,7 @@ afterEach(() => { localStorage.removeItem(progressKey); });
 async function mount(path = "/practice/hyakunin-isshu", strict = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const send = vi.fn();
+  vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("fetch", send);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -77,12 +79,18 @@ async function mount(path = "/practice/hyakunin-isshu", strict = false) {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
+  function PracticeRouter() {
+    return createElement(PracticePage, { route: practiceRoute(useLocationPath())! });
+  }
   async function show(url: string) {
-    const page = createElement(PracticePage, { route: practiceRoute(url)! });
-    act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
+    history.replaceState({}, "", url);
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
     await act(async () => { await vi.dynamicImportSettled(); });
   }
-  await show(path);
+  history.replaceState({}, "", path);
+  const page = createElement(PracticeRouter);
+  act(() => root.render(strict ? createElement(StrictMode, null, page) : page));
+  await act(async () => { await vi.dynamicImportSettled(); });
   const click = (name: string) => act(() => {
     Array.from(host.querySelectorAll("button")).find(b => b.textContent === name)!.click();
   });
@@ -110,7 +118,7 @@ test("保存済みのかなで今日の一首と百首通しを開き、英字�
   expect(host.querySelector("a[href^='/practice/long-text']")).toBeNull();
   expect(host.textContent).toContain("ログイン不要 · 一人練習は時間制限なし · 番付なし");
   const link = () => host.querySelector('a[href="/karuta"]');
-  const story = () => host.querySelector('a[href="/practice/hyakunin-isshu/17"]');
+  const story = () => host.querySelector('a[href="/practice/hyakunin-isshu/17/story"]');
   const section = host.querySelector(".classics")?.nextElementSibling;
   expect(section?.querySelector("h2")?.textContent).toBe("物語で学ぶ百人一首");
   expect(section?.textContent).toMatch(/読むところ.*打つところ.*絵が動きます/);
@@ -120,14 +128,17 @@ test("保存済みのかなで今日の一首と百首通しを開き、英字�
   expect(section?.nextElementSibling).toBe(link());
   expect(link()?.textContent).toContain("打鍵かるた");
   expect(host.textContent).toContain("日本語配列（JIS）のキーボードで、IMEをオフにして打ちます。");
+  expect(host.textContent).toContain("本文は縦書きにもできます。");
   expect(host.textContent).not.toMatch(/ローマ字入力のみ|「英字・ローマ字」を選んでください/);
   click("一人練習　開く");
+  expect(host.textContent).toContain("保存できる場合は、進捗をこのブラウザに保存し、同じブラウザを使う人と共有します。入力した文字は保存しません。");
   expect(link()).not.toBeNull();
   expect(host.querySelector(".practice-method [aria-pressed=true]")?.textContent).toBe("かな入力（JIS）");
   expect(host.querySelectorAll(".ogura-menu li button:enabled")).toHaveLength(10);
   expect(localStorage.getItem(progressKey)).toBeNull();
   expect(prepare).not.toHaveBeenCalled();
   click("今日の一首");
+  expect(location.pathname).toBe("/practice/hyakunin-isshu/" + todayPoem().number);
   expect(host.querySelector("h3")?.textContent).toContain(`第${todayPoem().number}番`);
   expect(document.activeElement).toBe(kanaBoard(host));
   expect(host.querySelector(".practice-method, .ogura-typing input")).toBeNull();
@@ -459,6 +470,268 @@ async function openSeventeen(mode: Round["mode"]) {
   act(() => view.host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[6].click());
   return view;
 }
+
+const hub = "/practice/hyakunin-isshu";
+
+async function moveHistory(delta: number) {
+  await act(async () => {
+    await new Promise<void>(resolve => {
+      window.addEventListener("popstate", () => resolve(), { once: true });
+      history.go(delta);
+    });
+    await vi.dynamicImportSettled();
+  });
+}
+
+test.each([["full", ""], ["lower", "/shimonoku"], ["author", "/author"], ["kimari", "/kimariji"]] as const)(
+  "一覧・戻る・進む・直開きで同じ第17番の %s を一度だけ開始する", async (mode, suffix) => {
+    const prepare = vi.spyOn(soundEngine, "prepare");
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const path = hub + "/17" + suffix;
+    const initial = start(ogura[16], mode);
+    function check(host: HTMLElement) {
+      expect(host.querySelector("h1")?.textContent).toBe("百人一首");
+      expect(host.querySelector("h3")?.textContent).toContain(modes[mode]);
+      expect(host.textContent).not.toContain("本文は縦書きにもできます。");
+      expect(host.querySelector(".classics > p")?.textContent).toBe("保存した進捗は同じブラウザを使う人と共有します。入力した文字は保存しません。");
+      expect(host.querySelector(".ogura-menu")).toBeNull();
+      expect(typed(host)).toBe("");
+      expect(Array.from(host.querySelectorAll(".classic-lines p > span:first-child"), el => el.textContent))
+        .toEqual(promptFor(initial).segments.map(s => s.text));
+      expect(!!host.querySelector(`a[href="${hub}/17/story"]`)).toBe(mode === "full");
+      if (mode === "kimari") expect(host.innerHTML).not.toMatch(/第17番|在原業平|ogura-017/);
+    }
+    const { host, click, cleanup } = await openSeventeen(mode);
+    try {
+      expect(location.href).toBe(location.origin + path);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      check(host);
+      typeKeys(host, example(initial)[0]);
+      prepare.mockClear(); // Without audio output a key press also prepares sound.
+      await moveHistory(-1);
+      expect(location.pathname).toBe(hub);
+      expect(host.querySelector(".ogura-menu li button")?.textContent).toContain("第11番");
+      expect(host.querySelector(".ogura-menu [aria-pressed=true]")?.textContent).toBe(modes[mode]);
+      await moveHistory(1);
+      check(host);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      write.mockClear();
+      const length = history.length;
+      enterExample(host, initial);
+      expect(write.mock.calls.filter(([key]) => key === progressKey)).toHaveLength(1);
+      expect(location.href).toBe(location.origin + path);
+      const completed = localStorage.getItem(progressKey);
+      click("もう一度");
+      expect(history.length).toBe(length);
+      check(host);
+      await moveHistory(-1);
+      await moveHistory(1);
+      expect(localStorage.getItem(progressKey)).toBe(completed);
+      expect(write.mock.calls.filter(([key]) => key === progressKey)).toHaveLength(1);
+    } finally {
+      cleanup();
+    }
+    const direct = await mount(path + "/", true);
+    onTestFinished(direct.cleanup);
+    check(direct.host);
+    direct.click("練習を閉じる");
+    expect(location.pathname).toBe(hub);
+    expect(direct.host.querySelector(".ogura-menu [aria-pressed=true]")?.textContent).toBe(modes[mode]);
+  },
+);
+
+test("第17番の一首通しから物語を開いて戻ると歌の先頭になり、暗記へ移ると手本を消す", async () => {
+  const { host, show, cleanup } = await mount(hub + "/17", true);
+  onTestFinished(cleanup);
+  typeKeys(host, "chi");
+  act(() => host.querySelector<HTMLAnchorElement>(`a[href="${hub}/17/story"]`)!.click());
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(location.pathname).toBe(hub + "/17/story");
+  expect(host.querySelector(".ogura-story h1")?.textContent).toBe("二本の指");
+  await moveHistory(-1);
+  expect(location.pathname).toBe(hub + "/17");
+  expect(typed(host)).toBe("");
+  await show(hub + "/17/author");
+  expect(host.innerHTML).not.toMatch(/在原業平|あり[はわ]ら|二本の指/);
+  typeKeys(host, "ari");
+  await show(hub + "/18/author");
+  expect(typed(host)).toBe("");
+  enterExample(host, start(ogura[17], "author"));
+  expect(entry(loadProgress().progress, ogura[17], "author")?.status).toBe("solo");
+});
+
+test("百首通しの直開き・履歴復帰は続きから一度だけ開始し、次へで履歴を増やさない", async () => {
+  finishElsewhere(0);
+  const prepare = vi.spyOn(soundEngine, "prepare");
+  const { host, click, cleanup } = await mount(hub + "/all", true);
+  onTestFinished(cleanup);
+  const length = history.length;
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("h3")?.textContent).toContain("第2番");
+  enterExample(host, start(ogura[1], "hundred"));
+  expect(loadProgress().progress.completed).toBe(2);
+  click("次へ");
+  expect(history.length).toBe(length);
+  expect(location.href).toBe(location.origin + hub + "/all");
+  typeKeys(host, "a");
+  click("練習を閉じる");
+  await moveHistory(-1);
+  expect(host.querySelector("h3")?.textContent).toContain("第3番");
+  expect(typed(host)).toBe("");
+  expect(loadProgress().progress.completed).toBe(2);
+});
+
+test.each(["/all/", "/all", "/1", "/17/author"])("履歴を2つ戻る・進むと同じ %s でも出題し直す", async suffix => {
+  const { host, click, cleanup } = await mount(hub + suffix, true);
+  onTestFinished(cleanup);
+  const hundred = suffix.startsWith("/all");
+  const author = suffix === "/17/author";
+  click("練習を閉じる");
+  if (hundred) click("第1番から始める");
+  else {
+    if (author) click("次の10首");
+    act(() => host.querySelectorAll<HTMLButtonElement>(".ogura-menu li button")[author ? 6 : 0].click());
+  }
+  if (author) {
+    click("答えを見る");
+    typeKeys(host, "ari");
+    expect(host.textContent).toContain(ogura[16].author);
+  } else {
+    enterExample(host, start(ogura[0], hundred ? "hundred" : "full"));
+    expect(host.querySelector(".ogura-result")).not.toBeNull();
+  }
+  const saved = loadProgress().progress;
+  const length = history.length;
+  for (const step of [-2, 2]) {
+    await moveHistory(step);
+    expect(location.pathname).toBe(hub + (step < 0 ? suffix : suffix.replace(/\/$/, "")));
+    expect(history.length).toBe(length);
+    expect(host.querySelector("h3")?.textContent).toContain(hundred ? "第2番" : author ? "第17番" : "第1番");
+    expect(typed(host)).toBe("");
+    if (author) expect(host.innerHTML).not.toMatch(/在原業平|あり[はわ]ら/);
+    // The normal start of poem 2 can add its first practicing entry, never another answer.
+    expect(loadProgress().progress).toEqual(hundred ? record(saved, start(ogura[1], "hundred")) : saved);
+    if (step < 0) {
+      typeKeys(host, hundred ? "ha" : "a");
+      expect(typed(host)).toBe(hundred ? "ha" : "a");
+    }
+  }
+});
+
+test("第100番の結果から別の /all に移動しても完走を保ち、新しい回を始めない", async () => {
+  const previous = ogura.slice(0, 99).reduce((p, item) => record(p, { ...start(item, "hundred"), status: "done" }), emptyProgress());
+  localStorage.setItem(progressKey, JSON.stringify(previous));
+  const { host, click, cleanup } = await mount(hub + "/all", true);
+  onTestFinished(cleanup);
+  click("練習を閉じる");
+  click("第100番から始める");
+  enterExample(host, start(ogura[99], "hundred"));
+  const saved = localStorage.getItem(progressKey);
+  for (const step of [-2, 2]) {
+    await moveHistory(step);
+    expect(host.textContent).toContain("百首通しを完走しました");
+    expect(host.querySelector(".ogura-result, .ogura-typing")).toBeNull();
+    expect(localStorage.getItem(progressKey)).toBe(saved);
+  }
+});
+
+function failInitialReads(count: number) {
+  const get = Storage.prototype.getItem;
+  return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function(this: Storage, name: string) {
+    if (name === progressKey && count-- > 0) throw Error("unavailable");
+    return get.call(this, name);
+  });
+}
+
+test.each(["空の保存先に復旧", "初回書込失敗"])("%sで保存先を確認したら、別タブが進んでも未入力の第1番を保つ", async scenario => {
+  const set = Storage.prototype.setItem;
+  const failure = scenario === "空の保存先に復旧" ? failInitialReads(4)
+    : vi.spyOn(Storage.prototype, "setItem").mockImplementation(function(this: Storage, key, value) {
+      if (key === progressKey) throw Error("unavailable");
+      set.call(this, key, value);
+    });
+  const { host, cleanup } = await mount(hub + "/all");
+  onTestFinished(cleanup);
+  failure.mockRestore();
+  const field = typingField(host);
+  expect(localStorage.getItem(progressKey)).toBeNull();
+  finishElsewhere(0);
+  act(() => { window.dispatchEvent(new Event("focus")); });
+  expect(host.textContent).toContain("1 / 100首 完了");
+  expect(host.querySelector("h3")?.textContent).toContain("第1番");
+  expect(typingField(host)).toBe(field);
+});
+
+for (const method of ["roman", "kana"]) {
+  test.each([0, 2, 4])(`/all（${method}）で先頭の読取例外が %i 回なら未入力のうちに第2番になる`, async failures => {
+    if (method === "kana") rememberKana();
+    finishElsewhere(0);
+    const prepare = vi.spyOn(soundEngine, "prepare");
+    failInitialReads(failures);
+    const { host, cleanup } = await mount(hub + "/all");
+    onTestFinished(cleanup);
+    expect(host.querySelector("h3")?.textContent).toContain("第2番");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(entry(loadProgress().progress, ogura[1], "hundred")?.status).toBe("practicing");
+    if (!failures) expect(prepare).toHaveBeenCalledTimes(1);
+    if (method === "kana") typeKana(kanaBoard(host), "は");
+    else typeKeys(host, "ha");
+    expect(typed(host)).toBe(method === "kana" ? "は" : "ha");
+  });
+
+  test(`/all（${method}）で未入力のうちに完走記録が読めたら第1番を開かない`, async () => {
+    if (method === "kana") rememberKana();
+    const saved = JSON.stringify(ogura.reduce((p, item) => record(p, { ...start(item, "hundred"), status: "done" }), emptyProgress()));
+    localStorage.setItem(progressKey, saved);
+    failInitialReads(4);
+    const { host, cleanup } = await mount(hub + "/all");
+    onTestFinished(cleanup);
+    expect(host.textContent).toContain("百首通しを完走しました");
+    expect(host.querySelector(".ogura-typing")).toBeNull();
+    expect(localStorage.getItem(progressKey)).toBe(saved);
+  });
+
+  test(`/all（${method}）で入力後に読めたら今の歌を終えてから保存先の続きへ進む`, async () => {
+    if (method === "kana") rememberKana();
+    finishElsewhere(0);
+    finishElsewhere(1);
+    const read = failInitialReads(Infinity);
+    const { host, click, cleanup } = await mount(hub + "/all");
+    onTestFinished(cleanup);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("保存できません");
+    const kana = method === "kana";
+    const input = kana ? kanaBoard(host) : typingField(host);
+    const answer = kana ? ogura[0].segments.map(s => s.reading).join("") : example(start(ogura[0], "hundred"));
+    const type = (text: string) => kana ? typeKana(input, text) : typeKeys(host, text);
+    type(answer[0]);
+    read.mockRestore();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(host.querySelector("h3")?.textContent).toContain("第1番");
+    expect(typed(host)).toBe(answer[0]);
+    type(answer.slice(1));
+    click("次へ");
+    expect(host.querySelector("h3")?.textContent).toContain("第3番");
+  });
+}
+
+test("完走済みの /all を開き直しても明示的に始めるまで完走記録を保つ", async () => {
+  const finished = ogura.reduce((p, item) => record(p, { ...start(item, "hundred"), status: "done" }), emptyProgress());
+  const saved = JSON.stringify(finished);
+  localStorage.setItem(progressKey, saved);
+  const { host, click, cleanup } = await mount(hub + "/all/", true);
+  onTestFinished(cleanup);
+  expect(host.querySelector("h1")?.textContent).toBe("百人一首　百首通し");
+  expect(host.textContent).toContain("百首通しを完走しました");
+  expect(typingField(host)).toBeNull();
+  click("練習を閉じる");
+  await moveHistory(-1);
+  expect(localStorage.getItem(progressKey)).toBe(saved);
+  const length = history.length;
+  click("新しい回を始める");
+  expect(history.length).toBe(length);
+  expect(host.querySelector("h3")?.textContent).toContain("第1番");
+  expect(loadProgress().progress.completed).toBe(0);
+});
 
 function kanaPress(board: HTMLElement, code: string, options: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", {
@@ -1954,6 +2227,7 @@ test("完走後に明示した新しい回だけを再開し、歌別の練習�
     first.click("第100番から始める");
     enterExample(first.host, start(ogura[99], "hundred"));
     expect(first.host.textContent).toContain("百首通しを完走しました");
+    expect(first.host.textContent).toContain("新しい回を始める");
     expect(first.host.textContent).not.toContain("次へ");
     expect(loadProgress().progress.completed).toBe(100);
   } finally {
@@ -2232,6 +2506,7 @@ for (const restored of ["最終打前", "最終打後"]) {
       expect(alert()).toContain("そのため、今回の回答は記録していません。");
       click("進捗を再読み込み");
       expect(alert()).toBeUndefined();
+      expect(location.pathname).toBe(hub);
       expect(write).not.toHaveBeenCalled();
       expect(localStorage.getItem(progressKey)).toBe(other.previous);
       expect(host.textContent).toContain("第2番から始める");
@@ -2521,7 +2796,7 @@ test("完走の通知前に再開を二度押ししても新しい回にしな�
   click("百首通し");
   finishElsewhere(99);
   const activate = (detail: number) => act(() => {
-    host.querySelector(".ogura-menu .btn-keycap")!.dispatchEvent(new MouseEvent("click", { detail, bubbles: true }));
+    host.querySelector(".classics .btn-keycap")!.dispatchEvent(new MouseEvent("click", { detail, bubbles: true }));
   });
   activate(1);
   activate(2);

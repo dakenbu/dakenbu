@@ -1,6 +1,6 @@
 import { GAME_DURATION_SEC } from "./scoring";
 import { CHALLENGES, challengeForPath } from "./challenges";
-import { karutaPath, matchPage, oguraPath, oguraStoryPath, type FixedPage, type RoomSection } from "./page-routes";
+import { karutaPath, matchPage, oguraPath, oguraStoryPath, type FixedPage, type OguraTarget, type RoomSection } from "./page-routes";
 import cards from "../worker/lib/page-cards.json";
 
 export const homeTitle = "打鍵部 — ひとりでもチームでも楽しめるタイピング練習";
@@ -49,6 +49,21 @@ export const roomCards = {
   training: "training",
 } satisfies Record<RoomSection, Card>;
 
+// Use only the public number and mode, even after a reveal or a completed run.
+export function oguraMeta(path: string, target?: OguraTarget) {
+  const card = target ? ({
+    full: "ogura-full", lower: "ogura-shimonoku", author: "ogura-author",
+    kimari: "ogura-kimariji", hundred: "ogura-all",
+  } as const)[target.mode] : path === oguraStoryPath ? "ogura-17" : "ogura";
+  const [label, description] = cards[card];
+  const number = target && target.mode !== "hundred" && target.mode !== "kimari" ? `第${target.number}番　` : "";
+  const pageName = target ? `百人一首　${number}${label}` : label;
+  const heading = target && target.mode !== "hundred" ? cards.ogura[0] : pageName;
+  const title = pageName + "｜打鍵部";
+  const image = target?.mode === "full" ? "ogura-" + String(target.number).padStart(3, "0") : card;
+  return { path, heading, title, description, imagePath: `/og-${image}.png`, imageAlt: title };
+}
+
 // Only pass a title from the published catalog. Never use a URL segment as copy.
 export function searchDescription(path: string, title?: string): string {
   const topic = challengeForPath(path);
@@ -62,6 +77,7 @@ export function searchDescription(path: string, title?: string): string {
     case "/practice": return practiceDescription;
     case "/practice/long-text": return "教養編・学部編・専門編から文章を選び、時間制限なしで最後まで打つタイピング練習です。";
     case oguraPath: return "小倉百人一首の全100首をローマ字入力かJISかな入力で打つタイピング練習です。縦書きと横書きを切り替えて、下の句や作者を当てられます。";
+    case "ogura-practice": return oguraMeta(route.path, route.target).description;
     case karutaPath: return "小倉百人一首の第1〜3番を使う2人対戦です。上の句を読んで、下の句をローマ字で先に正しく打つと札を取れます。";
     case "/practice/endurance": return "3分・5分・10分から練習時間を選び、タイピングのペースと正確率の変化を確かめられます。";
     case "/practice/overtime": return "30秒の持ち時間から始めるタイピング練習です。正確に打つほど持ち時間を延ばせます。";

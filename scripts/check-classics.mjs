@@ -375,6 +375,7 @@ async function openToday(area) {
   const heading = await area.locator("h3").innerText();
   const today = [...pilot, ...additions].find(item => heading.includes(`第${item.number}番`));
   assert.ok(today);
+  assert.equal(new URL(area.page().url()).pathname, path + "/" + today.number);
   return today;
 }
 
@@ -768,7 +769,7 @@ async function inOtherTab(page, play) {
   const other = await page.context().newPage();
   other.setDefaultTimeout(8000);
   try {
-    await other.goto(page.url());
+    await other.goto(new URL(path, page.url()).href);
     const library = other.locator(".classics");
     await waitForClassics(library);
     await openMenu(library);
@@ -1071,10 +1072,8 @@ async function resume(page, area) {
   const example = keys(pilot[1].segments);
   for (const interrupted of [false, true]) {
     await page.reload();
-    await waitForClassics(area);
-    await openMenu(area);
-    await button(area, "百首通し").click();
-    await button(area, "第2番から始める").click();
+    assert.equal(new URL(page.url()).pathname, path + "/all");
+    assert.match(await area.locator("h3").innerText(), /第2番/);
     await checkPhrase(area, pilot[1]);
     if (!interrupted) {
       await typeKeys(area, example.slice(0, 5));
@@ -1087,6 +1086,138 @@ async function resume(page, area) {
   await button(area, "次へ").click();
   assert.match(await area.locator("h3").innerText(), /第3番/);
   await checkPhrase(area, pilot[2]);
+}
+
+// Run on the last visits in this context so the read fault stays local to these checks.
+async function checkPracticeEntries(page, area, method) {
+  const base = new URL(path, page.url()).href;
+  const kana = method === "kana";
+  const type = (text, where = area) => kana
+    ? pressKana(where.locator("[data-kana-board]"), [...text].flatMap(ch => kanaKeys(ch)))
+    : typeKeys(where, text);
+  const answer = item => kana ? item.segments.map(p => p.reading).join("") : keys(item.segments);
+  const first = answer(pilot[0]);
+  const stored = () => page.evaluate(key => localStorage[key], progressKey);
+  const heading = n => area.locator("h3").filter({ hasText: `第${n}番` }).waitFor();
+
+  // Simulate a cache restore without popstate, independent of browser cache eligibility.
+  const pageShow = persisted => page.evaluate(value =>
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: value })), persisted);
+  await page.evaluate(key => localStorage.removeItem(key), progressKey);
+  await page.goto(base + "/all");
+  await heading(1);
+  await type(first);
+  await button(area, "次へ").waitFor();
+  await pageShow(false);
+  await settledScroll(page);
+  assert.ok(await button(area, "次へ").isVisible());
+  await pageShow(true);
+  await heading(2);
+  assert.equal(await typed(area), "");
+  assert.equal(JSON.parse(await stored()).completed, 1);
+
+  let afterFirst;
+  for (const suffix of ["/1", "/17/author", "/all/", "/all"]) {
+    const hundred = suffix.startsWith("/all");
+    const author = suffix === "/17/author";
+    await page.evaluate(key => localStorage.removeItem(key), progressKey);
+    await page.goto(base + suffix);
+    await button(area, "練習を閉じる").click();
+    if (hundred) await button(area, "第1番から始める").click();
+    else await selectPoemByNumber(area, author ? 17 : 1);
+    if (author) {
+      await button(area, "答えを見る").click();
+      await type(kana ? "ありは" : "ari");
+      assert.match(await area.innerText(), /在原業平/);
+    } else {
+      await type(first);
+      await button(area, hundred ? "次へ" : "もう一度").waitFor();
+    }
+    const before = JSON.parse(await stored());
+    if (hundred) afterFirst = await stored();
+    const length = await page.evaluate(() => history.length);
+    for (const step of [-2, 2]) {
+      await page.evaluate(delta => history.go(delta), step);
+      await page.waitForFunction(() => document.querySelector(".classics .prompt-done")?.textContent === "");
+      assert.equal(page.url(), base + (step < 0 ? suffix : suffix.replace(/\/$/, "")));
+      assert.equal(await page.evaluate(() => history.length), length);
+      await heading(hundred ? 2 : author ? 17 : 1);
+      if (author) assert.doesNotMatch(await area.innerHTML(), /在原業平|あり[はわ]ら/);
+      const now = JSON.parse(await stored());
+      assert.equal(now.completed, before.completed);
+      assert.equal(now.lap, before.lap);
+      assert.equal(Object.keys(now.entries).length, hundred ? 2 : 1);
+      for (const [id, entry] of Object.entries(before.entries)) assert.deepEqual(now.entries[id], entry);
+      if (step < 0) {
+        const prefix = hundred ? answer(pilot[1])[0] : first[0];
+        await type(prefix);
+        assert.equal(await typed(area), prefix);
+      }
+    }
+  }
+
+  await page.addInitScript(key => {
+    const read = Storage.prototype.getItem;
+    let failures = Number(sessionStorage.failOguraReads);
+    Storage.prototype.getItem = function (name) {
+      if (name === key && failures-- > 0 && sessionStorage.failOguraReads) throw Error("read unavailable");
+      return read.call(this, name);
+    };
+  }, progressKey);
+  async function reload(value, failures) {
+    await page.evaluate(([key, value, failures]) => {
+      localStorage.setItem(key, value);
+      sessionStorage.failOguraReads = failures;
+    }, [progressKey, value, String(failures)]);
+    await page.reload();
+  }
+  for (const count of [0, 2, 4]) {
+    await reload(afterFirst, count);
+    await heading(2);
+    assert.equal(await area.getByRole("alert").count(), 0);
+    await type(answer(pilot[1])[0]);
+    assert.equal(await typed(area), answer(pilot[1])[0]);
+  }
+  await type(answer(pilot[1]).slice(1));
+  await button(area, "次へ").waitFor();
+  await reload(await stored(), Infinity);
+  await area.getByRole("alert").waitFor();
+  await type(first[0]);
+  await page.evaluate(() => {
+    delete sessionStorage.failOguraReads;
+    window.dispatchEvent(new Event("focus"));
+  });
+  await area.getByRole("alert").waitFor({ state: "detached" });
+  assert.equal(await typed(area), first[0]);
+  await type(first.slice(1));
+  await button(area, "次へ").click();
+  await heading(3);
+  await inOtherTab(page, async library => {
+    await button(library, "百首通し").click();
+    await button(library, "第3番から始める").click();
+    await type(answer(pilot[2]), library);
+    await button(library, "次へ").waitFor();
+  });
+  await area.getByText("3 / 100首 完了", { exact: true }).waitFor();
+  await heading(3);
+  for (const [value, failures] of [[afterFirst, Infinity], ["{", 0]]) {
+    await reload(value, failures);
+    await area.getByRole("alert").waitFor();
+    await type(first);
+    await button(area, "次へ").click();
+    await heading(2);
+    assert.equal(await stored(), value);
+  }
+  const poems = [...pilot, ...additions];
+  const finished = JSON.stringify({
+    version: 1, edition: poems.map(p => p.revision).join("."), completed: 100,
+    entries: Object.fromEntries(poems.map(p => [`hundred:${p.id}:${p.revision}`,
+      { day: "2026-12-30", status: "helped", usedModel: true }])),
+  });
+  await reload(finished, 4);
+  await button(area, "新しい回を始める").waitFor();
+  assert.equal(await area.locator(".ogura-typing").count(), 0);
+  assert.equal(await stored(), finished);
 }
 
 async function completeAfterReadFailure(page, area, origin, recoverBefore) {
@@ -1169,7 +1300,7 @@ async function completeAfterReadFailure(page, area, origin, recoverBefore) {
 async function holdResume(context, url, keyboard) {
   const tab = await context.newPage();
   tab.setDefaultTimeout(8000);
-  await tab.goto(url);
+  await tab.goto(new URL(path, url).href);
   const area = tab.locator(".classics");
   await waitForClassics(area);
   await openMenu(area);
@@ -1199,10 +1330,7 @@ async function finishHundred(page, area) {
     const number = item.number;
     if ([34, 99, 100].includes(number)) {
       await page.reload();
-      await waitForClassics(area);
-      await openMenu(area);
-      await button(area, "百首通し").click();
-      await button(area, `第${number}番から始める`).click();
+      assert.equal(new URL(page.url()).pathname, path + "/all");
     }
     assert.ok((await area.locator("h3").innerText()).includes(`第${number}番`));
     const example = keys(item.segments);
@@ -1218,10 +1346,9 @@ async function finishHundred(page, area) {
   }
   await area.getByText("百首通しを完走しました", { exact: true }).waitFor();
   await page.reload();
-  await waitForClassics(area);
-  await openMenu(area);
-  await button(area, "百首通し").click();
+  assert.equal(new URL(page.url()).pathname, path + "/all");
   await area.getByText("百首通しを完走しました", { exact: true }).waitFor();
+  assert.equal(await typingField(area).count(), 0);
   await area.getByText("再開できるのは新しい回だけです。歌ごとの記録と「苦手な歌」は残ります。", { exact: true }).waitFor();
   await button(area, "新しい回を始める").click();
   assert.match(await area.locator("h3").innerText(), /第1番/);
@@ -1241,7 +1368,7 @@ async function finishHundred(page, area) {
 // Recreating the same first attempt after a deletion can produce identical JSON.
 async function restartAfterDeletion(page, area, clear) {
   await page.evaluate(key => localStorage.removeItem(key), progressKey);
-  await page.reload();
+  await page.goto(new URL(path, page.url()).href);
   await waitForClassics(area);
   await openMenu(area);
   await button(area, "百首通し").click();
@@ -1263,7 +1390,7 @@ async function restartAfterDeletion(page, area, clear) {
 
   const other = await page.context().newPage();
   try {
-    await other.goto(page.url());
+    await other.goto(new URL(path, page.url()).href);
     await other.evaluate(([key, all]) => all ? localStorage.clear() : localStorage.removeItem(key), [progressKey, clear]);
     const library = other.locator(".classics");
     await waitForClassics(library);
@@ -1622,6 +1749,7 @@ async function check(page, origin, width, method) {
   assert.deepEqual(after, before);
   assert.deepEqual(traffic, []);
   if (method === "kana") {
+    if (width === 1160) await checkPracticeEntries(page, area, method);
     assert.deepEqual(errors, []);
     console.log(width + "px: hyakunin-isshu JIS kana OK");
     return;
@@ -1651,6 +1779,7 @@ async function check(page, origin, width, method) {
   }
   // Set a fixed clock only after the regular exercises in this browser context.
   for (const before of [true, false]) await completeAfterReadFailure(page, area, origin, before);
+  if (width === 1160) await checkPracticeEntries(page, area, method);
   assert.deepEqual(errors, []);
   console.log(width + "px: hyakunin-isshu and long-text OK");
 }

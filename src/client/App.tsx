@@ -173,7 +173,9 @@ function Site({ route, personal, reset, resetReturn }: {
       document.title = homeTitle;
     } else if (practice) {
       // PassageRun sets its own title when the selected manuscript opens.
-      if (practice.page !== "passage") document.title = practice.title + " | 打鍵部";
+      if (practice.page !== "passage" && practice.page !== "ogura" && practice.page !== "ogura-story") {
+        document.title = practice.title + " | 打鍵部";
+      }
     } else if (page === "/training" || room?.section === "training") {
       document.title = trainingTitle;
     } else if (page === "/login") {
