@@ -1,3 +1,4 @@
+import { loadCommentary } from "./scripts/ogura-commentary.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { challengeWords } from "./scripts/challenge-words.ts";
 import { defineConfig } from "vite";
@@ -14,6 +15,7 @@ const usage = (mode: string) => local.usage === true && local.database && extraD
 
 export default defineConfig(({ mode }) => ({
   define: {
+    __OGURA_COMMENTARY__: JSON.stringify(loadCommentary()),
     "import.meta.env.ANONYMOUS_USAGE": JSON.stringify(usage(mode) ? "1" : ""),
     "import.meta.env.OFFER_PHRASE_REVEAL": JSON.stringify(loadSiteConfig(mode).offerPhraseReveal ? "1" : ""),
     "import.meta.env.APP_URL": JSON.stringify(loadSiteConfig(mode).appUrl?.origin ?? ""),

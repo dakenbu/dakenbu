@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
+import { loadCommentary } from "./ogura-commentary.ts";
 import { assertNoDrafts } from "./classics-drafts.mjs";
 
-function check(drafts, body, output = "assets/app.js") {
+function check(drafts, body, output = "assets/app.js", published = {}) {
   const root = mkdtempSync(join(tmpdir(), "classics-drafts-"));
   try {
     function write(file, data) {
@@ -12,9 +14,10 @@ function check(drafts, body, output = "assets/app.js") {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, data);
     }
-    for (const [file, data] of Object.entries(drafts)) write("drafts/" + file, data);
+    for (const [file, data] of Object.entries(drafts)) write("practice-drafts/" + file, data);
+    for (const [file, data] of Object.entries(published)) write(file, data);
     write("out/" + output, body);
-    assertNoDrafts(join(root, "out"), join(root, "drafts"));
+    assertNoDrafts(join(root, "out"), join(root, "practice-drafts"));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -98,4 +101,195 @@ it("画像は名前を変えても同じバイト列なら拒否する", () => {
   const draft = { "sub/art.png": bytes };
   check(draft, Buffer.from([137, 80, 78, 71, 0, 254]), "art.png");
   expect(() => check(draft, bytes, "renamed.bin")).toThrow(/^renamed\.bin: draft image$/);
+});
+
+it("公開ファイルと同名・同一バイト列の直下の原稿だけIDの重複を許す", () => {
+  const bytes = '{"id":"paper-42","title":"短い例"}';
+  const draft = { "paper-42.json": bytes };
+  const published = { "practice/paper-42.json": bytes };
+  check(draft, "paper-42", undefined, published);
+  const imported = '"../../../data/practice/paper-42.json"';
+  check(draft, imported, undefined, published);
+  expect(() => check(draft, imported + ',"paper-42.json"', undefined, published)).toThrow(/draft reference/);
+  expect(() => check(draft, '"other/data/practice/paper-42.json"', undefined, published)).toThrow(/draft reference/);
+  expect(() => check(draft, "{}", "data/practice/paper-42.json", published)).toThrow(/draft path/);
+  expect(() => check(draft, imported, undefined, { "practice/paper-42.json": bytes + " " })).toThrow(/draft ID/);
+  for (const files of [{ "paper-42.json": bytes + " " }, { "nested/paper-42.json": bytes }, { "paper-43.json": bytes }]) {
+    expect(() => check(files, Object.keys(files)[0].split("/").at(-1).slice(0, -5), undefined, published)).toThrow(/draft ID/);
+  }
+  for (const leak of [bytes, "practice-drafts/paper-42", "paper-42.json"]) {
+    expect(() => check(draft, leak, undefined, published)).toThrow(/draft/);
+  }
+});
+
+it.each(["ogura-017/r01", "json/r12"])("解説の版別保管 %s で公開画像やUIの部分一致と語釈の配信を区別する", dir => {
+  const file = `ogura-commentary/${dir}/ogura-017.json`;
+  const long = "窓辺から見える架空の風景を表す。";
+  const bytes = JSON.stringify({ id: "ogura-017", story: { src: "scene.webp" },
+    words: [{ meaning: "架空の語釈" }, { meaning: long }] });
+  const verify = body => check({ [file]: bytes }, body, undefined, {
+    "classics/ogura-story-17/scenes.json": '[{"src":"scene.webp"}]',
+  });
+  verify('ogura-017 scene.webp "架空の語釈を選んでください"');
+  for (const leak of [file, file.slice(0, -5), bytes, "架空の語釈", '{"meaning":"架空の語釈"}',
+    'x={meaning:` 架空の語釈 `}', "前" + long + "後"]) {
+    expect(() => verify(leak)).toThrow(/draft/);
+  }
+});
+
+it.each(["ogura-018/r01", "json/r00", "other/r01", "json/r01/sub"])("対象外の %s はIDも検査する", dir => {
+  expect(() => check({ [`ogura-commentary/${dir}/ogura-017.json`]: "{}" }, "ogura-017")).toThrow(/draft ID/);
+});
+
+it("教材ID・五句・既存の物語は共有でき、未採用の解説やコピー、参照は検出する", () => {
+  const file = "ogura-commentary/ogura-017.json";
+  const draft = { id: "ogura-017", title: "架空の鑑賞", translation: "架空の現代語訳", commentary: ["架空の段落"],
+    background: ["架空の背景"], words: [{ meaning: "架空の意味" }], story: ["既存の物語", "共有する五句"] };
+  const bytes = JSON.stringify(draft);
+  const checkBody = body => check({ [file]: bytes }, body, undefined, {
+    "classics/ogura.json": '["共有する五句"]', "classics/ogura-story-17/manuscript.json": '["既存の物語"]',
+  });
+  checkBody("ogura-017 既存の物語 共有する五句");
+  for (const leak of [bytes, file, "ogura-commentary/ogura-017", "架空の鑑賞", "架空の現代語訳", "架空の段落", "架空の背景", "架空の意味"]) {
+    expect(() => checkBody(leak)).toThrow(/draft/);
+  }
+  for (const name of ["nested/" + file, "ogura-017.json", "ogura-commentary/ogura-101.json"]) {
+    expect(() => check({ [name]: bytes }, name.split("/").at(-1).slice(0, -5))).toThrow(/draft ID/);
+  }
+  expect(() => check({ [file]: '{"id":"another-123"}' }, "another-123")).toThrow(/draft ID/);
+});
+
+
+const poem = number => ({ id: "ogura-" + String(number).padStart(3, "0"), number, poemRevision: 1 });
+const sample = {
+  ...poem(17), revision: 4, title: "架空の見出し", translation: "架空の訳文", commentary: ["架空の鑑賞文"],
+  words: [{ term: "例", reading: "れい", meaning: "架空の語釈" }, { term: "語", meaning: "別の語釈" }],
+  background: ["背景の段落"], references: [{ title: "架空の本", locator: "巻一", url: "https://example.org/book" }],
+  poemSource: { title: "架空の底本", locator: "一頁" }, story: { memo: "非配信部分" },
+};
+const register = (body, bytes) => ({
+  id: body.id, poemRevision: body.poemRevision, revision: body.revision, sha256: hash("sha256", bytes),
+});
+function files(bodies) {
+  const files = {};
+  for (const name of ["pilot", "ogura"]) files["classics/" + name + ".json"] = readFileSync("data/classics/" + name + ".json");
+  const rows = bodies.map(body => {
+    const bytes = JSON.stringify(body);
+    files["classics/ogura-commentary/" + body.id + ".json"] = bytes;
+    return register(body, bytes);
+  });
+  files["classics/ogura-commentary/approved.json"] = JSON.stringify(rows);
+  return files;
+}
+
+it("承認した解説の同文だけを許し、未配信の物語と変更した段落を検出する", () => {
+  const draft = { "ogura-commentary/ogura-017.json": JSON.stringify({ ...sample, background: ["変更した段落"] }) };
+  const published = files([sample]);
+  check(draft, sample.translation, undefined, published);
+  for (const leak of ["変更した段落", "非配信部分"]) expect(() => check(draft, leak, undefined, published)).toThrow(/draft value/);
+});
+
+function fixture(bodies, run) {
+  const root = mkdtempSync(join(tmpdir(), "ogura-registration-"));
+  const dir = join(root, "classics");
+  const registry = join(dir, "ogura-commentary");
+  try {
+    mkdirSync(registry, { recursive: true });
+    for (const [file, bytes] of Object.entries(files(bodies))) writeFileSync(join(root, file), bytes);
+    run(() => loadCommentary(dir), (name, data) => writeFileSync(join(registry, name + ".json"), data));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+it("教材全100首と照合し、登録した解説だけを取り出す", () => {
+  const bodies = Array.from({ length: 100 }, (_, i) => ({ ...sample, ...poem(i + 1) }));
+  fixture(bodies, (load, write) => {
+    const catalogue = load();
+    expect(Object.keys(catalogue)).toHaveLength(100);
+    for (const { story, ...body } of bodies) expect(catalogue[body.id]).toEqual(body);
+    write("approved", "[]");
+    expect(load()).toEqual({});
+  });
+});
+
+it("採用した解説の前後の空白を保持する", () => {
+  const body = { ...sample, title: "　見出し ", commentary: ["　例文。　"] };
+  fixture([body], load => expect(load()[body.id]).toMatchObject({ title: body.title, commentary: body.commentary }));
+});
+
+it.each([
+  ["原稿", "poemRevision", "1.0000000000000001"],
+  ["原稿", "number", "17.0000000000000001"],
+  ["原稿", "revision", "4.0000000000000001"],
+  ["採用表", "poemRevision", "1.0000000000000001"],
+  ["採用表", "revision", "4.0000000000000001"],
+  ["教材", "revision", "1.0000000000000001"],
+  ["教材", "number", "17.0000000000000001"],
+  ["原稿", "poemRevision", "10000000000000001e-16"],
+  ["原稿", "poemRevision", "-1"],
+  ["採用表", "revision", "4e99999999999999999999"],
+  ["教材", "number", "17e-99999999999999999999"],
+])("%s の %s が %s なら第17番だけを配信しない", (target, key, literal) => {
+  const other = { ...sample, ...poem(18) };
+  fixture([sample, other], (load, write) => {
+    const change = { [key]: JSON.rawJSON(literal) };
+    const bytes = JSON.stringify(target === "原稿" ? { ...sample, ...change } : sample);
+    write(sample.id, bytes);
+    const row = register(sample, bytes);
+    write("approved", JSON.stringify([target === "採用表" ? { ...row, ...change } : row, register(other, JSON.stringify(other))]));
+    if (target === "教材") {
+      const poems = JSON.parse(readFileSync("data/classics/ogura.json", "utf8"));
+      Object.assign(poems.find(p => p.id === sample.id), change);
+      write("../ogura", JSON.stringify(poems));
+    }
+    const catalogue = load();
+    expect(catalogue[sample.id]).toBeNull();
+    expect(catalogue[other.id]?.number).toBe(18);
+  });
+});
+
+it("整数に等しい小数・指数表記を許し、物語や文中の数字は照合しない", () => {
+  for (const literal of ["1", "1.00", "10e-1", "0.01E+2", "1" + "0".repeat(4096) + "e-4096"]) {
+    const body = { ...sample, poemRevision: JSON.rawJSON(literal), title: '例 "number":17.0000000000000001',
+      story: { revision: JSON.rawJSON("1.0000000000000001") } };
+    fixture([body], load => expect(load()[sample.id]).toMatchObject({ poemRevision: 1, title: body.title }));
+  }
+});
+
+it("重複・欠落・不一致を該当の歌に限定し、未登録の歌を読まない", () => {
+  const other = { ...sample, ...poem(18) };
+  fixture([sample, other, { ...sample, ...poem(19) }], (load, write) => {
+    const row = register(sample, JSON.stringify(sample));
+    const good = register(other, JSON.stringify(other));
+    for (const invalid of [[row, { ...row, revision: 5 }], [{ ...row, revision: 1 }], [{ ...row, poemRevision: 2 }],
+      [{ ...row, sha256: "0".repeat(64) }], [{ ...row, extra: true }], [{ ...row, id: "ogura-020" }]]) {
+      write("approved", JSON.stringify([...invalid, good]));
+      const catalogue = load();
+      expect(catalogue[invalid[0].id]).toBeNull();
+      expect(catalogue[other.id]?.number).toBe(18);
+      expect(catalogue["ogura-019"]).toBeUndefined();
+    }
+    write("approved", '[{"revision":4,' + JSON.stringify(row).slice(1) + ',' + JSON.stringify(good) + ']');
+    expect(load()[sample.id]).toBeNull();
+    expect(load()[other.id]?.number).toBe(18);
+  });
+});
+
+it("ハッシュが一致しても重複キー・誤った対応・空欄・余分な欄・不正なリンクは配信しない", () => {
+  fixture([sample], (load, write) => {
+    const changes = [{ id: "ogura-018" }, { number: 18 }, { poemRevision: 2 }, { revision: 0 }, { revision: 2.5 },
+      { title: "　" }, { background: [] }, { commentary: [""] }, { translation: undefined }, { references: [] },
+      { words: [{ ...sample.words[0], reading: " " }] }, { words: [] }, { memo: "非配信" },
+      { poemSource: { ...sample.poemSource, extra: true } }, { poemSource: { title: "本" } },
+      ...["javascript:alert(1)", "//example.org", "", "https://x:y@example.org", "https://", "https://example.org/ a"]
+        .map(url => ({ poemSource: { ...sample.poemSource, url } }))];
+    const raw = JSON.stringify(sample);
+    for (const bytes of ["{", raw.replace('"term":', '"t\\u0065rm":"重複","term":'), ...changes.map(c => JSON.stringify({ ...sample, ...c }))]) {
+      const body = bytes === "{" ? sample : JSON.parse(bytes);
+      write(sample.id, bytes);
+      write("approved", JSON.stringify([{ ...register(body, bytes), id: sample.id }]));
+      expect(load()[sample.id]).toBeNull();
+    }
+  });
 });

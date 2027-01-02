@@ -1,3 +1,4 @@
+import { loadCommentary } from "./ogura-commentary.ts";
 import { isUtf8 } from "node:buffer";
 import { hash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -54,10 +55,62 @@ function decodeUnicode(text) {
   });
 }
 
+// The ID already identifies a public poem. Check the prose instead, except
+// for strings already used in the public verses, story or validated commentary.
+function publishedText(classics) {
+  const published = new Set();
+  function collect(value) {
+    if (typeof value === "string") published.add(value.trim());
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  }
+  for (const name of ["pilot", "ogura", "ogura-story-17/manuscript", "ogura-story-17/choices", "ogura-story-17/scenes"]) {
+    const file = join(classics, name + ".json");
+    if (existsSync(file)) collect(JSON.parse(readFileSync(file, "utf8")));
+  }
+  collect(loadCommentary(classics));
+  return published;
+}
+
+function isCommentary(file, stem) {
+  if (!/^ogura-(?:0[0-9][1-9]|0[1-9]0|100)$/.test(stem)) return false;
+  const parts = file.split("/");
+  if (parts[0] !== "ogura-commentary") return false;
+  return parts.length === 2 || (parts.length === 4 && [stem, "json"].includes(parts[1]) &&
+    /^r(?:0[1-9]|[1-9]\d+)$/.test(parts[2]));
+}
+
+function collectCommentary(bytes, stem, published, markers, meanings) {
+  let draft;
+  try {
+    draft = JSON.parse(bytes.toString());
+  } catch {
+    return; // File references and byte copies are still checked.
+  }
+  if (typeof draft?.id === "string" && draft.id !== stem) markers.set(draft.id, "ID");
+  function collect(value, field) {
+    if (typeof value === "string") {
+      const text = value.trim();
+      if (!text || published.has(text)) return;
+      if (field === "meaning" && text.length < minTextLength) meanings.add(text);
+      else if (text.length >= 4) markers.set(text, "value");
+    } else if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) {
+        if (!["id", "references", "poemSource", "term", "reading", "credit", "credits"].includes(key)) collect(item, key);
+      }
+    }
+  }
+  collect(draft);
+}
+
 export function assertNoDrafts(assets, drafts) {
   const references = [/practice-drafts/];
+  const releasedNames = new Map();
+  const meanings = new Set();
   const markers = new Map();
   const copies = new Map();
+  let published;
   for (const file of existsSync(drafts) ? readdirSync(drafts, { recursive: true }) : []) {
     const isImage = image.test(file);
     if (!isImage && !file.endsWith(".json")) continue;
@@ -65,6 +118,19 @@ export function assertNoDrafts(assets, drafts) {
     copies.set(hash("sha256", bytes), isImage ? "image" : "JSON");
     if (isImage) continue;
     const stem = basename(file, ".json");
+    if (basename(drafts) === "practice-drafts" && isCommentary(file, stem)) {
+      references.push(reference(file.slice(0, -5)), reference(basename(file)));
+      published ??= publishedText(join(drafts, "..", "classics"));
+      collectCommentary(bytes, stem, published, markers, meanings);
+      continue;
+    }
+    if (basename(drafts) === "practice-drafts" && file === basename(file)) {
+      const released = join(drafts, "..", "practice", file);
+      if (existsSync(released) && statSync(released).isFile() && bytes.equals(readFileSync(released))) {
+        releasedNames.set(file, reference(file));
+        continue;
+      }
+    }
     if (!/^[a-z]+$/i.test(stem)) {
       markers.set(stem, "ID");
       continue;
@@ -75,9 +141,11 @@ export function assertNoDrafts(assets, drafts) {
     collectValues(bytes, markers);
   }
 
+  const paths = [...references, ...releasedNames.values()];
+  const gloss = new RegExp("([\"'`])\\s*([^\"'`\\n]{1," + (minTextLength - 1) + "})\\s*(?=\\1)", "g");
   // 親ディレクトリより先に、該当する出力ファイルを報告する。
   for (const file of readdirSync(assets, { recursive: true }).reverse()) {
-    if (references.some(pattern => pattern.test(file))) throw new Error(file + ": draft path");
+    if (paths.some(pattern => pattern.test(file))) throw new Error(file + ": draft path");
     const path = join(assets, file);
     if (!statSync(path).isFile()) continue;
     const bytes = readFileSync(path);
@@ -86,6 +154,17 @@ export function assertNoDrafts(assets, drafts) {
     if (!isUtf8(bytes)) continue;
     const body = decodeUnicode(bytes.toString());
     if (references.some(pattern => pattern.test(body))) throw new Error(file + ": draft reference");
+    // Vite embeds the public import path. Keep checking bare names and all other paths.
+    const withoutImports = body.replace(/(["'`])(?:\.\.\/)*data\/practice\/([^/"'`]+\.json)\1/g,
+      (path, _, name) => releasedNames.has(name) ? " " : path);
+    for (const pattern of releasedNames.values()) {
+      if (pattern.test(withoutImports)) throw new Error(file + ": draft reference");
+    }
+    // Short glosses can occur inside unrelated UI sentences. Match complete values.
+    if (meanings.has(body.trim())) throw new Error(file + ": draft value");
+    for (const match of body.matchAll(gloss)) {
+      if (meanings.has(match[2].trim())) throw new Error(file + ": draft value");
+    }
     for (const [marker, kind] of markers) {
       if (body.includes(marker)) throw new Error(file + ": draft " + kind);
     }
