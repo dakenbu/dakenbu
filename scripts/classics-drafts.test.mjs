@@ -170,9 +170,8 @@ const sample = {
 const register = (body, bytes) => ({
   id: body.id, poemRevision: body.poemRevision, revision: body.revision, sha256: hash("sha256", bytes),
 });
-function files(bodies) {
-  const files = {};
-  for (const name of ["pilot", "ogura"]) files["classics/" + name + ".json"] = readFileSync("data/classics/" + name + ".json");
+function files(bodies, files = {}) {
+  for (const name of ["pilot", "ogura"]) files["classics/" + name + ".json"] ??= readFileSync("data/classics/" + name + ".json");
   const rows = bodies.map(body => {
     const bytes = JSON.stringify(body);
     files["classics/ogura-commentary/" + body.id + ".json"] = bytes;
@@ -181,6 +180,64 @@ function files(bodies) {
   files["classics/ogura-commentary/approved.json"] = JSON.stringify(rows);
   return files;
 }
+
+const rain = "雨がやんだ。";
+const paragraph = "朝になると雨がやんだ。道はまだぬれている。";
+const literal = "`" + paragraph + "`";
+const old = { "ogura-commentary/ogura-017.json": JSON.stringify({ commentary: [rain] }) };
+function approved(changes = {}) {
+  return files([{ ...sample, commentary: [paragraph], ...changes }], {
+    "classics/pilot.json": "[]", "classics/ogura.json": '[{"id":"ogura-017","number":17,"revision":1}]',
+  });
+}
+
+it("採用段落と長い語釈の中だけにある旧稿の文を繰り返し使える", () => {
+  const meaning = rain + "しばらく降って、また" + rain;
+  const published = approved({ words: [{ term: "雨", meaning }] });
+  check(old, `[${literal},'${paragraph}',"${meaning}"]`, undefined, published);
+  check(old, literal.replace("雨", "\\u96e8"), undefined, published);
+  check(old, JSON.stringify('朝に"雨がやんだ。"と書く。'), undefined,
+    approved({ commentary: ['朝に"雨がやんだ。"と書く。'] }));
+});
+
+it("JSに採用段落があってもMarkdownの同じ記述は拒否する", () => {
+  expect(() => check(old, literal, undefined, { ...approved(), "out/note.md": literal }))
+    .toThrow(/^note\.md: draft value$/);
+});
+
+it.each([
+  ["note.md", literal],
+  ["note.txt", literal],
+  ["note.json", JSON.stringify(paragraph)],
+  ["note.md", JSON.stringify(rain)],
+])("%s では採用段落内でも単独でも旧稿の文を拒否する (%s)", (file, body) => {
+  expect(() => check(old, body, file, approved())).toThrow(file + ": draft value");
+});
+
+it("採用段落の前後・間・別ファイルの旧稿や不完全な一致は拒否する", () => {
+  const published = approved();
+  for (const body of [`["${rain}",${literal}]`, `[${literal},"${rain}"]`, `${literal};${rain};${literal}`,
+    `"前${paragraph}"`, `"${paragraph}後"`, `"${paragraph}'`, `'"${paragraph}"'`, `/* ${literal} */`]) {
+    expect(() => check(old, body, undefined, published)).toThrow(/draft value/);
+  }
+  expect(() => check(old, literal, undefined, { ...published, "out/other.js": JSON.stringify(rain) }))
+    .toThrow(/^other\.js: draft value$/);
+});
+
+it("未登録・照合不一致・非配信の段落は許可しない", () => {
+  for (const published of [{ ...approved(), "classics/ogura-commentary/approved.json": "[]" },
+    { ...approved(), "classics/ogura-commentary/ogura-017.json": "{}" },
+    approved({ commentary: ["別の段落"], story: { memo: paragraph } })]) {
+    expect(() => check(old, literal, undefined, published)).toThrow(/draft value/);
+  }
+});
+
+it("採用段落内でも一般下書き・識別子・未配信の物語と重なる旧稿の文は拒否する", () => {
+  for (const other of [{ "notes.json": JSON.stringify({ title: rain }) }, { [rain + ".json"]: "{}" },
+    { "ogura-commentary/ogura-018.json": JSON.stringify({ story: { lines: [rain] } }) }]) {
+    expect(() => check({ ...other, ...old }, literal, undefined, approved())).toThrow(/draft (ID|value)/);
+  }
+});
 
 it("承認した解説の同文だけを許し、未配信の物語と変更した段落を検出する", () => {
   const draft = { "ogura-commentary/ogura-017.json": JSON.stringify({ ...sample, background: ["変更した段落"] }) };

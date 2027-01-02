@@ -3,6 +3,7 @@ import { isUtf8 } from "node:buffer";
 import { hash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { parseSync } from "vite";
 
 const image = /\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico|tiff?)$/i;
 const minTextLength = 12;
@@ -57,18 +58,45 @@ function decodeUnicode(text) {
 
 // The ID already identifies a public poem. Check the prose instead, except
 // for strings already used in the public verses, story or validated commentary.
-function publishedText(classics) {
+function publishedText(classics, approved) {
   const published = new Set();
-  function collect(value) {
-    if (typeof value === "string") published.add(value.trim());
-    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  function collect(value, commentary = false) {
+    if (typeof value === "string") {
+      published.add(value.trim());
+      if (commentary) approved.add(value);
+    } else if (value && typeof value === "object") Object.values(value).forEach(item => collect(item, commentary));
   }
   for (const name of ["pilot", "ogura", "ogura-story-17/manuscript", "ogura-story-17/choices", "ogura-story-17/scenes"]) {
     const file = join(classics, name + ".json");
     if (existsSync(file)) collect(JSON.parse(readFileSync(file, "utf8")));
   }
-  collect(loadCommentary(classics));
+  collect(loadCommentary(classics), true);
   return published;
+}
+
+// Parse before decoding escapes so escaped quotes cannot become delimiters.
+function approvedRanges(source, approved) {
+  const { program, errors } = parseSync("asset.js", source);
+  if (errors.length) return [];
+  const ranges = [];
+  function visit(node) {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "Literal" || (node.type === "TemplateLiteral" && !node.expressions.length)) {
+      const value = node.type === "Literal" ? node.value : node.quasis[0].value.cooked;
+      if (approved.has(value)) ranges.push([node.start + 1, node.end - 1]);
+      return;
+    }
+    Object.values(node).forEach(visit);
+  }
+  visit(program);
+  // Match offsets in the same Unicode-decoded text as the existing checks.
+  let previous = 0, offset = 0;
+  return ranges.sort(([a], [b]) => a - b).map(([start, end]) => {
+    const left = offset + decodeUnicode(source.slice(previous, start)).length;
+    offset = left + decodeUnicode(source.slice(start, end)).length;
+    previous = end;
+    return [left, offset];
+  });
 }
 
 function isCommentary(file, stem) {
@@ -79,7 +107,7 @@ function isCommentary(file, stem) {
     /^r(?:0[1-9]|[1-9]\d+)$/.test(parts[2]));
 }
 
-function collectCommentary(bytes, stem, published, markers, meanings) {
+function collectCommentary(bytes, stem, published, markers, meanings, prose) {
   let draft;
   try {
     draft = JSON.parse(bytes.toString());
@@ -87,17 +115,22 @@ function collectCommentary(bytes, stem, published, markers, meanings) {
     return; // File references and byte copies are still checked.
   }
   if (typeof draft?.id === "string" && draft.id !== stem) markers.set(draft.id, "ID");
-  function collect(value, field) {
+  function collect(value, field, story = false) {
     if (typeof value === "string") {
       const text = value.trim();
       if (!text || published.has(text)) return;
       if (field === "meaning" && text.length < minTextLength) meanings.add(text);
-      else if (text.length >= 4) markers.set(text, "value");
+      else if (text.length >= 4) {
+        if (story || image.test(text)) markers.set(text, "value");
+        else prose.add(text);
+      }
     } else if (Array.isArray(value)) {
-      value.forEach(collect);
+      value.forEach(item => collect(item, undefined, story));
     } else if (value && typeof value === "object") {
       for (const [key, item] of Object.entries(value)) {
-        if (!["id", "references", "poemSource", "term", "reading", "credit", "credits"].includes(key)) collect(item, key);
+        if (!["id", "references", "poemSource", "term", "reading", "credit", "credits"].includes(key)) {
+          collect(item, key, story || key === "story");
+        }
       }
     }
   }
@@ -108,6 +141,8 @@ export function assertNoDrafts(assets, drafts) {
   const references = [/practice-drafts/];
   const releasedNames = new Map();
   const meanings = new Set();
+  const prose = new Set();
+  const approved = new Set();
   const markers = new Map();
   const copies = new Map();
   let published;
@@ -120,8 +155,8 @@ export function assertNoDrafts(assets, drafts) {
     const stem = basename(file, ".json");
     if (basename(drafts) === "practice-drafts" && isCommentary(file, stem)) {
       references.push(reference(file.slice(0, -5)), reference(basename(file)));
-      published ??= publishedText(join(drafts, "..", "classics"));
-      collectCommentary(bytes, stem, published, markers, meanings);
+      published ??= publishedText(join(drafts, "..", "classics"), approved);
+      collectCommentary(bytes, stem, published, markers, meanings, prose);
       continue;
     }
     if (basename(drafts) === "practice-drafts" && file === basename(file)) {
@@ -152,7 +187,8 @@ export function assertNoDrafts(assets, drafts) {
     const copy = copies.get(hash("sha256", bytes));
     if (copy) throw new Error(file + ": draft " + copy);
     if (!isUtf8(bytes)) continue;
-    const body = decodeUnicode(bytes.toString());
+    const source = bytes.toString();
+    const body = decodeUnicode(source);
     if (references.some(pattern => pattern.test(body))) throw new Error(file + ": draft reference");
     // Vite embeds the public import path. Keep checking bare names and all other paths.
     const withoutImports = body.replace(/(["'`])(?:\.\.\/)*data\/practice\/([^/"'`]+\.json)\1/g,
@@ -167,6 +203,15 @@ export function assertNoDrafts(assets, drafts) {
     }
     for (const [marker, kind] of markers) {
       if (body.includes(marker)) throw new Error(file + ": draft " + kind);
+    }
+    let ranges;
+    for (const text of prose) {
+      for (let at = body.indexOf(text); at !== -1; at = body.indexOf(text, at + 1)) {
+        ranges ??= approved.size && file.endsWith(".js") ? approvedRanges(source, approved) : [];
+        if (!ranges.some(([start, end]) => start <= at && at + text.length <= end)) {
+          throw new Error(file + ": draft value");
+        }
+      }
     }
   }
 }
