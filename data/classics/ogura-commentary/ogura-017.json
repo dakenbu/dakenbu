@@ -1,0 +1,574 @@
+{
+  "id": "ogura-017",
+  "number": 17,
+  "poemRevision": 1,
+  "revision": 3,
+  "title": "「聞かず」の先にある色",
+  "translation": "神々の時代の昔話にだって、こんなことは聞いたことがない。龍田川（たつたがわ）の水が、もみじで鮮やかな紅のくくり染めになるなんて。",
+  "commentary": [
+    "川の色を詠むのに、どうして「聞かず」と言うのだろう。「神代も聞かず」でいったん止まってみる。何を聞いたことがないのか、まだ分からない。",
+    "そこで、歌の後ろの三句から先に読んでみよう。「龍田川　から紅に　水くくるとは」。最後の「とは」を「なんて」に替えて、「神代も聞かず」を続けてみる。",
+    "あの流れる水が、布みたいに染まるなんて、神々の時代の話でも聞いたことがないよ。",
+    "もとの順に戻すと、先に飛び出すのは驚きの声だ。いったいどんな不思議な話が始まるのかと耳を澄ます。すると、目の前にぱっと広がるのは「から紅」の赤だ。"
+  ],
+  "words": [
+    {
+      "term": "ちはやぶる",
+      "meaning": "声に出すと「ちはやぶる、かみよ」と続く。このように、特定の言葉の前に置く決まり文句を枕詞（まくらことば）という。ここでは「神」にかかり、訳は「神代」から始めた。"
+    },
+    {
+      "term": "から紅",
+      "reading": "からくれない",
+      "meaning": "目にも鮮やかな深い赤。"
+    },
+    {
+      "term": "水くくる",
+      "meaning": "布の一部を糸でくくってから染める。きつくしばったところには色が入らず、模様ができる。これがくくり染め。赤いもみじの浮かぶ水を、こうして染めた布に見立てた。"
+    },
+    {
+      "term": "水くぐる（別の読み）",
+      "meaning": "「くぐる」と読むと、水がもみじの下を通って流れるという意味になる。"
+    }
+  ],
+  "background": [
+    "『古今和歌集』（こきんわかしゅう）の詞書（ことばがき）には、もみじが流れる龍田川を描いた屏風（びょうぶ）の絵を題にしたとある。詞書は、歌の前に添えられた説明のこと。",
+    "作者の「在原」は「ありはら」とも「ありわら」とも読む。作者当てではどちらでも打てる。"
+  ],
+  "poemSource": {
+    "title": "日本語版 Wikisource 投稿者『小倉百人一首』",
+    "url": "https://ja.wikisource.org/wiki/小倉百人一首",
+    "locator": "歌の一覧 第17番（固定版240235）。打鍵部教材版1。"
+  },
+  "references": [
+    {
+      "title": "日本語版 Wikisource 投稿者『古今和歌集』巻五",
+      "url": "https://ja.wikisource.org/wiki/古今和歌集/巻五",
+      "locator": "秋歌下 00294　なりひらの朝臣、詞書と本文（版132763）"
+    },
+    {
+      "title": "水垣久『千人万首』在原業平",
+      "url": "https://www.asahi-net.or.jp/~sg2h-ymst/yamatouta/sennin/narihira.html",
+      "locator": "古今294の語釈「ちはやぶる」「神世」「唐紅」「水くくる」"
+    },
+    {
+      "title": "青木太朗「ことば足らず」全日本かるた協会『小倉百人一首フェスティバル 2020 in Tokyo』第17番",
+      "url": "https://www.karuta.or.jp/2020/karuta2020/special/card/index.html@number=17.html",
+      "locator": "第1段落　結句の異読・色と神代・屏風の絵"
+    },
+    {
+      "title": "小倉山荘「ちょっと差がつく百人一首講座」第17番",
+      "url": "https://www.ogurasansou.co.jp/site/hyakunin/017.html",
+      "locator": "「ことば」神代もきかず・水くくるとは。結びと第二句のつながり"
+    },
+    {
+      "title": "千總文化研究所「無形文化財　染め」",
+      "url": "https://icac.or.jp/public/culture/dyeing/",
+      "locator": "手疋田絞り・絞り染めの主な工程"
+    },
+    {
+      "title": "嵯峨嵐山文華館「小倉百人一首の全首を見る」第17番",
+      "url": "https://samac.jp/search/poems_detail.php?id=17",
+      "locator": "作者名の読み"
+    }
+  ],
+  "story": {
+    "title": "二本の指",
+    "subject": "小倉百人一首",
+    "level": "教養編",
+    "segments": [
+      {
+        "display": "「指を二本、貸しておくれ」",
+        "reading": "ゆびをにほん、かしておくれ",
+        "alternatives": []
+      },
+      {
+        "display": "親指と、",
+        "reading": "おやゆびと、",
+        "alternatives": []
+      },
+      {
+        "display": "人さし指。",
+        "reading": "ひとさしゆび。",
+        "alternatives": []
+      },
+      {
+        "display": "染め物屋のばあちゃんが、白い布を広げた。",
+        "reading": "そめものやのばあちゃんが、しろいぬのをひろげた。",
+        "alternatives": []
+      },
+      {
+        "display": "「ここに山をひとつ。うんと小さいのをね」",
+        "reading": "ここにやまをひとつ。うんとちいさいのをね",
+        "alternatives": []
+      },
+      {
+        "display": "布をつまむ。",
+        "reading": "ぬのをつまむ。",
+        "alternatives": []
+      },
+      {
+        "display": "山のすそに糸を巻く。",
+        "reading": "やまのすそにいとをまく。",
+        "alternatives": []
+      },
+      {
+        "display": "きゅっと、くくる。",
+        "reading": "きゅっと、くくる。",
+        "alternatives": []
+      },
+      {
+        "display": "指を離す。",
+        "reading": "ゆびをはなす。",
+        "alternatives": []
+      },
+      {
+        "display": "山は立ったままだ。",
+        "reading": "やまはたったままだ。",
+        "alternatives": []
+      },
+      {
+        "display": "「隣にもうひと山、頼むよ」",
+        "reading": "となりにもうひとやま、たのむよ",
+        "alternatives": []
+      },
+      {
+        "display": "つまむ。",
+        "reading": "つまむ。",
+        "alternatives": []
+      },
+      {
+        "display": "巻く。",
+        "reading": "まく。",
+        "alternatives": []
+      },
+      {
+        "display": "くくる。",
+        "reading": "くくる。",
+        "alternatives": []
+      },
+      {
+        "display": "ばあちゃんが、赤い染め液の入ったおけを寄せた。",
+        "reading": "ばあちゃんが、あかいそめえきのはいったおけをよせた。",
+        "alternatives": []
+      },
+      {
+        "display": "山を二つ、どぶん。",
+        "reading": "やまをふたつ、どぶん。",
+        "alternatives": []
+      },
+      {
+        "display": "水ですすいだ布は、山のてっぺんまでまっ赤だ。",
+        "reading": "みずですすいだぬのは、やまのてっぺんまでまっかだ。",
+        "alternatives": []
+      },
+      {
+        "display": "「さあ、今度は山くずしだ」",
+        "reading": "さあ、こんどはやまくずしだ",
+        "alternatives": []
+      },
+      {
+        "display": "糸をほどく。",
+        "reading": "いとをほどく。",
+        "alternatives": []
+      },
+      {
+        "display": "山のあったところに、白い輪がひとつ。",
+        "reading": "やまのあったところに、しろいわがひとつ。",
+        "alternatives": []
+      },
+      {
+        "display": "もうひとつ、ほどく。",
+        "reading": "もうひとつ、ほどく。",
+        "alternatives": []
+      },
+      {
+        "display": "輪がふたつ。糸の下には、赤がしみていなかった。",
+        "reading": "わがふたつ。いとのしたには、あかがしみていなかった。",
+        "alternatives": []
+      },
+      {
+        "display": "「わたし、百個作れるよ」",
+        "reading": "わたし、ひゃっこつくれるよ",
+        "alternatives": []
+      },
+      {
+        "display": "「百かい。それじゃ、あの染め屋には負けるねえ」",
+        "reading": "ひゃくかい。それじゃ、あのそめやにはまけるねえ",
+        "alternatives": []
+      },
+      {
+        "display": "「ばあちゃんも？」",
+        "reading": "ばあちゃんも",
+        "alternatives": []
+      },
+      {
+        "display": "「ああ。向こうは、指を一本も使わないんだ」",
+        "reading": "ああ。むこうは、ゆびをいっぽんもつかわないんだ",
+        "alternatives": []
+      },
+      {
+        "display": "「会いたい」",
+        "reading": "あいたい",
+        "alternatives": []
+      },
+      {
+        "display": "ばあちゃんが指さしたのは、部屋のすみのびょうぶだ。",
+        "reading": "ばあちゃんがゆびさしたのは、へやのすみのびょうぶだ。",
+        "alternatives": []
+      },
+      {
+        "display": "ひと折り、開く。",
+        "reading": "ひとおり、ひらく。",
+        "alternatives": []
+      },
+      {
+        "display": "川の絵だ。赤いもみじが一枚、流れている。",
+        "reading": "かわのえだ。あかいもみじがいちまい、ながれている。",
+        "alternatives": []
+      },
+      {
+        "display": "もうひと折り。",
+        "reading": "もうひとおり。",
+        "alternatives": []
+      },
+      {
+        "display": "十枚。百枚。",
+        "reading": "じゅうまい。ひゃくまい。",
+        "alternatives": []
+      },
+      {
+        "display": "もうひと折り。",
+        "reading": "もうひとおり。",
+        "alternatives": []
+      },
+      {
+        "display": "もう数えられない。赤い葉と葉のすきまに、水が光る。",
+        "reading": "もうかぞえられない。あかいはとはのすきまに、みずがひかる。",
+        "alternatives": []
+      },
+      {
+        "display": "「だれもいないよ」",
+        "reading": "だれもいないよ",
+        "alternatives": []
+      },
+      {
+        "display": "ばあちゃんの指の先に、歌が一首。",
+        "reading": "ばあちゃんのゆびのさきに、うたがいっしゅ。",
+        "alternatives": []
+      },
+      {
+        "display": "「いるとも。この歌の中に、あの染め屋の名前があるよ」",
+        "reading": "いるとも。このうたのなかに、あのそめやのなまえがあるよ",
+        "alternatives": []
+      },
+      {
+        "verse": 1
+      },
+      {
+        "verse": 2
+      },
+      {
+        "verse": 3
+      },
+      {
+        "verse": 4
+      },
+      {
+        "verse": 5
+      }
+    ],
+    "shortRoles": "rttrrrrrrrrrrtrtrrtrtrrrrrrrtrtrtrrrrvvvvv",
+    "roles": "rttrrttttrrtttrtrrtrtrtrtrtrtrtrtrtrrvvvvv",
+    "phrases": [
+      {
+        "number": 1,
+        "displayPhrases": [
+          "「指を二本、",
+          "貸しておくれ」"
+        ],
+        "readingPhrases": [
+          "ゆびをにほん、",
+          "かしておくれ"
+        ]
+      },
+      {
+        "number": 4,
+        "displayPhrases": [
+          "染め物屋のばあちゃんが、",
+          "白い布を広げた。"
+        ],
+        "readingPhrases": [
+          "そめものやのばあちゃんが、",
+          "しろいぬのをひろげた。"
+        ]
+      },
+      {
+        "number": 5,
+        "displayPhrases": [
+          "「ここに山をひとつ。",
+          "うんと小さいのをね」"
+        ],
+        "readingPhrases": [
+          "ここにやまをひとつ。",
+          "うんとちいさいのをね"
+        ]
+      },
+      {
+        "number": 11,
+        "displayPhrases": [
+          "「隣にもうひと山、",
+          "頼むよ」"
+        ],
+        "readingPhrases": [
+          "となりにもうひとやま、",
+          "たのむよ"
+        ]
+      },
+      {
+        "number": 15,
+        "displayPhrases": [
+          "ばあちゃんが、",
+          "赤い染め液の入った",
+          "おけを寄せた。"
+        ],
+        "readingPhrases": [
+          "ばあちゃんが、",
+          "あかいそめえきのはいった",
+          "おけをよせた。"
+        ]
+      },
+      {
+        "number": 17,
+        "displayPhrases": [
+          "水ですすいだ布は、",
+          "山のてっぺんまで",
+          "まっ赤だ。"
+        ],
+        "readingPhrases": [
+          "みずですすいだぬのは、",
+          "やまのてっぺんまで",
+          "まっかだ。"
+        ]
+      },
+      {
+        "number": 18,
+        "displayPhrases": [
+          "「さあ、",
+          "今度は山くずしだ」"
+        ],
+        "readingPhrases": [
+          "さあ、",
+          "こんどはやまくずしだ"
+        ]
+      },
+      {
+        "number": 20,
+        "displayPhrases": [
+          "山のあったところに、",
+          "白い輪がひとつ。"
+        ],
+        "readingPhrases": [
+          "やまのあったところに、",
+          "しろいわがひとつ。"
+        ]
+      },
+      {
+        "number": 22,
+        "displayPhrases": [
+          "輪がふたつ。",
+          "糸の下には、",
+          "赤がしみていなかった。"
+        ],
+        "readingPhrases": [
+          "わがふたつ。",
+          "いとのしたには、",
+          "あかがしみていなかった。"
+        ]
+      },
+      {
+        "number": 23,
+        "displayPhrases": [
+          "「わたし、",
+          "百個作れるよ」"
+        ],
+        "readingPhrases": [
+          "わたし、",
+          "ひゃっこつくれるよ"
+        ]
+      },
+      {
+        "number": 24,
+        "displayPhrases": [
+          "「百かい。それじゃ、",
+          "あの染め屋には",
+          "負けるねえ」"
+        ],
+        "readingPhrases": [
+          "ひゃくかい。それじゃ、",
+          "あのそめやにはまけるねえ"
+        ]
+      },
+      {
+        "number": 26,
+        "displayPhrases": [
+          "「ああ。向こうは、",
+          "指を一本も使わないんだ」"
+        ],
+        "readingPhrases": [
+          "ああ。むこうは、",
+          "ゆびをいっぽんもつかわないんだ"
+        ]
+      },
+      {
+        "number": 28,
+        "displayPhrases": [
+          "ばあちゃんが",
+          "指さしたのは、",
+          "部屋のすみのびょうぶだ。"
+        ],
+        "readingPhrases": [
+          "ばあちゃんが",
+          "ゆびさしたのは、",
+          "へやのすみのびょうぶだ。"
+        ]
+      },
+      {
+        "number": 30,
+        "displayPhrases": [
+          "川の絵だ。",
+          "赤いもみじが一枚、",
+          "流れている。"
+        ],
+        "readingPhrases": [
+          "かわのえだ。",
+          "あかいもみじがいちまい、",
+          "ながれている。"
+        ]
+      },
+      {
+        "number": 34,
+        "displayPhrases": [
+          "もう数えられない。",
+          "赤い葉と葉のすきまに、",
+          "水が光る。"
+        ],
+        "readingPhrases": [
+          "もうかぞえられない。",
+          "あかいはとはのすきまに、",
+          "みずがひかる。"
+        ]
+      },
+      {
+        "number": 36,
+        "displayPhrases": [
+          "ばあちゃんの指の先に、",
+          "歌が一首。"
+        ],
+        "readingPhrases": [
+          "ばあちゃんのゆびのさきに、",
+          "うたがいっしゅ。"
+        ]
+      },
+      {
+        "number": 37,
+        "displayPhrases": [
+          "「いるとも。",
+          "この歌の中に、",
+          "あの染め屋の",
+          "名前があるよ」"
+        ],
+        "readingPhrases": [
+          "いるとも。",
+          "このうたのなかに、",
+          "あのそめやの",
+          "なまえがあるよ"
+        ]
+      }
+    ],
+    "scenes": [
+      {
+        "from": 16,
+        "to": 18,
+        "src": "oke.webp",
+        "frames": 12
+      },
+      {
+        "from": 19,
+        "to": 20,
+        "src": "hitotsu.webp",
+        "frames": 8
+      },
+      {
+        "from": 21,
+        "to": 22,
+        "src": "futatsu.webp",
+        "frames": 11
+      },
+      {
+        "from": 29,
+        "to": 30,
+        "src": "fold-1.webp",
+        "frames": 10
+      },
+      {
+        "from": 31,
+        "to": 32,
+        "src": "fold-2.webp",
+        "frames": 8
+      },
+      {
+        "from": 33,
+        "to": 35,
+        "src": "fold-3.webp",
+        "frames": 8
+      }
+    ],
+    "notes": [
+      "わたしはもう一度、親指と人さし指をくっつけた。布なら、つまめる。水の、どこをつまもう。",
+      "ばあちゃんが負けた相手を、龍田川だと思って読んでみよう。川は指一本使わずに、赤いもみじで水をくくり染めにした。葉のすきまに光る水が、布に残った白い模様のようにも見えてくる。",
+      "「ちはやぶる」は「神」の前に置く決まり文句で、枕詞（まくらことば）という。神さまたちの時代にだって、こんな話は聞いたことがない。「から紅」は、目に飛びこむような鮮やかな赤。最後の「とは」まで来て、何に驚いたのかがわかる。",
+      "一枚、十枚、百枚。あんなにたくさん流れていたのに、「もみじ」の三文字は、歌には一度も出てこない。",
+      "「くくる」の二つ目の「く」に、濁点をつけてみよう。「水くぐるとは」。今度は、水がもみじの下をくぐって流れだす。こんな読み方も伝わっている。",
+      "『古今和歌集』によると、在原業平（ありわらのなりひら）は、もみじの流れる龍田川を描いたびょうぶの絵を題に、この歌を詠んだ。ばあちゃんと孫の物語は、この教材のための創作。"
+    ],
+    "references": [
+      {
+        "title": "小倉百人一首",
+        "citation": "日本語版 Wikisource 投稿者、固定版240235",
+        "url": "https://ja.wikisource.org/wiki/小倉百人一首",
+        "locator": "歌の一覧　十七　在原業平朝臣"
+      },
+      {
+        "title": "古今和歌集　巻五",
+        "citation": "日本語版 Wikisource 投稿者、固定版132763",
+        "url": "https://ja.wikisource.org/wiki/古今和歌集/巻五",
+        "locator": "秋歌下　00294の詞書と歌"
+      },
+      {
+        "title": "無形文化財　染め",
+        "citation": "千總文化研究所",
+        "url": "https://icac.or.jp/public/culture/dyeing/",
+        "locator": "手疋田絞り、絞り染めの主な工程"
+      },
+      {
+        "title": "小倉百人一首の全首を見る",
+        "citation": "嵯峨嵐山文華館",
+        "url": "https://samac.jp/search/poems_detail.php?id=17",
+        "locator": "第17番　在原業平朝臣　現代語訳"
+      },
+      {
+        "title": "小倉百人一首フェスティバル 2020 in Tokyo",
+        "citation": "青木太朗、全日本かるた協会",
+        "url": "https://www.karuta.or.jp/2020/karuta2020/special/card/index.html@number=17.html",
+        "locator": "第17番　結句の二つの読み方と屏風歌の解説"
+      },
+      {
+        "title": "ちょっと差がつく百人一首講座",
+        "citation": "小倉山荘",
+        "url": "https://www.ogurasansou.co.jp/site/hyakunin/017.html",
+        "locator": "第17番　ことば"
+      }
+    ],
+    "credit": "『小倉百人一首』日本語版 Wikisource 投稿者、第17番の本文と訓を使用。固定版 https://ja.wikisource.org/w/index.php?oldid=240235 、履歴 https://ja.wikisource.org/w/index.php?title=小倉百人一首&action=history 。打鍵部の教材版1で五句に分割し、入力用の読みを現代化。今回は創作の物語と解説を組み合わせた。教材部分は CC BY-SA 4.0（https://creativecommons.org/licenses/by-sa/4.0/deed.ja）で共有。無保証。プログラムには別途 MIT ライセンスを適用。"
+  }
+}
