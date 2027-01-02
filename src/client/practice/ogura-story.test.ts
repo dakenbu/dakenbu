@@ -8,6 +8,7 @@ import manuscript from "../../../data/classics/ogura-story-17/manuscript.json";
 import scenes from "../../../data/classics/ogura-story-17/scenes.json";
 import { ogura } from "../../shared/ogura";
 import { JapaneseTypingEngine } from "../../shared/typing-engine";
+import { usePersonalMethod } from "../components/PracticeMethod";
 import { amounts, createStoryReader, firstVerse, segments } from "./ogura-story";
 import OguraStory from "./OguraStory";
 
@@ -70,7 +71,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(reduced = false, method: "roman" | "kana" = "roman") {
+function StoryWithPersonalMethod() {
+  const choice = usePersonalMethod();
+  return choice && createElement(OguraStory, { choice });
+}
+
+function mount(reduced = false, method: "roman" | "kana" | "personal" = "roman") {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
   const send = vi.fn();
@@ -78,8 +84,9 @@ function mount(reduced = false, method: "roman" | "kana" = "roman") {
   const save = vi.spyOn(Storage.prototype, "setItem");
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
-  const choice = { method, select: vi.fn() };
-  act(() => root.render(createElement(StrictMode, null, createElement(OguraStory, { choice }))));
+  const story = method === "personal" ? createElement(StoryWithPersonalMethod)
+    : createElement(OguraStory, { choice: { method, select: vi.fn() } });
+  act(() => root.render(createElement(StrictMode, null, story)));
   const find = (selector: string) => host.querySelector<HTMLElement>(selector);
   const texts = (selector: string) => Array.from(host.querySelectorAll(selector), el => el.textContent);
   const click = (selector: string) => act(() => find(selector)!.click());
@@ -124,11 +131,80 @@ it("表紙で6枚だけ先に読み込み、物語を開き直すと横書きの
   expect(next.find(".story-guide")).toBeNull();
 });
 
+function registerCommentary(state: string) {
+  const entry = {
+    id: "ogura-017", number: 17, poemRevision: 1, revision: 4,
+    title: "架空の鑑賞", translation: "架空の訳", commentary: ["鑑賞例"], background: ["背景例"],
+    words: [{ term: "語", meaning: "語釈例" }], references: [{ title: "架空の文献", locator: "一頁" }],
+    poemSource: { title: "架空の底本", locator: "二頁" },
+  };
+  if (state !== "未登録") vi.stubGlobal("__OGURA_COMMENTARY__", { "ogura-017": state === "読取不可" ? null : entry });
+}
+
+function restoreFromCache(repeat = false) {
+  act(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    if (repeat) window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+}
+
+it.for(["全項目を開く", "開かない", "未登録", "読取不可"])("読了後の履歴キャッシュ復帰は有効な解説があるときだけ表紙へ（%s）", (scenario, { onTestFinished }) => {
+  const valid = scenario === "全項目を開く" || scenario === "開かない";
+  registerCommentary(valid ? "登録済み" : scenario);
+  // 入力方式を先に設定し、親が最初の pageshow 内で同期更新する経路を通す。
+  sessionStorage.setItem("dakenbu_training_method_v1", "roman");
+  onTestFinished(() => sessionStorage.removeItem("dakenbu_training_method_v1"));
+  const { host, find, click, type, save, send, cleanup } = mount(false, "personal");
+  onTestFinished(cleanup);
+  click('input[value="短め"]');
+  click("header button");
+  function read() {
+    click(".btn-keycap");
+    for (const [i, keys] of guides.entries()) {
+      if (short.includes(i + 1)) type(keys);
+      else click(".btn-keycap");
+      if (i + 1 === 41) click(".btn-keycap");
+    }
+    expect(find(".btn-keycap")?.textContent).toBe("表紙に戻る");
+  }
+  read();
+  if (scenario !== "開かない") {
+    act(() => host.querySelectorAll("summary").forEach(summary => summary.click()));
+  }
+  act(() => { window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })); });
+  expect(host.querySelectorAll("details[open]")).toHaveLength(scenario === "開かない" ? 0 : valid ? 6 : 2);
+  expect(find(".btn-keycap")?.textContent).toBe("表紙に戻る");
+  restoreFromCache();
+  if (valid) {
+    expect(find(".ogura-commentary")).toBeNull();
+    expect(find("details, .story-author")).toBeNull();
+    expect(find(".btn-keycap")?.textContent).toBe("始める");
+    expect(find("article")?.dataset.vertical).toBe("true");
+    expect(find("input:checked")?.getAttribute("value")).toBe("短め");
+    read();
+    expect(host.querySelectorAll(".ogura-commentary details")).toHaveLength(4);
+    expect(find("details[open]")).toBeNull();
+    restoreFromCache(true);
+    expect(find(".btn-keycap")?.textContent).toBe("始める");
+  } else {
+    expect(find(".btn-keycap")?.textContent).toBe("表紙に戻る");
+    expect(host.querySelectorAll("details[open]")).toHaveLength(2);
+    if (scenario === "読取不可") expect(host.textContent).toContain("第17番の解説を表示できません");
+    else expect(find(".ogura-commentary")).toBeNull();
+  }
+  expect(save).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.for([
-  { name: "短め", rows: short, count: 99, keys: 181, reduced: false },
-  { name: "ふつう", rows: normal, count: 171, keys: 308, reduced: true },
-  { name: "全文", rows: all, count: 549, keys: 962, reduced: false },
-])("$name でも順序・改行・挿絵・第四句後の間を保ち、歌と出典を見て表紙に戻れる", ({ name, rows, count, keys, reduced }, { onTestFinished }) => {
+  { name: "短め", rows: short, count: 99, keys: 181, reduced: false, state: "未登録" },
+  { name: "短め", rows: short, count: 99, keys: 181, reduced: false, state: "登録済み" },
+  { name: "ふつう", rows: normal, count: 171, keys: 308, reduced: true, state: "読取不可" },
+  { name: "ふつう", rows: normal, count: 171, keys: 308, reduced: true, state: "登録済み" },
+  { name: "全文", rows: all, count: 549, keys: 962, reduced: false, state: "登録済み" },
+])("$name（解説$state）でも順序・改行・挿絵・第四句後の間を保ち、歌と出典を見て表紙に戻れる", ({ name, rows, count, keys, reduced, state }, { onTestFinished }) => {
+  registerCommentary(state);
   const { host, find, texts, click, press, type, send, save, cleanup } = mount(reduced);
   onTestFinished(cleanup);
   expect(find("h1")?.textContent).toBe("二本の指");
@@ -147,7 +223,7 @@ it.for([
     const number = i + 1;
     const typing = rows.includes(number);
     const phrases = choices.phrases.find(p => p.number === number);
-    expect(find("fieldset, details, .story-author")).toBeNull();
+    expect(find("fieldset, details, .story-author, .ogura-commentary")).toBeNull();
     expect(find("article p:last-child")?.textContent, String(number)).toBe(segment.display);
     if (i < firstVerse) {
       expect(texts("article p")).toEqual(manuscript.segments.slice(Math.max(0, i - 1), i + 1).map(s => s.display));
@@ -171,6 +247,7 @@ it.for([
       expect(find(".story-romaji")?.textContent).toBe(guides[i]);
       const input = number === 29 ? "hitoori,hiracu." : guides[i];
       type(input.slice(0, -1));
+      if (number === 38) restoreFromCache();
       expect(find("mark")?.textContent).toBe(input.at(-1));
       if (scene?.from === number) {
         expect(image?.style.objectPosition === "0% 50%").toBe(reduced);
@@ -187,6 +264,7 @@ it.for([
       expect(press(advanceKey)).toBe(true);
     }
     if (number === 41) {
+      restoreFromCache();
       type("mizukukurutoha");
       expect(find(".btn-keycap")?.textContent).toBe("最後の句へ");
       expect(texts("article p")).toHaveLength(4);
@@ -201,7 +279,17 @@ it.for([
   }
   expect(texts("article p")).toEqual([...segments.slice(-5).map(s => s.display), "作者　" + choices.author]);
   expect(find(".story-guide, .story-current")).toBeNull();
-  expect(texts("summary")).toEqual(["歌のあとで", "出典・利用条件"]);
+  expect(texts("footer > details > summary")).toEqual(["歌のあとで", "出典・利用条件"]);
+  if (state === "登録済み") {
+    expect(texts(".ogura-commentary summary")).toEqual(["歌の解説", "言葉の解説", "歌の背景", "現代語訳と鑑賞の参考文献"]);
+    expect(find("footer > details + .ogura-commentary + details")).not.toBeNull();
+    expect(find(".ogura-commentary")?.textContent).toContain("架空の鑑賞現代語訳架空の訳鑑賞鑑賞例");
+    click(".ogura-commentary summary");
+    expect(find("footer > details[open]")).toBeNull();
+    expect(find(".ogura-commentary details[open]")).not.toBeNull();
+    click(".ogura-commentary summary");
+  } else if (state === "読取不可") expect(host.textContent).toContain("第17番の解説を表示できません");
+  else expect(find(".ogura-commentary")).toBeNull();
   expect(find("details[open]")).toBeNull();
   expect(press(" ")).toBe(false);
   expect(press(" ", { repeat: true })).toBe(false);
@@ -211,15 +299,15 @@ it.for([
   expect(press(" ")).toBe(false);
   click("summary");
   expect(host.querySelectorAll("details[open]")).toHaveLength(1);
-  expect(texts("details:first-of-type p")).toEqual(choices.notes);
-  expect(find("details:last-of-type p")?.textContent).toBe(choices.credit);
+  expect(texts("footer > details:first-of-type p")).toEqual(choices.notes);
+  expect(find("footer > details:last-of-type p")?.textContent).toBe(choices.credit);
   expect(Array.from(host.querySelectorAll("details p a"), a => a.getAttribute("href"))).toEqual([
     "https://ja.wikisource.org/w/index.php?oldid=240235",
     "https://ja.wikisource.org/w/index.php?title=小倉百人一首&action=history",
     "https://creativecommons.org/licenses/by-sa/4.0/deed.ja",
   ]);
   for (const [i, ref] of manuscript.references.entries()) {
-    const li = host.querySelectorAll("li")[i];
+    const li = host.querySelectorAll("footer > details li")[i];
     expect(li.querySelector("a")?.getAttribute("href")).toBe(ref.url);
     for (const part of [ref.title, ref.citation, ref.locator]) expect(li.textContent).toContain(part);
   }

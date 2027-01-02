@@ -1,3 +1,5 @@
+import { ogura } from "../../shared/ogura";
+import { OguraCommentary } from "./OguraCommentary";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { oguraPath } from "../../shared/page-routes";
 import { PageLinkIcon } from "../components/PageLinkIcon";
@@ -49,12 +51,16 @@ function StoryText({ index, pause }: { index: number; pause: boolean }) {
   </>;
 }
 
-function Afterword() {
+function Afterword({ onRestore }: { onRestore: () => void }) {
+  const item = ogura.find(p => p.id === "ogura-017" && p.number === 17 && p.author === author &&
+    p.segments.length === 5 && p.segments.every(({ text, reading }, i) =>
+      text === segments[firstVerse + i].display && reading === segments[firstVerse + i].reading));
   return <>
     <details>
       <summary>歌のあとで</summary>
       {notes.map(note => <p key={note}>{note}</p>)}
     </details>
+    {item && <OguraCommentary item={item} onRestore={onRestore} />}
     <details>
       <summary>出典・利用条件</summary>
       <p>{credit.split(/(https:\/\/[^\s）]+)/u).map((part, i) => part.startsWith("https://")
@@ -99,6 +105,11 @@ export default function OguraStory({ choice }: { choice: PersonalMethod }) {
     setPage(reader.advance(selected));
     // Tab from the page reaches the return link even during a typing line.
     book.current?.focus({ preventScroll: true });
+  }
+
+  function returnToCover() {
+    // The reader updates before React removes the restoration listener.
+    if (reader.page.index === segments.length) advance();
   }
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -175,7 +186,7 @@ export default function OguraStory({ choice }: { choice: PersonalMethod }) {
         <p className="story-romaji font-mono"><span>{guide.typedRomaji}</span><mark>{guide.remainingRomaji[0]}</mark>{guide.remainingRomaji.slice(1)}</p>
         <p role="status">{missed && "もう一度"}</p>
       </div>}
-      {finished && <Afterword />}
+      {finished && <Afterword onRestore={returnToCover} />}
       {!guide && <button type="button" className="btn-keycap" ref={advanceButton} disabled={disabled}
         onClick={e => { if (e.detail <= 1) advance(); }}>
         {cover ? "始める" : finished ? "表紙に戻る" : pause ? "最後の句へ" : "次へ"}

@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { JapaneseTypingEngine } from "../src/shared/typing-engine.ts";
+import { loadCommentary } from "./ogura-commentary.ts";
 import { localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
 const read = name => JSON.parse(readFileSync("data/classics/ogura-story-17/" + name + ".json", "utf8"));
 const { title, segments, references } = read("manuscript");
 const { author, roles, shortRoles, notes, credit } = read("choices");
 const scenes = read("scenes");
+const commentary = loadCommentary()["ogura-017"];
 const hub = "/practice/hyakunin-isshu";
 const path = hub + "/17/story";
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -130,7 +132,7 @@ async function play(page, name, reduced) {
     const lines = await book.locator("article p").allTextContents();
     assert.deepEqual(lines, segments.slice(n >= 38 ? 37 : Math.max(0, i - 1), n).map(s => s.display), "区間" + n);
     assert.equal(await book.locator("article br").count(), [5, 22, 30, 34, 37].includes(n) ? 1 : 0);
-    assert.equal(await book.locator("details, .story-author, fieldset").count(), 0);
+    assert.equal(await book.locator("details, .story-author, fieldset, .ogura-commentary").count(), 0);
     if (scene) {
       await book.locator("img").evaluate(img => img.decode());
       await checkFrame(page, scene, n === scene.from ? 0 : scene.frames - 1);
@@ -172,13 +174,28 @@ async function play(page, name, reduced) {
   assert.equal(typed, { 短め: 14, ふつう: 24, 全文: 42 }[name]);
   assert.deepEqual(await book.locator("article p").allTextContents(), [...segments.slice(-5).map(s => s.display), "作者　" + author]);
   assert.equal(await book.locator("details[open]").count(), 0);
-  await layout(page, "読了");
+  const box = book.locator(".ogura-commentary");
+  assert.equal(await box.count(), commentary === undefined ? 0 : 1);
+  // With additional sections, the completed page can scroll even when closed.
+  await layout(page, "読了", commentary !== undefined);
+  if (commentary) {
+    const summaries = box.locator("summary");
+    assert.deepEqual(await summaries.allTextContents(), ["歌の解説", "言葉の解説", "歌の背景", "現代語訳と鑑賞の参考文献"]);
+    await summaries.first().press("Space");
+    assert.ok(await box.locator("p").first().textContent() === commentary.translation);
+    await summaries.last().press("Enter");
+    assert.equal(await box.locator("details[open]").count(), 2);
+    assert.equal(await book.locator("footer > details[open]").count(), 0);
+    await layout(page, "解説");
+    await summaries.first().press("Space");
+    await summaries.last().press("Enter");
+  } else if (commentary === null) assert.match(await box.innerText(), /解説を表示できません/);
   await book.locator("summary").first().press("Enter");
   assert.deepEqual(await book.locator("details[open] p").allTextContents(), notes);
   await book.locator("summary").last().press("Space");
   assert.equal(await book.locator("details[open]").count(), 2);
   assert.equal(await book.locator("details p").last().textContent(), credit);
-  assert.deepEqual(await book.locator("li a").evaluateAll(links => links.map(a => a.getAttribute("href"))), references.map(r => r.url));
+  assert.deepEqual(await book.locator("footer > details li a").evaluateAll(links => links.map(a => a.getAttribute("href"))), references.map(r => r.url));
   await layout(page, "出典");
   await book.focus();
   await page.evaluate(() => scrollTo(0, 0));
