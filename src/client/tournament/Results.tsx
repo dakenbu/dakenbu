@@ -1,4 +1,5 @@
 import { CupResults } from "./Cup";
+import { FixedRecords, FixedResults } from "../live/FixedRelayBoard";
 import { RelayResults } from "./Relay";
 import { SERIES_GAMES } from "../../shared/series";
 import { teamsWithoutRecords, type MatchResult } from "../../shared/tournament";
@@ -62,6 +63,14 @@ export function Results({ result, individualsOnly, self }: {
     <p className="text-base font-bold">不成立（競技終了）　有効な記録がありません。</p>;
   if (result.mode === "series") return <SeriesResults result={result} individualsOnly={individualsOnly} self={self}/>;
   if (result.mode === "cup") return <CupResults result={result} individualsOnly={individualsOnly} self={self}/>;
+  if (result.mode === "fixed-relay") return <>
+    {!individualsOnly && <FixedResults result={{ status: result.outcome === "draw" ? "draw" : "decided",
+      standings: result.standings, winners: result.winners }}/>}
+    {!!result.players?.length && <section aria-label="固定題数リレーの区間記録" className="mt-4">
+      <h3 className="text-base font-bold">{self ? "自分の区間記録" : "区間記録"}</h3>
+      <FixedRecords rows={result.players}/>
+    </section>}
+  </>;
   if (result.mode === "relay") return <RelayResults result={result} individualsOnly={individualsOnly} self={self}/>;
   const {values, outcome, players, pairs} = result;
   const noRecord = teamsWithoutRecords(result);
@@ -86,8 +95,14 @@ export function Publication({view, individualsOnly}: {view:TournamentView; indiv
     case "checking": return <p role="status"><strong>確認中</strong>　結果の保存を確認しています。</p>;
     case "failed": return <p role="status"><strong>未保存</strong>　{view.role === "director" ?
       "結果を保存できませんでした。同じ結果の保存をもう一度試すか、成績を残さずに中止できます。" : "運営者の対応をお待ちください。"}</p>;
-    case "published": return view.result ? <Results result={view.result} individualsOnly={individualsOnly} self={view.roster.findIndex(p => p.self)+1}/> :
-      <p role="status">発表された結果を確認しています。</p>;
+    case "published": {
+      const empty = view.fixedVoid ?? view.fixedRelay?.result;
+      if (view.result?.outcome === "void" && empty?.status === "void") {
+        return individualsOnly ? null : <FixedResults result={empty}/>;
+      }
+      return view.result ? <Results result={view.result} individualsOnly={individualsOnly} self={view.roster.findIndex(p => p.self)+1}/> :
+        <p role="status">発表された結果を確認しています。</p>;
+    }
     default: return null;
   }
 }

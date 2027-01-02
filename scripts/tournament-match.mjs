@@ -25,7 +25,7 @@ export async function checkWidth(clients, stage) {
 }
 
 export async function competition(
-  { mode, players, dual = true, configure, choose, watch, loginRequired = false },
+  { mode, players, dual = true, configure, choose, watch, prepare, loginRequired = false, outcome = "completed" },
   play,
 ) {
   const f = await fixture();
@@ -64,6 +64,7 @@ export async function competition(
           client[view.role] = view;
         }),
       );
+      if (prepare) await prepare(client);
       return client;
     };
     const host = await device(0, owner);
@@ -110,9 +111,14 @@ export async function competition(
     );
     assert.equal(errors.size, 0, [...errors].join(", "));
     const during = await current();
-    assert.equal(during.outcome, "completed");
-    assert.deepEqual(during.result, host.director.result);
-    if (dual) assert.ok(!during.result.players);
+    assert.equal(during.outcome, outcome);
+    if (outcome === "void") {
+      assert.equal(during.result, null);
+      assert.deepEqual(host.director.result, { outcome: "void" });
+    } else {
+      assert.deepEqual(during.result, host.director.result);
+      if (dual) assert.ok(!during.result.players);
+    }
     await checkWidth([host, ...field], "results");
     await click(page, "結果を残して閉室");
     await until(async () => !!(await current()).closedAt, "closure");

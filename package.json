@@ -29,6 +29,7 @@
     "test:tournament-series": "node scripts/check-tournament-series.mjs",
     "test:tournament-cup": "node scripts/check-tournament-cup.mjs",
     "test:tournament-relay": "node scripts/check-tournament-relay.mjs",
+    "test:tournament-fixed-relay": "node scripts/check-tournament-fixed-relay.mjs",
     "test:tournament-total": "node scripts/check-tournament-total.mjs",
     "test:tournament": "node scripts/check-tournament.mjs && node scripts/check-tournament-recovery.mjs && node scripts/check-tournament-auth.mjs && node --test --test-concurrency=1 scripts/tournament/*.mjs",
     "test:exchange": "node scripts/check-exchange.mjs",

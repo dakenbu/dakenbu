@@ -7,6 +7,8 @@ import { type Disconnect, type Link, useRoom } from "./connection";
 import { Alert, buttons, formatJst, Key, panel } from "./parts";
 import { CupLive } from "./Cup";
 import { SeriesLive } from "./Series";
+import { FixedWatch } from "./FixedRelay";
+import { description } from "./forms";
 import { RunningRelay } from "./Relay";
 import { displayKey, Publication, TournamentClock } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -110,6 +112,7 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
   const index = draw && player ? draw.slots.indexOf(player.name) : -1;
   const watching = !playing || (draw && player && (index < 0 || !draw.slots[index ^ 1]));
   const { mode } = view.match.config;
+  const fixed = view.match.config.mode === "relay" && view.match.config.wordsPerLeg !== undefined;
   const timedNotice = mode === "total" || mode === "wins" || mode === "series";
   const series = view.series && <SeriesLive link={link}/>;
   const register = () => {
@@ -146,6 +149,7 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
       <div>
         <p className="font-bold text-pine">この画面で進行中</p>
         <h2 className="mt-1 text-xl font-bold">{view.match.name}</h2>
+        {fixed && <p>{description(view.match)}</p>}
         {view.phase === "lobby" ? <p>開始期限　{formatJst(view.startBy)}（日本時間）</p> :
           <p>閉室予定　{formatJst(view.closesAt)}（日本時間）</p>}
         {["lobby", "break", "failed", "published"].includes(view.phase) && <p>進行画面との通信が2分間途切れると閉室します。</p>}
@@ -182,7 +186,7 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
       <TournamentClock link={current && watching ? link : undefined}>
         {inPlay => <>
           {series}
-          {view.phase === "playing" && !view.race && !view.cup &&
+          {view.phase === "playing" && !fixed && !view.race && !view.cup &&
             <p role="status">{(!timedNotice || (!playing && inPlay !== false)) && "競技中です。"}全員が60秒間打ったあと、提出された記録を確認します。</p>}
         </>}
       </TournamentClock>
@@ -198,9 +202,10 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
         </div>
       </>}
       {view.phase === "playing" && <>
+        {fixed && !playing && <FixedWatch link={link}/>}
         {view.race ? <RunningRelay link={link} showRelay={showRelay}/> : view.cup &&
           <p role="status">対戦相手がいる組だけが打ちます。集計と発表をお待ちください。</p>}
-        {view.race ? <RelayClose key={[view.matchId, view.generation, view.revision, view.race.firstStartsAt, view.race.leg].join(":")}
+        {view.race || fixed ? <RelayClose key={[view.matchId, view.generation, view.revision, view.race?.firstStartsAt, view.race?.leg, view.fixedRelay?.id].join(":")}
           control={control} link={link} busy={action.busy} matchName={view.match.name} onClose={sendClose}/> :
           <Key disabled={action.busy} onClick={close}>中止して閉室</Key>}
       </>}
@@ -210,7 +215,7 @@ export function Director({identity, control, playing, onEnd, onPhase, showResult
         <Key disabled={action.busy} onClick={() => decide("abort")}>中止して閉室</Key>
       </div>}
       {view.phase === "published" && <>
-        {player && <p>選手を兼ねる場合、進行画面と大会の記録で全員の個人得点表を確認できるのは閉室後です。</p>}
+        {player && <p>選手を兼ねる場合、進行画面と大会の記録で全員の{fixed ? "区間記録" : "個人得点表"}を確認できるのは閉室後です。</p>}
         <p>閉室すると選手は結果を見られなくなります。</p>
         <Key primary disabled={action.busy} onClick={close}>結果を残して閉室</Key>
       </>}

@@ -2,7 +2,7 @@ import { authorize } from "./authorization";
 import { close } from "./closing";
 import { cancel, confirm, fenceOpening, fenceTakeover, register, reserve, takeover } from "./opening";
 import type { TournamentRecords } from "./ports";
-import { collecting, disconnected, fail, fence, heartbeat, intermission, resume, retry, start } from "./progress";
+import { collecting, disconnected, fail, fence, fixedDeadline, heartbeat, intermission, resume, retry, start } from "./progress";
 import { publish } from "./result";
 import { readState } from "./room-state";
 
@@ -21,6 +21,7 @@ export function tournamentRecords(db: D1Database): TournamentRecords {
     heartbeat: request => heartbeat(db, request),
     fence: request => fence(db, request),
     start: request => start(db, request),
+    fixedDeadline: request => fixedDeadline(db, request),
     intermission: request => intermission(db, request),
     resume: request => resume(db, request),
     collecting: request => collecting(db, request),

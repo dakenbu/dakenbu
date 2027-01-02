@@ -21,12 +21,12 @@ export type FixedRelayInput = { id: string; leg: number } & (
   | { type: "fixed-start" }
   | { type: "fixed-progress"; seq: number; completed: number }
   | { type: "fixed-submit"; submission: string; logs: FixedLog[] }
-  | { type: "fixed-receipt"; submission: string }
+  | { type: "fixed-receipt"; submission: string; query?: number }
   | { type: "fixed-withdraw"; reason: "unable" | "withdrawn" }
 );
 export type FixedReply =
   | { type: "fixed-receipt"; id: string; receipt: FixedReceipt }
-  | { type: "fixed-missing"; id: string; leg: number; submission: string };
+  | { type: "fixed-missing"; id: string; leg: number; submission: string; query?: number };
 export type FixedResult = NonNullable<ReturnType<typeof fixedRelayResult>>;
 export interface FixedPersonal {
   team: ExchangeTeam;

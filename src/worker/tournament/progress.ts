@@ -46,8 +46,9 @@ const authenticatedRoster = (count = "m.player_count", owner = ":ownerPlays") =>
        JOIN tournament_connections c ON c.login_key=l.login_key AND c.tournament_id=t.id
         AND c.generation=r.generation AND c.expires_at>${NOW})`;
 
-const startDuration = `:closeAfterMs=${TEMP_FINISH_WINDOW}+CASE WHEN json_extract(m.settings_json,'$.config.mode')='relay'
-  THEN ${RELAY_LEAD}+(json_extract(m.settings_json,'$.config.teamSize')-1)*${LIVE_DURATION+RELAY_HANDOFF} ELSE 0 END`;
+const fixed = "json_extract(m.settings_json,'$.config.mode')='relay' AND json_type(m.settings_json,'$.config.wordsPerLeg')='integer'";
+const startDuration = `:closeAfterMs=CASE WHEN ${fixed} THEN 0 ELSE ${TEMP_FINISH_WINDOW}+CASE WHEN json_extract(m.settings_json,'$.config.mode')='relay'
+  THEN ${RELAY_LEAD}+(json_extract(m.settings_json,'$.config.teamSize')-1)*${LIVE_DURATION+RELAY_HANDOFF} ELSE 0 END END`;
 
 export function start(db: D1Database, request: FirstStart) {
   const fields = { ...request, ...request.session };
@@ -72,6 +73,17 @@ export function start(db: D1Database, request: FirstStart) {
   ], `${holder} AND ${decided} AND r.phase='playing' AND ${startDuration} AND r.room_deadline=min(m.opened_at+${TEMP_LIFETIME},
       max(m.opened_at+${TEMP_START_WINDOW},r.started_at+:closeAfterMs))
     AND r.roster_version=:rosterVersion AND r.connection_version=:connectionVersion AND r.owner_plays=:ownerPlays`);
+}
+
+// Until the cue the normal deadline is opening + 60 minutes. Only the
+// original race can extend it, once, and never after closure.
+export function fixedDeadline(db: D1Database, request: Parameters<TournamentRecords["fixedDeadline"]>[0]) {
+  return readState(db, request, [
+    `UPDATE tournament_rooms AS r SET room_deadline=:closesAt
+      ${transition} AND ${fixed} AND r.phase='playing' AND r.started_at=:startedAt
+        AND r.room_deadline=m.opened_at+${TEMP_START_WINDOW}
+        AND :closesAt BETWEEN r.room_deadline AND m.opened_at+${TEMP_LIFETIME}`,
+  ], `${active} AND ${fixed} AND r.started_at=:startedAt AND r.room_deadline=:closesAt`);
 }
 
 // Store only the control transition. Individual scores and bracket state

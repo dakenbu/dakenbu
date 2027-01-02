@@ -2,6 +2,7 @@ import { z } from "zod";
 import { SERIES_GAMES } from "../../shared/series";
 import { seriesResult } from "./series-result";
 import { cupResult } from "./cup-result";
+import { fixedStanding } from "./fixed-standing";
 import { raceResult } from "./relay-result";
 import { exchangeOutcome } from "../../shared/exchange-rules";
 import { HOST_GRACE } from "../../shared/tournament";
@@ -53,11 +54,13 @@ const result = z.strictObject({
 export async function publish(
   db: D1Database, request: Parameters<TournamentRecords["publish"]>[0],
 ): ReturnType<TournamentRecords["publish"]> {
-  const parsed = z.union([result, raceResult, cupResult, seriesResult]).nullable().safeParse(request.result);
+  const parsed = z.union([result, raceResult, fixedStanding, cupResult, seriesResult]).nullable().safeParse(request.result);
   if (!parsed.success) return { status: "denied" };
   const fields = { ...request, result: parsed.data, ownerAwards:request.ownerAwards === true && parsed.data !== null && "mode" in parsed.data && parsed.data.mode === "series" };
   return readState(db, fields, [
     `UPDATE tournament_matches AS m SET published_at=${NOW},result_json=:result,
+        reason=CASE WHEN :result IS NULL AND json_type(m.settings_json,'$.config.wordsPerLeg')='integer'
+          THEN 'no-finisher' ELSE m.reason END,
         outcome=CASE WHEN :result IS NULL THEN 'void' ELSE 'completed' END
       FROM tournaments t JOIN tournament_rooms r ON r.tournament_id=t.id AND r.generation=t.generation
       WHERE ${scope} AND m.id=r.match_id AND m.tournament_id=t.id AND ${active}
@@ -67,8 +70,17 @@ export async function publish(
         AND (json_extract(m.settings_json,'$.config.mode')<>'cup' OR
           (:result IS NOT NULL AND json_extract(:result,'$.size')=m.player_count AND json_array_length(:result,'$.rounds')=r.round_number))
         AND (:result IS NULL OR json_extract(m.settings_json,'$.config.mode')=
-          CASE WHEN json_extract(:result,'$.mode') IN ('cup','relay','series') THEN json_extract(:result,'$.mode')
+          CASE WHEN json_extract(:result,'$.mode')='fixed-relay' THEN 'relay'
+            WHEN json_extract(:result,'$.mode') IN ('cup','relay','series') THEN json_extract(:result,'$.mode')
             WHEN json_type(:result,'$.pairs')='array' THEN 'wins' ELSE 'total' END)
+        AND (:result IS NULL OR CASE WHEN json_type(m.settings_json,'$.config.wordsPerLeg') IS NOT NULL THEN
+          json_extract(:result,'$.mode')='fixed-relay'
+          AND json_extract(:result,'$.config.wordsPerLeg')=json_extract(m.settings_json,'$.config.wordsPerLeg')
+          AND json_extract(:result,'$.config.teamSize')=json_extract(m.settings_json,'$.config.teamSize')
+          AND json_extract(:result,'$.config.teamCount')=coalesce(json_extract(m.settings_json,'$.config.teamCount'),2)
+          AND json_extract(:result,'$.config.signupMinutes')=json_extract(m.settings_json,'$.config.signupMinutes')
+          AND json_extract(:result,'$.config.packId')=json_extract(m.settings_json,'$.packId')
+          ELSE json_extract(:result,'$.mode') IS NOT 'fixed-relay' END)
         AND (json_extract(:result,'$.mode') IS NOT 'relay' OR
           json_extract(m.settings_json,'$.config.teamSize')=(SELECT max(json_extract(value,'$.leg')) FROM json_each(:result,'$.players')))
         AND (:result IS NULL OR json_extract(:result,'$.mode')='cup' OR

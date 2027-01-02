@@ -1,6 +1,7 @@
 import { EXCHANGE_TEAMS } from "../../../shared/exchange";
 import { LIVE_MAX_KEYS } from "../../../shared/room-live";
 import { z } from "zod";
+import { fixedInquiry, fixedRelayActions } from "../fixed-relay-protocol";
 import { liveWordLogs } from "../protocol";
 import type { LiveCommand, LiveReply, LiveUp } from "../../../shared/tournament/live";
 import { roomPhrase, validLiveName, validPhrase } from "../../../shared/temporary-entry";
@@ -77,9 +78,11 @@ export type RequestData = {
   bucket?: string;
 };
 export const liveUp = z.discriminatedUnion("type", [
+  ...fixedRelayActions,
+  fixedInquiry.extend({ query: z.int().positive().optional() }),
   z.strictObject({ type: z.literal("auth"), ticket: id }),
   z.strictObject({ type: z.literal("ping"), sent: z.number().finite() }),
-  z.strictObject({ type: z.literal("sync") }),
+  z.strictObject({ type: z.literal("sync"), syncId: z.int().positive().optional() }),
   z.strictObject({ type: z.literal("sample"), roundId:id, second:positive.max(59),
     correctKeys:z.int().min(0).max(LIVE_MAX_KEYS), missKeys:z.int().min(0).max(3000) }),
   z.strictObject({ type:z.literal("focus"), team:z.enum(EXCHANGE_TEAMS) }),

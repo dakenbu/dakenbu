@@ -33,3 +33,18 @@ it("ignores crossed, repeated, negative and superseded measurements", () => {
   expect(a.limitMs).toBe(30);
   expect(b.limitMs).toBe(0);
 });
+
+it("reserves echoes in receipt order across new probes and independent authorization", () => {
+  const latency = new FixedRelayLatency();
+  for (const ms of [10, 40]) latency.echo(latency.probe(0), ms);
+  const id = latency.probe(100);
+  const third = latency.reserve(id, 150)!;
+  expect(latency.reserve(id, 160)).toBeUndefined();
+  const fourth = latency.reserve(latency.probe(170), 260)!;
+  expect(latency.limitMs).toBe(0);
+  third(true);
+  third(true);
+  expect(latency.limitMs).toBe(40);
+  fourth(false);
+  expect(latency.limitMs).toBe(40);
+});

@@ -21,6 +21,7 @@ import { PlayerArea } from "./PlayerArea";
 import { SeatAccess } from "./seat-access";
 import { useOperation } from "./use-operation";
 import { connect, useRoom, type Link } from "./connection";
+import { FixedWatch } from "./FixedRelay";
 import { GameStage } from "./GameStage";
 import { Turn } from "./turn";
 import * as transport from "./transport";
@@ -3035,4 +3036,581 @@ it.each(["both","sleep","rounding","cutoff","countdown","grace","expired"])(
   }
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0]).toMatchObject({action:"scores",inputProof:"input",wordLogs:[{correctKeys:2,missKeys:0}]});
+});
+
+it("echoes relay probes only on the current player's channel and handles replies without a state sequence", async () => {
+  const report = vi.fn();
+  const links: Link[] = [];
+  stop.push(connect(player, link => links.push(link), vi.fn(), undefined, report));
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = sockets.at(-1)!;
+  socket.onopen?.();
+  const view: TournamentView = {...lobby, match: {...matchExample, config: {
+    mode:"relay", teamSize: 2, teamCount: 2, wordsPerLeg:2, signupMinutes:15,
+  }}};
+  socket.deliver({type: "state", sequence: 1, now: epoch, view});
+  const pong = {type: "pong" as const, sent:socket.pings[0].sent, now:epoch, fixedProbe:"ping-number"};
+  socket.deliver(pong);
+  socket.deliver(pong);
+  expect(socket.sent.filter(m => m.type === "fixed-echo")).toEqual([{type: "fixed-echo", probe: "ping-number"}]);
+  const pending = {type: "fixed-pending" as const, id:"race", leg:1, submission:"first"};
+  socket.deliver(pending);
+  expect(report).toHaveBeenCalledWith(pending,links.at(-1)!.race);
+  socket.deliver({type: "state", sequence: 2, now: epoch, view});
+  expect(links.at(-1)?.reconnecting).toBe(false);
+  socket.close();
+  socket.deliver(pending);
+  expect(report).toHaveBeenCalledTimes(1);
+});
+
+function fixedView(left: number) {
+  const startsAt = epoch + left - 123000;
+  const config = {teamCount:2, teamSize:2, wordsPerLeg:1, signupMinutes:5, packId:"preset-ja-daily"} as const;
+  const word = {id:"preset-ja-daily-w-1",display:"時計",reading:"とけい"};
+  const view: TournamentView = {...lobby, phase:"playing", closesAt:epoch+3600000,
+    match:{...matchExample, config:{mode:"relay",teamCount:2,teamSize:2,wordsPerLeg:1,signupMinutes:5}},
+    roster:relayFrame("player",1).roster,
+    fixedRelay:{id:"test", config, startsAt, deadline:epoch+left,
+      me:{team:"blue",leg:1,ready:true,seat:"here",seatVersion:1,phase:"active",turn:{startsAt,words:[word]}}}};
+  return {view, word};
+}
+
+function visibility() {
+  const hidden = vi.spyOn(document,"hidden","get").mockReturnValue(false);
+  return (value: boolean) => act(() => {
+    hidden.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+}
+
+async function watchChannel(access: Control | Seat, initiallyHidden = false) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const hide = visibility();
+  hide(initiallyHidden);
+  const target = document.createElement("div"), root = createRoot(target);
+  stop.push(() => act(() => root.unmount()));
+  let current: Link | undefined;
+  function Screen() {
+    current = useRoom(access, vi.fn());
+    return current?.view ? createElement(FixedWatch,{link:current}) : null;
+  }
+  await act(async () => root.render(createElement(Screen)));
+  const socket = sockets.at(-1)!;
+  socket.onopen?.();
+  const {view} = fixedView(123000);
+  view.role = access.role;
+  const match = view.fixedRelay!;
+  match.me = access.role === "player" ? {...match.me!,phase:"done",turn:undefined} : undefined;
+  let sequence = 0;
+  const state = (syncId?:number, sampleVersion = 1, channel = socket, step = 1, lag = 0) => act(() => {
+    const now = epoch + performance.now() - lag;
+    match.watch = {issuedAt:now,expiresAt:now+3000,sampleVersion,rows:[
+      {team:"blue",leg:1,phase:"typing",completed:0,total:0,passages:[]},
+      {team:"white",leg:1,phase:"typing",completed:0,total:0,passages:[]},
+    ]};
+    channel.deliver({type:"state",sequence:sequence+=step,now,view,syncId});
+  });
+  state();
+  const pong = () => act(async () => { await socket.pong(); });
+  await pong();
+  await pong();
+  return {socket,hide,state,pong,match,link:()=>current,
+    requests:()=>socket.sent.filter(m=>m.type==="sync").map(m=>m.syncId),
+    waiting:()=>expect(target.textContent).toContain("速報の更新を待っています。"),
+    visible:()=>expect(target.textContent).toContain("チーム速報")};
+}
+
+it.each([player,director])("requires both the resume response and clock on $role", async access => {
+  const {hide,state,pong,requests,waiting,visible,link} = await watchChannel(access);
+  hide(true);
+  state();
+  hide(false);
+  hide(false);
+  if (access.role === "player") await pong();
+  waiting();
+  expect(requests()).toEqual([1]);
+  state(undefined,1,undefined,1,10);
+  state(99);
+  waiting();
+  state(1,2);
+  if (access.role === "director") {
+    waiting();
+    await pong();
+  }
+  visible();
+  state(undefined,4);
+  state(undefined,3);
+  expect(link()?.view?.fixedRelay?.watch?.sampleVersion).toBe(4);
+  expect(link()?.syncId).toBe(0);
+  visible();
+});
+
+it.each([true,false])("ignores superseded resume responses (old first %s)", async oldFirst => {
+  const {hide,state,pong,requests,waiting,visible,link} = await watchChannel(player,true);
+  await pong();
+  hide(false);
+  hide(true);
+  hide(false);
+  expect(requests()).toEqual([1,2]);
+  if (oldFirst) state(1);
+  waiting();
+  state(2,2);
+  if (!oldFirst) state(1,9);
+  expect(link()?.view?.fixedRelay?.watch?.sampleVersion).toBe(2);
+  visible();
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  hide(true);
+  hide(false);
+  expect(requests()).toHaveLength(2);
+});
+
+it.each([true,false])("separates normal and watch sync (gap first %s)", async gapFirst => {
+  const {socket,hide,state,pong,requests,waiting,visible,link} = await watchChannel(director);
+  await pong();
+  hide(true);
+  if (!gapFirst) hide(false);
+  state(undefined,1,socket,2);
+  if (gapFirst) hide(false);
+  const normal = gapFirst ? 1 : 2;
+  expect(requests()).toHaveLength(normal);
+  state(gapFirst ? 99 : 1);
+  expect(link()?.view).toBeUndefined();
+  state(normal);
+  waiting();
+  expect(requests().at(-1)).toBe(normal+1);
+  state(normal+1);
+  visible();
+});
+
+it("holds only the watch after a failed send and refuses an unverified seat", async () => {
+  const {hide,state,pong,requests,waiting,visible,socket,match,link} = await watchChannel(player);
+  await pong();
+  visible();
+  hide(true);
+  waiting();
+  vi.spyOn(socket,"send").mockImplementationOnce(() => { throw Error("offline"); });
+  hide(false);
+  state();
+  state(1);
+  waiting();
+  expect(link()?.reconnecting).toBe(false);
+  expect(requests()).toEqual([]);
+  hide(true); hide(false);
+  expect(requests()).toEqual([2]);
+  match.me!.seatVersion++;
+  state(2);
+  waiting();
+  match.me!.seatVersion--;
+  state();
+  waiting();
+  expect(requests()).toEqual([2,3]);
+  state(3);
+  visible();
+});
+
+it("rejects the old socket even when the new watch request has the same number", async () => {
+  const {hide,state,pong,socket,waiting,visible} = await watchChannel(player);
+  await pong();
+  hide(true); hide(false);
+  act(() => socket.close());
+  await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  const next = sockets.at(-1)!;
+  next.onopen?.();
+  state(undefined,1,next);
+  expect(next.sent).toContainEqual({type:"sync",syncId:1});
+  await act(async () => { for (let i=0;i<3;i++) await next.pong(); });
+  state(1,9,socket,0);
+  waiting();
+  state(1,2,next);
+  visible();
+});
+
+it("does not extend a normal sync deadline on an obsolete watch response", async () => {
+  const {hide,state,pong,socket} = await watchChannel(player);
+  await pong();
+  hide(true); hide(false);
+  state(undefined,1,socket,2);
+  act(() => { vi.advanceTimersByTime(LIVE_HEARTBEAT-1); });
+  state(1);
+  expect(socket.readyState).toBe(Channel.OPEN);
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(socket.readyState).not.toBe(Channel.OPEN);
+});
+
+it("does not request a watch sync for a timed relay", async () => {
+  const hide = visibility();
+  const {socket} = await open();
+  socket.deliver({type:"state",sequence:2,now:epoch,view:relayFrame("player")});
+  hide(true); hide(false);
+  expect(socket.sent.some(m=>m.type==="sync")).toBe(false);
+});
+
+it.each([true,false])("keeps typing and one submission (receipt before resume %s)", async before => {
+  const hide = visibility();
+  const {session,socket,finish} = await fixedChannel(123000,true);
+  const play = session.play;
+  hide(true); hide(false);
+  expect(session.play).toBe(play);
+  act(() => { finish(); });
+  hide(true); hide(false);
+  act(() => { vi.advanceTimersByTime(1000); session.tick(); });
+  hide(true);
+  const {id,leg,submission} = socket.sent.find(m=>m.type==="fixed-receipt")!;
+  if (!before) hide(false);
+  act(() => socket.deliver({type:"fixed-receipt",id,receipt:{id:submission,leg,arrivedAt:epoch,accepted:true}}));
+  if (before) hide(false);
+  expect(session.status).toBe("accepted");
+  expect(socket.sent.filter(m=>m.type==="sync" || m.type==="fixed-submit" || m.type==="fixed-receipt")
+    .map(m=>m.type)).toEqual(["fixed-submit","fixed-receipt"]);
+});
+
+function finishFixed(session: Turn["fixed"], word: {id:string}) {
+  session.play!.finish({durationMs:700, correctKeys:5, missKeys:0, completedWords:1,
+    maxCombo:5, missKeyCounts:{}, completedHints:[],
+    wordLogs:[{wordId:word.id, completed:true, correctKeys:5, missKeys:0, completedAtMs:700}]});
+}
+
+it("resends only after missing on the same invited socket during a failed login check", async () => {
+  vi.setSystemTime(epoch);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  const host=document.createElement("div"), root=createRoot(host);
+  const access=SeatAccess.issue(scopeExample,true,lobby.viewUntil,crypto.randomUUID());
+  stop.push(()=>{ act(()=>root.unmount()); access.forget(); });
+  const account={userId:"a",sessionId:"first"};
+  const login=vi.spyOn(transport,"tournamentSession").mockResolvedValue(account);
+  expect(access.seated({...scopeExample,status:"seated",seatNumber:4,seatVersion:1,
+    loginRequired:true,expiresAt:lobby.viewUntil},account)).toBe(true);
+  access.prepareInput();
+  await act(async()=>root.render(createElement(PlayerArea,{access,onEnd:vi.fn()})));
+  const socket=sockets[0], {view,word}=fixedView(123000);
+  view.roster[0].organizer=false;
+  await act(async()=>{
+    socket.onopen?.();
+    socket.deliver({type:"state",sequence:1,now:epoch,view});
+    for(let i=0;i<3;i++) await socket.pong();
+  });
+  login.mockRejectedValue(new Error("offline"));
+  await act(async()=>{ window.dispatchEvent(new Event("focus")); });
+  const session=access.turn.fixed;
+  expect(host.textContent).toContain("打鍵中はそのまま続けてください");
+  await act(async()=>{ finishFixed(session,word); });
+  const records=()=>socket.sent.filter(m=>m.type==="fixed-submit" || m.type==="fixed-receipt");
+  const original=socket.sent.find(m=>m.type==="fixed-submit")!;
+  expect(original).toMatchObject({id:"test",leg:1,submission:expect.any(String),logs:[[1,true,5]]});
+  expect(records()).toEqual([original]);
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(1000); session.tick(); });
+  const query={type:"fixed-receipt",id:original.id,leg:original.leg,submission:original.submission,query:1} as const;
+  expect(records()).toEqual([original,query]);
+  expect(host.textContent).toContain("打鍵中はそのまま続けてください");
+  await act(async()=>{ socket.deliver({...query,type:"fixed-missing"}); });
+  expect(records()).toEqual([original,query,original]);
+  await act(async()=>{
+    socket.deliver({...query,type:"fixed-missing"});
+    session.tick();
+  });
+  expect(records()).toEqual([original,query,original]);
+  expect(host.textContent).toContain("打鍵中はそのまま続けてください");
+  expect(access.turn.snapshot().suspended).toBeUndefined();
+  expect(sockets).toHaveLength(1);
+  expect(socket.readyState).toBe(Channel.OPEN);
+});
+
+async function fixedChannel(left = 123000, mounted = false, initialLag = 0) {
+  const credentials = {...player, inputProof:"prepared"};
+  const turn = new Turn(), session = turn.fixed;
+  const {view,word} = fixedView(left);
+  const state = (socket:Channel, sequence = 1, syncId?: number) =>
+    socket.deliver({type:"state",sequence,now:epoch+performance.now(),view,syncId});
+  if (mounted) {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const root = createRoot(document.createElement("div"));
+    stop.push(() => act(() => root.unmount()));
+    function Screen() {
+      const link = useRoom(credentials,vi.fn(),undefined,session.reply);
+      useLayoutEffect(() => { if (link) turn.sync(credentials,link,vi.fn()); }, [link]);
+      return null;
+    }
+    await act(async () => root.render(createElement(Screen)));
+  } else {
+    stop.push(connect(credentials,link => turn.sync(credentials,link,vi.fn()),vi.fn(),undefined,session.reply));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const socket = sockets.at(-1)!;
+  socket.onopen?.();
+  if (initialLag) vi.advanceTimersByTime(initialLag);
+  act(() => socket.deliver({type:"state", sequence:1, now:epoch, view}));
+  const finish = () => finishFixed(session,word);
+  return {turn, session, socket, state, finish, view};
+}
+
+it.each(["missing", "pending", "silent", "login", "reconnect"] as const)(
+  "sends the first due receipt query once after a gap (%s)", async mode => {
+    const {turn, session, socket, finish, state} = await fixedChannel();
+    for (let i = 0; i < 3; i++) await socket.pong();
+    finish();
+    const original = socket.sent.find(m => m.type === "fixed-submit")!;
+    state(socket, 3);
+    if (mode === "login") turn.suspend();
+    await vi.advanceTimersByTimeAsync(1100);
+    session.tick();
+    expect(socket.sent.some(m => m.type === "fixed-receipt")).toBe(false);
+    let current = socket;
+    if (mode === "reconnect") {
+      socket.close();
+      await vi.advanceTimersByTimeAsync(400);
+      current = sockets.at(-1)!;
+      current.onopen?.();
+      state(current);
+    } else state(socket, 4, socket.sent.find(m => m.type === "sync")!.syncId);
+    const queries = () => current.sent.filter(m => m.type === "fixed-receipt");
+    const {id, leg, submission} = original;
+    expect(queries()).toEqual([{type:"fixed-receipt", id, leg, submission, query:1}]);
+    if (mode === "missing" || mode === "pending") {
+      current.deliver({type:mode === "missing" ? "fixed-missing" : "fixed-pending", id, leg, submission, query:1});
+    }
+    // A second login check on the same socket must not start another query.
+    turn.suspend();
+    state(current, 6);
+    state(current, 7, current.sent.filter(m => m.type === "sync").at(-1)!.syncId);
+    await vi.advanceTimersByTimeAsync(1500);
+    session.tick();
+    expect(queries()).toHaveLength(1);
+    const submissions = sockets.flatMap(s => s.sent.filter(m => m.type === "fixed-submit"));
+    expect(submissions).toEqual(mode === "missing" ? [original, original] : [original]);
+  });
+
+it.each(["gap", "stale", "sync", "late pong", "disconnect", "before", "other race", "other deadline"] as const)(
+  "keeps a proven fixed cutoff even without a displayable state (%s)", async mode => {
+    const end = 2 * LIVE_HEARTBEAT + 200;
+    const {session, socket, view, finish, state} = await fixedChannel(end, false, 200);
+    const attempt = session.play!, match = view.fixedRelay!;
+    const time = vi.spyOn(performance, "now").mockReturnValue(end);
+    expect(attempt.deadlineMs).toBeGreaterThan(end + 100);
+    if (mode === "sync") state(socket, 3);
+    if (mode === "late pong") {
+      socket.deliver({type:"pong", sent:socket.pings[0].sent, now:match.deadline});
+    } else {
+      const frame = {...match, ...(mode === "other race" && {id:"other"}),
+        ...(mode === "other deadline" && {deadline:match.deadline + 1})};
+      socket.deliver({type:"state", sequence:mode === "stale" ? 1 : 4,
+        now:match.deadline - (mode === "before" ? 10 : 0), view:{...view, fixedRelay:frame}});
+    }
+    if (mode === "disconnect") socket.close();
+    if (mode === "other race" || mode === "other deadline") {
+      expect(attempt.schedule.roomEnded!()).toBe(false);
+      return;
+    }
+    if (mode === "before") {
+      time.mockReturnValue(end + 9);
+      expect(attempt.schedule.roomEnded!()).toBe(false);
+      time.mockReturnValue(end + 11);
+    }
+    finish();
+    expect(attempt.phase).toBe("expired");
+    expect(session.status).toBeUndefined();
+    if (mode !== "disconnect") state(socket, 5, socket.sent.find(m => m.type === "sync")?.syncId);
+    session.tick();
+    expect(socket.sent.some(m => m.type === "fixed-submit")).toBe(false);
+  });
+
+it.each((["accepted","rejected","pending","missing"] as const).flatMap(answer =>
+  [false, true].map(queried => ({answer, queried}))))(
+  "keeps the first $answer reply across handoff (already queried: $queried)", async ({answer, queried}) => {
+    const {session,socket,finish,state,view} = await fixedChannel(123000,true);
+    act(() => {
+      finish();
+      if (queried) {
+        vi.advanceTimersByTime(1000);
+        session.tick();
+      }
+      expect(socket.sent.filter(m => m.type === "fixed-receipt")).toHaveLength(queried ? 1 : 0);
+      view.fixedRelay!.me!.phase = "done";
+      delete view.fixedRelay!.me!.turn;
+      state(socket,2);
+    });
+    const {id,leg,submission,query} = socket.sent.find(m => m.type === "fixed-receipt")!;
+    act(() => {
+      state(socket,3);
+      socket.deliver(answer === "accepted" || answer === "rejected"
+        ? {type:"fixed-receipt",id,receipt:{id:submission,leg,arrivedAt:epoch,accepted:answer === "accepted"}}
+        : {type:answer === "pending" ? "fixed-pending" : "fixed-missing",id,leg,submission,query});
+    });
+    expect(session.status).toBe(answer);
+    expect(socket.sent.filter(m => m.type === "fixed-receipt")).toHaveLength(1);
+    expect(socket.sent.filter(m => m.type === "fixed-submit")).toHaveLength(1);
+  });
+
+it.each(["accepted","rejected","pending","missing","reconnect"] as const)(
+  "keeps an original lookup response across a state gap only on its own connection (%s)", async mode => {
+    const {session,socket,finish,state} = await fixedChannel();
+    for (let i=0; i<3; i++) await socket.pong();
+    finish();
+    session.check();
+    const {id,leg,submission,query} = socket.sent.find(m => m.type === "fixed-receipt")!;
+    state(socket,3);
+    const sync = socket.sent.find(m => m.type === "sync")!;
+    const reply: LiveDown = mode === "pending" || mode === "missing"
+      ? {type:mode === "pending" ? "fixed-pending" : "fixed-missing",id,leg,submission,query}
+      : {type:"fixed-receipt",id,receipt:{id:submission,leg,arrivedAt:epoch,accepted:mode === "accepted"}};
+    socket.deliver(reply);
+    expect(session.status).toBe("checking");
+    if (mode === "reconnect") {
+      socket.close();
+      await vi.advanceTimersByTimeAsync(400);
+      const next = sockets.at(-1)!;
+      next.onopen?.();
+      state(next);
+      socket.deliver(reply);
+      expect(session.status).toBe("checking");
+      expect(next.sent.filter(m => m.type === "fixed-receipt")).toMatchObject([{submission,query:query!+1}]);
+      expect(next.sent.some(m => m.type === "fixed-submit")).toBe(false);
+      return;
+    }
+    state(socket,4,sync.syncId);
+    expect(session.status).toBe(mode === "missing" ? "sent" : mode);
+    expect(session.canRetry).toBe(mode === "rejected");
+    expect(socket.sent.filter(m => m.type === "fixed-receipt")).toHaveLength(1);
+    const sends = socket.sent.filter(m => m.type === "fixed-submit");
+    expect(sends).toHaveLength(mode === "missing" ? 2 : 1);
+    if (mode === "missing") expect(sends[0]).toEqual(sends[1]);
+  });
+
+it.each((["accepted","rejected","pending","missing"] as const).flatMap(answer =>
+  [false,true].map(syncing => ({answer,syncing}))))(
+  "keeps $answer through a login recheck on the same socket (syncing $syncing)", async ({answer,syncing}) => {
+    const {turn,session,socket,finish,state} = await fixedChannel();
+    for (let i=0; i<3; i++) await socket.pong();
+    finish();
+    session.check();
+    const {id,leg,submission,query} = socket.sent.find(m => m.type === "fixed-receipt")!;
+    turn.suspend();
+    if (syncing) state(socket,3);
+    socket.deliver(answer === "accepted" || answer === "rejected"
+      ? {type:"fixed-receipt", id, receipt:{id:submission,leg,arrivedAt:epoch,accepted:answer === "accepted"}}
+      : {type:answer === "pending" ? "fixed-pending" : "fixed-missing", id, leg, submission, query});
+    expect(session.status).toBe("checking");
+    expect(session.canRetry).toBe(false);
+    if (syncing) state(socket,4,socket.sent.find(m => m.type === "sync")!.syncId);
+    else state(socket,2);
+    expect(session.status).toBe(answer === "missing" ? "sent" : answer);
+    expect(session.canRetry).toBe(answer === "rejected");
+    expect(socket.sent.filter(m => m.type === "fixed-receipt")).toHaveLength(1);
+    expect(socket.sent.filter(m => m.type === "fixed-submit")).toHaveLength(answer === "missing" ? 2 : 1);
+  });
+
+it.each(["active","done"] as const)("requires the post-withdrawal state even with a delayed push (%s)", async phase => {
+  const {session,socket,state,view} = await fixedChannel();
+  const hide = visibility();
+  session.play!.withdraw("unable");
+  await vi.advanceTimersByTimeAsync(1000);
+  session.tick();
+  const request = socket.sent.find(m => m.type === "sync")!;
+  hide(true); hide(false);
+  expect(socket.sent.filter(m=>m.type==="sync")).toHaveLength(1);
+  state(socket,2);
+  expect(session.canRepeatWithdrawal).toBe(false);
+  session.repeatWithdrawal();
+  expect(request.syncId).toBeDefined();
+  state(socket,3,request.syncId!+1);
+  expect(session.canRepeatWithdrawal).toBe(false);
+  view.fixedRelay!.me!.phase = phase;
+  if (phase === "done") delete view.fixedRelay!.me!.turn;
+  state(socket,4,request.syncId);
+  expect(session.canRepeatWithdrawal).toBe(phase === "active");
+  expect(socket.sent.filter(m => m.type === "fixed-withdraw")).toHaveLength(1);
+});
+
+it.each(["offline","closing","exception","deadline"] as const)(
+  "sends an unsent finish on the first safe return sample (%s)", async mode => {
+    const {session,socket,state,finish} = await fixedChannel(mode === "deadline" ? 660 : 800);
+    if (mode === "offline" || mode === "deadline") socket.close();
+    if (mode === "closing") socket.readyState = 2;
+    if (mode === "exception") vi.spyOn(socket,"send").mockImplementationOnce(() => {throw Error("closed");});
+    finish();
+    expect(session.status).toBe("unsent");
+    const key = session.play!.pendingCheck()!.request;
+    if (mode === "closing") socket.close();
+    await vi.advanceTimersByTimeAsync(400);
+    const next = sockets.at(-1)!;
+    next.onopen?.();
+    await vi.advanceTimersByTimeAsync(250);
+    state(next);
+    expect(next.sent.map(m => m.type)).toEqual(["auth","ping"]);
+    await next.pong();
+    const record = () => next.sent.filter(m => m.type === "fixed-submit" || m.type === "fixed-receipt");
+    if (mode === "deadline") return expect(record()).toEqual([]);
+    expect(record()).toMatchObject([{...key,type:"fixed-submit",logs:[[1,true,5]]}]);
+    await next.pong();
+    await next.pong();
+    expect(record()).toHaveLength(1);
+  });
+
+it.each(["missing","rejected","withdrawal"] as const)(
+  "refreshes fixed controls when a clock reply restores a safe deadline (%s)", async mode => {
+    const {session,socket,state,finish} = await fixedChannel();
+    for (let i=0; i<3; i++) await socket.pong();
+    const available = () => mode === "missing" ? session.canCheck :
+      mode === "rejected" ? session.canRetry : session.canRepeatWithdrawal;
+    let shown = false;
+    stop.push(session.subscribe(() => { shown = available(); }));
+    if (mode === "withdrawal") session.play!.withdraw("unable");
+    else finish();
+    vi.setSystemTime(Date.now()+50);
+    if (mode === "withdrawal") {
+      await vi.advanceTimersByTimeAsync(1000);
+      session.tick();
+      state(socket,2,socket.sent.find(m => m.type === "sync")!.syncId);
+    } else {
+      const {id,leg,submission} = session.play!.pendingCheck()!.request;
+      if (mode === "missing") {
+        session.check();
+        socket.deliver({type:"fixed-missing",id,leg,submission,query:1});
+      } else socket.deliver({type:"fixed-receipt",id,receipt:{id:submission,leg,arrivedAt:epoch,accepted:false}});
+    }
+    expect(shown).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.pings).toHaveLength(4);
+    await socket.pong();
+    expect(shown).toBe(true);
+    expect(socket.sent.filter(m => m.type === "fixed-submit" || m.type === "fixed-withdraw")).toHaveLength(1);
+  });
+
+it.each(["here", "elsewhere"] as const)("uses the latest fixed leg when the start timer and a state arrive together (%s)", async seat => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  stop.push(() => act(() => root.unmount()));
+  const credentials = {...player, inputProof:"prepared"};
+  const turn = new Turn();
+  function Screen() {
+    const link = useRoom(credentials, vi.fn());
+    useLayoutEffect(() => { if (link) turn.sync(credentials, link, vi.fn()); }, [link]);
+    return null;
+  }
+  await act(async () => root.render(createElement(Screen)));
+  const socket = sockets.at(-1)!;
+  const startsAt = epoch + 4000;
+  const config = {teamCount:2, teamSize:2, wordsPerLeg:1, signupMinutes:5, packId:"preset-ja-daily"} as const;
+  const view: TournamentView = {...lobby, phase:"playing", closesAt:epoch+3600000,
+    match:{...matchExample, config:{mode:"relay",teamCount:2,teamSize:2,wordsPerLeg:1,signupMinutes:5}},
+    roster:relayFrame("player",1).roster,
+    fixedRelay:{id:"test", config, startsAt, deadline:startsAt+123000,
+      me:{team:"blue",leg:1,ready:true,seat:"here",seatVersion:1,phase:"active",
+        turn:{startsAt,words:[{id:"preset-ja-daily-w-1",display:"時計",reading:"とけい"}]}}}};
+  await act(async () => {
+    socket.onopen?.();
+    socket.deliver({type:"state", sequence:1, now:epoch, view});
+    for (let i = 0; i < 3; i++) await socket.pong();
+  });
+  const play = turn.fixed.play!;
+  await act(async () => { await vi.advanceTimersByTimeAsync(Math.ceil(play.schedule.startMs - performance.now())); });
+  act(() => {
+    const me = view.fixedRelay!.me!;
+    me.seat = seat;
+    if (seat === "elsewhere") delete me.turn;
+    socket.deliver({type:"state", sequence:2, now:epoch+performance.now(), view});
+    // The countdown callback can run before React paints the new frame.
+    play.schedule.confirmStart!(performance.now());
+  });
+  expect(socket.sent.filter(m => m.type === "fixed-start")).toEqual(
+    seat === "here" ? [{type:"fixed-start",id:"test",leg:1}] : []);
 });

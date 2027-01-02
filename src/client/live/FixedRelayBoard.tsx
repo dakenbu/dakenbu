@@ -81,8 +81,8 @@ function progress(row: FixedRow, now: number, startsAt: number) {
   return <>打鍵中　{time(row.at - startsAt)} 時点</>;
 }
 
-function Spectator({ match, watch, session }: {
-  match: FixedRelayView; watch: NonNullable<FixedRelayView["watch"]>; session: LiveSession;
+export function FixedSpectator({ match, watch, clock }: {
+  match: FixedRelayView; watch: NonNullable<FixedRelayView["watch"]>; clock: {now(): number};
 }) {
   const { me, config, startsAt, deadline } = match;
   const { rows } = watch;
@@ -93,7 +93,7 @@ function Spectator({ match, watch, session }: {
     const interval = window.setInterval(refresh, 100);
     return () => window.clearInterval(interval);
   }, []);
-  const now = session.now();
+  const now = clock.now();
   const remaining = Math.max(0, Math.ceil((deadline - Math.max(now, startsAt)) / 1000));
   const next = me?.phase === "waiting" && me.leg === from.leg + 1 && !from.outcome;
   const total = config.wordsPerLeg * config.teamSize;
@@ -141,22 +141,24 @@ function Spectator({ match, watch, session }: {
   </section>;
 }
 
-export function FixedTyping({ play, match, online }: { play: FixedRelayAttempt; match: FixedRelayView; online: boolean }) {
+export function FixedTyping({ play, match, online, suspended }: {
+  play: FixedRelayAttempt; match: FixedRelayView; online: boolean; suspended?: boolean;
+}) {
   const [started, setStarted] = useState(false);
   const me = match.me!;
   const title = TEMP_PACKS.find(pack => pack.id === match.config.packId)!.title;
   return <section className="live-sheet typing-stage live-stage" aria-label="固定題数リレーの打鍵画面">
-    <div className="live-round-heading">
+    {!suspended && <div className="live-round-heading">
       <h2><TeamLabel team={me.team} /> 第{me.leg}区　{title}</h2>
       {online ? <span>共通の締切までに{match.config.wordsPerLeg}題</span> :
         <p className="text-shu" role="status">通信が切れています。そのまま打ち続けてください。</p>}
-    </div>
-    <TypingGame words={play.words} scheduled={play.schedule} scheduledPrompt={play.prompt} durationSec={play.durationSec}
+    </div>}
+    <TypingGame words={play.words} scheduled={suspended ? {...play.schedule, suspended: true} : play.schedule} scheduledPrompt={play.prompt} durationSec={play.durationSec}
       packTitle={title} onWordComplete={play.wordComplete} onPlayingChange={setStarted}
       onComplete={play.finish} onAbort={() => play.withdraw("withdrawn")}
       renderSignal={(seconds, cue) => seconds <= 3 ? cue :
         <p role="status" className="stage-notice text-xl font-bold text-pine">第{me.leg}区、まもなくスタート</p>} />
-    {!started && <button type="button" className="mt-2 min-h-11 cursor-pointer text-sm underline"
+    {!suspended && !started && <button type="button" className="mt-2 min-h-11 cursor-pointer text-sm underline"
       onClick={() => play.withdraw("unable")}>開始できないため棄権する</button>}
   </section>;
 }
@@ -207,7 +209,7 @@ export function FixedRelayBoard({ match, session }: { match: FixedRelayView; ses
           paused ? <button type="button" className="btn-keycap-light min-h-11 px-4" onClick={session.resume}>待機に戻る</button> :
           me.ready ? "準備OK" : "準備中…"}
       </div>}
-      {fixedWatch ? <Spectator match={match} session={session} watch={fixedWatch} /> :
+      {fixedWatch ? <FixedSpectator match={match} clock={session} watch={fixedWatch} /> :
         <p role="status">{paused ? "離席中です。出番までに待機に戻ってください。" : "速報の更新を待っています…"}</p>}
     </>)}
   </div>;

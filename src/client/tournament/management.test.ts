@@ -1500,6 +1500,52 @@ it("ignores a late response after unmount without retrying", async () => {
   expect(reads).toBe(1);
 });
 
+it.each(["denied", "uncertain", "timed"] as const)("keeps only a current fixed opening entry (%s)", async mode => {
+  match = {...match, passcodeRequired:true,
+    config:{mode:"relay", teamSize:2, teamCount:2, signupMinutes:5, ...(mode !== "timed" && {wordsPerLeg:1})}};
+  const page = await tab(false,false);
+  await page.click("開室する");
+  const entry = "sample-entry";
+  page.change("passcode",entry);
+  const perform = vi.spyOn(transport,"perform");
+  if (mode === "uncertain") perform.mockRejectedValueOnce(new TypeError("lost"));
+  else perform.mockResolvedValueOnce({status:"denied", reason:"throttled"});
+  await page.click("確認して開室");
+  expect(perform).toHaveBeenCalledOnce();
+  expect(page.host.textContent).toContain(mode === "uncertain" ? "通信が途切れました" : "開室できませんでした");
+  expect(page.field("passcode")?.value).toBe(mode === "timed" ? "" : entry);
+  expect(writes).toHaveLength(0);
+  await page.click("キャンセル");
+  await page.click("開室する");
+  expect(page.field("passcode").value).toBe("");
+});
+
+it.each(["opened", "other owner", "changed match"] as const)(
+  "discards the fixed opening field on %s", async mode => {
+    match = {...match, passcodeRequired:true,
+      config:{mode:"relay", teamSize:2, teamCount:2, signupMinutes:5, wordsPerLeg:1}};
+    const page = await tab(false,false);
+    await page.click("開室する");
+    page.change("passcode","sample-entry");
+    const perform = vi.spyOn(transport,"perform");
+    if (mode === "opened") {
+      vi.spyOn(connection,"useRoom").mockReturnValue(undefined);
+      perform.mockResolvedValueOnce({status:"opened", tournamentId:eventId, matchId:match.id,
+        generation:2, controlGeneration:1});
+      await page.click("確認して開室");
+      expect(perform).toHaveBeenCalledOnce();
+    } else {
+      if (mode === "other owner") login = "other";
+      else match = {...match,version:2};
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(perform).not.toHaveBeenCalled();
+    }
+    expect(page.field("passcode")).toBeNull();
+    expect(writes).toHaveLength(0);
+    expect(JSON.stringify(sessionStorage)).not.toContain("sample-entry");
+    expect(JSON.stringify(localStorage)).not.toContain("sample-entry");
+  });
+
 it("hides management on an opening refusal before the next read completes", async () => {
   const page = await tab(false,false);
   await page.click("開室する");
@@ -1775,4 +1821,75 @@ it.each(["before","after"])("keeps the opened room when its reply arrives %s dra
   expect(page.host.textContent).toContain("この画面で進行中");
   expect(disconnect).not.toHaveBeenCalled();
   sessionStorage.clear();
+});
+
+it("edits and opens a fixed relay with its original duration, team count and pack", async () => {
+  match.config = { mode: "relay", teamSize: 10, teamCount: 2, signupMinutes: 60, wordsPerLeg: 20 };
+  match.packId = "preset-ja-it-ai";
+  const page = await tab(false, false);
+  expect(page.host.textContent).toContain("固定題数リレー");
+  expect(page.host.textContent).toContain("1人20題・チーム計200題・最長50分27秒");
+  expect(page.host.textContent).toContain("開室から9分29秒");
+  expect(page.host.textContent).not.toContain("60秒");
+  await page.click("開室する");
+  expect(page.host.textContent).toContain("情報科学・AI");
+  await page.click("キャンセル");
+  await page.click("編集");
+  expect(page.field("wordsPerLeg").value).toBe("20");
+  expect(page.field("signupMinutes").value).toBe("60");
+  expect(page.field("teamSize").value).toBe("10");
+  page.change("teamCount", "10");
+  page.change("wordsPerLeg", "1");
+  expect(page.field("teamSize").value).toBe("2");
+  await page.click("試合の変更を保存");
+  expect(writes).toMatchObject([{ op: "editMatch", input: { packId: "preset-ja-it-ai",
+    config: { mode: "relay", teamCount: 10, teamSize: 2, wordsPerLeg: 1, signupMinutes: 60 } } }]);
+});
+
+it.each([true, false])("defaults to timed relay and retains explicit settings (changed %s)", async changed => {
+  const page = await tab(false, false);
+  await page.click("試合を追加");
+  page.change("name", "リレー");
+  page.change("mode", "relay");
+  const format = (value: string) => page.host.querySelector<HTMLInputElement>(`[name=relayFormat][value=${value}]`)!;
+  expect(format("timed").checked).toBe(true);
+  if (changed) {
+    page.change("teamSize", "4");
+    page.change("signupMinutes", "29");
+    page.change("packId", "preset-ja-academic");
+  }
+  await act(async () => format("fixed").click());
+  expect(page.field("teamSize").value).toBe(changed ? "4" : "3");
+  expect(page.field("signupMinutes").value).toBe(changed ? "29" : "15");
+  expect(page.field("wordsPerLeg").value).toBe("10");
+  page.change("wordsPerLeg", "7");
+  await act(async () => format("timed").click());
+  expect(page.field("wordsPerLeg")).toBeNull();
+  if (changed) {
+    await act(async () => format("fixed").click());
+    expect(page.field("wordsPerLeg").value).toBe("7");
+    failure = 400;
+    await page.click("試合を保存");
+    expect(page.host.textContent).toContain("入力内容を確認してください");
+    expect(page.field("wordsPerLeg").value).toBe("7");
+    expect(writes).toMatchObject([{ op: "add", input: {packId: "preset-ja-academic",
+      config: { mode: "relay", teamCount: 2, teamSize: 4, wordsPerLeg: 7, signupMinutes: 29 }} }]);
+  } else {
+    await page.click("試合を保存");
+    expect(writes).toHaveLength(1);
+    expect(extra[0].config).toEqual({ mode: "relay", teamCount: 2, teamSize: 2, signupMinutes: 10 });
+  }
+});
+
+it("checks the list after losing a fixed relay edit reply without writing twice", async () => {
+  match.config = { mode: "relay", teamSize: 3, signupMinutes: 30, wordsPerLeg: 1 };
+  const page = await tab();
+  page.change("wordsPerLeg", "18");
+  failure = "lost";
+  await page.click("試合の変更を保存");
+  expect(page.host.textContent).toContain("保存結果を確認できません");
+  failure = undefined;
+  await page.click("最新の状態を読み直す");
+  expect(page.host.textContent).toContain("1人18題");
+  expect(writes).toHaveLength(1);
 });

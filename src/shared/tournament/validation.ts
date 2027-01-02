@@ -28,7 +28,7 @@ export const matchInput: z.ZodType<MatchInput> = z.strictObject({
     z.strictObject({ mode: z.literal("cup"), size: z.literal(CUP_SIZES), signupMinutes, replySeconds: z.int() }),
     z.strictObject({
       mode: z.enum(["total", "wins", "relay", "series"]),
-      teamCount: z.int().optional(), teamSize: z.int(), signupMinutes,
+      teamCount: z.int().optional(), teamSize: z.int(), signupMinutes, wordsPerLeg: z.int().min(1).max(20).optional(),
     }),
   ]).refine(validMatchConfig),
 });

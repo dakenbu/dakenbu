@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import type { FixedRelayInput } from "../../shared/fixed-relay-live";
 import { relayTiming } from "../../shared/relay";
 import type { RelayMessage } from "../../shared/tournament/relay";
 import { LIVE_GRACE, LIVE_HEARTBEAT } from "../../shared/room-live";
@@ -13,7 +14,23 @@ import { type Disconnect, disconnectReason, live } from "./transport";
 
 export type { Disconnect } from "./transport";
 type GameTiming = (end: number, now: number) => { clockOffset?: number; awaitingSample: boolean; lower: number; upper: number; earliestEnd: number; midpointEnd: number };
-export type Link = { gameFinish?: { roundId: string; end: number; at: number }; gameTiming?: GameTiming; view?: TournamentView; clock: RoomClock; reconnecting: boolean; expired?: () => boolean; refresh?: () => void; race?: (msg: RelayMessage) => void };
+export type FixedResponse = Extract<LiveDown, {type: "fixed-pending" | "fixed-receipt" | "fixed-missing"}>;
+type OnFixedReply = (message: FixedResponse, source: NonNullable<Link["race"]>) => void;
+export type Link = {
+  view?: TournamentView;
+  clock: RoomClock;
+  reconnecting: boolean;
+  expired?: () => boolean;
+  refresh?: () => boolean;
+  canShowFixedWatch?: () => boolean;
+  // Last acknowledged player sync on this socket.
+  syncId?: number;
+  gameFinish?: { roundId: string; end: number; at: number };
+  gameTiming?: GameTiming;
+  fixedClock?: Pick<RoomClock, "latestLocal">;
+  race?: (msg: RelayMessage) => void;
+  fixed?: (message: FixedRelayInput) => boolean;
+};
 type Credential = Control | Seat;
 
 export function validState(access: Credential, data: TournamentView) {
@@ -21,9 +38,36 @@ export function validState(access: Credential, data: TournamentView) {
     !!data.match?.config && enabledForTournament(data.match.config) && Number.isSafeInteger(data.revision) && Number.isFinite(data.closesAt);
 }
 
+function canWatchFixed(access: Credential, view: TournamentView) {
+  const match = view.fixedRelay, me = match?.me;
+  if (view.phase !== "playing" || !match?.watch || match.result || !match.id ||
+      view.match.config.mode !== "relay" || view.match.config.wordsPerLeg !== match.config.wordsPerLeg ||
+      !Number.isFinite(match.watch.issuedAt) || !Number.isSafeInteger(match.watch.sampleVersion)) return false;
+  if (access.role === "director") return !me;
+  return !!me && !me.turn && (me.phase === "waiting" || me.phase === "done") && me.seatVersion === access.seatVersion &&
+    view.roster.some(p => p.self && p.seatNumber === access.seatNumber && p.team === me.team && p.leg === me.leg);
+}
+
+// A state can prove the cutoff even if its sequence prevents display.
+// Keep its time separate from the clock that unlocks prompts and retries.
+function fixedTurnClock(clock: RoomClock, {id, deadline}: NonNullable<TournamentView["fixedRelay"]>) {
+  const samples = new RoomClock();
+  let cutoff = clock.latestLocal(deadline);
+  return {
+    id, deadline,
+    observe(serverMs: number, received: number) {
+      samples.estimate(Math.min(deadline, serverMs), received);
+      cutoff = Math.min(cutoff, samples.latestLocal(deadline));
+    },
+    latestLocal(serverMs: number) {
+      return serverMs === deadline ? cutoff : clock.latestLocal(serverMs);
+    },
+  };
+}
+
 // One channel per role. Closing the organizer channel must not interrupt
 // the player on this screen. No ticket or proof goes in the socket URL.
-export function connect(access: Credential, emit: (link: Link) => void, end: (cause: Disconnect) => void, watch?: SeatWatch) {
+export function connect(access: Credential, emit: (link: Link) => void, end: (cause: Disconnect) => void, watch?: SeatWatch, onFixed?: OnFixedReply) {
   const owner = new AbortController();
   let socket: WebSocket | undefined;
   let timer: number;
@@ -40,6 +84,12 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
   // Keep the proven cutoff through clock.reset(), including a pong
   // immediately followed by disconnect before the next game tick.
   let gameFinish: Link["gameFinish"];
+  let fixedClock: ReturnType<typeof fixedTurnClock> | undefined;
+  const recordFixed = (match: TournamentView["fixedRelay"], now: number, received: number) => {
+    if (match && fixedClock?.id === match.id && fixedClock.deadline === match.deadline) {
+      fixedClock.observe(now, received);
+    }
+  };
   // Even when a frame cannot update the clock or replace the view, its
   // timestamp can prove this round ended. Never project that time forward.
   const recordEnd = (game: TournamentView["game"], serverMs: number, received: number) => {
@@ -49,6 +99,11 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
     }
   };
   const rememberFinish = (serverMs: number, received: number) => {
+    const match = latest?.fixedRelay;
+    if (access.role === "player" && match && (fixedClock?.id !== match.id || fixedClock.deadline !== match.deadline)) {
+      fixedClock = fixedTurnClock(clock, match);
+      fixedClock.observe(serverMs, received);
+    }
     const game = latest?.game;
     if (access.role !== "player" || !game) return;
     const {endsAt:end, roundId} = game;
@@ -59,7 +114,17 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
     if (at < gameFinish.at && clock.lowerBound(at) >= end) gameFinish.at = at;
   };
 
+  let hidden = document.hidden;
+  let needsWatch = hidden;
+  let resumeWatch: (() => void) | undefined;
+  const removeResume = onResume(() => {
+    if (hidden === document.hidden) return;
+    hidden = document.hidden;
+    if (hidden) needsWatch = true;
+    resumeWatch?.();
+  });
   const disconnect = () => {
+    resumeWatch = undefined;
     window.clearInterval(heartbeat);
     window.clearTimeout(watchTimer);
     window.clearTimeout(measurement);
@@ -71,6 +136,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
     old?.close();
   };
   const stop = () => {
+    removeResume();
     owner.abort();
     disconnect();
   };
@@ -148,9 +214,32 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
       );
       let lastReply = performance.now();
       let syncing = false;
-      const send = (up: LiveUp) => {
-        if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
-        try { ws.send(JSON.stringify(up)); } catch { reconnect(); }
+      let nextSync = 0;
+      let awaitingSync: number | undefined;
+      let acknowledged = 0;
+      let watchRequest: {id: string; syncId?: number} | undefined;
+      const send = (up: LiveUp, watchOnly = false) => {
+        if (socket !== ws || ws.readyState !== WebSocket.OPEN) return false;
+        try {
+          ws.send(JSON.stringify(up));
+          return true;
+        } catch {
+          if (!watchOnly) reconnect();
+          return false;
+        }
+      };
+      // A watch check must not suspend typing or acknowledge a withdrawal.
+      // Each hide retires the outstanding number, even on the same socket.
+      const requestWatch = () => {
+        if (!needsWatch || hidden || syncing || watchRequest || !latest || !canWatchFixed(access, latest)) return;
+        const syncId = ++nextSync;
+        // Leave a failed attempt blocked until the next resume or resync.
+        const sent = send({type:"sync", syncId}, true);
+        watchRequest = {id: latest.fixedRelay!.id, syncId: sent ? syncId : undefined};
+      };
+      resumeWatch = () => {
+        watchRequest = undefined;
+        requestWatch();
       };
       // Keep a bounded history on this socket even if another heartbeat
       // overtakes a late reply. Only timely samples can refresh the link.
@@ -178,12 +267,16 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         }
       };
       const resync = (expired = false, wait = LIVE_HEARTBEAT) => {
-        if (socket !== ws) return;
+        if (socket !== ws) return false;
         // Only an uncertain deadline may be reconsidered by the initial
         // probes. A sequence gap still requires a replacement state.
         provisional = expired && !clock.ready && latest?.phase === "published";
-        if (syncing) return;
+        if (syncing) return false;
         syncing = true;
+        // A state already in transit is not a response to a withdrawal
+        // check. Correlate the request on this player's socket only.
+        watchRequest = undefined;
+        awaitingSync = latest?.fixedRelay ? ++nextSync : undefined;
         window.clearTimeout(watchTimer);
         window.clearTimeout(expected);
         // Even the first frame may require a sync. Retire the handshake
@@ -191,7 +284,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         window.clearTimeout(timer);
         timer = window.setTimeout(reconnect, wait);
         emit({ clock, reconnecting: true });
-        send({ type: "sync" });
+        return send({ type: "sync", syncId: awaitingSync });
       };
       const checkExpiry = () => {
         if (latest && !syncing && !(lifetime(latest) > 0)) resync(true);
@@ -204,20 +297,35 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
           if (socket !== ws || syncing || view !== latest) return;
           if (!(lifetime(view) > 0)) return resync(true);
           emit({
-            clock, gameFinish, view: visible, reconnecting: false, race: send,
+            clock, gameFinish, fixedClock, view: visible, reconnecting: false, race: send,
+            syncId: acknowledged,
+            canShowFixedWatch: () => !needsWatch && !hidden && socket === ws && ws.readyState === WebSocket.OPEN && !syncing &&
+              latest === view && canWatchFixed(access, view),
+            fixed: access.role === "player" && view.fixedRelay ? input => {
+              const match = view.fixedRelay!, me = match.me;
+              if (view !== latest || syncing || !(lifetime(view) > 0) || me?.seat !== "here" ||
+                  me.leg !== input.leg || match.id !== input.id || me.seatVersion !== access.seatVersion) return false;
+              if (input.type !== "fixed-receipt" && (view.phase !== "playing" || me.phase !== "active" ||
+                  !me.turn || clock.lowerBound() >= match.deadline)) return false;
+              return send(input);
+            } : undefined,
             // Turn.sync can reach the cutoff between receipt and layout.
             // Arm the same retry from the exact bounds that held the start.
             gameTiming: (end, now) => {
               const timing = gameTiming(end, now);
-              if (view === latest && socket === ws && !syncing && view.game?.endsAt === end &&
-                  timing.lower < end && (timing.awaitingSample || timing.upper >= end) && lifetime(view) > 0) {
-                recheckGame = true;
-                probeGame(view.game.roundId);
+              if (view === latest && socket === ws && !syncing && timing.lower < end &&
+                  (timing.awaitingSample || timing.upper >= end) && lifetime(view) > 0) {
+                if (view.game?.endsAt === end) {
+                  recheckGame = true;
+                  probeGame(view.game.roundId);
+                } else if (view.fixedRelay?.deadline === end && view.fixedRelay.me?.phase === "active") {
+                  probeGame(view.fixedRelay.id);
+                }
               }
               return timing;
             },
             expired: () => socket !== ws || syncing || view !== latest || !(lifetime(view) > 0),
-            refresh: () => { if (!syncing && view === latest) resync(!(lifetime(view) > 0)); },
+            refresh: () => view === latest && resync(!(lifetime(view) > 0)),
           });
         };
         const race = view.race;
@@ -259,6 +367,9 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         provisional = false;
         window.clearTimeout(timer);
         syncing = false;
+        if (awaitingSync !== undefined && access.role === "player") acknowledged = awaitingSync;
+        awaitingSync = undefined;
+        requestWatch();
         failures = 0;
         window.clearTimeout(expected);
         // A cup may start before replies close. Older series frames only
@@ -269,7 +380,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
           view.phase === "break" ? (breakConfirmed ? view.startBy :
             view.breakTransition ?? view.cup?.current?.replyBy ?? view.series?.resumeAt) :
           view.phase === "playing" && view.race ? relayTiming(view.race.firstStartsAt, view.race.leg).endsAt :
-          view.phase === "playing" ? view.game?.endsAt :
+          view.phase === "playing" ? view.fixedRelay?.deadline ?? view.game?.endsAt :
           view.phase === "saving" && view.game ? view.game.endsAt + LIVE_GRACE + 1000 : undefined;
         const remaining = (transition ?? Infinity) - clock.now();
         // Allow for an upcoming phase signal, but never extend visibility
@@ -314,16 +425,26 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         if (message.type === "closed" || message.type === "signed-out" || message.type === "replaced") {
           return finish(message.type);
         }
+        // A receipt belongs to one submission. It is not a sequenced room
+        // snapshot and must never replace one or reset its expiry timer.
+        if (message.type === "fixed-receipt" || message.type === "fixed-missing" || message.type === "fixed-pending") {
+          if (access.role === "player" && latest && lifetime(latest) > 0) {
+            onFixed?.(message, send);
+          }
+          return;
+        }
         const received = performance.now();
         if (!("now" in message) || !Number.isFinite(message.now)) return reconnect();
         if (message.type === "pong") {
           const probe = pending.get(message.sent);
           pending.delete(message.sent);
           if (!probe) return checkExpiry();
+          recordFixed(latest?.fixedRelay, message.now, received);
           if (received - message.sent >= timeout) {
             recordEnd(latest?.game, message.now, received);
             return checkExpiry();
           }
+          if (access.role === "player" && message.fixedProbe) send({type: "fixed-echo", probe: message.fixedProbe});
           sampleWatchTiming(clock, probe.wall, message.now);
           serverAtStart = Math.min(serverAtStart, message.now - probe.at);
           lastReply = received;
@@ -333,6 +454,17 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
           clock.measure(message.sent, message.now, received);
           rememberFinish(message.now, received);
           checkExpiry();
+          // A single timely pong may prove a fixed submission can still
+          // arrive. Re-evaluate the current frame without resetting its
+          // sync timer or waiting for three samples or another state.
+          if (!syncing && latest?.fixedRelay &&
+              (latest.fixedRelay.me?.phase === "active" || (clock.ready && latest.fixedRelay.watch))) {
+            display(latest);
+            if (clock.ready) {
+              if (!measured) window.clearTimeout(measurement);
+              return;
+            }
+          }
           // An older reply must not cancel the latest probe's retry.
           if (!clock.ready) {
             if (message.sent === previous) ping();
@@ -354,6 +486,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
         if (message.type !== "state" || !validState(access, message.view) || !Number.isSafeInteger(message.sequence)) {
           return reconnect();
         }
+        recordFixed(message.view.fixedRelay, message.now, received);
         recordEnd(message.view.game, message.now, received);
         if (latest && message.sequence <= sequence && !syncing) return checkExpiry();
         if (latest && message.sequence > sequence + 1 && !syncing) {
@@ -361,7 +494,8 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
           resync();
           return;
         }
-        if (syncing && message.sequence < sequence) return;
+        if (syncing && (message.sequence < sequence ||
+            (awaitingSync !== undefined && message.syncId !== awaitingSync))) return;
         sequence = message.sequence;
         if (!latest) {
           serverAtStart = message.now;
@@ -378,6 +512,25 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
           ping();
           if (socket !== ws) return;
         }
+        const next = message.view.fixedRelay;
+        const old = latest && canWatchFixed(access, latest) && latest.fixedRelay?.id === next?.id
+          ? latest.fixedRelay?.watch : undefined;
+        const eligible = canWatchFixed(access, message.view);
+        const older = old && next?.watch && next.watch.issuedAt < old.issuedAt;
+        const response = message.syncId !== undefined && message.syncId === watchRequest?.syncId;
+        if (watchRequest && (response || !eligible || next?.id !== watchRequest.id)) {
+          if (response && eligible && !older && next?.id === watchRequest.id && !hidden) needsWatch = false;
+          watchRequest = undefined;
+        }
+        // A superseded reply still consumes its sequence, but cannot replace
+        // a newer board. Never transfer a board across a loss of permission.
+        if (next?.watch && eligible) {
+          const staleReply = message.syncId !== undefined && !response && message.syncId !== awaitingSync;
+          if (staleReply || older || (old && next.watch.issuedAt === old.issuedAt &&
+              next.watch.sampleVersion < old.sampleVersion)) {
+            next.watch = old;
+          }
+        }
         latest = message.view;
         rememberFinish(message.now, received);
         ready(latest);
@@ -392,7 +545,7 @@ export function connect(access: Credential, emit: (link: Link) => void, end: (ca
   return stop;
 }
 
-export function useRoom(access: Credential, onEnd: (cause: Disconnect) => void, watch?: SeatWatch) {
+export function useRoom(access: Credential, onEnd: (cause: Disconnect) => void, watch?: SeatWatch, reply?: OnFixedReply) {
   const [link, setLink] = useState<Link>();
   const latest = useRef<Link | undefined>(undefined);
   const callback = useRef(onEnd);
@@ -400,16 +553,19 @@ export function useRoom(access: Credential, onEnd: (cause: Disconnect) => void, 
   useLayoutEffect(() => {
     const receive = (next: Link | undefined) => {
       latest.current = next;
-      setLink(next);
+      // A start callback or a receipt can follow a state immediately.
+      // Bind the new view before either, including just after handoff.
+      if (next?.view?.fixedRelay?.me) flushSync(() => setLink(next));
+      else setLink(next);
     };
-    const stop = connect(access, receive, cause => callback.current(cause), watch);
+    const stop = connect(access, receive, cause => callback.current(cause), watch, reply);
     const pagehide = () => { stop(); receive(undefined); };
     window.addEventListener("pagehide", pagehide);
     return () => {
       window.removeEventListener("pagehide", pagehide);
       stop();
     };
-  }, [access, watch]);
+  }, [access, watch, reply]);
   // A sync or a newer state may already be queued. In that case
   // refresh is a no-op and the pending update alone can miss paint.
   const expire = useCallback(() => {
