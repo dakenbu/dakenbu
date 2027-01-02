@@ -110,6 +110,8 @@ export function PassageResult({ passage, result, onRetry, kana }: {
   );
 }
 
+export { passages };
+
 export default function LongTextPage({ route }: { route: Extract<PracticeRoute, { page: "passage" }> }) {
   const passage = passages.find(item => item.id === route.id);
   return (
