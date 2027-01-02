@@ -1,3 +1,4 @@
+import { OguraCommentary } from "./OguraCommentary";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ogura, type OguraPoem } from "../../shared/ogura";
 import { karutaPath, matchPage, oguraAllPath, oguraPath, oguraPracticePath, oguraStoryPath, type OguraTarget } from "../../shared/page-routes";
@@ -141,9 +142,10 @@ function Exercise({ round, progress, dispatch, next, onHundredSpace, move, close
       <button type="button" className="action-link" onMouseDown={!done && round.method === "kana" ? keepTypingFocus : undefined}
         onClick={close}><span>練習を閉じる</span></button>
       {audio && <Listen audio={audio} round={round} />}
-      {mode === "full" && item.number === 17 &&
+      {(mode === "full" || done) && item.id === "ogura-017" && item.number === 17 &&
         <Link to={oguraStoryPath} className="action-link"><span>物語「二本の指」<PageLinkIcon /></span></Link>}
     </div>
+    {done && <OguraCommentary item={item} />}
     <OguraSources item={mode === "kimari" && !visible ? undefined : item} />
   </article>;
 }

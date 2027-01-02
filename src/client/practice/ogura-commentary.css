@@ -1,0 +1,33 @@
+.ogura-commentary {
+  --rule: 1px solid color-mix(in srgb, var(--color-pine) 28%, transparent);
+  max-width: 40rem;
+  margin: .75rem auto;
+  writing-mode: horizontal-tb;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+  line-height: 1.9;
+  color: var(--color-ink);
+
+  & > details { margin: 0; border-top: var(--rule); font-size: inherit }
+  & > details:last-child { border-bottom: var(--rule) }
+  & > details > summary {
+    display: list-item;
+    list-style: disclosure-closed inside;
+    padding: .5rem .65rem;
+    cursor: pointer;
+    color: var(--color-pine);
+    font-weight: 700;
+  }
+  & > details[open] > summary {
+    list-style-type: disclosure-open;
+    background: color-mix(in srgb, var(--color-pine) 7%, transparent);
+  }
+  & :is(summary, a):focus-visible { outline: 2px solid var(--color-pine); outline-offset: 2px }
+  & :is(h3, h4, dt) { margin-top: .8em; font-weight: 700 }
+  & :is(p, dl, ol) { margin-block: .65em 1em }
+  & ol { list-style: decimal; padding-left: 1.5em }
+  & li + li { margin-top: .6em }
+  & a { color: var(--color-pine); text-decoration: underline; text-underline-offset: .2em }
+  & svg { display: inline }
+}

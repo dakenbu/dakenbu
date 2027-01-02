@@ -4,9 +4,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright-core";
 import { kanaKeys } from "../src/shared/kana-layout.ts";
 import { JapaneseTypingEngine } from "../src/shared/typing-engine.ts";
+import { loadCommentary } from "./ogura-commentary.ts";
 import { assertNoDrafts } from "./classics-drafts.mjs";
 import { assets, localWorker, migrateTestDatabase } from "./local-worker.mjs";
 
+const commentary = loadCommentary();
 const pilot = JSON.parse(readFileSync("data/classics/pilot.json", "utf8"));
 const additions = JSON.parse(readFileSync("data/classics/ogura.json", "utf8"));
 const adoption = readFileSync("data/classics/OGURA.md", "utf8");
@@ -85,6 +87,7 @@ async function checkGuide(area, roman, kana, remaining) {
   assert.equal(await area.locator(".ogura-reading > span").textContent(), kana);
   assert.equal(await typingField(area).inputValue(), "");
   assert.equal(await area.locator(".prompt-guide").textContent(), roman + (remaining ?? ""));
+  assert.equal(await area.locator(".ogura-commentary").count(), 0);
   if (remaining === undefined) {
     assert.equal(await area.locator(".ogura-reading").textContent(), kana);
     assert.equal(await area.locator(".prompt-guide > span").count(), 1);
@@ -139,6 +142,7 @@ async function checkSingleLine(page) {
 }
 
 async function checkPhrase(area, item, index = 0, roman = "", remaining) {
+  assert.equal(await area.locator(".ogura-commentary").count(), 0);
   if (remaining === undefined) {
     let phrase = keys([item.segments[index]]);
     // A joined ん may need only one n at the end of this phrase.
@@ -202,6 +206,35 @@ async function checkVerticalScroll(area, last) {
   assert.ok(result.visible);
 }
 
+async function checkCommentary(sheet, item, interact = false) {
+  const body = commentary[item.id];
+  const box = sheet.locator(".ogura-commentary");
+  assert.equal(await box.count(), body === undefined ? 0 : 1);
+  assert.equal(await sheet.locator(`a[href="${path}/17/story"]`).count(), item.number === 17 ? 1 : 0);
+  if (body === undefined) return;
+  assert.equal(await sheet.locator(".ogura-commentary + .classic-sources").count(), 1);
+  if (!body) {
+    assert.match(await box.innerText(), /解説を表示できません/);
+    return;
+  }
+  assert.deepEqual(await box.locator("details:not([open]) > summary").allTextContents(),
+    ["歌の解説", "言葉の解説", "歌の背景", "現代語訳と鑑賞の参考文献"]);
+  const explanation = box.locator('details:has(> summary:text-is("歌の解説"))');
+  assert.equal(await explanation.locator("h3").textContent(), body.title);
+  assert.deepEqual(await explanation.locator("h4").allTextContents(), ["現代語訳", "鑑賞"]);
+  assert.equal(await explanation.locator('h4:text-is("現代語訳") + p').textContent(), body.translation);
+  if (!interact) return;
+  const saved = () => sheet.page().evaluate(key => localStorage.getItem(key), progressKey);
+  const before = await saved();
+  const headings = box.locator("summary");
+  await headings.first().press("Space");
+  await headings.nth(1).press("Enter");
+  assert.equal(await box.locator("[open]").count(), 2);
+  await headings.first().click();
+  assert.equal(await box.locator("[open] summary").innerText(), "言葉の解説");
+  assert.equal(await saved(), before);
+}
+
 async function checkResult(area, item, mode, status, missed = false) {
   const sheet = area.locator(".classic-sheet");
   assert.equal(await area.getByRole("status").innerText(), status);
@@ -214,12 +247,13 @@ async function checkResult(area, item, mode, status, missed = false) {
   const expected = item.segments.flatMap(p => [p.text, p.reading]);
   assert.deepEqual(await lines.locator("p > span").allTextContents(), expected);
   assert.ok(expected.every(text => visible.includes(text)));
-  const title = await sheet.locator("h3").innerText();
+  const title = await sheet.locator(":scope > div > h3").innerText();
   assert.ok(title.includes(`第${item.number}番　${item.author}`) && title.includes(mode));
   if (mode === "作者当て") {
     assert.ok(title.includes(item.authorReading));
     if (item.number === 17) assert.ok(title.includes("ありわらのなりひらあそん"));
   }
+  await checkCommentary(sheet, item);
   assert.equal(await sheet.locator(".classic-sources").getAttribute("data-edition"), item.id + "-v" + item.revision);
   const buttons = ["横書き", "縦書き", ...(mode === "百首通し" ? ["次へ"] : ["もう一度", "次の番へ", "ランダムに一首"]), "練習を閉じる"];
   if (recordedBuild) buttons.push("一首を聴く");
@@ -665,6 +699,8 @@ async function composingPractice(browser, origin, physical) {
       assert.equal(await area.locator(".classic-lines > p:last-child").getAttribute("aria-current"), "step");
     }
     assert.equal(await writes(), before);
+    assert.equal(await area.locator(".ogura-commentary").count(), 0);
+    if (memory) assert.equal(await area.locator(`a[href="${path}/17/story"]`).count(), 0);
     await update(example);
     assert.equal(await field.count(), 0);
     await checkResult(area, poem, mode, memory ? "自力で正解" : "手本使用");
@@ -1360,6 +1396,11 @@ async function finishHundred(page, area) {
     if (release.length) await page.bringToFront();
     await typeKeys(area, example);
     for (const finish of release) await finish();
+    if ([17, 18, 100].includes(number)) {
+      const sheet = area.locator(".ogura-result");
+      await sheet.waitFor();
+      await checkCommentary(sheet, item, number !== 18);
+    }
     if (number !== 100) await button(area, "次へ").click();
   }
   await area.getByText("百首通しを完走しました", { exact: true }).waitFor();

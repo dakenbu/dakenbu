@@ -3611,3 +3611,105 @@ for (const completed of [0, 1, 3]) {
     expect(loadProgress().progress.lap).toBe(other.progress.lap);
   });
 }
+
+function registerExamples() {
+  vi.stubGlobal("__OGURA_COMMENTARY__", Object.fromEntries(ogura.map(item => [item.id, {
+    id: item.id, number: item.number, poemRevision: item.revision, revision: 4,
+    title: "架空の見出し", translation: "訳例" + item.id, commentary: ["鑑賞の例一", "鑑賞の例二"],
+    words: [{ term: "例", reading: "れい", meaning: "語釈の例" }, { term: "語", meaning: "別の語釈" }],
+    background: ["背景の例"], references: [{ title: "架空の文献", locator: "巻一", url: "https://example.org/book" }],
+    poemSource: { title: "架空の底本", locator: "二頁" },
+  }])));
+}
+
+function checkSections(host: HTMLElement, item: Round["item"]) {
+  const saved = localStorage.getItem(progressKey);
+  const box = host.querySelector(".ogura-commentary")!;
+  expect(box.previousElementSibling?.textContent).toContain("練習を閉じる");
+  expect(box.nextElementSibling?.matches(".classic-sources")).toBe(true);
+  const summaries = Array.from(box.querySelectorAll<HTMLElement>(":scope > details:not([open]) > summary"));
+  expect(summaries.map(s => s.textContent)).toEqual(["歌の解説", "言葉の解説", "歌の背景", "現代語訳と鑑賞の参考文献"]);
+  expect(box.textContent).toContain("架空の見出し現代語訳訳例" + item.id + "鑑賞鑑賞の例一鑑賞の例二");
+  expect(box.textContent).toContain("例（れい）語釈の例語別の語釈");
+  expect(box.textContent).toContain("背景の例");
+  expect(box.textContent).toContain("巻一五句の出典架空の底本　二頁");
+  expect(box.querySelector("a")?.href).toBe("https://example.org/book");
+  summaries[1].focus();
+  expect(press(summaries[1], " ").defaultPrevented).toBe(false);
+  summaries[1].click();
+  summaries[0].click();
+  expect(box.querySelectorAll("[open]")).toHaveLength(2);
+  summaries[0].click();
+  expect(box.querySelector("[open]")).toBe(summaries[1].parentElement);
+  expect(localStorage.getItem(progressKey)).toBe(saved);
+}
+
+test.each(["full", "lower", "author", "kimari"] as const)("%s の最終打鍵で初めて解説を置き、再挑戦で閉じる", async mode => {
+  registerExamples();
+  const { host, click, cleanup } = await openSeventeen(mode);
+  onTestFinished(cleanup);
+  const item = ogura[16];
+  const story = () => host.querySelectorAll(`a[href="${hub}/17/story"]`).length;
+  if (mode !== "full") click("答えを見る");
+  const finish = beforeLastKey(host, start(item, mode));
+  expect(host.innerHTML).not.toMatch(/ogura-commentary|架空の文献|訳例/);
+  expect(story()).toBe(mode === "full" ? 1 : 0);
+  finish();
+  expect(story()).toBe(1);
+  checkSections(host, item);
+  click("もう一度");
+  expect(host.querySelector(".ogura-commentary")).toBeNull();
+  enterExample(host, start(item, mode));
+  checkSections(host, item);
+  click("次の番へ");
+  expect(host.querySelector(".ogura-commentary")).toBeNull();
+  await moveHistory(-1);
+  expect(host.querySelector(".ogura-commentary")).toBeNull();
+});
+
+test.each([17, 100])("百首通しの第%i番に対応した解説と再開位置を保つ", async number => {
+  registerExamples();
+  const previous = ogura.slice(0, number - 1).reduce((p, item) => record(p, { ...start(item, "hundred"), status: "done" }), emptyProgress());
+  localStorage.setItem(progressKey, JSON.stringify(previous));
+  const { host, click, cleanup } = await mount(hub + "/all", true);
+  onTestFinished(cleanup);
+  const item = ogura[number - 1];
+  enterExample(host, start(item, "hundred"));
+  checkSections(host, item);
+  expect(loadProgress().progress.completed).toBe(number);
+  if (number === 17) {
+    click("次へ");
+    expect(host.querySelector(".ogura-commentary")).toBeNull();
+    click("練習を閉じる");
+    click("第18番から始める");
+    expect(host.querySelector(".ogura-commentary")).toBeNull();
+    enterExample(host, start(ogura[17], "hundred"));
+    checkSections(host, ogura[17]);
+    expect(host.textContent).not.toContain("訳例ogura-017");
+  }
+});
+
+test("今日の一首の完了後に解説を読み、ページを離れると閉じる", async () => {
+  registerExamples();
+  const { host, click, cleanup } = await mount();
+  onTestFinished(cleanup);
+  click("一人練習　開く");
+  expect(host.innerHTML).not.toContain("架空の文献");
+  click("今日の一首");
+  enterExample(host, start(todayPoem(), "full"));
+  checkSections(host, todayPoem());
+  window.dispatchEvent(new Event("pagehide"));
+  expect(host.querySelector(".ogura-commentary [open]")).toBeNull();
+});
+
+test("登録の不備はその一首の解説だけに知らせ、物語と次の練習を残す", async () => {
+  vi.stubGlobal("__OGURA_COMMENTARY__", { "ogura-017": null });
+  const { host, click, cleanup } = await openSeventeen("lower");
+  onTestFinished(cleanup);
+  enterExample(host, start(ogura[16], "lower"));
+  expect(host.textContent).toContain("第17番の解説を表示できません");
+  expect(host.querySelectorAll(`a[href="${hub}/17/story"]`)).toHaveLength(1);
+  click("次の番へ");
+  enterExample(host, start(ogura[17], "lower"));
+  expect(host.querySelector(".ogura-commentary")).toBeNull();
+});
