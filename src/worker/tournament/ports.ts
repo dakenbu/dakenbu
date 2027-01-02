@@ -28,7 +28,7 @@ export type Recipient = {
   id: string; role: "guest" | "player" | "director"; userId?: string; session?: LiveSession;
   proofHash?: string; controlGeneration?: number;
 };
-export type Authorization = Scope & { sequence: number; targets: Recipient[] };
+export type Authorization = Scope & { arrivalAt?: number; sequence: number; targets: Recipient[] };
 // Revoking the director advances controlGeneration too, but leaves no holder.
 // heldControlGeneration classifies a rejected connection. Only controlVacant
 // confirms a missing or expired login independently of organizer approval.
@@ -61,6 +61,8 @@ export interface TournamentRecords {
   register(request: Scope & Identity): Promise<RegistrationReply>;
   authorize(request: Authorization): Promise<Reply<HeldControl & {
     sequence: number; allowed: string[]; now: number; remainingMs: number;
+    retired?: true; // Pinned login retired. Never authorizes a delivery.
+    expiredAt?: number; // Only for a single pinned input denied solely by expiry at NOW.
   }>>;
   takeover(request: Takeover): Promise<Reply>;
   fenceTakeover(request: Takeover): Promise<Reply>; // original controlGeneration, as for takeover
@@ -69,6 +71,7 @@ export interface TournamentRecords {
   // Invalidate an unresolved progress request before accepting a competing operation.
   fence(request: Progress & { choice?: number }): Promise<Reply>;
   start(request: FirstStart): Promise<Reply>;
+  fixedDeadline(request: Scope & { startedAt: number; closesAt: number }): Promise<Reply>;
   intermission(request: Progress & { roundNumber: number }): Promise<Reply>;
   resume(request: NextStart): Promise<Reply>;
   collecting(request: Progress): Promise<Reply>;

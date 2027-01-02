@@ -7,6 +7,7 @@ import type { RunnerNotice } from "../live/relay-notice";
 import type { TypingRunSummary } from "../components/TypingGame";
 import type { Disconnect, Link } from "./connection";
 import { disconnectReason, live, pause } from "./transport";
+import { FixedTurn } from "./fixed-turn";
 
 type Submission = Extract<LiveCommand, {action:"scores" | "withdraw"}>;
 
@@ -81,6 +82,7 @@ const unavailable = "この画面では打鍵を再開できません。結果�
 // One attempt per seat, in this document only. Short-lived connections
 // (including the director's connection) do not own the typing engine.
 export class Turn {
+  readonly fixed = new FixedTurn();
   private state: Screen = {};
   // A login recheck may keep the keyboard alive while showing recovery controls.
   private checkingLogin = false;
@@ -150,6 +152,7 @@ export class Turn {
   }
 
   suspend() {
+    this.fixed.suspend();
     this.sending?.abort();
     this.sending = undefined;
     this.seat = undefined;
@@ -159,6 +162,7 @@ export class Turn {
   }
 
   clear() {
+    this.fixed.clear();
     this.finished = true;
     this.reservation = undefined;
     this.prepared = this.requested = undefined;
@@ -186,6 +190,10 @@ export class Turn {
       this.revision = view.revision;
     }
     if (this.finished) return;
+    if (this.fixed.match || (view?.match.config.mode === "relay" && view.match.config.wordsPerLeg !== undefined)) {
+      this.fixed.sync(seat, link);
+      return;
+    }
     if (!view) {
       if (this.state.relayCue) this.show({});
       else if (this.state.run) this.show({...this.state, reconnecting:true});

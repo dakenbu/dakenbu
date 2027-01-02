@@ -3,6 +3,7 @@ import { RELAY_LEAD, relayTiming } from "../../../shared/relay";
 import { seriesDeadline } from "../../../shared/series-rules";
 import { Cup } from "./cup";
 import { canSignalSeries, Series } from "./series";
+import { FixedRace } from "./fixed-relay";
 import { Race, type RelayDelivery } from "./relay";
 import { teamsWithoutRecords, type MatchResult } from "../../../shared/tournament";
 import type { LiveReply, TournamentView } from "../../../shared/tournament/live";
@@ -37,6 +38,7 @@ const REQUIRED = LIVE_LEAD + LIVE_DURATION + LIVE_GRACE + LIVE_AFTER_COLLECTION;
 export class TournamentProgress {
   round?: TotalRound;
   race?: Race;
+  fixed?: FixedRace;
   private multi?: Cup | Series;
   private announcing?: Progress;
 
@@ -44,7 +46,7 @@ export class TournamentProgress {
 
   private get anchorOffset() {
     const {config} = this.room.lobby.info.match;
-    return config.mode === "relay" ? relayTiming(RELAY_LEAD, config.teamSize).startsAt : 0;
+    return config.mode === "relay" && config.wordsPerLeg === undefined ? relayTiming(RELAY_LEAD, config.teamSize).startsAt : 0;
   }
   private state: TournamentView["phase"] = "lobby";
   private decision?: Decision;
@@ -120,7 +122,8 @@ export class TournamentProgress {
     view.canStart = false;
     delete view.invite;
     delete view.pairs;
-    if (this.multi && this.state !== "published") {
+    if (this.fixed) this.fixed.project(actor, view);
+    else if (this.multi && this.state !== "published") {
       this.multi.project(actor,view);
       if (this.state === "break") {
         const deadline = view.cup?.current?.replyBy ?? view.series?.resumeAt;
@@ -146,6 +149,7 @@ export class TournamentProgress {
     switch (result.mode) {
       case "cup": return this.multi instanceof Cup ? this.multi.published(actor,result) : undefined;
       case "series": return this.multi instanceof Series ? this.multi.published(actor,result) : undefined;
+      case "fixed-relay": return this.fixed?.published(actor, result);
       case "relay": return this.race?.published(actor,result);
       default: {
         const dual = actor.kind === "director" && this.room.lobby.players.some(p => p.login?.userId === actor.userId);
@@ -207,7 +211,7 @@ export class TournamentProgress {
     }
     if (cmd.action === "close" && (cmd.phase !== this.state ||
       (this.multi && this.multi.number > 1 && cmd.phase !== "published" && cmd.revision !== lobby.revision) ||
-      cmd.phase === "playing" && (!this.round || (!this.race && this.round.empty) || Date.now() >= (this.race?.endsAt ?? this.round.endsAt)))) return deny("changed");
+      cmd.phase === "playing" && (this.fixed ? !this.fixed.canClose : !this.round || (!this.race && this.round.empty) || Date.now() >= (this.race?.endsAt ?? this.round.endsAt)))) return deny("changed");
     if ("choice" in cmd && (this.state !== "failed" || this.candidate === undefined ||
       cmd.choice !== room.snapshot.choice || !cmd.confirmed)) return deny("changed");
 
@@ -227,7 +231,7 @@ export class TournamentProgress {
     }) : cmd.action === "start" ? records.start({
       ...progress, connectedUntil, rosterVersion: lobby.revision, connectionVersion: lobby.connectionVersion,
       playerKeys: lobby.players.flatMap(player => player.login ? [player.login.session.key] : []),
-      ownerPlays: lobby.players.some(player => player.login?.userId === lobby.ownerId), closeAfterMs: TEMP_FINISH_WINDOW + this.anchorOffset,
+      ownerPlays: lobby.players.some(player => player.login?.userId === lobby.ownerId), closeAfterMs: lobby.fixedDraw ? 0 : TEMP_FINISH_WINDOW + this.anchorOffset,
     }) : cmd.action === "close" ? records.close({ ...progress, reason: "manual", phase: cmd.phase })
       : cmd.action === "retry" ? records.retry({ ...progress, choice: cmd.choice })
         : records.close({ ...progress, reason: "abort", choice: cmd.choice });
@@ -277,9 +281,10 @@ export class TournamentProgress {
       }
       const anchor = this.anchorOffset;
       const {config} = this.room.lobby.info.match;
-      if ((config.mode === "series" && !canSignalSeries(this.room, result.roundNumber, signal)) ||
+      const draw = this.room.lobby.fixedDraw;
+      if (!draw && ((config.mode === "series" && !canSignalSeries(this.room, result.roundNumber, signal)) ||
           (anchor > 0 && this.room.d1UpperBound(signal + anchor) > result.openedAt! + TEMP_START_WINDOW) ||
-          result.remainingMs - (signal - sent) <= REQUIRED + Math.max(0, anchor - LIVE_LEAD)) {
+          result.remainingMs - (signal - sent) <= REQUIRED + Math.max(0, anchor - LIVE_LEAD))) {
         this.room.stop("lost");
         return closed;
       }
@@ -291,7 +296,13 @@ export class TournamentProgress {
           player.confirmed = true;
         }
       }
-      if (config.mode === "relay") {
+      if (draw) {
+        if (result.startedAt === null) {
+          this.room.stop("lost");
+          return closed;
+        }
+        this.fixed = new FixedRace(this.room, draw, result.startedAt, () => this.wake());
+      } else if (config.mode === "relay") {
         this.race = new Race(this.room, signal, this.room.serverTime(signal) - signal, config.teamSize, () => this.wake());
         this.round = this.race.first;
       } else {
@@ -340,7 +351,7 @@ export class TournamentProgress {
   }
 
   private wake(delay = 0) {
-    if (this.room.stopped || !this.round) return;
+    if (this.room.stopped || (!this.round && !this.fixed)) return;
     if (this.working) { this.again = true; return; }
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -385,12 +396,24 @@ export class TournamentProgress {
   }
 
   private async advance(): Promise<number | undefined> {
-    const { room, round } = this;
-    if (room.stopped || !round || this.state === "published" || this.state === "failed") return;
+    const { room } = this;
+    if (room.stopped || this.state === "published" || this.state === "failed") return;
+    // A failed consistency check has no publishable candidate. A queued
+    // wake-up or a late receipt must not start collection in this state.
+    if (this.fixed && this.state === "checking" && this.candidate === undefined) return;
+    if (this.fixed && this.state === "playing") {
+      const wait = this.fixed.advance();
+      if (wait !== 0 || !this.fixed.finished) return wait;
+      if (this.decision) return 500;
+      this.candidate = this.fixed.result();
+      if (this.candidate === undefined) { this.setState("checking"); return; }
+      this.setState("saving");
+    }
+    const round = this.round;
     const at = Date.now();
     if (this.state === "break") return this.multi!.tick(at) - at;
     const next = this.race && !this.race.finished ? this.race.advance(at) : Infinity;
-    if (this.state === "playing") {
+    if (this.state === "playing" && round) {
       const end = this.race?.endsAt ?? round.endsAt;
       if ((this.race || !round.empty) && at < end) return Math.min(end, next) - at;
       // A scheduled final enters the saving phase at time-up, before
@@ -429,6 +452,7 @@ export class TournamentProgress {
         if (!this.race.finished) return next - Date.now();
         this.candidate = this.race.result();
       } else {
+        if (!round) throw new Error("Missing final round");
         const now = Date.now();
         const revealAt = round.empty ? now : round.revealAt(now);
         if (revealAt > now) return revealAt - now;
@@ -481,6 +505,7 @@ export class TournamentProgress {
 
   dispose() {
     clearTimeout(this.timer);
+    this.fixed?.dispose();
     if (this.race) this.race.dispose();
     else this.round?.dispose();
     this.candidate = undefined;

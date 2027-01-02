@@ -1,3 +1,4 @@
+import { FixedRelayLatency } from "../fixed-relay-latency";
 import type { LiveDown, LiveReply } from "../../../shared/tournament/live";
 import type { Identity } from "../../tournament/ports";
 import { connected, loginError, loginOf, RECONNECT_MS, target, type Actor } from "./lobby";
@@ -21,6 +22,14 @@ export function controlTransferred(previous: number | undefined, held: number | 
 export type PresenceEvidence = { received: number; checkedAt: number; current: () => boolean };
 
 export class Connections {
+  private latencies = new WeakMap<WebSocket, FixedRelayLatency>();
+
+  latency(socket: WebSocket) {
+    let value = this.latencies.get(socket);
+    if (!value) this.latencies.set(socket, value = new FixedRelayLatency());
+    return value;
+  }
+
   private waiting = new Set<WebSocket>();
   // Only the transport survives silence during authorization. Track each
   // deadline separately so a completed read cannot extend another one.
@@ -31,7 +40,7 @@ export class Connections {
   private revision = 0;
   private completed = 0;
   private delivered = new WeakMap<WebSocket, number>();
-  private syncRevision = new WeakMap<WebSocket, number>();
+  private syncRevision = new WeakMap<WebSocket, { revision: number; syncId?: number }>();
   private sequence = 0;
   private refresh?: ReturnType<typeof setTimeout>;
 
@@ -146,9 +155,26 @@ export class Connections {
         return;
       }
       if (!actor || actor.socket !== socket || !connected(actor)) return;
+      if (message.type === "fixed-echo" && actor.kind === "player" && this.room.lobby.fixedDraw) {
+        // Reserve the first echo before asynchronous grants can reorder duplicates.
+        const settle = this.latencies.get(socket)?.reserve(message.probe, now);
+        if (!settle) return;
+        const player = actor;
+        void this.room.authorize(target(player), () => {
+          settle(player.socket === socket && connected(player));
+          return ok;
+        }).then(reply => {
+          // An inconclusive read leaves the received echo available to a
+          // later attendance check on this socket. A refusal discards it.
+          if (reply.status !== "pending" || player.socket !== socket) settle(false);
+        });
+      }
+      if (actor.kind === "player" && "leg" in message) {
+        this.room.progress.fixed?.receive(actor, message, now);
+      }
       if (message.type === "sync") {
         this.changed();
-        this.syncRevision.set(socket, this.revision);
+        this.syncRevision.set(socket, { revision: this.revision, syncId: message.syncId });
       }
       if (message.type === "sample" || message.type === "focus") {
         const sender = actor;
@@ -167,10 +193,12 @@ export class Connections {
   pong(actor: Actor, socket: WebSocket, sent: number, receivedAt: number, now: number) {
     if (actor.socket !== socket || !connected(actor)) return;
     this.room.progress.extendPresence(actor, socket, receivedAt + RECONNECT_MS);
-    this.send(actor, { type: "pong", sent, now });
+    const fixedProbe = actor.kind === "player" && this.room.lobby.fixedDraw
+      ? this.latency(socket).probe(Date.now()) : undefined;
+    this.send(actor, { type: "pong", sent, now, fixedProbe });
   }
 
-  private send(actor: Actor, frame: LiveDown) {
+  send(actor: Actor, frame: LiveDown) {
     if (!actor.socket) return false;
     try {
       actor.socket.send(JSON.stringify(frame));
@@ -205,6 +233,7 @@ export class Connections {
       this.checks.delete(socket);
       stop(socket, type);
       this.room.lobby.connectionVersion++;
+      if (actor.kind === "player") this.room.progress.fixed?.disconnected(actor);
       void this.room.progress.disconnected(this.room.lobby.connectionVersion);
       this.changed();
     }
@@ -232,9 +261,10 @@ export class Connections {
 
   // A redraw can use the pending check for the same audience and round.
   // Never carry it across a change in what that audience may see.
-  private visibility({ phase, game, race, result, pairs, cup }: ReturnType<Room["view"]>) {
+  private visibility({ phase, game, race, result, pairs, cup, fixedRelay }: ReturnType<Room["view"]>) {
     return JSON.stringify([phase, game?.roundId, !!game?.words, race?.leg,
-      race?.watch?.board.leg, race?.watch?.results.length, !!result, !!pairs, !!cup]);
+      race?.watch?.board.leg, race?.watch?.results.length, !!result, !!pairs, !!cup,
+      fixedRelay?.id, fixedRelay?.me?.phase, !!fixedRelay?.me?.turn, !!fixedRelay?.watch]);
   }
 
   changed(delay = 0) {
@@ -287,7 +317,8 @@ export class Connections {
       if (current !== this.revision || actor.socket !== socket || !connected(actor) || !this.room.lobby.accepts(actor)) continue;
       if (this.delivered.get(socket) === current) continue;
       // Only the requesting socket needs a grant started after its latest sync.
-      if (revision < (this.syncRevision.get(socket) ?? 0)) continue;
+      const sync = this.syncRevision.get(socket);
+      if (revision < (sync?.revision ?? 0)) continue;
       if (!grant.fresh(who)) { retry = true; continue; }
       if (!grant.allowed(who)) {
         this.dropDenied(actor, grant.heldControlGeneration);
@@ -296,7 +327,8 @@ export class Connections {
       const delivery: RelayDelivery = {};
       const view = this.room.view(actor, grant.closesAt, delivery);
       if (visibility !== this.visibility(view)) { retry = true; continue; }
-      if (this.send(actor, { type: "state", sequence, now: grant.now, view })) {
+      if (this.send(actor, { type: "state", sequence, now: grant.now, view, syncId: sync?.syncId })) {
+        this.syncRevision.delete(socket);
         this.delivered.set(socket, current);
         delivery.sent?.();
       }

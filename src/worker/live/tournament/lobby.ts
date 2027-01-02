@@ -1,3 +1,5 @@
+import { PRESET_PACKS } from "../../../shared/presets";
+import { temporaryDraw } from "../temporary-fixed";
 import { cupDraw, cupRosterKey } from "../../../shared/cup-rules";
 import { exchangeTeams, type ExchangePair, type ExchangeTeam } from "../../../shared/exchange";
 import { exchangeRules } from "../../../shared/exchange-rules";
@@ -117,6 +119,7 @@ function matchGuests(guests: Guest[], previous: GuestSlot[]) {
 // reused in a room. The stored result will assign match-local numbers.
 export class Lobby {
   readonly info: RoomInfo;
+  readonly fixedDraw?: ReturnType<typeof temporaryDraw>;
   readonly expiresAt: number;
   readonly players: Player[] = [];
   readonly invite: string;
@@ -140,6 +143,14 @@ export class Lobby {
       viewUntil: snapshot.expiresAt, eraseBy: snapshot.expiresAt + ERASE_WITHIN };
     this.expiresAt = snapshot.openedAt! + TEMP_LIFETIME;
     this.invite = invite;
+    const { config, packId } = snapshot.match;
+    if (config.mode === "relay" && config.wordsPerLeg !== undefined) {
+      const pack = PRESET_PACKS.find(p => p.id === packId)!;
+      this.fixedDraw = temporaryDraw(config, { id: packId, title: pack.title,
+        words: pack.words.map((word, i) => ({ ...word, id: packId + "-w-" + (i + 1) })),
+      }, snapshot.openedAt!);
+      if (!this.fixedDraw || this.fixedDraw.startBy !== snapshot.startDeadline) throw new Error("Invalid fixed relay draw");
+    }
   }
 
   actors(): Actor[] { return [this.holder, ...this.players]; }

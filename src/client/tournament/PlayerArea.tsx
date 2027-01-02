@@ -8,6 +8,7 @@ import { SeriesLive } from "./Series";
 import { relayTiming } from "../../shared/relay";
 import { listenForDismissals } from "../live/relay-notice";
 import { WaitingNotice } from "../live/RelayNotice";
+import { FixedWatch } from "./FixedRelay";
 import { RunningRelay } from "./Relay";
 import { displayKey, Publication, TournamentClock } from "./Results";
 import { fullRoster, Roster } from "./Roster";
@@ -142,7 +143,7 @@ type PlayingProps = {
 };
 
 function PlayingSeat({suspended, ...props}: PlayingProps & {suspended:boolean}) {
-  const link = useRoom(props.seat, props.onDisconnect, props.access.requiresLogin ? props.access.watch : undefined);
+  const link = useRoom(props.seat, props.onDisconnect, props.access.requiresLogin ? props.access.watch : undefined, props.access.turn.fixed.reply);
   if (suspended) return <p role="status">ログイン状態を再確認しています。</p>;
   return <SeatControls {...props} link={link}/>;
 }
@@ -216,6 +217,14 @@ function SeatControls({ access, seat, onDisconnect, onLeave, combined, retrying,
         }
       }}/>
       {current && <CupLive view={view} rowsOnly={duplicate}/>}
+    </>}
+    {current && view.phase === "playing" && view.match.config.mode === "relay" &&
+      view.match.config.wordsPerLeg !== undefined && self?.self && <>
+      {view.fixedRelay?.me?.phase === "waiting" && <>
+        <p className="font-bold text-pine">あなたは第{self.leg}区です。{self.confirmed ? "準備OK　この画面で合図をお待ちください。" : "出番の前に準備してください。"}</p>
+        {!self.confirmed && <Key primary disabled={!canPrepare} onClick={prepare}>この画面で準備する</Key>}
+      </>}
+      <FixedWatch link={link}/>
     </>}
     {view.race && self && <>
       {self.leg! > view.race.leg && <>

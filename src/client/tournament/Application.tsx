@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { exchangeTeamNames, exchangeTeams } from "../../shared/exchange";
 import { TEMP_LIFETIME } from "../../shared/room-live";
 import { INVALID_PHRASE, roomPhrase, validLiveName, validPhrase } from "../../shared/temporary-entry";
+import { FixedRelayRules } from "../live/ExchangeSetup";
 import { enabledForTournament, TOURNAMENT_NOTICE_VERSION, type TournamentSession } from "../../shared/tournament";
 import type { Reception as Proof, RoomInfo } from "../../shared/tournament/live";
 import type { Reception } from "./admission";
@@ -227,6 +228,11 @@ export function Application({identity, proof, reception, organizer: shared, onSe
         <p>締切後に準備し直せるのは、締切時に準備と接続がそろっていた人だけです。再読み込みしたら、運営者が開始ボタンを押す前にもう一度準備してください。合図の時点でも準備と接続が必要です。</p>
         <p>完了すると試合内の番号、表示名、各回の得点・提出状況、対戦表と抽選結果、各組の判定、最終順位を保存します。全員に順位が付かずに終わることもあります。途中で中止すると個人成績は残りません。</p>
         <p>対戦表・判定と順位は全員に、個人得点表はその回に打つ選手と進行専任の運営者に発表します。不戦の回の個人得点表は見られません。兼任者が全員の記録を確認できるのは閉室後です。閉室後の閲覧は運営者に限ります。</p>
+      </> : race?.wordsPerLeg !== undefined ? <>
+        <p><FixedRelayRules wordsPerLeg={race.wordsPerLeg} teamCount={race.teamCount ?? 2}/></p>
+        <p>出番の合図まで準備と接続を保ってください。打鍵できるのは合図を受けた画面だけです。通信が切れても、同じ画面で打ち続けられます。再読み込みで入力は失われます。</p>
+        <p>試合が成立すると、試合内の番号、表示名、チーム、打順、提出状況、区間タイム、補正時間、公式累計と順位を保存します。中止・不成立では選手の記録は残りません。番付や通知には使いません。</p>
+        <p>個人記録は進行専任の運営者が全区間、選手は自分の出場区間だけを見られます。兼任する運営者が全員の記録を確認できるのは閉室後です。閉室後に閲覧できるのは運営者だけです。</p>
       </> : race ? <>
         <p>申込時にチームと打順を選びます。1人60秒ずつ打ち、3秒で交代します。全区間の合計得点を競います。</p>
         <p>第2区以降の選手も含め、全員が名簿を確認して準備を済ませ、接続を保った状態で、進行役が開始ボタンを押します。開始ボタンが押される前に再読み込みや切断があった場合は、もう一度名簿を確認して準備してください。第1区の選手は、開始の合図の時点でも準備と接続が必要です。</p>

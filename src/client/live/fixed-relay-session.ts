@@ -5,6 +5,7 @@ import type { RoomClock } from "./clock";
 import { randomLiveId } from "./connection";
 import type { loadExchangePrompt } from "./exchange";
 
+type TurnClock = Pick<RoomClock, "latestLocal">;
 type Runner = NonNullable<FixedRelayView["me"]>;
 type Submission = Extract<FixedRelayInput, { type: "fixed-submit" }>;
 type Inquiry = Extract<FixedRelayInput, { type: "fixed-receipt" }>;
@@ -41,9 +42,12 @@ export class FixedRelayAttempt {
     private readonly match: FixedRelayView,
     private readonly runner: Runner,
     readonly prompt: Awaited<ReturnType<typeof loadExchangePrompt>>,
-    private readonly clock: RoomClock,
+    private clock: TurnClock,
     private readonly send: (message: FixedRelayInput) => boolean,
     private readonly changed: () => void,
+    // Tournament delivery has explicit pending/missing responses and a
+    // read-before-retry policy. Temporary rooms keep their own tick loop.
+    private readonly deliver?: (input: Submission | Withdrawal) => void,
   ) {
     const turn = runner.turn!;
     const startMs = clock.latestLocal(turn.startsAt);
@@ -66,6 +70,11 @@ export class FixedRelayAttempt {
       },
       onMissed: this.expire, roomEnded: this.ended,
     };
+  }
+
+  useClock(clock: TurnClock) {
+    this.lastDeadlineMs = this.deadlineMs;
+    this.clock = clock;
   }
 
   matches(view: FixedRelayView) {
@@ -95,8 +104,7 @@ export class FixedRelayAttempt {
       logs: logs.map(log => fixedRelayLog(config.packId, log)),
     };
     this.phase = "checking";
-    this.tick();
-    this.changed();
+    this.dispatch(this.submission);
   };
 
   receipt(receipt: FixedReceipt) {
@@ -111,8 +119,7 @@ export class FixedRelayAttempt {
     this.phase = "checking";
     this.query = false;
     this.nextSend = 0;
-    this.tick();
-    this.changed();
+    this.dispatch(this.submission);
   };
 
   withdraw = (reason: Withdrawal["reason"]) => {
@@ -120,9 +127,14 @@ export class FixedRelayAttempt {
     this.withdrawal = { type: "fixed-withdraw", id: this.match.id, leg: this.runner.leg, reason };
     this.phase = "withdrawing";
     this.nextSend = 0;
-    this.tick();
-    this.changed();
+    this.dispatch(this.withdrawal);
   };
+
+  private dispatch(input: Submission | Withdrawal) {
+    if (this.deliver) this.deliver(input);
+    else this.tick();
+    this.changed();
+  }
 
   // After handoff keep only this receipt key. The keyboard, prompts and
   // recorded logs must not be retained for another submission.
@@ -151,6 +163,7 @@ export class FixedRelayAttempt {
     const now = performance.now();
     if (this.phase === "accepted" || this.phase === "expired") return;
     this.lastDeadlineMs = this.deadlineMs;
+    if (this.deliver && (this.phase === "checking" || this.phase === "withdrawing")) return;
     if (now >= this.lastDeadlineMs) {
       if (this.phase !== "checking") return this.expire();
       if (now >= this.nextSend && this.inquire()) this.nextSend = now + 2000;

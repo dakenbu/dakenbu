@@ -13,7 +13,7 @@ function settings(input: MatchInput) {
   const { config } = input;
   return {
     settings: input,
-    signupMs: matchStartDeadline(0, config),
+    signupMs: matchStartDeadline(0, config, input.packId),
     playerCount: config.mode === "cup" ? config.size : (config.teamCount ?? 2) * config.teamSize,
   };
 }

@@ -491,7 +491,7 @@ function Details({ tournament: t, owner, stale, operation, now, directing, phase
   const controls = !stale && <>
     {operation.checking && <p role="status">操作の結果を確認中です。</p>}
     <Alert text={operation.error}/>
-    {active && !directing && !ended && <section className={panel}>
+    {active && enabledForTournament(active.config) && !directing && !ended && <section className={panel}>
       <h3 className="text-base font-bold">{active.name}　{matchStatus(active)}</h3>
       <p>進行は同時に1画面だけで行えます。選手の席と打鍵は元の画面に残ります。</p>
       <Key primary disabled={busy || active.controlGeneration === null} onClick={() => requestControl(active)}>進行を引き取る</Key>

@@ -5,6 +5,7 @@ import { noticeKey } from "../live/relay-notice";
 import { RelaySignal } from "../live/RelayNotice";
 import { TeamLabel } from "../live/TeamLabel";
 import { packTitle } from "./parts";
+import { FixedStage } from "./FixedRelay";
 import type { Turn } from "./turn";
 import "../live/live.css";
 
@@ -42,7 +43,7 @@ export function GameStage({turn, isBlocked}: {turn:Turn; isBlocked?:()=>boolean}
     return () => window.clearInterval(timer);
   }, [run, suspended, turn]);
   const display = run ?? relayCue;
-  if (!display || !signal) return null;
+  if (!display || !signal) return <FixedStage turn={turn.fixed} blocked={blocked}/>;
   const title = packTitle(display.packId);
   return <div className="live-page mx-auto max-w-4xl" hidden={suspended}>
     <section ref={board} className="live-sheet typing-stage live-stage" aria-label={display.cup ? "打鍵杯の打鍵画面" : "交流戦の打鍵画面"}>

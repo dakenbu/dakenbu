@@ -1,4 +1,5 @@
-import { enabledForTournament } from "../../../shared/tournament";
+import { PRESET_PACKS } from "../../../shared/presets";
+import { validMatchConfig } from "../../../shared/tournament/settings";
 import type { LiveReply } from "../../../shared/tournament/live";
 import type { Identity, Opening, Reserve, Scope, Snapshot, TournamentRecords } from "../../tournament/ports";
 import { Lease, within } from "./lease";
@@ -85,7 +86,12 @@ export class OpeningAttempt {
       }
       if (info?.status !== "ok" || this.finished) return pending();
       this.reserved = true;
-      if (!enabledForTournament(info.match.config) || info.match.passcodeRequired !== !!this.command.passcode) {
+      const { config, packId } = info.match;
+      if (config.mode === "relay" && config.wordsPerLeg !== undefined &&
+        !PRESET_PACKS.some(pack => pack.id === packId && pack.words.length >= config.teamSize * config.wordsPerLeg!)) {
+        return this.cancel(deny("changed"));
+      }
+      if (!validMatchConfig(info.match.config) || info.match.passcodeRequired !== !!this.command.passcode) {
         return this.cancel(deny("changed"));
       }
     }

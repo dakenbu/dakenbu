@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { deadlineExamples, matchExample, tournamentExample } from "./examples";
-import { matchOutcomeLabel, tournamentDeadlines } from "./index";
+import { enabledForTournament, matchOutcomeLabel, tournamentDeadlines } from "./index";
 import { matchStartDeadline } from "./settings";
 import { matchInput, tournamentCommand, tournamentCreation, tournamentInput } from "./validation";
 
 describe("大会と試合の契約", () => {
+  it("accepts a bounded word count only on relays and shortens the signup window", () => {
+    const config = { mode: "relay", teamCount: 2, teamSize: 10, wordsPerLeg: 20, signupMinutes: 60 } as const;
+    expect(matchInput.parse({ ...matchExample, config }).config).toEqual(config);
+    expect(enabledForTournament(config)).toBe(true);
+    expect(matchStartDeadline(123, config)).toBe(569123);
+    for (const bad of [
+      ...[0, 1.1, 21, null, "10"].map(wordsPerLeg => ({ ...config, wordsPerLeg })),
+      ...["total", "series", "wins"].map(mode => ({ ...config, mode })),
+      { ...config, teamCount: 3 }, { mode: "cup", size: 4, signupMinutes: 5, replySeconds: 60, wordsPerLeg: 1 },
+    ]) expect(matchInput.safeParse({ ...matchExample, config: bad }).success).toBe(false);
+  });
+
   it("uses the same six start rules when adding and editing a match", () => {
     const openedAt = 1_800_000_000_123;
     for (const [config, expected] of deadlineExamples) {

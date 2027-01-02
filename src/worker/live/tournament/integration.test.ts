@@ -1,3 +1,6 @@
+import { fixedRelayLog } from "../../../shared/fixed-relay-live";
+import { matchStartDeadline } from "../../../shared/tournament/settings";
+import { wordKeystrokeRanges } from "../../../shared/word-typing";
 import { TOURNAMENT_NOTICE_VERSION } from "../../../shared/tournament";
 import { migrateTestDatabase } from "../../db/migrate.test-helper";
 import { NOW } from "../../tournament/sql";
@@ -240,6 +243,9 @@ it("separates required login, invitation, consent, proof rotation and the single
   expect(await post({ ...player, action: "ticket" }, user)).toMatchObject({ status: "denied" });
   const current = seat(resumed, { screenProof: restore.screenProof, returnProof: restore.nextReturnProof });
   const fresh = await connect(current, next);
+  fresh.ws.send(JSON.stringify({ type:"sync", syncId:7 }));
+  await expect.poll(() => fresh.frames.some(m => m.type === "state" && m.syncId === 7)).toBe(true);
+  expect(director.frames.some(m => m.type === "state" && m.syncId !== undefined)).toBe(false);
   await db.prepare("UPDATE room_live_logins SET user_id=NULL WHERE user_id='user'").run();
   fresh.ws.send(JSON.stringify({ type: "sync" }));
   await expect.poll(() => fresh.frames.at(-1)?.type).toBe("signed-out");
@@ -583,3 +589,78 @@ it("never consumes or discloses a required login exchange to an active, retired 
   expect(await post(check, second.cookie)).toMatchObject({ reason: "login-required" });
   expect((await post({ ...control, action: "close", phase: "lobby", operationId: id() }, owner)).status).toBe("closed");
 });
+
+it.each([true, false])("runs a 20-word relay through tournament sockets with a competing director (finish=%s)", async finish => {
+  const { scope, control, open } = await prepare(false);
+  const config = { mode: "relay", teamSize: 2, wordsPerLeg: 20, signupMinutes: 60 } as const;
+  await db.prepare("UPDATE tournament_matches SET settings_json=?,signup_ms=? WHERE id=?")
+    .bind(JSON.stringify({ ...matchExample, config }), matchStartDeadline(0, config), scope.matchId).run();
+  expect(await post(open, owner)).toMatchObject({ status: "opened" });
+  const director = await connect(control, owner);
+  const players: (Awaited<ReturnType<typeof connect>> & { auth: Seat; login: string })[] = [];
+  for (let i = 0; i < 4; i++) {
+    const login = i === 0 ? owner : "";
+    const entry = { ...await admit(control, director.view().invite!, login, i % 2 ? "white" : "blue"),
+      leg: i < 2 ? 1 : 2 };
+    const auth = seat(await post(entry, login), entry);
+    players.push({ ...await connect(auth, login), auth, login });
+  }
+  await expect.poll(() => director.view().roster.filter(p => p.connected).length).toBe(4);
+  if (finish) {
+    const { ws, frames } = players[0];
+    for (let sent = 1; sent <= 3; sent++) {
+      ws.send(JSON.stringify({ type: "ping", sent }));
+      const probe = () => frames.flatMap(frame => frame.type === "pong" && frame.sent === sent ? [frame.fixedProbe] : [])[0];
+      await expect.poll(probe).toBeDefined();
+      await new Promise(resolve => setTimeout(resolve, 25));
+      ws.send(JSON.stringify({ type: "fixed-echo", probe: probe() }));
+    }
+  }
+  const revision = director.view().revision;
+  for (const { auth, login } of players) {
+    expect(await post({ ...auth, action: "confirm", revision, inputProof: id() }, login)).toEqual({ status: "ok" });
+  }
+  expect(await post({ ...control, action: "confirm", revision }, owner)).toEqual({ status: "ok" });
+  expect(await post({ ...control, action: "start", revision, operationId: id() }, owner)).toEqual({ status: "ok" });
+  await expect.poll(() => players[0].view().fixedRelay?.me?.turn?.words.length).toBe(20);
+  await expect.poll(() => director.view().fixedRelay?.id).toBe(players[0].view().fixedRelay!.id);
+  expect(director.view().fixedRelay?.watch).toBeUndefined();
+  const race = players[0].view().fixedRelay!;
+  const send = (i: number, body: object) => players[i].ws.send(JSON.stringify({
+    id: race.id, leg: i < 2 ? 1 : 2, ...body,
+  }));
+  send(1, { type: "fixed-withdraw", reason: "unable" });
+  if (!finish) send(0, { type: "fixed-withdraw", reason: "withdrawn" });
+  else for (const i of [0, 2]) {
+    await expect.poll(() => players[i].view().fixedRelay?.me?.turn?.words.length).toBe(20);
+    const turn = players[i].view().fixedRelay!.me!.turn!;
+    const logs = turn.words.map(word => fixedRelayLog(race.config.packId, {
+      wordId: word.id, completed: true, correctKeys: wordKeystrokeRanges(word)[0].min,
+    }));
+    for (const { ws } of [director, ...players]) ws.send(JSON.stringify({ type: "ping", sent: Date.now() }));
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, turn.startsAt - Date.now() + 100)));
+    send(i, { type: "fixed-start" });
+    const submission = id();
+    send(i, { type: "fixed-receipt", submission });
+    await expect.poll(() => players[i].frames.some(f => f.type === "fixed-missing" && f.submission === submission)).toBe(true);
+    send(i, { type: "fixed-submit", submission, logs });
+    await expect.poll(() => players[i].frames.some(f => f.type === "fixed-receipt" &&
+      f.receipt.id === submission && f.receipt.accepted)).toBe(true);
+  }
+  await expect.poll(() => director.view().phase).toBe("published");
+  expect(director.view().result).not.toHaveProperty("players");
+  expect(director.view().fixedRelay!.result!.standings[1]).toMatchObject({ status: "dnf", leg: 1, reason: "unable" });
+  expect(await post({ ...control, action: "close", phase: "published", operationId: id() }, owner)).toEqual({ status: "closed" });
+  const saved = await db.prepare("SELECT outcome,result_json FROM tournament_matches WHERE id=?")
+    .bind(scope.matchId).first<{ outcome: string; result_json: string | null }>();
+  expect(saved!.outcome).toBe(finish ? "completed" : "void");
+  if (finish) {
+    const result = JSON.parse(saved!.result_json!);
+    expect(result.players).toHaveLength(4);
+    expect(result.players[0].correctionMs).toBeGreaterThan(0);
+    expect(result.players[0].correctionMs).toBeLessThanOrEqual(100);
+    expect(result.players[2].correctionMs).toBe(0);
+    expect(result.players[2].cumulativeMs).toBe(result.standings[0].timeMs);
+    expect(saved!.result_json).not.toContain("arrivedAt");
+  } else expect(saved!.result_json).toBeNull();
+}, 20000);

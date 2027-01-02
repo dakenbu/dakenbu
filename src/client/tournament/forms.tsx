@@ -1,5 +1,7 @@
 import { type FormEvent, useLayoutEffect, useState } from "react";
-import { modes, startLimit } from "../live/exchange";
+import { fixedFormat, modes, startLimit } from "../live/exchange";
+import { RelayFormat } from "../live/ExchangeSetup";
+import { FIXED_RELAY_DEFAULTS } from "../../shared/fixed-relay";
 import { CUP_SIZES, type CupSize } from "../../shared/cup";
 import { TEMP_PACKS } from "../../shared/room-live";
 import { roomPhrase, validPhrase, INVALID_PHRASE } from "../../shared/temporary-entry";
@@ -60,8 +62,13 @@ export function matchFields(original?: MatchInput) {
     mode:config?.mode ?? "total", cupSize:config?.mode === "cup" ? config.size : 4 as CupSize,
     reply:String(config?.mode === "cup" ? config.replySeconds : 60),
     teamCount:config?.mode === "relay" ? config.teamCount ?? 2 : 2,
-    size:config && config.mode !== "cup" ? config.teamSize : 2,
-    minutes:String(config?.signupMinutes ?? 10),
+    // Derive untouched defaults from the selected format. Toggling the
+    // format never overwrites an explicit choice or the original match.
+    size: config && config.mode !== "cup" ? config.teamSize : undefined,
+    minutes: config ? String(config.signupMinutes) : undefined,
+    fixed: config?.mode === "relay" && config.wordsPerLeg !== undefined,
+    wordsPerLeg: config?.mode === "relay" && config.wordsPerLeg !== undefined
+      ? config.wordsPerLeg : FIXED_RELAY_DEFAULTS.wordsPerLeg,
   };
 }
 
@@ -71,23 +78,29 @@ export function MatchForm({ draft, adding, busy, onSave, onCancel }: FormProps<M
   const [fields, setFields] = useState(() => draft.current);
   const change = (patch: Partial<typeof fields>) => setFields(values => ({...values, ...patch}));
   useLayoutEffect(() => { draft.current = fields; }, [draft, fields]);
-  const {name, mode, cupSize, reply, teamCount, size, minutes, packId, passcodeRequired} = fields;
+  const {name, mode, cupSize, reply, teamCount, wordsPerLeg, packId, passcodeRequired} = fields;
+  const fixed = mode === "relay" && fields.fixed;
+  const size = fields.size ?? (fixed ? FIXED_RELAY_DEFAULTS.teamSize : 2);
+  const minutes = fields.minutes ?? String(fixed ? FIXED_RELAY_DEFAULTS.signupMinutes : 10);
   const count = mode === "relay" ? teamCount : 2;
   const max = Math.floor(20 / count);
   const teamSize = Math.min(size, max);
   const [error, setError] = useState("");
   const signupMinutes = Number(minutes);
-  const valid = Number.isInteger(signupMinutes) && signupMinutes >= 1 && signupMinutes <= 60;
+  const config = mode === "cup" ? {mode, size: cupSize, signupMinutes, replySeconds: Number(reply)}
+    : {mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount: count}), ...(fixed && {wordsPerLeg})};
+  const valid = enabledForTournament(config);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!name.trim() || !valid) return setError("試合名と開始期限を確認してください。");
+    if (!name.trim() || !Number.isInteger(signupMinutes) || signupMinutes < 1 || signupMinutes > 60)
+      return setError("試合名と開始期限を確認してください。");
     const replySeconds = Number(reply);
     if (mode === "cup" && (!Number.isInteger(replySeconds) || replySeconds < 30 || replySeconds > 300)) {
       return setError("次の回への回答時間は30〜300秒で指定してください。");
     }
+    if (!valid) return setError("人数と試合の設定を確認してください。");
     setError("");
-    onSave({ name:name.trim(), passcodeRequired, packId,
-      config: mode === "cup" ? {mode, size:cupSize, signupMinutes, replySeconds} : { mode, teamSize, signupMinutes, ...(mode === "relay" && {teamCount:count}) } });
+    onSave({ name:name.trim(), passcodeRequired, packId, config });
   };
   return <form onSubmit={submit} className={panel} autoComplete="off">
     <h3 className="text-lg font-bold">{adding ? "試合を追加" : "試合を編集"}</h3>
@@ -100,7 +113,11 @@ export function MatchForm({ draft, adding, busy, onSave, onCancel }: FormProps<M
         <option value="series">3戦マッチ</option>
       </select>
     </label>
-    {mode === "series" ? <p>青と白の同じ選手で60秒ずつ3戦し、累計得点を競います。途中の休憩は各5分です。初戦の開始から最短で約13分半です。</p> :
+    {mode === "relay" && <RelayFormat fixed={fixed} onChange={fixed => change({ fixed })}/>}
+    {fixed && config.mode === "relay" ? <div className="border-l-4 border-pine bg-pine-tint p-3" aria-live="polite">
+      <p className="font-bold text-pine">{fixedFormat(config)}</p>
+      <p>各チームの打者が全題を終え、次の打者の出場を確認したら3秒後に交代します。交代時間を含む合計タイムで競います。合計20人までです。</p>
+    </div> : mode === "series" ? <p>青と白の同じ選手で60秒ずつ3戦し、累計得点を競います。途中の休憩は各5分です。初戦の開始から最短で約13分半です。</p> :
     mode === "cup" ? <p>1対1で60秒打ち、負けても順位決定戦に進めます。全{Math.log2(cupSize)}回です。次の回ごとに出欠を確認し、運営者が開始します。</p> :
     mode === "relay" ? <p>各チームから1人ずつ60秒打ち、3秒で交代します。合計20人までです。申込時に打順を選びます。</p> :
     <p>青と白の2チームで同時に60秒間打ちます。{mode === "wins" ?
@@ -120,16 +137,20 @@ export function MatchForm({ draft, adding, busy, onSave, onCancel }: FormProps<M
       </> : <label>1チームの人数<select name="teamSize" className={field} value={teamSize} onChange={e => change({size:Number(e.target.value)})}>
         {Array.from({length:max-1}, (_,i) => <option key={i} value={i + 2}>{i + 2}人</option>)}
       </select></label>}
+      {fixed && <label>1人の題数<select name="wordsPerLeg" className={field} value={wordsPerLeg}
+        onChange={e => change({wordsPerLeg: Number(e.target.value)})}>
+        {Array.from({length: 20}, (_, i) => <option key={i} value={i+1}>{i+1}題</option>)}
+      </select></label>}
       <label>問題集<select className={field} name="packId" value={packId} onChange={e => change({packId:e.target.value})}>
         {TEMP_PACKS.map(pack => <option key={pack.id} value={pack.id}>{pack.title}</option>)}
       </select></label>
-      <label>開始期限（開室から1〜60分）<input className={field} type="number" min={1} max={60} step={1} required value={minutes} onChange={e => change({minutes:e.target.value})}/></label>
+      <label>開始期限（開室から1〜60分）<input name="signupMinutes" className={field} type="number" min={1} max={60} step={1} required value={minutes} onInput={e => change({minutes:e.currentTarget.value})}/></label>
     </div>
     <label className="flex min-h-11 items-center gap-2 font-bold">
       <input name="passcodeRequired" type="checkbox" className="size-5 accent-pine" checked={passcodeRequired} onChange={e => change({passcodeRequired:e.target.checked})}/>
       招待リンクに加えて合言葉を使う
     </label>
-    <p>合言葉は開室時に決めます。{valid && <>{mode==="cup" || mode==="series" ? "初戦を" : ""}開始できるのは開室から{mode === "cup" ? signupMinutes+"分" : startLimit({mode,teamSize,signupMinutes})}後までです。</>}</p>
+    <p>合言葉は開室時に決めます。{valid && <>{mode==="cup" || mode==="series" ? "初戦を" : ""}開始できるのは開室から{config.mode === "cup" ? signupMinutes+"分" : startLimit(config)}後までです。</>}</p>
     <Alert text={error}/>
     <div className={buttons}>
       <Key type="submit" primary disabled={busy}>{adding ? "試合を保存" : "試合の変更を保存"}</Key>
@@ -142,6 +163,10 @@ export function description(match: MatchInput) {
   if (match.config.mode === "cup") return "打鍵杯・"+match.config.size+"人 ／ "+packTitle(match.packId)+
     " ／ 開室から"+match.config.signupMinutes+"分以内に初戦開始 ／ 返答は各回"+match.config.replySeconds+"秒 ／ 合言葉"+(match.passcodeRequired?"あり":"なし");
   if (!enabledForTournament(match.config)) return "この方式は準備中です";
+  const fixed = fixedFormat(match.config);
+  if (fixed) return "固定題数リレー・" + (match.config.teamCount ?? 2) + "チーム・各" + match.config.teamSize +
+    "人 ／ " + fixed + "・交代3秒 ／ " + packTitle(match.packId) + " ／ 開室から" + startLimit(match.config) +
+    "以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
   return modes[match.config.mode] + (match.config.mode==="series" ? "・休憩各5分" : "") + (match.config.mode === "relay" ? "・" + (match.config.teamCount ?? 2) + "チーム" : "") + "・各" + match.config.teamSize + "人 ／ " + packTitle(match.packId) +
     " ／ 開室から" + startLimit(match.config) + "以内に開始 ／ 合言葉" + (match.passcodeRequired ? "あり" : "なし");
 }
@@ -155,7 +180,10 @@ export function OpenForm({ tournament, match, now, busy, onSave, onCancel }: For
     const input = event.currentTarget.elements.namedItem("passcode") as HTMLInputElement | null;
     const passcode = input ? roomPhrase(input.value) : undefined;
     if (input && !validPhrase(passcode ?? "")) return setError(INVALID_PHRASE);
-    if (input) input.value = "";
+    // Keep the fixed opening entry only in this form. Success, cancel
+    // and a change of match or owner all discard the field.
+    const fixed = match.config.mode === "relay" && match.config.wordsPerLeg !== undefined;
+    if (input && !fixed) input.value = "";
     setError("");
     onSave(passcode);
   };
